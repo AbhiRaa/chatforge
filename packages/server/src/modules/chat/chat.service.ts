@@ -4,11 +4,16 @@ import { getDatabase } from '../../config/database.js';
 import { parseEnv } from '../../config/env.js';
 import { createLLMProvider, type LLMProvider, type LLMMessage } from '../../lib/index.js';
 import { KnowledgeService, type BuildContextResult } from '../knowledge/knowledge.service.js';
+import {
+  OrderTrackingService,
+  type OrderTrackingConfig,
+} from '../integration/order-tracking.service.js';
 import type { SendMessageInput } from './chat.schema.js';
 
 export interface TenantConfig {
   name: string;
   contactInfo?: string;
+  orderTracking?: OrderTrackingConfig;
 }
 
 interface SendMessageResult {
@@ -48,6 +53,7 @@ function buildSystemPrompt(tenantName: string, context: string, contactInfo?: st
 export class ChatService {
   private readonly llmProvider: LLMProvider;
   private readonly knowledgeService: KnowledgeService;
+  private readonly orderTrackingService: OrderTrackingService;
 
   constructor() {
     const env = parseEnv();
@@ -55,6 +61,7 @@ export class ChatService {
       env.LLM_PROVIDER === 'openai' ? (env.OPENAI_API_KEY ?? '') : (env.ANTHROPIC_API_KEY ?? '');
     this.llmProvider = createLLMProvider(env.LLM_PROVIDER, apiKey);
     this.knowledgeService = new KnowledgeService();
+    this.orderTrackingService = new OrderTrackingService();
   }
 
   async sendMessage(
@@ -133,12 +140,6 @@ export class ChatService {
       input.sessionId,
     );
 
-    const history = await this.getConversationHistory(conversation.id);
-
-    const { context, sources } = await this.knowledgeService.buildContext(tenantId, input.message);
-
-    const systemPrompt = buildSystemPrompt(tenantConfig.name, context, tenantConfig.contactInfo);
-
     await db.chatMessage.create({
       data: {
         id: generateId(),
@@ -147,6 +148,43 @@ export class ChatService {
         content: input.message,
       },
     });
+
+    // Check for order tracking intent before going to RAG
+    if (tenantConfig.orderTracking) {
+      const orderId = this.orderTrackingService.detectOrderIntent(input.message);
+      if (orderId) {
+        const result = await this.orderTrackingService.trackOrder(
+          orderId,
+          tenantConfig.orderTracking,
+        );
+
+        const content = result
+          ? result.formattedResponse
+          : `I couldn't find order #${orderId}. Please double-check the order number and try again, or contact support${tenantConfig.contactInfo ? ` at ${tenantConfig.contactInfo}` : ''}.`;
+
+        await db.chatMessage.create({
+          data: {
+            id: generateId(),
+            conversationId: conversation.id,
+            role: 'assistant',
+            content,
+            metadata: { intent: 'order_tracking', orderId },
+          },
+        });
+
+        async function* singleResponse(): AsyncIterable<string> {
+          yield content;
+        }
+
+        return { conversationId: conversation.id, stream: singleResponse() };
+      }
+    }
+
+    const history = await this.getConversationHistory(conversation.id);
+
+    const { context, sources } = await this.knowledgeService.buildContext(tenantId, input.message);
+
+    const systemPrompt = buildSystemPrompt(tenantConfig.name, context, tenantConfig.contactInfo);
 
     const messages: LLMMessage[] = [
       { role: 'system', content: systemPrompt },

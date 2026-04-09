@@ -1,0 +1,175 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { OrderTrackingService } from '../order-tracking.service.js';
+import { wcOrder, shiprocketTrackingResponse } from './fixtures/woocommerce.js';
+
+function mockFetchResponse(data: unknown) {
+  return {
+    ok: true,
+    status: 200,
+    statusText: 'OK',
+    json: () => Promise.resolve(data),
+    text: () => Promise.resolve(JSON.stringify(data)),
+    headers: new Headers(),
+  } as unknown as Response;
+}
+
+function mockFetchError(status: number) {
+  return {
+    ok: false,
+    status,
+    statusText: 'Error',
+    json: () => Promise.resolve({}),
+    text: () => Promise.resolve(''),
+    headers: new Headers(),
+  } as unknown as Response;
+}
+
+const TEST_CONFIG = {
+  woocommerce: {
+    url: 'https://test-store.example.com',
+    consumerKey: 'ck_test',
+    consumerSecret: 'cs_test',
+    rateLimit: 1000,
+  },
+  shiprocket: {
+    email: 'test@test.com',
+    password: 'testpass',
+    baseUrl: 'https://api.shiprocket.test/v1/external',
+  },
+};
+
+describe('OrderTrackingService', () => {
+  let service: OrderTrackingService;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  let fetchSpy: any;
+
+  beforeEach(() => {
+    service = new OrderTrackingService();
+    fetchSpy = vi.spyOn(globalThis, 'fetch');
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  describe('detectOrderIntent', () => {
+    it('detects "Where is my order #12345"', () => {
+      expect(service.detectOrderIntent('Where is my order #12345')).toBe('12345');
+    });
+
+    it('detects "Track order 12345"', () => {
+      expect(service.detectOrderIntent('Track order 12345')).toBe('12345');
+    });
+
+    it('detects "order status for 5001"', () => {
+      expect(service.detectOrderIntent('What is the order status for 5001?')).toBe('5001');
+    });
+
+    it('detects "tracking number 98765"', () => {
+      expect(service.detectOrderIntent('Can you check tracking number 98765')).toBe('98765');
+    });
+
+    it('detects "where is my delivery #5001"', () => {
+      expect(service.detectOrderIntent('where is my delivery #5001')).toBe('5001');
+    });
+
+    it('detects order with "shipment" keyword', () => {
+      expect(service.detectOrderIntent('Check my shipment 7890')).toBe('7890');
+    });
+
+    it('returns null for non-order messages', () => {
+      expect(service.detectOrderIntent('What surgical scissors do you have?')).toBeNull();
+    });
+
+    it('returns null for messages with order keyword but no number', () => {
+      expect(service.detectOrderIntent('How do I place an order?')).toBeNull();
+    });
+
+    it('returns null for messages with short numbers (< 3 digits)', () => {
+      expect(service.detectOrderIntent('I ordered 2 items')).toBeNull();
+    });
+  });
+
+  describe('trackOrder', () => {
+    it('returns order with tracking info when Shiprocket is configured', async () => {
+      // WooCommerce order fetch
+      fetchSpy.mockResolvedValueOnce(mockFetchResponse(wcOrder));
+      // Shiprocket auth
+      fetchSpy.mockResolvedValueOnce(mockFetchResponse({ token: 'sr_test_token' }));
+      // Shiprocket order lookup
+      fetchSpy.mockResolvedValueOnce(
+        mockFetchResponse({
+          data: [{
+            id: 1,
+            channel_order_id: '5001',
+            shipments: [{ id: 1, awb_code: 'AWB123456789', courier_name: 'Delhivery', status: 'In Transit' }],
+          }],
+        }),
+      );
+      // Shiprocket AWB tracking
+      fetchSpy.mockResolvedValueOnce(mockFetchResponse(shiprocketTrackingResponse));
+
+      const result = await service.trackOrder('5001', TEST_CONFIG);
+
+      expect(result).not.toBeNull();
+      expect(result!.order.orderNumber).toBe('5001');
+      expect(result!.order.status).toBe('processing');
+      expect(result!.tracking).not.toBeNull();
+      expect(result!.tracking!.carrier).toBe('Delhivery');
+      expect(result!.tracking!.status).toBe('In Transit');
+    });
+
+    it('returns order without tracking when Shiprocket is not configured', async () => {
+      fetchSpy.mockResolvedValueOnce(mockFetchResponse(wcOrder));
+
+      const result = await service.trackOrder('5001', {
+        woocommerce: TEST_CONFIG.woocommerce,
+      });
+
+      expect(result).not.toBeNull();
+      expect(result!.order.orderNumber).toBe('5001');
+      expect(result!.tracking).toBeNull();
+    });
+
+    it('returns null when order is not found', async () => {
+      fetchSpy.mockResolvedValueOnce(mockFetchError(404));
+
+      const result = await service.trackOrder('99999', TEST_CONFIG);
+      expect(result).toBeNull();
+    });
+
+    it('formats response with order details', async () => {
+      fetchSpy.mockResolvedValueOnce(mockFetchResponse(wcOrder));
+
+      const result = await service.trackOrder('5001', {
+        woocommerce: TEST_CONFIG.woocommerce,
+      });
+
+      expect(result!.formattedResponse).toContain('Order #5001');
+      expect(result!.formattedResponse).toContain('Processing');
+      expect(result!.formattedResponse).toContain('Surgical Scissors');
+      expect(result!.formattedResponse).toContain('₹1250');
+    });
+
+    it('includes shipping update in formatted response when tracking is available', async () => {
+      fetchSpy.mockResolvedValueOnce(mockFetchResponse(wcOrder));
+      fetchSpy.mockResolvedValueOnce(mockFetchResponse({ token: 'sr_test_token' }));
+      fetchSpy.mockResolvedValueOnce(
+        mockFetchResponse({
+          data: [{
+            id: 1,
+            channel_order_id: '5001',
+            shipments: [{ id: 1, awb_code: 'AWB123', courier_name: 'Delhivery', status: 'In Transit' }],
+          }],
+        }),
+      );
+      fetchSpy.mockResolvedValueOnce(mockFetchResponse(shiprocketTrackingResponse));
+
+      const result = await service.trackOrder('5001', TEST_CONFIG);
+
+      expect(result!.formattedResponse).toContain('Shipping Update');
+      expect(result!.formattedResponse).toContain('Delhivery');
+      expect(result!.formattedResponse).toContain('In Transit');
+    });
+  });
+});

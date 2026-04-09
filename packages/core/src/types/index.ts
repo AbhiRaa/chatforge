@@ -26,3 +26,24 @@ export {
   type DocumentStatus,
   type DocumentType,
 } from './knowledge.js';
+export {
+  ProductSchema,
+  ProductImageSchema,
+  ProductVariantSchema,
+  CategorySchema,
+  type Product,
+  type ProductImage,
+  type ProductVariant,
+  type Category,
+  type PaginatedResult,
+} from './product.js';
+export {
+  OrderSchema,
+  OrderLineItemSchema,
+  OrderAddressSchema,
+  ShipmentTrackingSchema,
+  type Order,
+  type OrderLineItem,
+  type OrderAddress,
+  type ShipmentTracking,
+} from './order.js';

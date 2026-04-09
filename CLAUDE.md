@@ -76,4 +76,6 @@ A multi-tenant, white-label AI chatbot SaaS. Each tenant (client) gets their own
 
 ## Current Status
 
-Phase 1 — RAG chat pipeline implemented. LLM adapters (OpenAI + Anthropic), embedding service with chunking, pgvector store, knowledge indexing/retrieval, chat with SSE streaming, tenant resolver middleware, Redis rate limiting. 22 tests passing.
+Phase 1 — RAG chat pipeline implemented. LLM adapters (OpenAI + Anthropic), embedding service with chunking, pgvector store, knowledge indexing/retrieval, chat with SSE streaming, tenant resolver middleware, Redis rate limiting.
+
+Phase 2 (WooCommerce) — Platform integration module complete. PlatformAdapter interface, WooCommerce REST API v3 adapter (products, categories, orders, pagination, retry with exponential backoff), Shiprocket adapter for shipment tracking, BullMQ product sync job (6-hour schedule, content hash diffing, re-embed only changed), order tracking in chat (intent detection, WooCommerce + Shiprocket lookup, formatted responses), integration API endpoints (POST /api/integration/sync, GET /api/admin/jobs). 56 tests passing.

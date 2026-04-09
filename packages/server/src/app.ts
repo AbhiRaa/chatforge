@@ -10,6 +10,8 @@ import { createChatRouter } from './modules/chat/chat.router.js';
 import { createTenantRouter } from './modules/tenant/tenant.router.js';
 import { createAnalyticsRouter } from './modules/analytics/analytics.router.js';
 import { createKnowledgeRouter } from './modules/knowledge/knowledge.router.js';
+import { createIntegrationRouter } from './modules/integration/integration.router.js';
+import { startSyncWorker, scheduleProductSyncForAllTenants } from './modules/integration/sync.worker.js';
 
 export function createApp(): { app: Express; logger: pino.Logger; env: Env } {
   const env = parseEnv();
@@ -32,6 +34,8 @@ export function createApp(): { app: Express; logger: pino.Logger; env: Env } {
   app.use('/api/tenants', createTenantRouter());
   app.use('/api/analytics', createAnalyticsRouter());
   app.use('/api/knowledge', resolveTenant, createKnowledgeRouter());
+  app.use('/api/integration', resolveTenant, createIntegrationRouter());
+  app.use('/api/admin/jobs', createIntegrationRouter());
 
   app.use(errorHandler);
 
@@ -41,4 +45,11 @@ export function createApp(): { app: Express; logger: pino.Logger; env: Env } {
 const { app, logger, env } = createApp();
 app.listen(env.PORT, () => {
   logger.info(`ChatForge server listening on port ${env.PORT}`);
+
+  if (env.NODE_ENV !== 'test') {
+    startSyncWorker();
+    scheduleProductSyncForAllTenants().catch((err) => {
+      logger.error({ error: err }, 'Failed to schedule product sync jobs');
+    });
+  }
 });

@@ -1,0 +1,77 @@
+import type { Request, Response } from 'express';
+import { HTTP_STATUS } from '@chatforge/core';
+
+import { getDatabase } from '../../config/database.js';
+import { getQueue, QUEUE_NAMES } from '../../lib/queue/index.js';
+import { triggerProductSync } from './sync.worker.js';
+import type { WooCommerceConfig } from './woocommerce.adapter.js';
+
+export class IntegrationController {
+  async triggerSync(req: Request, res: Response): Promise<void> {
+    const tenantId = (req.body.tenantId as string) ?? (res.locals['tenantId'] as string);
+
+    if (!tenantId) {
+      res.status(HTTP_STATUS.BAD_REQUEST).json({ error: 'tenantId is required' });
+      return;
+    }
+
+    const db = getDatabase();
+    const tenant = await db.tenant.findUnique({
+      where: { id: tenantId },
+      select: { id: true, platform: true, siteUrl: true, config: true },
+    });
+
+    if (!tenant) {
+      res.status(HTTP_STATUS.NOT_FOUND).json({ error: 'Tenant not found' });
+      return;
+    }
+
+    if (tenant.platform !== 'WOOCOMMERCE') {
+      res.status(HTTP_STATUS.BAD_REQUEST).json({ error: 'Tenant is not a WooCommerce store' });
+      return;
+    }
+
+    const config = tenant.config as Record<string, unknown>;
+    const wooConfig = config['woocommerce'] as WooCommerceConfig | undefined;
+
+    if (!wooConfig?.consumerKey) {
+      res.status(HTTP_STATUS.BAD_REQUEST).json({ error: 'WooCommerce not configured for tenant' });
+      return;
+    }
+
+    const jobId = await triggerProductSync(tenantId, wooConfig);
+
+    res.status(HTTP_STATUS.OK).json({
+      message: 'Product sync triggered',
+      jobId,
+      tenantId,
+    });
+  }
+
+  async getJobs(_req: Request, res: Response): Promise<void> {
+    const queue = getQueue(QUEUE_NAMES.PRODUCT_SYNC);
+
+    const [waiting, active, completed, failed] = await Promise.all([
+      queue.getJobs(['waiting'], 0, 20),
+      queue.getJobs(['active'], 0, 20),
+      queue.getJobs(['completed'], 0, 20),
+      queue.getJobs(['failed'], 0, 20),
+    ]);
+
+    const mapJob = (job: { id?: string | null; name: string; data: unknown; timestamp: number; finishedOn?: number; failedReason?: string }) => ({
+      id: job.id,
+      name: job.name,
+      data: job.data,
+      timestamp: job.timestamp,
+      finishedOn: job.finishedOn,
+      failedReason: job.failedReason,
+    });
+
+    res.status(HTTP_STATUS.OK).json({
+      waiting: waiting.map(mapJob),
+      active: active.map(mapJob),
+      completed: completed.map(mapJob),
+      failed: failed.map(mapJob),
+    });
+  }
+}

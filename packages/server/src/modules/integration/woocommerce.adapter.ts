@@ -1,19 +1,479 @@
+import type { Product, Category, Order, PaginatedResult } from '@chatforge/core';
+import type { PlatformAdapter } from './platform.adapter.js';
+
 export interface WooCommerceConfig {
   url: string;
   consumerKey: string;
   consumerSecret: string;
+  /** Max requests per second to WooCommerce API. Default: 5 */
+  rateLimit?: number;
+  /**
+   * Authentication method. Default: 'header'.
+   * - 'header': HTTP Basic Auth via Authorization header (recommended for HTTPS)
+   * - 'query': Pass consumer_key & consumer_secret as query params
+   *   Use this if the server doesn't parse Authorization headers correctly
+   *   (e.g. "Consumer key is missing" error on HTTPS).
+   */
+  authMethod?: 'header' | 'query';
 }
 
-export class WooCommerceAdapter {
-  constructor(readonly config: WooCommerceConfig) {}
+interface WcProduct {
+  id: number;
+  name: string;
+  slug: string;
+  type: string;
+  status: string;
+  description: string;
+  short_description: string;
+  sku: string;
+  price: string;
+  regular_price: string;
+  sale_price: string;
+  price_html: string;
+  on_sale: boolean;
+  stock_status: string;
+  stock_quantity: number | null;
+  manage_stock: boolean;
+  categories: Array<{ id: number; name: string; slug: string }>;
+  images: Array<{ id: number; src: string; alt: string }>;
+  attributes: Array<{ id: number; name: string; options: string[] }>;
+  variations: number[];
+  weight: string;
+  dimensions: { length: string; width: string; height: string };
+  permalink: string;
+  date_modified: string;
+}
 
-  async getProducts(): Promise<void> {
-    // TODO: implement
-    throw new Error('Not implemented');
+interface WcVariation {
+  id: number;
+  sku: string;
+  price: string;
+  regular_price: string;
+  sale_price: string;
+  stock_status: string;
+  stock_quantity: number | null;
+  attributes: Array<{ id: number; name: string; option: string }>;
+}
+
+interface WcCategory {
+  id: number;
+  name: string;
+  slug: string;
+  parent: number;
+  description: string;
+  count: number;
+}
+
+interface WcOrder {
+  id: number;
+  number: string;
+  status: string;
+  total: string;
+  subtotal?: string;
+  total_tax: string;
+  shipping_total: string;
+  discount_total: string;
+  currency: string;
+  payment_method_title: string;
+  billing: WcAddress;
+  shipping: WcAddress;
+  line_items: WcLineItem[];
+  date_created: string;
+  date_modified: string;
+  meta_data: Array<{ key: string; value: string }>;
+}
+
+interface WcAddress {
+  first_name: string;
+  last_name: string;
+  company: string;
+  address_1: string;
+  address_2: string;
+  city: string;
+  state: string;
+  postcode: string;
+  country: string;
+  phone: string;
+  email?: string;
+}
+
+interface WcLineItem {
+  id: number;
+  product_id: number;
+  name: string;
+  quantity: number;
+  price: number;
+  total: string;
+  sku: string;
+  image: { src: string } | null;
+}
+
+const MAX_RETRIES = 3;
+const BASE_DELAY_MS = 1000;
+
+export class WooCommerceAdapter implements PlatformAdapter {
+  private readonly baseUrl: string;
+  private readonly authMethod: 'header' | 'query';
+  private readonly authHeader: string;
+  private readonly authQuery: string;
+  private lastRequestTime = 0;
+  private readonly minRequestInterval: number;
+
+  constructor(config: WooCommerceConfig) {
+    this.baseUrl = `${config.url.replace(/\/$/, '')}/wp-json/wc/v3`;
+    this.authMethod = config.authMethod ?? 'header';
+    this.authHeader =
+      'Basic ' +
+      Buffer.from(`${config.consumerKey}:${config.consumerSecret}`).toString('base64');
+    this.authQuery = `consumer_key=${encodeURIComponent(config.consumerKey)}&consumer_secret=${encodeURIComponent(config.consumerSecret)}`;
+    this.minRequestInterval = 1000 / (config.rateLimit ?? 5);
   }
 
-  async getOrders(): Promise<void> {
-    // TODO: implement
-    throw new Error('Not implemented');
+  async getProducts(page: number = 1, perPage: number = 20): Promise<PaginatedResult<Product>> {
+    const response = await this.request<WcProduct[]>(
+      `/products?page=${page}&per_page=${perPage}&status=publish`,
+    );
+
+    const totalStr = response.headers['x-wp-total'] ?? '0';
+    const totalPagesStr = response.headers['x-wp-totalpages'] ?? '1';
+    const total = parseInt(totalStr, 10);
+    const totalPages = parseInt(totalPagesStr, 10);
+
+    const products = await Promise.all(response.data.map((p) => this.mapProduct(p)));
+
+    return { items: products, total, page, perPage, totalPages };
   }
+
+  async getProduct(id: string): Promise<Product> {
+    const response = await this.request<WcProduct>(`/products/${id}`);
+    return this.mapProduct(response.data);
+  }
+
+  async searchProducts(query: string): Promise<Product[]> {
+    const response = await this.request<WcProduct[]>(
+      `/products?search=${encodeURIComponent(query)}&status=publish&per_page=20`,
+    );
+    return Promise.all(response.data.map((p) => this.mapProduct(p)));
+  }
+
+  async getCategories(): Promise<Category[]> {
+    const categories: Category[] = [];
+    let page = 1;
+    let hasMore = true;
+
+    while (hasMore) {
+      const response = await this.request<WcCategory[]>(
+        `/products/categories?page=${page}&per_page=100`,
+      );
+      categories.push(...response.data.map(mapCategory));
+
+      const totalPages = parseInt(response.headers['x-wp-totalpages'] ?? '1', 10);
+      hasMore = page < totalPages;
+      page++;
+    }
+
+    return categories;
+  }
+
+  async getOrder(orderId: string): Promise<Order | null> {
+    try {
+      const response = await this.request<WcOrder>(`/orders/${orderId}`);
+      return mapOrder(response.data);
+    } catch (error) {
+      if (error instanceof WooCommerceApiError && error.status === 404) {
+        return null;
+      }
+      throw error;
+    }
+  }
+
+  async getOrdersByEmail(email: string): Promise<Order[]> {
+    const response = await this.request<WcOrder[]>(
+      `/orders?search=${encodeURIComponent(email)}&per_page=10&orderby=date&order=desc`,
+    );
+    return response.data.map(mapOrder);
+  }
+
+  async getAllProducts(): Promise<Product[]> {
+    const allProducts: Product[] = [];
+    let page = 1;
+    let hasMore = true;
+
+    while (hasMore) {
+      const result = await this.getProducts(page, 100);
+      allProducts.push(...result.items);
+      hasMore = page < result.totalPages;
+      page++;
+    }
+
+    return allProducts;
+  }
+
+  private async mapProduct(wc: WcProduct): Promise<Product> {
+    let variants: Product['variants'] = [];
+
+    if (wc.type === 'variable' && wc.variations.length > 0) {
+      try {
+        const response = await this.request<WcVariation[]>(
+          `/products/${wc.id}/variations?per_page=100`,
+        );
+        variants = response.data.map((v) => ({
+          id: String(v.id),
+          name: v.attributes.map((a) => `${a.name}: ${a.option}`).join(', '),
+          sku: v.sku ?? '',
+          price: parseFloat(v.price) || 0,
+          regularPrice: v.regular_price ? parseFloat(v.regular_price) : undefined,
+          salePrice: v.sale_price ? parseFloat(v.sale_price) : undefined,
+          stockStatus: mapStockStatus(v.stock_status),
+          stockQuantity: v.stock_quantity,
+          attributes: Object.fromEntries(v.attributes.map((a) => [a.name, a.option])),
+        }));
+      } catch {
+        // If variations fail to fetch, continue without them
+      }
+    }
+
+    const attributes: Record<string, string | string[]> = {};
+    for (const attr of wc.attributes) {
+      attributes[attr.name] = attr.options.length === 1 ? (attr.options[0] as string) : attr.options;
+    }
+
+    return {
+      id: String(wc.id),
+      sourceId: String(wc.id),
+      name: wc.name,
+      slug: wc.slug,
+      type: mapProductType(wc.type),
+      description: stripHtml(wc.description),
+      shortDescription: stripHtml(wc.short_description),
+      sku: wc.sku ?? '',
+      price: parseFloat(wc.price) || 0,
+      regularPrice: wc.regular_price ? parseFloat(wc.regular_price) : undefined,
+      salePrice: wc.sale_price ? parseFloat(wc.sale_price) : undefined,
+      priceHtml: wc.price_html ?? '',
+      onSale: wc.on_sale,
+      stockStatus: mapStockStatus(wc.stock_status),
+      stockQuantity: wc.stock_quantity,
+      categories: wc.categories.map((c) => ({
+        id: String(c.id),
+        name: c.name,
+        slug: c.slug,
+      })),
+      images: wc.images.map((img) => ({
+        id: String(img.id),
+        url: img.src,
+        alt: img.alt ?? '',
+      })),
+      variants,
+      attributes,
+      weight: wc.weight ?? '',
+      dimensions: {
+        length: wc.dimensions?.length ?? '',
+        width: wc.dimensions?.width ?? '',
+        height: wc.dimensions?.height ?? '',
+      },
+      metadata: {},
+      sourceUrl: wc.permalink,
+      updatedAt: wc.date_modified,
+    };
+  }
+
+  private async request<T>(
+    path: string,
+    retries: number = MAX_RETRIES,
+  ): Promise<{ data: T; headers: Record<string, string> }> {
+    await this.throttle();
+
+    const separator = path.includes('?') ? '&' : '?';
+    const url =
+      this.authMethod === 'query'
+        ? `${this.baseUrl}${path}${separator}${this.authQuery}`
+        : `${this.baseUrl}${path}`;
+
+    const requestHeaders: Record<string, string> =
+      this.authMethod === 'header' ? { Authorization: this.authHeader } : {};
+
+    let lastError: Error | undefined;
+
+    for (let attempt = 0; attempt <= retries; attempt++) {
+      try {
+        const response = await fetch(url, {
+          method: 'GET',
+          headers: requestHeaders,
+        });
+
+        if (!response.ok) {
+          const body = await response.text();
+          throw new WooCommerceApiError(
+            `WooCommerce API error: ${response.status} ${response.statusText} — ${body}`,
+            response.status,
+          );
+        }
+
+        const data = (await response.json()) as T;
+        const headers: Record<string, string> = {};
+        response.headers.forEach((value, key) => {
+          headers[key.toLowerCase()] = value;
+        });
+
+        return { data, headers };
+      } catch (error) {
+        lastError = error instanceof Error ? error : new Error(String(error));
+
+        if (error instanceof WooCommerceApiError && error.status >= 400 && error.status < 500) {
+          throw error;
+        }
+
+        if (attempt < retries) {
+          const delay = BASE_DELAY_MS * Math.pow(2, attempt);
+          await sleep(delay);
+        }
+      }
+    }
+
+    throw lastError ?? new Error('WooCommerce request failed');
+  }
+
+  private async throttle(): Promise<void> {
+    const now = Date.now();
+    const elapsed = now - this.lastRequestTime;
+    if (elapsed < this.minRequestInterval) {
+      await sleep(this.minRequestInterval - elapsed);
+    }
+    this.lastRequestTime = Date.now();
+  }
+}
+
+export class WooCommerceApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message);
+    this.name = 'WooCommerceApiError';
+  }
+}
+
+function mapStockStatus(status: string): 'in_stock' | 'out_of_stock' | 'on_backorder' {
+  switch (status) {
+    case 'instock':
+      return 'in_stock';
+    case 'outofstock':
+      return 'out_of_stock';
+    case 'onbackorder':
+      return 'on_backorder';
+    default:
+      return 'in_stock';
+  }
+}
+
+function mapProductType(type: string): 'simple' | 'variable' | 'grouped' | 'external' {
+  switch (type) {
+    case 'simple':
+    case 'variable':
+    case 'grouped':
+    case 'external':
+      return type;
+    default:
+      return 'simple';
+  }
+}
+
+function mapCategory(wc: WcCategory): Category {
+  return {
+    id: String(wc.id),
+    name: wc.name,
+    slug: wc.slug,
+    parentId: wc.parent ? String(wc.parent) : null,
+    description: stripHtml(wc.description),
+    count: wc.count,
+  };
+}
+
+function mapOrder(wc: WcOrder): Order {
+  const subtotal =
+    wc.subtotal != null
+      ? parseFloat(wc.subtotal)
+      : wc.line_items.reduce((sum, item) => sum + parseFloat(String(item.price)) * item.quantity, 0);
+
+  return {
+    id: String(wc.id),
+    sourceId: String(wc.id),
+    orderNumber: wc.number,
+    status: mapOrderStatus(wc.status),
+    total: parseFloat(wc.total) || 0,
+    subtotal,
+    tax: parseFloat(wc.total_tax) || 0,
+    shipping: parseFloat(wc.shipping_total) || 0,
+    discount: parseFloat(wc.discount_total) || 0,
+    currency: wc.currency ?? 'INR',
+    paymentMethod: wc.payment_method_title ?? '',
+    customerEmail: wc.billing?.email ?? '',
+    customerName: [wc.billing?.first_name, wc.billing?.last_name].filter(Boolean).join(' '),
+    billingAddress: wc.billing ? mapAddress(wc.billing) : undefined,
+    shippingAddress: wc.shipping ? mapAddress(wc.shipping) : undefined,
+    lineItems: wc.line_items.map((item) => ({
+      id: String(item.id),
+      productId: String(item.product_id),
+      name: item.name,
+      quantity: item.quantity,
+      price: parseFloat(String(item.price)) || 0,
+      total: parseFloat(item.total) || 0,
+      sku: item.sku ?? '',
+      image: item.image?.src,
+    })),
+    dateCreated: wc.date_created,
+    dateModified: wc.date_modified,
+    metadata: {},
+  };
+}
+
+function mapOrderStatus(
+  status: string,
+): Order['status'] {
+  const valid = [
+    'pending',
+    'processing',
+    'on-hold',
+    'completed',
+    'cancelled',
+    'refunded',
+    'failed',
+    'trash',
+  ] as const;
+  return (valid as readonly string[]).includes(status)
+    ? (status as Order['status'])
+    : 'pending';
+}
+
+function mapAddress(wc: WcAddress): Order['billingAddress'] {
+  return {
+    firstName: wc.first_name ?? '',
+    lastName: wc.last_name ?? '',
+    company: wc.company ?? '',
+    address1: wc.address_1 ?? '',
+    address2: wc.address_2 ?? '',
+    city: wc.city ?? '',
+    state: wc.state ?? '',
+    postcode: wc.postcode ?? '',
+    country: wc.country ?? '',
+    phone: wc.phone ?? '',
+  };
+}
+
+function stripHtml(html: string): string {
+  return html
+    .replace(/<[^>]*>/g, '')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#039;/g, "'")
+    .replace(/&nbsp;/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }

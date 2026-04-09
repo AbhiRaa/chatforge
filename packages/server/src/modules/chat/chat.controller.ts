@@ -10,16 +10,34 @@ function extractTenantConfig(res: Response): { tenantId: string; tenantConfig: T
   const tenant = res.locals['tenant'] as {
     id: string;
     name: string;
-    config: { contactInfo?: string };
+    platform: string;
+    siteUrl: string | null;
+    config: Record<string, unknown>;
   };
 
-  return {
-    tenantId,
-    tenantConfig: {
-      name: tenant.name,
-      contactInfo: tenant.config.contactInfo,
-    },
+  const config: TenantConfig = {
+    name: tenant.name,
+    contactInfo: tenant.config.contactInfo as string | undefined,
   };
+
+  const wc = tenant.config.woocommerce as
+    | { url: string; consumerKey: string; consumerSecret: string }
+    | undefined;
+
+  if (tenant.platform === 'WOOCOMMERCE' && wc?.consumerKey) {
+    config.orderTracking = {
+      woocommerce: {
+        url: wc.url ?? tenant.siteUrl ?? '',
+        consumerKey: wc.consumerKey,
+        consumerSecret: wc.consumerSecret,
+      },
+      shiprocket: tenant.config.shiprocket as
+        | { email: string; password: string }
+        | undefined,
+    };
+  }
+
+  return { tenantId, tenantConfig: config };
 }
 
 export class ChatController {

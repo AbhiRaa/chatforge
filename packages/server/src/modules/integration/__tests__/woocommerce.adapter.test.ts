@@ -1,0 +1,261 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { WooCommerceAdapter, WooCommerceApiError } from '../woocommerce.adapter.js';
+import { wcProductSimple, wcProductVariable, wcVariations, wcCategories, wcOrder } from './fixtures/woocommerce.js';
+
+const TEST_CONFIG = {
+  url: 'https://test-store.example.com',
+  consumerKey: 'ck_test',
+  consumerSecret: 'cs_test',
+  rateLimit: 1000, // effectively no throttle in tests
+};
+
+function mockFetchResponse(data: unknown, headers: Record<string, string> = {}) {
+  const headersObj = new Headers(headers);
+  return {
+    ok: true,
+    status: 200,
+    statusText: 'OK',
+    json: () => Promise.resolve(data),
+    text: () => Promise.resolve(JSON.stringify(data)),
+    headers: headersObj,
+  } as unknown as Response;
+}
+
+function mockFetchError(status: number, body: string = '') {
+  return {
+    ok: false,
+    status,
+    statusText: 'Error',
+    json: () => Promise.resolve({}),
+    text: () => Promise.resolve(body),
+    headers: new Headers(),
+  } as unknown as Response;
+}
+
+describe('WooCommerceAdapter', () => {
+  let adapter: WooCommerceAdapter;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  let fetchSpy: any;
+
+  beforeEach(() => {
+    adapter = new WooCommerceAdapter(TEST_CONFIG);
+    fetchSpy = vi.spyOn(globalThis, 'fetch');
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  describe('getProducts', () => {
+    it('fetches products with pagination headers', async () => {
+      fetchSpy.mockResolvedValueOnce(
+        mockFetchResponse([wcProductSimple], {
+          'x-wp-total': '1',
+          'x-wp-totalpages': '1',
+        }),
+      );
+
+      const result = await adapter.getProducts(1, 20);
+
+      expect(result.items).toHaveLength(1);
+      expect(result.total).toBe(1);
+      expect(result.totalPages).toBe(1);
+      expect(result.page).toBe(1);
+      expect(result.perPage).toBe(20);
+
+      const product = result.items[0]!;
+      expect(product.name).toBe('Surgical Scissors - Sharp/Blunt 14cm');
+      expect(product.price).toBe(450);
+      expect(product.stockStatus).toBe('in_stock');
+      expect(product.onSale).toBe(true);
+      expect(product.categories).toHaveLength(2);
+    });
+
+    it('maps simple product correctly', async () => {
+      fetchSpy.mockResolvedValueOnce(
+        mockFetchResponse([wcProductSimple], {
+          'x-wp-total': '1',
+          'x-wp-totalpages': '1',
+        }),
+      );
+
+      const result = await adapter.getProducts(1, 20);
+      const product = result.items[0]!;
+
+      expect(product.type).toBe('simple');
+      expect(product.sku).toBe('SS-SB-14');
+      expect(product.regularPrice).toBe(500);
+      expect(product.salePrice).toBe(450);
+      expect(product.description).toBe('High-quality stainless steel surgical scissors. Suitable for general surgical procedures.');
+      expect(product.description).not.toContain('<p>');
+      expect(product.attributes['Material']).toBe('Stainless Steel');
+    });
+
+    it('maps variable product with variants', async () => {
+      // First call: get products list
+      fetchSpy.mockResolvedValueOnce(
+        mockFetchResponse([wcProductVariable], {
+          'x-wp-total': '1',
+          'x-wp-totalpages': '1',
+        }),
+      );
+      // Second call: get variations
+      fetchSpy.mockResolvedValueOnce(
+        mockFetchResponse(wcVariations),
+      );
+
+      const result = await adapter.getProducts(1, 20);
+      const product = result.items[0]!;
+
+      expect(product.type).toBe('variable');
+      expect(product.variants).toHaveLength(4);
+      expect(product.variants[0]!.attributes['Size']).toBe('Small');
+      expect(product.variants[3]!.stockStatus).toBe('out_of_stock');
+    });
+  });
+
+  describe('getProduct', () => {
+    it('fetches a single product by ID', async () => {
+      fetchSpy.mockResolvedValueOnce(mockFetchResponse(wcProductSimple));
+
+      const product = await adapter.getProduct('101');
+
+      expect(product.id).toBe('101');
+      expect(product.sourceId).toBe('101');
+      expect(product.name).toBe('Surgical Scissors - Sharp/Blunt 14cm');
+    });
+  });
+
+  describe('searchProducts', () => {
+    it('searches products by query', async () => {
+      fetchSpy.mockResolvedValueOnce(
+        mockFetchResponse([wcProductSimple]),
+      );
+
+      const products = await adapter.searchProducts('scissors');
+
+      expect(products).toHaveLength(1);
+      expect(fetchSpy).toHaveBeenCalledWith(
+        expect.stringContaining('search=scissors'),
+        expect.any(Object),
+      );
+    });
+  });
+
+  describe('getCategories', () => {
+    it('fetches all categories with pagination', async () => {
+      fetchSpy.mockResolvedValueOnce(
+        mockFetchResponse(wcCategories, { 'x-wp-totalpages': '1' }),
+      );
+
+      const categories = await adapter.getCategories();
+
+      expect(categories).toHaveLength(3);
+      expect(categories[0]!.name).toBe('Surgical Instruments');
+      expect(categories[1]!.parentId).toBe('10');
+      expect(categories[2]!.count).toBe(8);
+    });
+  });
+
+  describe('getOrder', () => {
+    it('fetches order by ID', async () => {
+      fetchSpy.mockResolvedValueOnce(mockFetchResponse(wcOrder));
+
+      const order = await adapter.getOrder('5001');
+
+      expect(order).not.toBeNull();
+      expect(order!.orderNumber).toBe('5001');
+      expect(order!.status).toBe('processing');
+      expect(order!.total).toBe(1250);
+      expect(order!.lineItems).toHaveLength(2);
+      expect(order!.customerEmail).toBe('rahul@cityhospital.in');
+      expect(order!.customerName).toBe('Rahul Sharma');
+    });
+
+    it('returns null for 404', async () => {
+      fetchSpy.mockResolvedValueOnce(mockFetchError(404, 'Not found'));
+
+      const order = await adapter.getOrder('99999');
+      expect(order).toBeNull();
+    });
+  });
+
+  describe('getOrdersByEmail', () => {
+    it('fetches orders by email', async () => {
+      fetchSpy.mockResolvedValueOnce(
+        mockFetchResponse([wcOrder]),
+      );
+
+      const orders = await adapter.getOrdersByEmail('rahul@cityhospital.in');
+
+      expect(orders).toHaveLength(1);
+      expect(orders[0]!.customerEmail).toBe('rahul@cityhospital.in');
+    });
+  });
+
+  describe('error handling', () => {
+    it('throws WooCommerceApiError on 4xx without retrying', async () => {
+      fetchSpy.mockResolvedValue(mockFetchError(401, 'Unauthorized'));
+
+      await expect(adapter.getProduct('1')).rejects.toThrow(WooCommerceApiError);
+      // 4xx errors should NOT be retried
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it('retries on 5xx errors then succeeds', async () => {
+      // Use a zero-delay adapter for test speed
+      const fastAdapter = new WooCommerceAdapter({ ...TEST_CONFIG, rateLimit: 10000 });
+
+      fetchSpy
+        .mockResolvedValueOnce(mockFetchError(500, 'Server error'))
+        .mockResolvedValueOnce(mockFetchResponse(wcProductSimple));
+
+      const product = await fastAdapter.getProduct('101');
+      expect(product.name).toBe('Surgical Scissors - Sharp/Blunt 14cm');
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  describe('authentication', () => {
+    it('sends Basic auth header by default', async () => {
+      fetchSpy.mockResolvedValueOnce(mockFetchResponse(wcProductSimple));
+
+      await adapter.getProduct('101');
+
+      const expectedAuth = 'Basic ' + Buffer.from('ck_test:cs_test').toString('base64');
+      expect(fetchSpy).toHaveBeenCalledWith(
+        expect.any(String),
+        expect.objectContaining({
+          headers: expect.objectContaining({ Authorization: expectedAuth }),
+        }),
+      );
+    });
+
+    it('does not send Content-Type header on GET requests', async () => {
+      fetchSpy.mockResolvedValueOnce(mockFetchResponse(wcProductSimple));
+
+      await adapter.getProduct('101');
+
+      const callHeaders = fetchSpy.mock.calls[0]![1]!.headers as Record<string, string>;
+      expect(callHeaders['Content-Type']).toBeUndefined();
+    });
+
+    it('uses query string auth when authMethod is "query"', async () => {
+      const queryAdapter = new WooCommerceAdapter({
+        ...TEST_CONFIG,
+        authMethod: 'query',
+      });
+
+      fetchSpy.mockResolvedValueOnce(mockFetchResponse(wcProductSimple));
+
+      await queryAdapter.getProduct('101');
+
+      const calledUrl = fetchSpy.mock.calls[0]![0] as string;
+      expect(calledUrl).toContain('consumer_key=ck_test');
+      expect(calledUrl).toContain('consumer_secret=cs_test');
+
+      const callHeaders = fetchSpy.mock.calls[0]![1]!.headers as Record<string, string>;
+      expect(callHeaders['Authorization']).toBeUndefined();
+    });
+  });
+});
