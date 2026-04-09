@@ -11,6 +11,7 @@ import { createTenantRouter } from './modules/tenant/tenant.router.js';
 import { createAnalyticsRouter } from './modules/analytics/analytics.router.js';
 import { createKnowledgeRouter } from './modules/knowledge/knowledge.router.js';
 import { createIntegrationRouter } from './modules/integration/integration.router.js';
+import { createWidgetRouter } from './modules/widget/widget.router.js';
 import { startSyncWorker, scheduleProductSyncForAllTenants } from './modules/integration/sync.worker.js';
 
 export function createApp(): { app: Express; logger: pino.Logger; env: Env } {
@@ -35,6 +36,7 @@ export function createApp(): { app: Express; logger: pino.Logger; env: Env } {
   app.use('/api/analytics', createAnalyticsRouter());
   app.use('/api/knowledge', resolveTenant, createKnowledgeRouter());
   app.use('/api/integration', resolveTenant, createIntegrationRouter());
+  app.use('/api/widget', createWidgetRouter());
   app.use('/api/admin/jobs', createIntegrationRouter());
 
   app.use(errorHandler);

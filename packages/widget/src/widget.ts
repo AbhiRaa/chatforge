@@ -1,11 +1,290 @@
-import { ChatWidget } from './ui/chat-window.js';
-import type { WidgetConfig } from './types.js';
+import type {
+  WidgetConfig,
+  WidgetState,
+  TenantWidgetConfig,
+  ChatMessage,
+  SSEChunk,
+} from './types';
+import { ApiClient } from './api/client';
+import { getOrCreateVisitorId, getOrCreateSessionId, storage } from './lib/storage';
+import { getStyles } from './styles';
+import { createBubble } from './ui/bubble';
+import { createChatWindow } from './ui/chat-window';
+import { createProactiveTrigger } from './ui/proactive-trigger';
 
-export function initChatForge(config: WidgetConfig): ChatWidget {
-  const widget = new ChatWidget(config);
-  widget.mount();
-  return widget;
+export class ChatForgeWidget {
+  private readonly shadow: ShadowRoot;
+  private readonly host: HTMLElement;
+  private readonly api: ApiClient;
+  private readonly config: WidgetConfig;
+  private tenantConfig: TenantWidgetConfig | null = null;
+
+  private state: WidgetState;
+
+  private bubble: ReturnType<typeof createBubble> | null = null;
+  private chatWindow: ReturnType<typeof createChatWindow> | null = null;
+  private proactiveEl: HTMLElement | null = null;
+  private proactiveTimer: ReturnType<typeof setTimeout> | null = null;
+  private abortController: AbortController | null = null;
+
+  constructor(config: WidgetConfig) {
+    this.config = config;
+    this.api = new ApiClient(config.apiUrl, config.tenantKey);
+
+    this.state = {
+      open: false,
+      messages: [],
+      conversationId: null,
+      sessionId: config.persistSession !== false ? getOrCreateSessionId() : crypto.randomUUID(),
+      visitorId: getOrCreateVisitorId(),
+      isStreaming: false,
+      unreadCount: 0,
+      connectionError: false,
+    };
+
+    // restore conversation id if persisting
+    if (config.persistSession !== false) {
+      this.state.conversationId = storage.get('conversation_id');
+    }
+
+    // create Shadow DOM host
+    this.host = document.createElement('div');
+    this.host.id = 'chatforge-widget-root';
+    this.shadow = this.host.attachShadow({ mode: 'open' });
+
+    // apply direction
+    if (config.dir === 'rtl') {
+      this.host.setAttribute('dir', 'rtl');
+    }
+
+    // apply position
+    if (config.position === 'bottom-left') {
+      this.host.classList.add('cf-left');
+    }
+  }
+
+  async mount(): Promise<void> {
+    document.body.appendChild(this.host);
+
+    // inject styles
+    const styleEl = document.createElement('style');
+    styleEl.textContent = getStyles();
+    this.shadow.appendChild(styleEl);
+
+    // fetch tenant config
+    try {
+      this.tenantConfig = await this.api.fetchConfig();
+    } catch {
+      // use defaults if config fetch fails
+      this.tenantConfig = {
+        tenantName: 'Support',
+        theme: {
+          primaryColor: '#009688',
+          secondaryColor: '#f5f7fa',
+          fontFamily: 'inherit',
+          borderRadius: '14px',
+        },
+        welcomeMessage: 'Hi! How can I help you?',
+        quickActions: [],
+      };
+    }
+
+    // apply theme
+    this.applyTheme(this.tenantConfig.theme);
+
+    // apply dark mode
+    this.applyDarkMode();
+
+    // create bubble
+    this.bubble = createBubble(() => this.toggle());
+    this.shadow.appendChild(this.bubble.element);
+
+    // create chat window
+    this.chatWindow = createChatWindow(
+      this.tenantConfig,
+      (msg) => this.sendMessage(msg),
+      () => this.close(),
+    );
+    this.shadow.appendChild(this.chatWindow.element);
+
+    // schedule proactive trigger
+    if (this.tenantConfig.proactiveTrigger && this.state.messages.length === 0) {
+      this.scheduleProactiveTrigger(this.tenantConfig.proactiveTrigger);
+    }
+  }
+
+  toggle(): void {
+    if (this.state.open) {
+      this.close();
+    } else {
+      this.open();
+    }
+  }
+
+  open(): void {
+    this.state.open = true;
+    this.state.unreadCount = 0;
+    this.bubble?.setOpen(true);
+    this.bubble?.setBadge(0);
+    this.chatWindow?.show();
+    this.dismissProactive();
+    this.chatWindow?.focusInput();
+  }
+
+  close(): void {
+    this.state.open = false;
+    this.bubble?.setOpen(false);
+    this.chatWindow?.hide();
+  }
+
+  destroy(): void {
+    this.abortController?.abort();
+    if (this.proactiveTimer) clearTimeout(this.proactiveTimer);
+    this.host.remove();
+  }
+
+  private async sendMessage(text: string): Promise<void> {
+    if (this.state.isStreaming) return;
+
+    // add user message
+    const userMsg: ChatMessage = {
+      id: crypto.randomUUID(),
+      role: 'user',
+      content: text,
+      timestamp: Date.now(),
+    };
+    this.state.messages.push(userMsg);
+    this.chatWindow?.addMessage(userMsg);
+
+    // start streaming
+    this.state.isStreaming = true;
+    this.chatWindow?.disableInput();
+    this.chatWindow?.showTyping();
+    this.chatWindow?.hideError();
+
+    this.abortController = new AbortController();
+    let fullContent = '';
+
+    try {
+      await this.api.sendMessage(
+        text,
+        this.state.visitorId,
+        this.state.sessionId,
+        (chunk: SSEChunk) => {
+          if (chunk.error) {
+            this.chatWindow?.showError(chunk.error);
+            return;
+          }
+
+          if (chunk.token) {
+            fullContent += chunk.token;
+            this.chatWindow?.hideTyping();
+            this.chatWindow?.updateStreamingMessage(fullContent);
+          }
+
+          if (chunk.done && chunk.conversationId) {
+            this.state.conversationId = chunk.conversationId;
+            if (this.config.persistSession !== false) {
+              storage.set('conversation_id', chunk.conversationId);
+            }
+          }
+        },
+        this.abortController.signal,
+      );
+
+      // finalize the streamed message
+      if (fullContent) {
+        const botMsg: ChatMessage = {
+          id: crypto.randomUUID(),
+          role: 'assistant',
+          content: fullContent,
+          timestamp: Date.now(),
+        };
+        this.state.messages.push(botMsg);
+        this.chatWindow?.finishStreaming();
+
+        // increment unread if window is closed
+        if (!this.state.open) {
+          this.state.unreadCount++;
+          this.bubble?.setBadge(this.state.unreadCount);
+        }
+      }
+    } catch (err) {
+      if ((err as Error).name !== 'AbortError') {
+        this.chatWindow?.showError('Connection lost. Please try again.');
+        this.state.connectionError = true;
+      }
+    } finally {
+      this.state.isStreaming = false;
+      this.chatWindow?.hideTyping();
+      this.chatWindow?.enableInput();
+      this.abortController = null;
+    }
+  }
+
+  private applyTheme(theme: TenantWidgetConfig['theme']): void {
+    const root = this.host;
+    root.style.setProperty('--cf-primary', theme.primaryColor);
+    root.style.setProperty('--cf-bg-secondary', theme.secondaryColor);
+    root.style.setProperty('--cf-radius', theme.borderRadius);
+    if (theme.fontFamily !== 'inherit') {
+      root.style.setProperty('--cf-font', theme.fontFamily);
+    }
+    // derive hover color (darken primary slightly)
+    root.style.setProperty('--cf-primary-hover', darkenColor(theme.primaryColor, 15));
+    root.style.setProperty('--cf-primary-light', lightenColor(theme.primaryColor, 90));
+  }
+
+  private applyDarkMode(): void {
+    const dark = this.config.darkMode;
+    if (dark === true) {
+      this.host.classList.add('cf-dark');
+    } else if (dark === 'auto') {
+      const mq = window.matchMedia('(prefers-color-scheme: dark)');
+      if (mq.matches) this.host.classList.add('cf-dark');
+      mq.addEventListener('change', (e) => {
+        this.host.classList.toggle('cf-dark', e.matches);
+      });
+    }
+  }
+
+  private scheduleProactiveTrigger(trigger: { message: string; delayMs: number }): void {
+    this.proactiveTimer = setTimeout(() => {
+      if (this.state.open || this.state.messages.length > 0) return;
+
+      this.proactiveEl = createProactiveTrigger(
+        trigger.message,
+        () => this.open(),
+        () => this.dismissProactive(),
+      );
+      this.shadow.appendChild(this.proactiveEl);
+    }, trigger.delayMs);
+  }
+
+  private dismissProactive(): void {
+    if (this.proactiveTimer) {
+      clearTimeout(this.proactiveTimer);
+      this.proactiveTimer = null;
+    }
+    if (this.proactiveEl) {
+      this.proactiveEl.remove();
+      this.proactiveEl = null;
+    }
+  }
 }
 
-export type { WidgetConfig } from './types.js';
-export { ChatWidget } from './ui/chat-window.js';
+function darkenColor(hex: string, percent: number): string {
+  const num = parseInt(hex.replace('#', ''), 16);
+  const r = Math.max(0, ((num >> 16) & 0xff) - Math.round(255 * (percent / 100)));
+  const g = Math.max(0, ((num >> 8) & 0xff) - Math.round(255 * (percent / 100)));
+  const b = Math.max(0, (num & 0xff) - Math.round(255 * (percent / 100)));
+  return `#${((r << 16) | (g << 8) | b).toString(16).padStart(6, '0')}`;
+}
+
+function lightenColor(hex: string, percent: number): string {
+  const num = parseInt(hex.replace('#', ''), 16);
+  const r = Math.min(255, ((num >> 16) & 0xff) + Math.round(255 * (percent / 100)));
+  const g = Math.min(255, ((num >> 8) & 0xff) + Math.round(255 * (percent / 100)));
+  const b = Math.min(255, (num & 0xff) + Math.round(255 * (percent / 100)));
+  return `#${((r << 16) | (g << 8) | b).toString(16).padStart(6, '0')}`;
+}

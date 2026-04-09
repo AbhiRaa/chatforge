@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ChatForge Widget — Dev Test</title>
+  <style>
+    body {
+      font-family: system-ui, sans-serif;
+      max-width: 800px;
+      margin: 40px auto;
+      padding: 0 20px;
+      background: #f5f5f5;
+      color: #333;
+    }
+    h1 { color: #2563eb; }
+    .card {
+      background: white;
+      border-radius: 8px;
+      padding: 20px;
+      margin: 20px 0;
+      box-shadow: 0 1px 3px rgba(0,0,0,0.1);
+    }
+    code {
+      background: #e5e7eb;
+      padding: 2px 6px;
+      border-radius: 4px;
+      font-size: 0.9em;
+    }
+    .note {
+      background: #fef3c7;
+      border-left: 4px solid #f59e0b;
+      padding: 12px 16px;
+      border-radius: 4px;
+      margin: 16px 0;
+    }
+  </style>
+</head>
+<body>
+  <h1>ChatForge Widget Test Page</h1>
+
+  <div class="card">
+    <h2>How it works</h2>
+    <p>The widget bubble should appear in the bottom-right corner. Click it to open the chat window.</p>
+    <p>This page loads <code>dist/widget.js</code> with a mock tenant key. The widget will attempt to fetch config from the server.</p>
+  </div>
+
+  <div class="note">
+    <strong>To test with a real backend:</strong>
+    <ol>
+      <li>Start the server: <code>pnpm dev:server</code></li>
+      <li>Make sure you have a tenant with an API key in the database</li>
+      <li>Replace <code>YOUR_TENANT_API_KEY</code> below with your real key</li>
+      <li>Open this file in a browser (or serve it)</li>
+    </ol>
+  </div>
+
+  <div class="card">
+    <h2>Test scenarios</h2>
+    <ul>
+      <li>Click the bubble — chat window opens with animation</li>
+      <li>Type a message and press Enter</li>
+      <li>Press Shift+Enter for a newline</li>
+      <li>Resize the browser below 768px — should go full-screen</li>
+      <li>Check localStorage for <code>chatforge_visitor_id</code> and <code>chatforge_session_id</code></li>
+      <li>Refresh the page — session should persist</li>
+    </ul>
+  </div>
+
+  <div class="card">
+    <h2>Sample content (to verify style isolation)</h2>
+    <p style="color: red; font-size: 24px;">This red text should NOT affect the widget styles.</p>
+    <button style="background: green; color: white; padding: 10px 20px;">Host page button</button>
+  </div>
+
+  <!--
+    Widget script: loads the IIFE bundle.
+    Replace YOUR_TENANT_API_KEY with a real API key from your database.
+    data-api-url points to the local dev server.
+  -->
+  <script
+    src="./dist/widget.js"
+    data-tenant="YOUR_TENANT_API_KEY"
+    data-api-url="http://localhost:3000"
+  ></script>
+</body>
+</html>

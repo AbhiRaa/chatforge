@@ -1,13 +1,64 @@
 export interface WidgetConfig {
-  tenantId: string;
+  tenantKey: string;
   apiUrl: string;
-  containerId?: string;
-  theme?: WidgetTheme;
+  position?: 'bottom-right' | 'bottom-left';
+  persistSession?: boolean;
+  darkMode?: boolean | 'auto';
+  locale?: string;
+  dir?: 'ltr' | 'rtl';
+}
+
+export interface TenantWidgetConfig {
+  tenantName: string;
+  theme: WidgetTheme;
+  avatar?: string;
+  welcomeMessage: string;
+  quickActions: string[];
+  proactiveTrigger?: ProactiveTriggerConfig;
 }
 
 export interface WidgetTheme {
-  primaryColor?: string;
-  fontFamily?: string;
-  borderRadius?: string;
-  headerTitle?: string;
+  primaryColor: string;
+  secondaryColor: string;
+  fontFamily: string;
+  borderRadius: string;
+}
+
+export interface ProactiveTriggerConfig {
+  message: string;
+  delayMs: number;
+}
+
+export interface ChatMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  timestamp: number;
+  products?: ProductCard[];
+}
+
+export interface ProductCard {
+  id: string;
+  name: string;
+  price: string;
+  image?: string;
+  url: string;
+}
+
+export interface WidgetState {
+  open: boolean;
+  messages: ChatMessage[];
+  conversationId: string | null;
+  sessionId: string;
+  visitorId: string;
+  isStreaming: boolean;
+  unreadCount: number;
+  connectionError: boolean;
+}
+
+export interface SSEChunk {
+  token?: string;
+  done?: boolean;
+  conversationId?: string;
+  error?: string;
 }

@@ -1,28 +1,70 @@
-import type { WidgetConfig } from '../types.js';
+import type { ChatMessage, TenantWidgetConfig } from '../types';
+import { createHeader } from './header';
+import { createMessageList } from './message-list';
+import { createInputArea } from './input-area';
+import { createQuickActions } from './quick-actions';
 
-export class ChatWidget {
-  private container: HTMLElement | null = null;
+export function createChatWindow(
+  tenantConfig: TenantWidgetConfig,
+  onSend: (message: string) => void,
+  onClose: () => void,
+): {
+  element: HTMLElement;
+  show: () => void;
+  hide: () => void;
+  addMessage: (msg: ChatMessage) => void;
+  updateStreamingMessage: (content: string) => void;
+  finishStreaming: () => void;
+  showTyping: () => void;
+  hideTyping: () => void;
+  disableInput: () => void;
+  enableInput: () => void;
+  showError: (message: string) => void;
+  hideError: () => void;
+  focusInput: () => void;
+} {
+  const container = document.createElement('div');
+  container.className = 'cf-window';
+  container.setAttribute('role', 'dialog');
+  container.setAttribute('aria-label', `Chat with ${tenantConfig.tenantName}`);
 
-  constructor(private readonly config: WidgetConfig) {}
+  const header = createHeader(tenantConfig.tenantName, tenantConfig.avatar, onClose);
+  const messageList = createMessageList();
+  const inputArea = createInputArea(onSend);
 
-  mount(): void {
-    const targetId = this.config.containerId ?? 'chatforge-widget';
-    this.container = document.getElementById(targetId);
-    // TODO: render chat UI
+  container.appendChild(header);
+  container.appendChild(messageList.element);
+
+  if (tenantConfig.quickActions.length > 0) {
+    const quickActions = createQuickActions(tenantConfig.quickActions, onSend);
+    container.appendChild(quickActions);
   }
 
-  unmount(): void {
-    if (this.container) {
-      this.container.innerHTML = '';
-      this.container = null;
-    }
+  container.appendChild(inputArea.element);
+
+  // show welcome message
+  if (tenantConfig.welcomeMessage) {
+    messageList.showWelcome(tenantConfig.tenantName, tenantConfig.welcomeMessage);
   }
 
-  open(): void {
-    // TODO: implement
-  }
-
-  close(): void {
-    // TODO: implement
-  }
+  return {
+    element: container,
+    show() {
+      container.classList.add('cf-visible');
+      inputArea.focus();
+    },
+    hide() {
+      container.classList.remove('cf-visible');
+    },
+    addMessage: messageList.addMessage,
+    updateStreamingMessage: messageList.updateStreamingMessage,
+    finishStreaming: messageList.finishStreaming,
+    showTyping: messageList.showTyping,
+    hideTyping: messageList.hideTyping,
+    disableInput: inputArea.disable,
+    enableInput: inputArea.enable,
+    showError: messageList.showError,
+    hideError: messageList.hideError,
+    focusInput: inputArea.focus,
+  };
 }
