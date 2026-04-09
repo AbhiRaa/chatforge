@@ -4,7 +4,7 @@ import helmet from 'helmet';
 import pinoHttp from 'pino-http';
 import pino from 'pino';
 import { parseEnv, type Env } from './config/index.js';
-import { errorHandler } from './middleware/index.js';
+import { errorHandler, resolveTenant, createRateLimiter } from './middleware/index.js';
 import { createAuthRouter } from './modules/auth/auth.router.js';
 import { createChatRouter } from './modules/chat/chat.router.js';
 import { createTenantRouter } from './modules/tenant/tenant.router.js';
@@ -25,11 +25,13 @@ export function createApp(): { app: Express; logger: pino.Logger; env: Env } {
     res.json({ status: 'ok' });
   });
 
+  const chatRateLimiter = createRateLimiter(3600000, 60);
+
   app.use('/api/auth', createAuthRouter());
-  app.use('/api/chat', createChatRouter());
+  app.use('/api/chat', resolveTenant, chatRateLimiter, createChatRouter());
   app.use('/api/tenants', createTenantRouter());
   app.use('/api/analytics', createAnalyticsRouter());
-  app.use('/api/knowledge', createKnowledgeRouter());
+  app.use('/api/knowledge', resolveTenant, createKnowledgeRouter());
 
   app.use(errorHandler);
 

@@ -17,10 +17,10 @@ export type ChatMessage = z.infer<typeof ChatMessageSchema>;
 export const ConversationSchema = z.object({
   id: z.string().uuid(),
   tenantId: z.string().uuid(),
-  sessionId: z.string(),
+  visitorId: z.string(),
   metadata: z.record(z.unknown()).default({}),
-  createdAt: z.date(),
-  updatedAt: z.date(),
+  startedAt: z.date(),
+  endedAt: z.date().nullable().optional(),
 });
 
 export type Conversation = z.infer<typeof ConversationSchema>;

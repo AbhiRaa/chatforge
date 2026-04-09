@@ -1,4 +1,5 @@
 import { Router } from 'express';
+
 import { ChatController } from './chat.controller.js';
 import { ChatService } from './chat.service.js';
 
@@ -13,6 +14,10 @@ export function createChatRouter(): Router {
 
   router.get('/conversations/:conversationId', (req, res, next) => {
     controller.getConversation(req, res).catch(next);
+  });
+
+  router.get('/conversations', (req, res, next) => {
+    controller.listConversations(req, res).catch(next);
   });
 
   return router;

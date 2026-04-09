@@ -1,8 +1,39 @@
 import type { RequestHandler } from 'express';
+import { getRedis } from '../config/redis.js';
+import { HTTP_STATUS } from '@chatforge/core';
 
-export function createRateLimiter(_windowMs: number, _maxRequests: number): RequestHandler {
-  // TODO: implement Redis-backed rate limiter
-  return (_req, _res, next) => {
-    next();
+export function createRateLimiter(windowMs: number, maxRequests: number): RequestHandler {
+  const windowSeconds = Math.ceil(windowMs / 1000);
+
+  return async (req, res, next) => {
+    try {
+      const redis = getRedis();
+      const tenantId = res.locals.tenantId as string | undefined;
+      const visitorId = req.body?.visitorId || req.ip || 'unknown';
+      const key = `ratelimit:${tenantId ?? 'global'}:${visitorId}`;
+
+      const count = await redis.incr(key);
+
+      if (count === 1) {
+        await redis.expire(key, windowSeconds);
+      }
+
+      const ttl = await redis.ttl(key);
+      const resetTimestamp = Math.ceil(Date.now() / 1000) + (ttl > 0 ? ttl : windowSeconds);
+      const remaining = Math.max(0, maxRequests - count);
+
+      res.set('X-RateLimit-Limit', String(maxRequests));
+      res.set('X-RateLimit-Remaining', String(remaining));
+      res.set('X-RateLimit-Reset', String(resetTimestamp));
+
+      if (count > maxRequests) {
+        res.status(HTTP_STATUS.TOO_MANY_REQUESTS).json({ error: 'Rate limit exceeded' });
+        return;
+      }
+
+      next();
+    } catch (err) {
+      next(err);
+    }
   };
 }

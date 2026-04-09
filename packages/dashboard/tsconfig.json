@@ -10,8 +10,6 @@
     "moduleResolution": "bundler",
     "noEmit": true
   },
-  "references": [
-    { "path": "../core" }
-  ],
+  "references": [{ "path": "../core" }],
   "include": ["src"]
 }

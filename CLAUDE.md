@@ -1,9 +1,11 @@
 # ChatForge — White-Label AI Chatbot
 
 ## What is this?
+
 A multi-tenant, white-label AI chatbot SaaS. Each tenant (client) gets their own chatbot trained on their product catalog, FAQs, and policies. First client: surgicalshoppe.co.in (medical equipment e-commerce on WordPress/WooCommerce, hosted on Hostinger).
 
 ## Architecture
+
 - **Monorepo** with pnpm workspaces + Turborepo
 - **packages/core** — shared types, utils, constants
 - **packages/server** — Node.js + Express + TypeScript backend
@@ -11,6 +13,7 @@ A multi-tenant, white-label AI chatbot SaaS. Each tenant (client) gets their own
 - **packages/dashboard** — React admin panel
 
 ## Tech Stack
+
 - Runtime: Node.js 20+ / TypeScript 5.x strict mode
 - API: Express with Zod validation
 - DB: PostgreSQL 16 via Prisma ORM
@@ -24,6 +27,7 @@ A multi-tenant, white-label AI chatbot SaaS. Each tenant (client) gets their own
 - Dashboard: React 18 + TanStack Query + Tailwind CSS
 
 ## Conventions
+
 - NO default exports — use named exports everywhere
 - Module pattern: controller.ts → service.ts → repository/prisma calls
 - All API inputs validated with Zod schemas (chat.schema.ts)
@@ -34,6 +38,7 @@ A multi-tenant, white-label AI chatbot SaaS. Each tenant (client) gets their own
 - Commits: conventional commits (feat:, fix:, refactor:, docs:, test:, chore:)
 
 ## Multi-Tenant Architecture
+
 - Every request includes tenant context (resolved from API key or subdomain)
 - Tenant middleware extracts tenant_id and injects into request context
 - All database queries are tenant-scoped (WHERE tenant_id = ?)
@@ -41,12 +46,14 @@ A multi-tenant, white-label AI chatbot SaaS. Each tenant (client) gets their own
 - Widget config is fetched per-tenant at initialization (colors, avatar, welcome message)
 
 ## Key Design Decisions
+
 - **Adapter pattern for LLM**: packages/server/src/lib/llm/ has a LLMProvider interface. OpenAIProvider and AnthropicProvider implement it. Swap models without touching business logic.
 - **Adapter pattern for e-commerce**: packages/server/src/modules/integration/ has a PlatformAdapter interface. WooCommerceAdapter implements it. Adding Shopify later = new adapter, zero changes elsewhere.
 - **pgvector over Pinecone**: vectors stored in same PostgreSQL. No external dependency. Use HNSW index for fast similarity search.
 - **Widget is framework-agnostic**: vanilla JS IIFE bundle. No React/Vue dependency. Works on any website with a <script> tag.
 
 ## Build & Dev Commands
+
 - `pnpm dev` — start all packages in dev mode (turbo)
 - `pnpm dev:server` — start only the server
 - `pnpm dev:widget` — start widget dev server with HMR
@@ -60,6 +67,7 @@ A multi-tenant, white-label AI chatbot SaaS. Each tenant (client) gets their own
 - `pnpm db:studio` — open Prisma Studio
 
 ## Environment Variables (see .env.example)
+
 - DATABASE_URL — PostgreSQL connection string
 - REDIS_URL — Redis connection string
 - OPENAI_API_KEY — for LLM + embeddings
@@ -67,4 +75,5 @@ A multi-tenant, white-label AI chatbot SaaS. Each tenant (client) gets their own
 - ENCRYPTION_KEY — for tenant API key encryption
 
 ## Current Status
-Phase 0 — project skeleton initialized. No business logic yet.
+
+Phase 1 — RAG chat pipeline implemented. LLM adapters (OpenAI + Anthropic), embedding service with chunking, pgvector store, knowledge indexing/retrieval, chat with SSE streaming, tenant resolver middleware, Redis rate limiting. 22 tests passing.

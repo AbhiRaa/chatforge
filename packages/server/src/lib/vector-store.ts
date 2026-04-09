@@ -1,17 +1,108 @@
+import { PrismaClient } from '@prisma/client';
+
+import { getDatabase } from '../config/database.js';
+
 export interface VectorSearchResult {
   id: string;
+  documentId: string;
   score: number;
   content: string;
   metadata: Record<string, unknown>;
 }
 
+export interface UpsertParams {
+  id: string;
+  documentId: string;
+  tenantId: string;
+  content: string;
+  metadata: Record<string, unknown>;
+  embedding: number[];
+}
+
+export interface SearchParams {
+  embedding: number[];
+  tenantId: string;
+  topK: number;
+}
+
 export interface VectorStore {
-  upsert(id: string, vector: number[], content: string, metadata: Record<string, unknown>): Promise<void>;
-  search(vector: number[], topK: number, filter?: Record<string, unknown>): Promise<VectorSearchResult[]>;
-  delete(id: string): Promise<void>;
+  upsert(params: UpsertParams): Promise<void>;
+  search(params: SearchParams): Promise<VectorSearchResult[]>;
+  deleteByDocument(documentId: string): Promise<void>;
+}
+
+function formatEmbedding(embedding: number[]): string {
+  return `[${embedding.join(',')}]`;
+}
+
+class PgVectorStore implements VectorStore {
+  private readonly prisma: PrismaClient;
+
+  constructor(prisma: PrismaClient) {
+    this.prisma = prisma;
+  }
+
+  async upsert(params: UpsertParams): Promise<void> {
+    const { id, documentId, tenantId, content, metadata, embedding } = params;
+    const embeddingLiteral = formatEmbedding(embedding);
+
+    await this.prisma.$executeRawUnsafe(
+      `INSERT INTO knowledge_chunks (id, document_id, tenant_id, content, metadata, embedding, created_at)
+       VALUES ($1, $2, $3, $4, $5::jsonb, $6::vector, NOW())
+       ON CONFLICT (id) DO UPDATE SET
+         content    = EXCLUDED.content,
+         metadata   = EXCLUDED.metadata,
+         embedding  = EXCLUDED.embedding`,
+      id,
+      documentId,
+      tenantId,
+      content,
+      JSON.stringify(metadata),
+      embeddingLiteral,
+    );
+  }
+
+  async search(params: SearchParams): Promise<VectorSearchResult[]> {
+    const { embedding, tenantId, topK } = params;
+    const embeddingLiteral = formatEmbedding(embedding);
+
+    interface ChunkRow {
+      id: string;
+      document_id: string;
+      content: string;
+      metadata: Record<string, unknown>;
+      score: number;
+    }
+
+    const rows = (await this.prisma.$queryRawUnsafe(
+      `SELECT id, document_id, content, metadata,
+              1 - (embedding <=> $1::vector) AS score
+       FROM knowledge_chunks
+       WHERE tenant_id = $2
+       ORDER BY embedding <=> $1::vector
+       LIMIT $3`,
+      embeddingLiteral,
+      tenantId,
+      topK,
+    )) as ChunkRow[];
+
+    return rows.map((row) => ({
+      id: row.id,
+      documentId: row.document_id,
+      score: Number(row.score),
+      content: row.content,
+      metadata: row.metadata,
+    }));
+  }
+
+  async deleteByDocument(documentId: string): Promise<void> {
+    await this.prisma.$executeRawUnsafe(
+      `DELETE FROM knowledge_chunks WHERE document_id = $1`,
+      documentId,
+    );
+  }
 }
 
 export function createVectorStore(): VectorStore {
-  // TODO: implement pgvector-backed store
-  throw new Error('Not implemented');
+  return new PgVectorStore(getDatabase());
 }

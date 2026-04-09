@@ -11,7 +11,8 @@ export const errorHandler: ErrorRequestHandler = (err, _req, res, _next) => {
     return;
   }
 
-  const status = 'statusCode' in err ? (err.statusCode as number) : HTTP_STATUS.INTERNAL_SERVER_ERROR;
+  const status =
+    'statusCode' in err ? (err.statusCode as number) : HTTP_STATUS.INTERNAL_SERVER_ERROR;
   const message = err instanceof Error ? err.message : 'Internal server error';
 
   res.status(status).json({ error: message });

@@ -1,0 +1,245 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { KnowledgeService } from '../knowledge.service.js';
+
+const mockEmbed = vi.fn();
+const mockEmbedBatch = vi.fn();
+const mockUpsert = vi.fn();
+const mockSearch = vi.fn();
+const mockDeleteByDocument = vi.fn();
+
+const mockCreate = vi.fn();
+const mockUpdate = vi.fn();
+const mockFindFirst = vi.fn();
+const mockFindMany = vi.fn();
+const mockDelete = vi.fn();
+
+vi.mock('../../../config/env.js', () => ({
+  parseEnv: () => ({
+    EMBEDDING_PROVIDER: 'openai' as const,
+    OPENAI_API_KEY: 'test-key',
+    EMBEDDING_MODEL: 'text-embedding-3-small',
+  }),
+}));
+
+vi.mock('../../../lib/embedding/index.js', () => ({
+  createEmbeddingProvider: () => ({
+    embed: mockEmbed,
+    embedBatch: mockEmbedBatch,
+  }),
+}));
+
+vi.mock('../../../lib/index.js', () => ({
+  createEmbeddingProvider: () => ({
+    embed: mockEmbed,
+    embedBatch: mockEmbedBatch,
+  }),
+  createVectorStore: () => ({
+    upsert: mockUpsert,
+    search: mockSearch,
+    deleteByDocument: mockDeleteByDocument,
+  }),
+  chunkText: (text: string) => {
+    const words = text.split(/\s+/);
+    if (words.length <= 500) return [text];
+    const chunks: string[] = [];
+    for (let i = 0; i < words.length; i += 500) {
+      chunks.push(words.slice(i, i + 500).join(' '));
+    }
+    return chunks;
+  },
+}));
+
+vi.mock('../../../config/database.js', () => ({
+  getDatabase: () => ({
+    knowledgeDocument: {
+      create: mockCreate,
+      update: mockUpdate,
+      findFirst: mockFindFirst,
+      findMany: mockFindMany,
+      delete: mockDelete,
+    },
+  }),
+}));
+
+vi.mock('@chatforge/core', () => ({
+  generateId: () => 'test-uuid',
+}));
+
+describe('KnowledgeService', () => {
+  let service: KnowledgeService;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    service = new KnowledgeService();
+  });
+
+  describe('ingest', () => {
+    it('creates document, chunks, embeds, and stores in vector store', async () => {
+      const doc = {
+        id: 'doc-1',
+        tenantId: 'tenant-1',
+        title: 'Test Product',
+        content: 'This is a test product description',
+        type: 'PRODUCT' as const,
+        status: 'processing',
+        metadata: {},
+        chunkCount: 0,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      };
+
+      mockCreate.mockResolvedValue(doc);
+      mockEmbedBatch.mockResolvedValue([[0.1, 0.2, 0.3]]);
+      mockUpsert.mockResolvedValue(undefined);
+      mockUpdate.mockResolvedValue({ ...doc, status: 'indexed', chunkCount: 1 });
+
+      const result = await service.ingest('tenant-1', {
+        title: 'Test Product',
+        content: 'This is a test product description',
+        type: 'PRODUCT',
+        metadata: {},
+      });
+
+      expect(mockCreate).toHaveBeenCalledOnce();
+      expect(mockEmbedBatch).toHaveBeenCalledWith(['This is a test product description']);
+      expect(mockUpsert).toHaveBeenCalledOnce();
+      expect(mockUpdate).toHaveBeenCalledWith({
+        where: { id: 'doc-1' },
+        data: { status: 'indexed', chunkCount: 1 },
+      });
+      expect(result.status).toBe('indexed');
+    });
+
+    it('sets status to failed on embedding error', async () => {
+      mockCreate.mockResolvedValue({ id: 'doc-1' });
+      mockEmbedBatch.mockRejectedValue(new Error('Embedding failed'));
+      mockUpdate.mockResolvedValue({ id: 'doc-1', status: 'failed' });
+
+      await expect(
+        service.ingest('tenant-1', {
+          title: 'Test',
+          content: 'Content',
+          type: 'CUSTOM',
+          metadata: {},
+        }),
+      ).rejects.toThrow('Embedding failed');
+
+      expect(mockUpdate).toHaveBeenCalledWith({
+        where: { id: 'doc-1' },
+        data: { status: 'failed' },
+      });
+    });
+  });
+
+  describe('search', () => {
+    it('embeds query and searches vector store', async () => {
+      mockEmbed.mockResolvedValue([0.1, 0.2, 0.3]);
+      mockSearch.mockResolvedValue([
+        {
+          id: 'chunk-1',
+          documentId: 'doc-1',
+          score: 0.95,
+          content: 'Test content',
+          metadata: { title: 'Test' },
+        },
+      ]);
+
+      const results = await service.search('tenant-1', { query: 'test query', topK: 5 });
+
+      expect(mockEmbed).toHaveBeenCalledWith('test query');
+      expect(mockSearch).toHaveBeenCalledWith({
+        embedding: [0.1, 0.2, 0.3],
+        tenantId: 'tenant-1',
+        topK: 5,
+      });
+      expect(results).toHaveLength(1);
+      expect(results[0]!.score).toBe(0.95);
+    });
+  });
+
+  describe('buildContext', () => {
+    it('builds formatted context string with sources', async () => {
+      mockEmbed.mockResolvedValue([0.1, 0.2, 0.3]);
+      mockSearch.mockResolvedValue([
+        {
+          id: 'chunk-1',
+          documentId: 'doc-1',
+          score: 0.95,
+          content: 'Product X costs $100',
+          metadata: { title: 'Product X' },
+        },
+        {
+          id: 'chunk-2',
+          documentId: 'doc-2',
+          score: 0.85,
+          content: 'Free shipping on orders over $50',
+          metadata: { title: 'Shipping Policy' },
+        },
+      ]);
+
+      const { context, sources } = await service.buildContext('tenant-1', 'shipping costs');
+
+      expect(context).toContain('Source: Product X');
+      expect(context).toContain('Product X costs $100');
+      expect(context).toContain('Source: Shipping Policy');
+      expect(context).toContain('Free shipping on orders over $50');
+      expect(sources).toHaveLength(2);
+    });
+
+    it('returns empty context when no results found', async () => {
+      mockEmbed.mockResolvedValue([0.1, 0.2, 0.3]);
+      mockSearch.mockResolvedValue([]);
+
+      const { context, sources } = await service.buildContext('tenant-1', 'unknown query');
+
+      expect(context).toBe('');
+      expect(sources).toHaveLength(0);
+    });
+  });
+
+  describe('deleteDocument', () => {
+    it('verifies tenant ownership before deleting', async () => {
+      mockFindFirst.mockResolvedValue({ id: 'doc-1', tenantId: 'tenant-1' });
+      mockDeleteByDocument.mockResolvedValue(undefined);
+      mockDelete.mockResolvedValue(undefined);
+
+      await service.deleteDocument('tenant-1', 'doc-1');
+
+      expect(mockFindFirst).toHaveBeenCalledWith({
+        where: { id: 'doc-1', tenantId: 'tenant-1' },
+      });
+      expect(mockDeleteByDocument).toHaveBeenCalledWith('doc-1');
+      expect(mockDelete).toHaveBeenCalledWith({ where: { id: 'doc-1' } });
+    });
+
+    it('throws when document not found for tenant', async () => {
+      mockFindFirst.mockResolvedValue(null);
+
+      await expect(service.deleteDocument('tenant-1', 'doc-1')).rejects.toThrow(
+        'Document doc-1 not found for tenant tenant-1',
+      );
+    });
+  });
+
+  describe('tenant isolation', () => {
+    it('searches only within the specified tenant', async () => {
+      mockEmbed.mockResolvedValue([0.1, 0.2]);
+      mockSearch.mockResolvedValue([]);
+
+      await service.search('tenant-A', { query: 'test', topK: 5 });
+
+      expect(mockSearch).toHaveBeenCalledWith(expect.objectContaining({ tenantId: 'tenant-A' }));
+    });
+
+    it('lists documents only for the specified tenant', async () => {
+      mockFindMany.mockResolvedValue([]);
+
+      await service.listDocuments('tenant-B');
+
+      expect(mockFindMany).toHaveBeenCalledWith({
+        where: { tenantId: 'tenant-B' },
+        orderBy: { createdAt: 'desc' },
+      });
+    });
+  });
+});

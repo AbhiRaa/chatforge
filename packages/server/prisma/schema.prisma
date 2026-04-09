@@ -1,27 +1,41 @@
 generator client {
-  provider = "prisma-client-js"
+  provider        = "prisma-client-js"
+  previewFeatures = ["postgresqlExtensions"]
 }
 
 datasource db {
-  provider = "postgresql"
-  url      = env("DATABASE_URL")
+  provider   = "postgresql"
+  url        = env("DATABASE_URL")
+  extensions = [pgvector(map: "vector")]
 }
 
 model Tenant {
-  id        String   @id @default(uuid())
-  name      String
-  slug      String   @unique
-  domain    String?  @unique
-  settings  Json     @default("{}")
-  createdAt DateTime @default(now()) @map("created_at")
-  updatedAt DateTime @updatedAt @map("updated_at")
+  id             String   @id @default(uuid())
+  name           String
+  slug           String   @unique
+  domain         String?  @unique
+  platform       Platform @default(CUSTOM)
+  siteUrl        String?  @map("site_url")
+  apiKey         String   @unique @map("api_key")
+  apiKeyHash     String   @map("api_key_hash")
+  config         Json     @default("{}")
+  settings       Json     @default("{}")
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
 
   users         User[]
   conversations Conversation[]
   documents     KnowledgeDocument[]
+  chunks        KnowledgeChunk[]
   events        AnalyticsEvent[]
 
   @@map("tenants")
+}
+
+enum Platform {
+  WOOCOMMERCE
+  SHOPIFY
+  CUSTOM
 }
 
 model User {
@@ -47,28 +61,28 @@ enum UserRole {
 }
 
 model Conversation {
-  id        String   @id @default(uuid())
-  tenantId  String   @map("tenant_id")
-  sessionId String   @map("session_id")
-  metadata  Json     @default("{}")
-  createdAt DateTime @default(now()) @map("created_at")
-  updatedAt DateTime @updatedAt @map("updated_at")
+  id        String    @id @default(uuid())
+  tenantId  String    @map("tenant_id")
+  visitorId String    @map("visitor_id")
+  metadata  Json      @default("{}")
+  startedAt DateTime  @default(now()) @map("started_at")
+  endedAt   DateTime? @map("ended_at")
 
   tenant   Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   messages ChatMessage[]
 
   @@index([tenantId])
-  @@index([sessionId])
+  @@index([visitorId])
   @@map("conversations")
 }
 
 model ChatMessage {
-  id             String   @id @default(uuid())
-  conversationId String   @map("conversation_id")
+  id             String      @id @default(uuid())
+  conversationId String      @map("conversation_id")
   role           MessageRole
   content        String
-  metadata       Json     @default("{}")
-  createdAt      DateTime @default(now()) @map("created_at")
+  metadata       Json        @default("{}")
+  createdAt      DateTime    @default(now()) @map("created_at")
 
   conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
 
@@ -85,17 +99,30 @@ enum MessageRole {
 model KnowledgeDocument {
   id         String         @id @default(uuid())
   tenantId   String         @map("tenant_id")
+  type       DocumentType   @default(CUSTOM)
+  sourceId   String?        @map("source_id")
   title      String
+  content    String
   sourceUrl  String?        @map("source_url")
+  metadata   Json           @default("{}")
   status     DocumentStatus @default(pending)
   chunkCount Int            @default(0) @map("chunk_count")
   createdAt  DateTime       @default(now()) @map("created_at")
   updatedAt  DateTime       @updatedAt @map("updated_at")
 
-  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  tenant Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  chunks KnowledgeChunk[]
 
   @@index([tenantId])
+  @@index([tenantId, type])
   @@map("knowledge_documents")
+}
+
+enum DocumentType {
+  PRODUCT
+  FAQ
+  POLICY
+  CUSTOM
 }
 
 enum DocumentStatus {
@@ -103,6 +130,23 @@ enum DocumentStatus {
   processing
   indexed
   failed
+}
+
+model KnowledgeChunk {
+  id         String                       @id @default(uuid())
+  documentId String                       @map("document_id")
+  tenantId   String                       @map("tenant_id")
+  content    String
+  metadata   Json                         @default("{}")
+  embedding  Unsupported("vector(1536)")
+  createdAt  DateTime                     @default(now()) @map("created_at")
+
+  document KnowledgeDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  tenant   Tenant            @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId])
+  @@index([documentId])
+  @@map("knowledge_chunks")
 }
 
 model AnalyticsEvent {

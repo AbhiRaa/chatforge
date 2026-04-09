@@ -1,4 +1,11 @@
-export { TenantSchema, type Tenant } from './tenant.js';
+export {
+  TenantSchema,
+  TenantConfigSchema,
+  PlatformSchema,
+  type Tenant,
+  type TenantConfig,
+  type Platform,
+} from './tenant.js';
 export { UserSchema, UserRoleSchema, type User, type UserRole } from './user.js';
 export {
   ChatMessageSchema,
@@ -11,7 +18,11 @@ export {
 export { AnalyticsEventSchema, type AnalyticsEvent } from './analytics.js';
 export {
   KnowledgeDocumentSchema,
+  KnowledgeChunkSchema,
   DocumentStatusSchema,
+  DocumentTypeSchema,
   type KnowledgeDocument,
+  type KnowledgeChunk,
   type DocumentStatus,
+  type DocumentType,
 } from './knowledge.js';

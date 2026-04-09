@@ -1,21 +1,71 @@
 import type { Request, Response } from 'express';
-import { ChatService } from './chat.service.js';
+
+import { HTTP_STATUS } from '@chatforge/core';
+
 import { SendMessageSchema, GetConversationSchema } from './chat.schema.js';
+import { ChatService, type TenantConfig } from './chat.service.js';
+
+function extractTenantConfig(res: Response): { tenantId: string; tenantConfig: TenantConfig } {
+  const tenantId = res.locals['tenantId'] as string;
+  const tenant = res.locals['tenant'] as {
+    id: string;
+    name: string;
+    config: { contactInfo?: string };
+  };
+
+  return {
+    tenantId,
+    tenantConfig: {
+      name: tenant.name,
+      contactInfo: tenant.config.contactInfo,
+    },
+  };
+}
 
 export class ChatController {
   constructor(private readonly chatService: ChatService) {}
 
   async sendMessage(req: Request, res: Response): Promise<void> {
     const input = SendMessageSchema.parse(req.body);
-    const tenantId = String(req.params['tenantId']);
-    await this.chatService.sendMessage(tenantId, input);
-    res.status(200).json({ ok: true });
+    const { tenantId, tenantConfig } = extractTenantConfig(res);
+
+    res.setHeader('Content-Type', 'text/event-stream');
+    res.setHeader('Cache-Control', 'no-cache');
+    res.setHeader('Connection', 'keep-alive');
+    res.flushHeaders();
+
+    try {
+      const { conversationId, stream } = await this.chatService.sendMessageStream(
+        tenantId,
+        input,
+        tenantConfig,
+      );
+
+      for await (const token of stream) {
+        res.write(`data: ${JSON.stringify({ token })}\n\n`);
+      }
+
+      res.write(`data: ${JSON.stringify({ done: true, conversationId })}\n\n`);
+      res.end();
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Internal server error';
+      res.write(`data: ${JSON.stringify({ error: message })}\n\n`);
+      res.end();
+    }
   }
 
   async getConversation(req: Request, res: Response): Promise<void> {
     const { conversationId } = GetConversationSchema.parse(req.params);
-    const tenantId = String(req.params['tenantId']);
-    await this.chatService.getConversation(tenantId, conversationId);
-    res.status(200).json({ ok: true });
+    const { tenantId } = extractTenantConfig(res);
+
+    const conversation = await this.chatService.getConversation(tenantId, conversationId);
+    res.status(HTTP_STATUS.OK).json(conversation);
+  }
+
+  async listConversations(_req: Request, res: Response): Promise<void> {
+    const { tenantId } = extractTenantConfig(res);
+
+    const conversations = await this.chatService.listConversations(tenantId);
+    res.status(HTTP_STATUS.OK).json(conversations);
   }
 }

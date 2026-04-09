@@ -1,4 +1,5 @@
 import { Router } from 'express';
+
 import { KnowledgeController } from './knowledge.controller.js';
 import { KnowledgeService } from './knowledge.service.js';
 
