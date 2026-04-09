@@ -1,0 +1,42 @@
+import express, { type Express } from 'express';
+import cors from 'cors';
+import helmet from 'helmet';
+import pinoHttp from 'pino-http';
+import pino from 'pino';
+import { parseEnv, type Env } from './config/index.js';
+import { errorHandler } from './middleware/index.js';
+import { createAuthRouter } from './modules/auth/auth.router.js';
+import { createChatRouter } from './modules/chat/chat.router.js';
+import { createTenantRouter } from './modules/tenant/tenant.router.js';
+import { createAnalyticsRouter } from './modules/analytics/analytics.router.js';
+import { createKnowledgeRouter } from './modules/knowledge/knowledge.router.js';
+
+export function createApp(): { app: Express; logger: pino.Logger; env: Env } {
+  const env = parseEnv();
+  const logger = pino({ level: env.NODE_ENV === 'production' ? 'info' : 'debug' });
+  const app = express();
+
+  app.use(helmet());
+  app.use(cors({ origin: env.CORS_ORIGINS.split(','), credentials: true }));
+  app.use(express.json());
+  app.use(pinoHttp({ logger }));
+
+  app.get('/health', (_req, res) => {
+    res.json({ status: 'ok' });
+  });
+
+  app.use('/api/auth', createAuthRouter());
+  app.use('/api/chat', createChatRouter());
+  app.use('/api/tenants', createTenantRouter());
+  app.use('/api/analytics', createAnalyticsRouter());
+  app.use('/api/knowledge', createKnowledgeRouter());
+
+  app.use(errorHandler);
+
+  return { app, logger, env };
+}
+
+const { app, logger, env } = createApp();
+app.listen(env.PORT, () => {
+  logger.info(`ChatForge server listening on port ${env.PORT}`);
+});

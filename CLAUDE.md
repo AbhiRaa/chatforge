@@ -1,0 +1,70 @@
+# ChatForge — White-Label AI Chatbot
+
+## What is this?
+A multi-tenant, white-label AI chatbot SaaS. Each tenant (client) gets their own chatbot trained on their product catalog, FAQs, and policies. First client: surgicalshoppe.co.in (medical equipment e-commerce on WordPress/WooCommerce, hosted on Hostinger).
+
+## Architecture
+- **Monorepo** with pnpm workspaces + Turborepo
+- **packages/core** — shared types, utils, constants
+- **packages/server** — Node.js + Express + TypeScript backend
+- **packages/widget** — embeddable vanilla JS chat widget (bundled with Vite)
+- **packages/dashboard** — React admin panel
+
+## Tech Stack
+- Runtime: Node.js 20+ / TypeScript 5.x strict mode
+- API: Express with Zod validation
+- DB: PostgreSQL 16 via Prisma ORM
+- Cache: Redis 7 (sessions, rate limiting, pub/sub for SSE)
+- Queue: BullMQ for background jobs (indexing, analytics aggregation)
+- LLM: OpenAI GPT-4o-mini via official SDK (primary), with adapter pattern for swapping
+- Embeddings: OpenAI text-embedding-3-small
+- Vector Store: pgvector extension on same PostgreSQL (no external vector DB)
+- Real-time: Server-Sent Events (SSE) for streaming chat responses
+- Widget: Vanilla TypeScript, bundled to single IIFE file, loaded via <script> tag
+- Dashboard: React 18 + TanStack Query + Tailwind CSS
+
+## Conventions
+- NO default exports — use named exports everywhere
+- Module pattern: controller.ts → service.ts → repository/prisma calls
+- All API inputs validated with Zod schemas (chat.schema.ts)
+- All errors go through centralized error handler middleware
+- Environment variables: validated at startup with Zod, fail fast
+- Logging: pino (structured JSON logs)
+- Tests: Vitest for unit tests, supertest for API integration tests
+- Commits: conventional commits (feat:, fix:, refactor:, docs:, test:, chore:)
+
+## Multi-Tenant Architecture
+- Every request includes tenant context (resolved from API key or subdomain)
+- Tenant middleware extracts tenant_id and injects into request context
+- All database queries are tenant-scoped (WHERE tenant_id = ?)
+- Prisma schema has tenant_id on every table except the tenants table itself
+- Widget config is fetched per-tenant at initialization (colors, avatar, welcome message)
+
+## Key Design Decisions
+- **Adapter pattern for LLM**: packages/server/src/lib/llm/ has a LLMProvider interface. OpenAIProvider and AnthropicProvider implement it. Swap models without touching business logic.
+- **Adapter pattern for e-commerce**: packages/server/src/modules/integration/ has a PlatformAdapter interface. WooCommerceAdapter implements it. Adding Shopify later = new adapter, zero changes elsewhere.
+- **pgvector over Pinecone**: vectors stored in same PostgreSQL. No external dependency. Use HNSW index for fast similarity search.
+- **Widget is framework-agnostic**: vanilla JS IIFE bundle. No React/Vue dependency. Works on any website with a <script> tag.
+
+## Build & Dev Commands
+- `pnpm dev` — start all packages in dev mode (turbo)
+- `pnpm dev:server` — start only the server
+- `pnpm dev:widget` — start widget dev server with HMR
+- `pnpm dev:dashboard` — start dashboard dev server
+- `pnpm build` — build all packages
+- `pnpm test` — run all tests
+- `pnpm test:server` — run server tests only
+- `pnpm lint` — lint all packages
+- `pnpm db:migrate` — run Prisma migrations
+- `pnpm db:seed` — seed development data
+- `pnpm db:studio` — open Prisma Studio
+
+## Environment Variables (see .env.example)
+- DATABASE_URL — PostgreSQL connection string
+- REDIS_URL — Redis connection string
+- OPENAI_API_KEY — for LLM + embeddings
+- JWT_SECRET — for dashboard auth
+- ENCRYPTION_KEY — for tenant API key encryption
+
+## Current Status
+Phase 0 — project skeleton initialized. No business logic yet.

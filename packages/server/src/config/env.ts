@@ -1,0 +1,35 @@
+import { z } from 'zod';
+
+const EnvSchema = z.object({
+  NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
+  PORT: z.coerce.number().default(3000),
+  API_BASE_URL: z.string().url().default('http://localhost:3000'),
+
+  DATABASE_URL: z.string(),
+  REDIS_URL: z.string().default('redis://localhost:6379'),
+
+  JWT_SECRET: z.string().min(16),
+  JWT_EXPIRES_IN: z.string().default('7d'),
+  REFRESH_TOKEN_EXPIRES_IN: z.string().default('30d'),
+
+  LLM_PROVIDER: z.enum(['openai', 'anthropic']).default('openai'),
+  OPENAI_API_KEY: z.string().optional(),
+  ANTHROPIC_API_KEY: z.string().optional(),
+
+  EMBEDDING_PROVIDER: z.enum(['openai']).default('openai'),
+  EMBEDDING_MODEL: z.string().default('text-embedding-3-small'),
+  VECTOR_DIMENSIONS: z.coerce.number().default(1536),
+
+  CORS_ORIGINS: z.string().default('http://localhost:5173'),
+
+  RATE_LIMIT_WINDOW_MS: z.coerce.number().default(60000),
+  RATE_LIMIT_MAX_REQUESTS: z.coerce.number().default(60),
+
+  BULL_REDIS_URL: z.string().default('redis://localhost:6379'),
+});
+
+export type Env = z.infer<typeof EnvSchema>;
+
+export function parseEnv(): Env {
+  return EnvSchema.parse(process.env);
+}
