@@ -41,8 +41,12 @@ export interface ProductCard {
   id: string;
   name: string;
   price: string;
+  salePrice?: string;
+  regularPrice?: string;
   image?: string;
   url: string;
+  sourceUrl?: string;
+  stockStatus?: 'in_stock' | 'out_of_stock' | 'on_backorder';
 }
 
 export interface WidgetState {

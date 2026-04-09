@@ -2,8 +2,9 @@ import type { Request, Response } from 'express';
 
 import { HTTP_STATUS } from '@chatforge/core';
 
-import { SendMessageSchema, GetConversationSchema } from './chat.schema.js';
+import { SendMessageSchema, GetConversationSchema, ProductSearchSchema } from './chat.schema.js';
 import { ChatService, type TenantConfig } from './chat.service.js';
+import type { ProductSearchService } from './productSearch.service.js';
 
 function extractTenantConfig(res: Response): { tenantId: string; tenantConfig: TenantConfig } {
   const tenantId = res.locals['tenantId'] as string;
@@ -41,7 +42,10 @@ function extractTenantConfig(res: Response): { tenantId: string; tenantConfig: T
 }
 
 export class ChatController {
-  constructor(private readonly chatService: ChatService) {}
+  constructor(
+    private readonly chatService: ChatService,
+    private readonly productSearchService?: ProductSearchService,
+  ) {}
 
   async sendMessage(req: Request, res: Response): Promise<void> {
     const input = SendMessageSchema.parse(req.body);
@@ -85,5 +89,23 @@ export class ChatController {
 
     const conversations = await this.chatService.listConversations(tenantId);
     res.status(HTTP_STATUS.OK).json(conversations);
+  }
+
+  async searchProducts(req: Request, res: Response): Promise<void> {
+    if (!this.productSearchService) {
+      res.status(HTTP_STATUS.INTERNAL_SERVER_ERROR).json({ error: 'Product search not configured' });
+      return;
+    }
+
+    const input = ProductSearchSchema.parse(req.body);
+    const tenantId = res.locals['tenantId'] as string;
+
+    const results = await this.productSearchService.searchProducts(
+      tenantId,
+      input.query,
+      input.limit,
+    );
+
+    res.status(HTTP_STATUS.OK).json({ results });
   }
 }

@@ -1,15 +1,33 @@
 import { Router } from 'express';
 
+import { parseEnv } from '../../config/env.js';
+import { createEmbeddingProvider } from '../../lib/embedding/index.js';
+import { createVectorStore } from '../../lib/vector-store.js';
 import { ChatController } from './chat.controller.js';
 import { ChatService } from './chat.service.js';
+import { ProductSearchService } from './productSearch.service.js';
 
 export function createChatRouter(): Router {
   const router = Router();
-  const service = new ChatService();
-  const controller = new ChatController(service);
+
+  const env = parseEnv();
+  const embeddingProvider = createEmbeddingProvider(
+    env.EMBEDDING_PROVIDER,
+    env.OPENAI_API_KEY ?? '',
+    env.EMBEDDING_MODEL,
+  );
+  const vectorStore = createVectorStore();
+
+  const chatService = new ChatService();
+  const productSearchService = new ProductSearchService(embeddingProvider, vectorStore);
+  const controller = new ChatController(chatService, productSearchService);
 
   router.post('/messages', (req, res, next) => {
     controller.sendMessage(req, res).catch(next);
+  });
+
+  router.post('/search', (req, res, next) => {
+    controller.searchProducts(req, res).catch(next);
   });
 
   router.get('/conversations/:conversationId', (req, res, next) => {

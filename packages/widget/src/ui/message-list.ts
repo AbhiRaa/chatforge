@@ -1,6 +1,6 @@
 import type { ChatMessage } from '../types';
 import { renderMarkdown } from '../lib/markdown';
-import { createProductCards } from './product-card';
+import { createProductCardGrid } from './product-card';
 import { createTypingIndicator } from './typing-indicator';
 
 export function createMessageList(): {
@@ -117,7 +117,8 @@ function createMessageElement(msg: ChatMessage): HTMLElement {
   wrapper.appendChild(bubble);
 
   if (msg.products && msg.products.length > 0) {
-    wrapper.appendChild(createProductCards(msg.products));
+    const { element: grid } = createProductCardGrid(msg.products, 'var(--cf-primary)');
+    wrapper.appendChild(grid);
   }
 
   const time = document.createElement('div');

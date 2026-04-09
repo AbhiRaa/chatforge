@@ -1,0 +1,424 @@
+import { describe, it, expect, beforeEach } from 'vitest';
+
+import type { ChatMessage, ProductCard } from '../types';
+import { createMessageList } from '../ui/message-list';
+import { createProductCard, createProductCardGrid } from '../ui/product-card';
+
+// ---------------------------------------------------------------------------
+// Fixtures
+// ---------------------------------------------------------------------------
+
+function makeProduct(overrides: Partial<ProductCard> = {}): ProductCard {
+  return {
+    id: 'prod-101',
+    name: 'Surgical Scissors - Sharp/Blunt 14cm',
+    price: '₹450',
+    image: 'https://surgicalshoppe.co.in/wp-content/uploads/scissors-1.jpg',
+    url: 'https://surgicalshoppe.co.in/product/surgical-scissors-sharp-blunt-14cm/',
+    sourceUrl: 'https://surgicalshoppe.co.in/product/surgical-scissors-sharp-blunt-14cm/',
+    stockStatus: 'in_stock',
+    ...overrides,
+  };
+}
+
+function makeMessage(overrides: Partial<ChatMessage> = {}): ChatMessage {
+  return {
+    id: 'msg-1',
+    role: 'assistant',
+    content: 'Here are some products I found:',
+    timestamp: Date.now(),
+    ...overrides,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Integration tests — product cards in message stream
+// ---------------------------------------------------------------------------
+
+describe('Product search widget integration', () => {
+  beforeEach(() => {
+    document.body.innerHTML = '';
+  });
+
+  // -----------------------------------------------------------------------
+  // 1. Product cards render in message stream
+  // -----------------------------------------------------------------------
+  describe('product cards render in message stream', () => {
+    it('renders product card grid when message has products', () => {
+      const products = [makeProduct()];
+      const msg = makeMessage({ products });
+
+      const messageList = createMessageList();
+      document.body.appendChild(messageList.element);
+      messageList.addMessage(msg);
+
+      const grid = messageList.element.querySelector('.cf-product-grid');
+      expect(grid).not.toBeNull();
+
+      const cards = grid!.querySelectorAll('.cf-product-card');
+      expect(cards.length).toBe(1);
+    });
+
+    it('does not render product grid when message has no products', () => {
+      const msg = makeMessage({ products: undefined });
+
+      const messageList = createMessageList();
+      document.body.appendChild(messageList.element);
+      messageList.addMessage(msg);
+
+      const grid = messageList.element.querySelector('.cf-product-grid');
+      expect(grid).toBeNull();
+    });
+
+    it('does not render product grid when products array is empty', () => {
+      const msg = makeMessage({ products: [] });
+
+      const messageList = createMessageList();
+      document.body.appendChild(messageList.element);
+      messageList.addMessage(msg);
+
+      const grid = messageList.element.querySelector('.cf-product-grid');
+      expect(grid).toBeNull();
+    });
+
+    it('renders message text content alongside the product grid', () => {
+      const products = [makeProduct()];
+      const msg = makeMessage({ content: 'Here are matching products:', products });
+
+      const messageList = createMessageList();
+      document.body.appendChild(messageList.element);
+      messageList.addMessage(msg);
+
+      const bubble = messageList.element.querySelector('.cf-message-bubble');
+      expect(bubble).not.toBeNull();
+      expect(bubble!.textContent).toContain('Here are matching products:');
+
+      const grid = messageList.element.querySelector('.cf-product-grid');
+      expect(grid).not.toBeNull();
+    });
+  });
+
+  // -----------------------------------------------------------------------
+  // 2. Multiple products render as grid
+  // -----------------------------------------------------------------------
+  describe('multiple products render as grid', () => {
+    it('renders all products as individual cards inside a grid container', () => {
+      const products = [
+        makeProduct({ id: 'p1', name: 'Surgical Scissors' }),
+        makeProduct({ id: 'p2', name: 'Surgical Gloves' }),
+        makeProduct({ id: 'p3', name: 'Digital Thermometer' }),
+      ];
+      const msg = makeMessage({ products });
+
+      const messageList = createMessageList();
+      document.body.appendChild(messageList.element);
+      messageList.addMessage(msg);
+
+      const grid = messageList.element.querySelector('.cf-product-grid');
+      expect(grid).not.toBeNull();
+      expect(grid!.children.length).toBe(3);
+
+      // Each child should be a product card
+      Array.from(grid!.children).forEach((child) => {
+        expect(child.className).toBe('cf-product-card');
+      });
+    });
+
+    it('renders five product cards for a full search result set', () => {
+      const products = Array.from({ length: 5 }, (_, i) =>
+        makeProduct({ id: `prod-${i}`, name: `Product ${i + 1}` }),
+      );
+      const msg = makeMessage({ products });
+
+      const messageList = createMessageList();
+      document.body.appendChild(messageList.element);
+      messageList.addMessage(msg);
+
+      const cards = messageList.element.querySelectorAll('.cf-product-card');
+      expect(cards.length).toBe(5);
+    });
+
+    it('grid container uses createProductCardGrid with correct class', () => {
+      const products = [makeProduct(), makeProduct({ id: 'p2' })];
+      const { element } = createProductCardGrid(products, '#009688');
+
+      expect(element.className).toBe('cf-product-grid');
+      expect(element.children.length).toBe(2);
+    });
+  });
+
+  // -----------------------------------------------------------------------
+  // 3. Product data displays correctly
+  // -----------------------------------------------------------------------
+  describe('product data displays correctly', () => {
+    it('displays product name in the card', () => {
+      const product = makeProduct({ name: 'Disposable Surgical Gloves - Medium' });
+      const { element } = createProductCard(product, '#009688');
+
+      const nameEl = element.querySelector('.cf-product-name') as HTMLElement;
+      expect(nameEl.textContent).toBe('Disposable Surgical Gloves - Medium');
+    });
+
+    it('displays product price', () => {
+      const product = makeProduct({ price: '₹1,250' });
+      const { element } = createProductCard(product, '#009688');
+
+      const priceEl = element.querySelector('.cf-product-price') as HTMLElement;
+      expect(priceEl.textContent).toBe('₹1,250');
+    });
+
+    it('displays sale price with original price strikethrough', () => {
+      const product = makeProduct({
+        price: '₹500',
+        salePrice: '₹450',
+        regularPrice: '₹500',
+      });
+      const { element } = createProductCard(product, '#009688');
+
+      const saleEl = element.querySelector('.cf-product-price-sale') as HTMLElement;
+      const regularEl = element.querySelector('.cf-product-price-regular') as HTMLElement;
+      expect(saleEl.textContent).toBe('₹450');
+      expect(regularEl.textContent).toBe('₹500');
+    });
+
+    it('displays product image with correct src and alt attributes', () => {
+      const product = makeProduct({
+        name: 'Gloves',
+        image: 'https://cdn.example.com/gloves.jpg',
+      });
+      const { element } = createProductCard(product, '#009688');
+
+      const img = element.querySelector('img.cf-product-img') as HTMLImageElement;
+      expect(img).not.toBeNull();
+      expect(img.src).toBe('https://cdn.example.com/gloves.jpg');
+      expect(img.alt).toBe('Gloves');
+    });
+
+    it('View Details link points to product URL', () => {
+      const product = makeProduct({
+        url: 'https://surgicalshoppe.co.in/product/surgical-scissors-sharp-blunt-14cm/',
+      });
+      const { element } = createProductCard(product, '#009688');
+
+      const viewLink = element.querySelector('.cf-product-view') as HTMLAnchorElement;
+      expect(viewLink.href).toBe(
+        'https://surgicalshoppe.co.in/product/surgical-scissors-sharp-blunt-14cm/',
+      );
+      expect(viewLink.target).toBe('_blank');
+      expect(viewLink.rel).toBe('noopener noreferrer');
+    });
+
+    it('Add to Cart link points to sourceUrl when available', () => {
+      const product = makeProduct({
+        url: 'https://shop.example.com/product/123',
+        sourceUrl: 'https://shop.example.com/cart?add=123',
+      });
+      const { element } = createProductCard(product, '#009688');
+
+      const atcLink = element.querySelector('.cf-product-atc') as HTMLAnchorElement;
+      expect(atcLink.href).toBe('https://shop.example.com/cart?add=123');
+    });
+
+    it('displays in-stock badge for available products', () => {
+      const product = makeProduct({ stockStatus: 'in_stock' });
+      const { element } = createProductCard(product, '#009688');
+
+      const badge = element.querySelector('.cf-product-stock') as HTMLElement;
+      expect(badge.textContent).toBe('In Stock');
+      expect(badge.classList.contains('cf-product-stock-in')).toBe(true);
+    });
+
+    it('displays out-of-stock badge and disables Add to Cart', () => {
+      const product = makeProduct({ stockStatus: 'out_of_stock' });
+      const { element } = createProductCard(product, '#009688');
+
+      const badge = element.querySelector('.cf-product-stock') as HTMLElement;
+      expect(badge.textContent).toBe('Out of Stock');
+      expect(badge.classList.contains('cf-product-stock-out')).toBe(true);
+
+      const atcLink = element.querySelector('.cf-product-atc') as HTMLAnchorElement;
+      expect(atcLink.textContent).toBe('Unavailable');
+      expect(atcLink.getAttribute('aria-disabled')).toBe('true');
+      expect(atcLink.hasAttribute('href')).toBe(false);
+    });
+
+    it('renders product data end-to-end from message through to the DOM', () => {
+      const products: ProductCard[] = [
+        {
+          id: 'prod-scissors',
+          name: 'Surgical Scissors - Sharp/Blunt 14cm',
+          price: '₹500',
+          salePrice: '₹450',
+          regularPrice: '₹500',
+          image: 'https://surgicalshoppe.co.in/wp-content/uploads/scissors-1.jpg',
+          url: 'https://surgicalshoppe.co.in/product/surgical-scissors-sharp-blunt-14cm/',
+          stockStatus: 'in_stock',
+        },
+      ];
+      const msg = makeMessage({ content: 'Found these results:', products });
+
+      const messageList = createMessageList();
+      document.body.appendChild(messageList.element);
+      messageList.addMessage(msg);
+
+      // Verify full card structure in message context
+      const card = messageList.element.querySelector('.cf-product-card') as HTMLElement;
+      expect(card).not.toBeNull();
+
+      const name = card.querySelector('.cf-product-name') as HTMLElement;
+      expect(name.textContent).toBe('Surgical Scissors - Sharp/Blunt 14cm');
+
+      const salePrice = card.querySelector('.cf-product-price-sale') as HTMLElement;
+      expect(salePrice.textContent).toBe('₹450');
+
+      const img = card.querySelector('img.cf-product-img') as HTMLImageElement;
+      expect(img.src).toBe('https://surgicalshoppe.co.in/wp-content/uploads/scissors-1.jpg');
+
+      const stockBadge = card.querySelector('.cf-product-stock') as HTMLElement;
+      expect(stockBadge.textContent).toBe('In Stock');
+    });
+  });
+
+  // -----------------------------------------------------------------------
+  // 4. Tenant theming
+  // -----------------------------------------------------------------------
+  describe('tenant theming', () => {
+    it('applies primary color as CSS variable on Add to Cart button', () => {
+      const product = makeProduct();
+      const { element } = createProductCard(product, '#E91E63');
+
+      const atcBtn = element.querySelector('.cf-product-atc') as HTMLElement;
+      expect(atcBtn.style.getPropertyValue('--cf-btn-color')).toBe('#E91E63');
+    });
+
+    it('message list uses var(--cf-primary) as default color for product grid', () => {
+      // When rendered via message list, it calls createProductCardGrid with 'var(--cf-primary)'
+      const products = [makeProduct()];
+      const msg = makeMessage({ products });
+
+      const messageList = createMessageList();
+      document.body.appendChild(messageList.element);
+      messageList.addMessage(msg);
+
+      const atcBtn = messageList.element.querySelector('.cf-product-atc') as HTMLElement;
+      expect(atcBtn.style.getPropertyValue('--cf-btn-color')).toBe('var(--cf-primary)');
+    });
+
+    it('different tenants can have different primary colors applied', () => {
+      const product = makeProduct();
+
+      const tenantA = createProductCard(product, '#009688');
+      const tenantB = createProductCard(product, '#FF5722');
+
+      const btnA = tenantA.element.querySelector('.cf-product-atc') as HTMLElement;
+      const btnB = tenantB.element.querySelector('.cf-product-atc') as HTMLElement;
+
+      expect(btnA.style.getPropertyValue('--cf-btn-color')).toBe('#009688');
+      expect(btnB.style.getPropertyValue('--cf-btn-color')).toBe('#FF5722');
+    });
+  });
+
+  // -----------------------------------------------------------------------
+  // 5. Missing data handling
+  // -----------------------------------------------------------------------
+  describe('missing data handling', () => {
+    it('renders placeholder when product image is missing', () => {
+      const product = makeProduct({ image: undefined });
+      const { element } = createProductCard(product, '#009688');
+
+      const placeholder = element.querySelector('.cf-product-img-placeholder');
+      expect(placeholder).not.toBeNull();
+      expect(element.querySelector('img')).toBeNull();
+    });
+
+    it('renders card without stock badge when stockStatus is missing', () => {
+      const product = makeProduct({ stockStatus: undefined });
+      const { element } = createProductCard(product, '#009688');
+
+      expect(element.querySelector('.cf-product-stock')).toBeNull();
+      // Card should still render without errors
+      expect(element.querySelector('.cf-product-name')).not.toBeNull();
+      expect(element.querySelector('.cf-product-price')).not.toBeNull();
+    });
+
+    it('renders card with only required fields (no image, no sale price, no stock)', () => {
+      const minimal: ProductCard = {
+        id: 'prod-minimal',
+        name: 'Basic Widget',
+        price: '₹100',
+        url: 'https://example.com/widget',
+      };
+      const { element } = createProductCard(minimal, '#009688');
+
+      expect(element.querySelector('.cf-product-name')!.textContent).toBe('Basic Widget');
+      expect(element.querySelector('.cf-product-price')!.textContent).toBe('₹100');
+      expect(element.querySelector('.cf-product-img-placeholder')).not.toBeNull();
+      expect(element.querySelector('.cf-product-stock')).toBeNull();
+      expect(element.querySelector('.cf-product-price-sale')).toBeNull();
+    });
+
+    it('renders a grid with mixed complete and minimal products without errors', () => {
+      const products: ProductCard[] = [
+        makeProduct({
+          id: 'full',
+          name: 'Full Product',
+          image: 'https://cdn.example.com/img.jpg',
+          salePrice: '₹400',
+          regularPrice: '₹500',
+          stockStatus: 'in_stock',
+        }),
+        {
+          id: 'minimal',
+          name: 'Minimal Product',
+          price: '₹50',
+          url: 'https://example.com/minimal',
+        },
+        makeProduct({
+          id: 'no-image',
+          name: 'No Image Product',
+          image: undefined,
+          stockStatus: 'out_of_stock',
+        }),
+      ];
+
+      const { element } = createProductCardGrid(products, '#009688');
+
+      expect(element.children.length).toBe(3);
+
+      // First card has image
+      const firstImg = element.children[0]!.querySelector('img.cf-product-img');
+      expect(firstImg).not.toBeNull();
+
+      // Second card has placeholder
+      const secondPlaceholder = element.children[1]!.querySelector('.cf-product-img-placeholder');
+      expect(secondPlaceholder).not.toBeNull();
+
+      // Third card also has placeholder and out-of-stock badge
+      const thirdPlaceholder = element.children[2]!.querySelector('.cf-product-img-placeholder');
+      expect(thirdPlaceholder).not.toBeNull();
+      const thirdBadge = element.children[2]!.querySelector('.cf-product-stock-out');
+      expect(thirdBadge).not.toBeNull();
+    });
+
+    it('renders a message with products containing missing optional fields in the message stream', () => {
+      const products: ProductCard[] = [
+        {
+          id: 'prod-bare',
+          name: 'Bare Bones Product',
+          price: '₹25',
+          url: 'https://example.com/bare',
+        },
+      ];
+      const msg = makeMessage({ products });
+
+      const messageList = createMessageList();
+      document.body.appendChild(messageList.element);
+      messageList.addMessage(msg);
+
+      const card = messageList.element.querySelector('.cf-product-card');
+      expect(card).not.toBeNull();
+      expect(card!.querySelector('.cf-product-name')!.textContent).toBe('Bare Bones Product');
+      expect(card!.querySelector('.cf-product-img-placeholder')).not.toBeNull();
+    });
+  });
+});
