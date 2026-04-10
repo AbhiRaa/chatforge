@@ -3,7 +3,7 @@ import { z } from 'zod';
 export const SendMessageSchema = z.object({
   message: z.string().min(1).max(4000),
   sessionId: z.string().uuid().optional(),
-  visitorId: z.string().min(1),
+  visitorId: z.string().min(1).max(128),
 });
 
 export type SendMessageInput = z.infer<typeof SendMessageSchema>;

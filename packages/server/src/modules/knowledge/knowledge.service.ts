@@ -58,23 +58,20 @@ export class KnowledgeService {
       const chunks = chunkText(input.content);
       const embeddings = await this.embeddingProvider.embedBatch(chunks);
 
-      for (let i = 0; i < chunks.length; i++) {
-        const chunkContent = chunks[i] as string;
-        const chunkEmbedding = embeddings[i] as number[];
+      const upsertParams = chunks.map((chunkContent, i) => ({
+        id: generateId(),
+        documentId: document.id,
+        tenantId,
+        content: chunkContent as string,
+        metadata: {
+          ...input.metadata,
+          title: input.title,
+          chunkIndex: i,
+        },
+        embedding: embeddings[i] as number[],
+      }));
 
-        await this.vectorStore.upsert({
-          id: generateId(),
-          documentId: document.id,
-          tenantId,
-          content: chunkContent,
-          metadata: {
-            ...input.metadata,
-            title: input.title,
-            chunkIndex: i,
-          },
-          embedding: chunkEmbedding,
-        });
-      }
+      await this.vectorStore.batchUpsert(upsertParams);
 
       const updatedDocument = await db.knowledgeDocument.update({
         where: { id: document.id },
@@ -145,7 +142,7 @@ export class KnowledgeService {
       throw new Error(`Document ${documentId} not found for tenant ${tenantId}`);
     }
 
-    await this.vectorStore.deleteByDocument(documentId);
+    await this.vectorStore.deleteByDocument(documentId, tenantId);
 
     await db.knowledgeDocument.delete({
       where: { id: documentId },

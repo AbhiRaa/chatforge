@@ -83,7 +83,8 @@ function renderInline(text: string): string {
     /\[([^\]]+)\]\(((?:[^()]*|\([^()]*\))*)\)/g,
     (_match, text: string, href: string) => {
       if (!/^https?:\/\//i.test(href)) return text;
-      return `<a href="${href}" target="_blank" rel="noopener noreferrer">${text}</a>`;
+      const safeHref = href.replace(/"/g, '&quot;');
+      return `<a href="${safeHref}" target="_blank" rel="noopener noreferrer">${text}</a>`;
     },
   );
 

@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import bcrypt from 'bcrypt';
 import jwt from 'jsonwebtoken';
 import { generateId } from '@chatforge/core';
@@ -111,10 +112,20 @@ export class AuthService {
   async refreshToken(input: RefreshTokenInput): Promise<AuthTokens> {
     const db = getDatabase();
 
-    const storedToken = await db.refreshToken.findUnique({
-      where: { token: input.refreshToken },
+    const tokenHash = crypto.createHash('sha256').update(input.refreshToken).digest('hex');
+
+    // Look up by hash first (new tokens), fall back to plain token (legacy sessions)
+    let storedToken = await db.refreshToken.findFirst({
+      where: { tokenHash },
       include: { user: true },
     });
+
+    if (!storedToken) {
+      storedToken = await db.refreshToken.findUnique({
+        where: { token: input.refreshToken },
+        include: { user: true },
+      });
+    }
 
     if (!storedToken || storedToken.expiresAt < new Date()) {
       if (storedToken) {
@@ -151,13 +162,15 @@ export class AuthService {
       expiresIn: env.JWT_EXPIRES_IN as string,
     } as jwt.SignOptions);
 
-    const refreshToken = generateId();
+    const refreshToken = crypto.randomBytes(32).toString('hex');
+    const refreshTokenHash = crypto.createHash('sha256').update(refreshToken).digest('hex');
     const refreshExpiresMs = parseDuration(env.REFRESH_TOKEN_EXPIRES_IN);
 
     await db.refreshToken.create({
       data: {
         id: generateId(),
-        token: refreshToken,
+        token: generateId(), // placeholder for backward compat (token column is still required/unique)
+        tokenHash: refreshTokenHash,
         userId,
         expiresAt: new Date(Date.now() + refreshExpiresMs),
       },

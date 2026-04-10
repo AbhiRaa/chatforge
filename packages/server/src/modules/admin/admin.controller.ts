@@ -36,7 +36,7 @@ export class AdminController {
   async getAnalytics(req: Request, res: Response): Promise<void> {
     const tenantId = req.user!.tenantId;
     const daysParam = req.query['days'];
-    const days = typeof daysParam === 'string' ? Number(daysParam) : 30;
+    const days = Math.min(Math.max(typeof daysParam === 'string' ? Number(daysParam) || 30 : 30, 1), 365);
 
     const data = await this.adminService.getAnalyticsData(tenantId, days);
     res.status(HTTP_STATUS.OK).json(data);

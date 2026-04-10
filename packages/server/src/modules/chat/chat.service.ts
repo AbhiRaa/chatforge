@@ -302,10 +302,11 @@ export class ChatService {
       }
     }
 
-    const history = await this.getConversationHistory(conversation.id);
-
-    // Count failed attempts (uncertain responses) for handoff detection
-    const failedAttempts = await this.countFailedAttempts(conversation.id);
+    const [history, failedAttempts] = await Promise.all([
+      this.getConversationHistory(conversation.id),
+      // Count failed attempts (uncertain responses) for handoff detection
+      this.countFailedAttempts(conversation.id),
+    ]);
 
     // Run product search in parallel with RAG if product intent detected
     const hasProductIntent = detectProductIntent(input.message);

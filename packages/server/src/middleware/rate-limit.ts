@@ -12,13 +12,16 @@ export function createRateLimiter(windowMs: number, maxRequests: number): Reques
       const clientIp = req.ip || 'unknown';
       const key = `ratelimit:${tenantId ?? 'global'}:${clientIp}`;
 
-      const count = await redis.incr(key);
+      const luaScript = `
+local count = redis.call('INCR', KEYS[1])
+if count == 1 then
+  redis.call('EXPIRE', KEYS[1], ARGV[1])
+end
+local ttl = redis.call('TTL', KEYS[1])
+return {count, ttl}
+`;
 
-      if (count === 1) {
-        await redis.expire(key, windowSeconds);
-      }
-
-      const ttl = await redis.ttl(key);
+      const [count, ttl] = await redis.eval(luaScript, 1, key, windowSeconds) as [number, number];
       const resetTimestamp = Math.ceil(Date.now() / 1000) + (ttl > 0 ? ttl : windowSeconds);
       const remaining = Math.max(0, maxRequests - count);
 

@@ -240,7 +240,7 @@ describe('WooCommerceAdapter', () => {
       expect(callHeaders['Content-Type']).toBeUndefined();
     });
 
-    it('uses query string auth when authMethod is "query"', async () => {
+    it('always uses Basic auth header even if authMethod "query" is passed (backward compat)', async () => {
       const queryAdapter = new WooCommerceAdapter({
         ...TEST_CONFIG,
         authMethod: 'query',
@@ -250,12 +250,14 @@ describe('WooCommerceAdapter', () => {
 
       await queryAdapter.getProduct('101');
 
-      const calledUrl = fetchSpy.mock.calls[0]![0] as string;
-      expect(calledUrl).toContain('consumer_key=ck_test');
-      expect(calledUrl).toContain('consumer_secret=cs_test');
-
+      const expectedAuth = 'Basic ' + Buffer.from('ck_test:cs_test').toString('base64');
       const callHeaders = fetchSpy.mock.calls[0]![1]!.headers as Record<string, string>;
-      expect(callHeaders['Authorization']).toBeUndefined();
+      expect(callHeaders['Authorization']).toBe(expectedAuth);
+
+      // URL should NOT contain credentials as query params
+      const calledUrl = fetchSpy.mock.calls[0]![0] as string;
+      expect(calledUrl).not.toContain('consumer_key');
+      expect(calledUrl).not.toContain('consumer_secret');
     });
   });
 });

@@ -27,8 +27,9 @@ export interface SearchParams {
 
 export interface VectorStore {
   upsert(params: UpsertParams): Promise<void>;
+  batchUpsert(params: UpsertParams[]): Promise<void>;
   search(params: SearchParams): Promise<VectorSearchResult[]>;
-  deleteByDocument(documentId: string): Promise<void>;
+  deleteByDocument(documentId: string, tenantId: string): Promise<void>;
 }
 
 function formatEmbedding(embedding: number[]): string {
@@ -60,6 +61,41 @@ class PgVectorStore implements VectorStore {
       JSON.stringify(metadata),
       embeddingLiteral,
     );
+  }
+
+  async batchUpsert(params: UpsertParams[]): Promise<void> {
+    if (params.length === 0) return;
+
+    const BATCH_SIZE = 50;
+    for (let batchStart = 0; batchStart < params.length; batchStart += BATCH_SIZE) {
+      const batch = params.slice(batchStart, batchStart + BATCH_SIZE);
+      const COLS_PER_ROW = 6;
+      const valuePlaceholders: string[] = [];
+      const values: unknown[] = [];
+
+      for (let i = 0; i < batch.length; i++) {
+        const p = batch[i]!;
+        const offset = i * COLS_PER_ROW;
+        valuePlaceholders.push(
+          `($${offset + 1},$${offset + 2},$${offset + 3},$${offset + 4},$${offset + 5}::jsonb,$${offset + 6}::vector,NOW())`,
+        );
+        values.push(
+          p.id,
+          p.documentId,
+          p.tenantId,
+          p.content,
+          JSON.stringify(p.metadata),
+          formatEmbedding(p.embedding),
+        );
+      }
+
+      const sql =
+        `INSERT INTO knowledge_chunks (id, document_id, tenant_id, content, metadata, embedding, created_at)\n` +
+        `VALUES ${valuePlaceholders.join(', ')}\n` +
+        `ON CONFLICT (id) DO UPDATE SET content=EXCLUDED.content, metadata=EXCLUDED.metadata, embedding=EXCLUDED.embedding`;
+
+      await this.prisma.$executeRawUnsafe(sql, ...values);
+    }
   }
 
   async search(params: SearchParams): Promise<VectorSearchResult[]> {
@@ -95,10 +131,11 @@ class PgVectorStore implements VectorStore {
     }));
   }
 
-  async deleteByDocument(documentId: string): Promise<void> {
+  async deleteByDocument(documentId: string, tenantId: string): Promise<void> {
     await this.prisma.$executeRawUnsafe(
-      `DELETE FROM knowledge_chunks WHERE document_id = $1`,
+      `DELETE FROM knowledge_chunks WHERE document_id = $1 AND tenant_id = $2`,
       documentId,
+      tenantId,
     );
   }
 }

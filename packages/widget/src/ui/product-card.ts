@@ -84,7 +84,9 @@ export function createProductCard(
   const cartUrl = product.sourceUrl ?? product.url;
   const addToCart = document.createElement('a');
   addToCart.className = 'cf-product-atc';
-  addToCart.href = cartUrl;
+  if (/^https?:\/\//i.test(cartUrl)) {
+    addToCart.href = cartUrl;
+  }
   addToCart.target = '_blank';
   addToCart.rel = 'noopener noreferrer';
   addToCart.textContent = 'Add to Cart';
@@ -101,7 +103,9 @@ export function createProductCard(
 
   const viewLink = document.createElement('a');
   viewLink.className = 'cf-product-view';
-  viewLink.href = product.url;
+  if (/^https?:\/\//i.test(product.url)) {
+    viewLink.href = product.url;
+  }
   viewLink.target = '_blank';
   viewLink.rel = 'noopener noreferrer';
   viewLink.textContent = 'View Details';

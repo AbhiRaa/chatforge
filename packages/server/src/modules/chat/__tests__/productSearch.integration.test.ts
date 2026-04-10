@@ -34,6 +34,7 @@ function createMockEmbeddingProvider(): EmbeddingProvider {
 function createMockVectorStore(): VectorStore {
   return {
     upsert: vi.fn(),
+    batchUpsert: vi.fn(),
     search: vi.fn<() => Promise<VectorSearchResult[]>>().mockResolvedValue([]),
     deleteByDocument: vi.fn(),
   };

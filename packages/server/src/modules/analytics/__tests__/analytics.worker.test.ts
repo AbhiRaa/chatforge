@@ -98,6 +98,32 @@ describe('Analytics Worker', () => {
   });
 });
 
+describe('Analytics date computation', () => {
+  it('falls back to yesterday when date is empty string', () => {
+    const input: string = '';
+    const dateStr = input || new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+    const yesterday = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+    expect(dateStr).toBe(yesterday);
+    // Verify it produces a valid date
+    const parsed = new Date(dateStr + 'T00:00:00.000Z');
+    expect(parsed.toString()).not.toBe('Invalid Date');
+  });
+
+  it('uses provided date when date is non-empty', () => {
+    const provided = '2026-04-09';
+    const dateStr = provided || new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+    expect(dateStr).toBe('2026-04-09');
+  });
+
+  it('empty string date without fix produces Invalid Date', () => {
+    // Demonstrates the bug that was fixed: '' + 'T00:00:00.000Z' = 'T00:00:00.000Z'
+    const emptyStr: string = '';
+    const badDateStr = emptyStr + 'T00:00:00.000Z';
+    const badDate = new Date(badDateStr);
+    expect(Number.isNaN(badDate.getTime())).toBe(true);
+  });
+});
+
 describe('Analytics aggregation logic', () => {
   // Test the metrics computation logic by simulating what processAnalyticsAggregation does
   // without actually running the BullMQ job

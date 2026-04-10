@@ -39,7 +39,7 @@ export class IntegrationController {
       return;
     }
 
-    const jobId = await triggerProductSync(tenantId, wooConfig);
+    const jobId = await triggerProductSync(tenantId);
 
     res.status(HTTP_STATUS.OK).json({
       message: 'Product sync triggered',

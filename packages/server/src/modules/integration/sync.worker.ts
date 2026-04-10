@@ -10,12 +10,25 @@ const logger = pino({ name: 'sync-worker' });
 
 export interface ProductSyncJobData {
   tenantId: string;
-  wooCommerceConfig: WooCommerceConfig;
 }
 
 async function processProductSync(job: Job<ProductSyncJobData>): Promise<void> {
-  const { tenantId, wooCommerceConfig } = job.data;
+  const { tenantId } = job.data;
   logger.info({ tenantId, jobId: job.id }, 'Starting product sync');
+
+  const db = getDatabase();
+  const tenant = await db.tenant.findUnique({
+    where: { id: tenantId },
+    select: { settings: true, config: true },
+  });
+
+  const config = (tenant?.config ?? tenant?.settings ?? {}) as Record<string, unknown>;
+  const wooCommerceConfig = config['woocommerce'] as WooCommerceConfig | undefined;
+
+  if (!wooCommerceConfig?.url || !wooCommerceConfig?.consumerKey || !wooCommerceConfig?.consumerSecret) {
+    logger.warn({ tenantId }, 'Skipping sync — missing WooCommerce config');
+    return;
+  }
 
   const syncService = new SyncService();
 
@@ -52,18 +65,10 @@ export async function scheduleProductSyncForAllTenants(): Promise<void> {
 
   const tenants = await db.tenant.findMany({
     where: { platform: 'WOOCOMMERCE' },
-    select: { id: true, siteUrl: true, settings: true },
+    select: { id: true },
   });
 
   for (const tenant of tenants) {
-    const settings = (tenant.settings ?? {}) as Record<string, unknown>;
-    const wooConfig = settings['woocommerce'] as WooCommerceConfig | undefined;
-
-    if (!wooConfig?.url || !wooConfig?.consumerKey || !wooConfig?.consumerSecret) {
-      logger.warn({ tenantId: tenant.id }, 'Skipping tenant — missing WooCommerce config');
-      continue;
-    }
-
     const jobId = `product-sync-${tenant.id}`;
 
     await queue.upsertJobScheduler(
@@ -71,7 +76,7 @@ export async function scheduleProductSyncForAllTenants(): Promise<void> {
       { pattern: '0 */6 * * *' },
       {
         name: 'product-sync',
-        data: { tenantId: tenant.id, wooCommerceConfig: wooConfig },
+        data: { tenantId: tenant.id },
         opts: defaultJobOptions(),
       },
     );
@@ -80,15 +85,12 @@ export async function scheduleProductSyncForAllTenants(): Promise<void> {
   }
 }
 
-export async function triggerProductSync(
-  tenantId: string,
-  wooConfig: WooCommerceConfig,
-): Promise<string> {
+export async function triggerProductSync(tenantId: string): Promise<string> {
   const queue = getQueue(QUEUE_NAMES.PRODUCT_SYNC);
 
   const job = await queue.add(
     'product-sync-manual',
-    { tenantId, wooCommerceConfig: wooConfig },
+    { tenantId },
     { ...defaultJobOptions(), jobId: `manual-sync-${tenantId}-${Date.now()}` },
   );
 

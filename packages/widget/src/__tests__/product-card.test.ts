@@ -178,6 +178,51 @@ describe('createProductCard', () => {
     expect(element.querySelector('.cf-product-stock')).toBeNull();
     expect(element.querySelector('.cf-product-price-sale')).toBeNull();
   });
+
+  it('does not set href for javascript: URLs on Add to Cart', () => {
+    const product = makeProduct({
+      url: 'javascript:alert(1)',
+      sourceUrl: 'javascript:alert(2)',
+    });
+    const { element } = createProductCard(product, '#009688');
+
+    const atcLink = element.querySelector('.cf-product-atc') as HTMLAnchorElement;
+    expect(atcLink.hasAttribute('href')).toBe(false);
+  });
+
+  it('does not set href for data: URLs on View Details', () => {
+    const product = makeProduct({
+      url: 'data:text/html,<script>alert(1)</script>',
+    });
+    const { element } = createProductCard(product, '#009688');
+
+    const viewLink = element.querySelector('.cf-product-view') as HTMLAnchorElement;
+    expect(viewLink.hasAttribute('href')).toBe(false);
+  });
+
+  it('sets href for valid https URLs', () => {
+    const product = makeProduct({
+      url: 'https://shop.example.com/products/gloves',
+      sourceUrl: 'https://shop.example.com/cart?add=123',
+    });
+    const { element } = createProductCard(product, '#009688');
+
+    const atcLink = element.querySelector('.cf-product-atc') as HTMLAnchorElement;
+    expect(atcLink.href).toBe('https://shop.example.com/cart?add=123');
+
+    const viewLink = element.querySelector('.cf-product-view') as HTMLAnchorElement;
+    expect(viewLink.href).toBe('https://shop.example.com/products/gloves');
+  });
+
+  it('sets href for valid http URLs', () => {
+    const product = makeProduct({
+      url: 'http://shop.example.com/products/gloves',
+    });
+    const { element } = createProductCard(product, '#009688');
+
+    const viewLink = element.querySelector('.cf-product-view') as HTMLAnchorElement;
+    expect(viewLink.href).toBe('http://shop.example.com/products/gloves');
+  });
 });
 
 describe('createProductCardGrid', () => {

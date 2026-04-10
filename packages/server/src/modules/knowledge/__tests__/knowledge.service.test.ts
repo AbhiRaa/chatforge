@@ -4,6 +4,7 @@ import { KnowledgeService } from '../knowledge.service.js';
 const mockEmbed = vi.fn();
 const mockEmbedBatch = vi.fn();
 const mockUpsert = vi.fn();
+const mockBatchUpsert = vi.fn();
 const mockSearch = vi.fn();
 const mockDeleteByDocument = vi.fn();
 
@@ -35,6 +36,7 @@ vi.mock('../../../lib/index.js', () => ({
   }),
   createVectorStore: () => ({
     upsert: mockUpsert,
+    batchUpsert: mockBatchUpsert,
     search: mockSearch,
     deleteByDocument: mockDeleteByDocument,
   }),
@@ -90,7 +92,7 @@ describe('KnowledgeService', () => {
 
       mockCreate.mockResolvedValue(doc);
       mockEmbedBatch.mockResolvedValue([[0.1, 0.2, 0.3]]);
-      mockUpsert.mockResolvedValue(undefined);
+      mockBatchUpsert.mockResolvedValue(undefined);
       mockUpdate.mockResolvedValue({ ...doc, status: 'indexed', chunkCount: 1 });
 
       const result = await service.ingest('tenant-1', {
@@ -102,7 +104,15 @@ describe('KnowledgeService', () => {
 
       expect(mockCreate).toHaveBeenCalledOnce();
       expect(mockEmbedBatch).toHaveBeenCalledWith(['This is a test product description']);
-      expect(mockUpsert).toHaveBeenCalledOnce();
+      expect(mockBatchUpsert).toHaveBeenCalledOnce();
+      expect(mockBatchUpsert).toHaveBeenCalledWith([
+        expect.objectContaining({
+          documentId: 'doc-1',
+          tenantId: 'tenant-1',
+          content: 'This is a test product description',
+          embedding: [0.1, 0.2, 0.3],
+        }),
+      ]);
       expect(mockUpdate).toHaveBeenCalledWith({
         where: { id: 'doc-1' },
         data: { status: 'indexed', chunkCount: 1 },
@@ -208,7 +218,7 @@ describe('KnowledgeService', () => {
       expect(mockFindFirst).toHaveBeenCalledWith({
         where: { id: 'doc-1', tenantId: 'tenant-1' },
       });
-      expect(mockDeleteByDocument).toHaveBeenCalledWith('doc-1');
+      expect(mockDeleteByDocument).toHaveBeenCalledWith('doc-1', 'tenant-1');
       expect(mockDelete).toHaveBeenCalledWith({ where: { id: 'doc-1' } });
     });
 

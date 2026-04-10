@@ -2,6 +2,19 @@ import type { Product, Category, Order, PaginatedResult } from '@chatforge/core'
 import { validateOutboundUrlSync } from '../../lib/url-guard.js';
 import type { PlatformAdapter } from './platform.adapter.js';
 
+type LimitFunction = <T>(fn: () => T | PromiseLike<T>) => Promise<T>;
+let _pLimit: ((concurrency: number) => LimitFunction) | undefined;
+async function getPLimit() {
+  if (!_pLimit) {
+    // Dynamic import avoids TS1479 (ESM-only package in CJS module).
+    // The specifier is in a variable so TypeScript doesn't analyse the target module.
+    const specifier = 'p-limit';
+    const mod = await (import(specifier) as Promise<{ default: (concurrency: number) => LimitFunction }>);
+    _pLimit = mod.default;
+  }
+  return _pLimit!;
+}
+
 export interface WooCommerceConfig {
   url: string;
   consumerKey: string;
@@ -9,11 +22,8 @@ export interface WooCommerceConfig {
   /** Max requests per second to WooCommerce API. Default: 5 */
   rateLimit?: number;
   /**
-   * Authentication method. Default: 'header'.
-   * - 'header': HTTP Basic Auth via Authorization header (recommended for HTTPS)
-   * - 'query': Pass consumer_key & consumer_secret as query params
-   *   Use this if the server doesn't parse Authorization headers correctly
-   *   (e.g. "Consumer key is missing" error on HTTPS).
+   * @deprecated Authentication always uses HTTP Basic Auth header.
+   * This property is ignored and kept only for backward compatibility.
    */
   authMethod?: 'header' | 'query';
 }
@@ -114,20 +124,25 @@ const BASE_DELAY_MS = 1000;
 
 export class WooCommerceAdapter implements PlatformAdapter {
   private readonly baseUrl: string;
-  private readonly authMethod: 'header' | 'query';
   private readonly authHeader: string;
-  private readonly authQuery: string;
   private lastRequestTime = 0;
   private readonly minRequestInterval: number;
+  private _concurrencyLimit: LimitFunction | undefined;
+
+  private async getConcurrencyLimit() {
+    if (!this._concurrencyLimit) {
+      const pLimit = await getPLimit();
+      this._concurrencyLimit = pLimit(5);
+    }
+    return this._concurrencyLimit;
+  }
 
   constructor(config: WooCommerceConfig) {
     validateOutboundUrlSync(config.url);
     this.baseUrl = `${config.url.replace(/\/$/, '')}/wp-json/wc/v3`;
-    this.authMethod = config.authMethod ?? 'header';
     this.authHeader =
       'Basic ' +
       Buffer.from(`${config.consumerKey}:${config.consumerSecret}`).toString('base64');
-    this.authQuery = `consumer_key=${encodeURIComponent(config.consumerKey)}&consumer_secret=${encodeURIComponent(config.consumerSecret)}`;
     this.minRequestInterval = 1000 / (config.rateLimit ?? 5);
   }
 
@@ -141,7 +156,10 @@ export class WooCommerceAdapter implements PlatformAdapter {
     const total = parseInt(totalStr, 10);
     const totalPages = parseInt(totalPagesStr, 10);
 
-    const products = await Promise.all(response.data.map((p) => this.mapProduct(p)));
+    const limit = await this.getConcurrencyLimit();
+    const products = await Promise.all(
+      response.data.map((p) => limit(() => this.mapProduct(p))),
+    );
 
     return { items: products, total, page, perPage, totalPages };
   }
@@ -155,7 +173,10 @@ export class WooCommerceAdapter implements PlatformAdapter {
     const response = await this.request<WcProduct[]>(
       `/products?search=${encodeURIComponent(query)}&status=publish&per_page=20`,
     );
-    return Promise.all(response.data.map((p) => this.mapProduct(p)));
+    const limit = await this.getConcurrencyLimit();
+    return Promise.all(
+      response.data.map((p) => limit(() => this.mapProduct(p))),
+    );
   }
 
   async getCategories(): Promise<Category[]> {
@@ -286,14 +307,8 @@ export class WooCommerceAdapter implements PlatformAdapter {
   ): Promise<{ data: T; headers: Record<string, string> }> {
     await this.throttle();
 
-    const separator = path.includes('?') ? '&' : '?';
-    const url =
-      this.authMethod === 'query'
-        ? `${this.baseUrl}${path}${separator}${this.authQuery}`
-        : `${this.baseUrl}${path}`;
-
-    const requestHeaders: Record<string, string> =
-      this.authMethod === 'header' ? { Authorization: this.authHeader } : {};
+    const url = `${this.baseUrl}${path}`;
+    const requestHeaders: Record<string, string> = { Authorization: this.authHeader };
 
     let lastError: Error | undefined;
 

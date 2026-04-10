@@ -15,13 +15,14 @@ export interface AnalyticsAggregationJobData {
 async function processAnalyticsAggregation(
   job: Job<AnalyticsAggregationJobData>,
 ): Promise<void> {
-  const { tenantId, date } = job.data;
-  logger.info({ tenantId, date, jobId: job.id }, 'Starting analytics aggregation');
+  const { tenantId } = job.data;
+  const dateStr = job.data.date || new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+  logger.info({ tenantId, date: dateStr, jobId: job.id }, 'Starting analytics aggregation');
 
   const db = getDatabase();
 
-  const dayStart = new Date(date + 'T00:00:00.000Z');
-  const dayEnd = new Date(date + 'T23:59:59.999Z');
+  const dayStart = new Date(dateStr + 'T00:00:00.000Z');
+  const dayEnd = new Date(dateStr + 'T23:59:59.999Z');
 
   // Fetch all conversations for the day
   const conversations = await db.conversation.findMany({
@@ -174,7 +175,7 @@ async function processAnalyticsAggregation(
   });
 
   logger.info(
-    { tenantId, date, totalChats, uniqueVisitors, resolutionRate },
+    { tenantId, date: dateStr, totalChats, uniqueVisitors, resolutionRate },
     'Analytics aggregation completed',
   );
 }
