@@ -62,6 +62,7 @@ model User {
 model RefreshToken {
   id        String   @id @default(uuid())
   token     String   @unique
+  tokenHash String?  @map("token_hash")
   userId    String   @map("user_id")
   expiresAt DateTime @map("expires_at")
   createdAt DateTime @default(now()) @map("created_at")
@@ -69,6 +70,7 @@ model RefreshToken {
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId])
+  @@index([tokenHash])
   @@map("refresh_tokens")
 }
 
@@ -92,6 +94,7 @@ model Conversation {
 
   @@index([tenantId])
   @@index([visitorId])
+  @@index([tenantId, startedAt])
   @@map("conversations")
 }
 
@@ -106,6 +109,7 @@ model ChatMessage {
   conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
 
   @@index([conversationId])
+  @@index([conversationId, role, createdAt])
   @@map("chat_messages")
 }
 
@@ -179,6 +183,7 @@ model AnalyticsEvent {
 
   @@index([tenantId])
   @@index([eventType])
+  @@index([tenantId, createdAt])
   @@map("analytics_events")
 }
 

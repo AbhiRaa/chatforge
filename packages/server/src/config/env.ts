@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-const EnvSchema = z.object({
+export const EnvSchema = z.object({
   NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
   PORT: z.coerce.number().default(3000),
   API_BASE_URL: z.string().url().default('http://localhost:3000'),
@@ -30,6 +30,9 @@ const EnvSchema = z.object({
 
 export type Env = z.infer<typeof EnvSchema>;
 
+let _env: Env | undefined;
+
 export function parseEnv(): Env {
-  return EnvSchema.parse(process.env);
+  if (!_env) _env = EnvSchema.parse(process.env);
+  return _env;
 }
