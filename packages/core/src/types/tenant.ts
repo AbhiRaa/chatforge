@@ -13,6 +13,8 @@ export const TenantConfigSchema = z.object({
   avatar: z.string().url().optional(),
   welcomeMessage: z.string().optional(),
   contactInfo: z.string().optional(),
+  botName: z.string().optional(),
+  companyName: z.string().optional(),
 });
 export type TenantConfig = z.infer<typeof TenantConfigSchema>;
 

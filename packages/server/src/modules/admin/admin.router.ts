@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { requireAuth } from '../../middleware/index.js';
+import { requireAuth, requireAdminOrAbove, requireOwnerOrAbove } from '../../middleware/index.js';
 import { AdminController } from './admin.controller.js';
 import { AdminService } from './admin.service.js';
 
@@ -8,7 +8,7 @@ export function createAdminRouter(): Router {
   const service = new AdminService();
   const controller = new AdminController(service);
 
-  router.use(requireAuth);
+  router.use(requireAuth, requireAdminOrAbove);
 
   router.get('/dashboard', (req, res, next) => {
     controller.getDashboardMetrics(req, res).catch(next);
@@ -30,7 +30,7 @@ export function createAdminRouter(): Router {
     controller.getWidgetConfig(req, res).catch(next);
   });
 
-  router.put('/widget-config', (req, res, next) => {
+  router.put('/widget-config', requireOwnerOrAbove, (req, res, next) => {
     controller.updateWidgetConfig(req, res).catch(next);
   });
 

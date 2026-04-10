@@ -16,8 +16,8 @@ model Tenant {
   domain         String?  @unique
   platform       Platform @default(CUSTOM)
   siteUrl        String?  @map("site_url")
-  apiKey         String   @unique @map("api_key")
-  apiKeyHash     String   @map("api_key_hash")
+  apiKey         String?  @unique @map("api_key")
+  apiKeyHash     String?  @map("api_key_hash")
   config         Json     @default("{}")
   settings       Json     @default("{}")
   createdAt      DateTime @default(now()) @map("created_at")
@@ -30,6 +30,8 @@ model Tenant {
   events         AnalyticsEvent[]
   leads          Lead[]
   analyticsDaily AnalyticsDaily[]
+  apiKeys        ApiKey[]
+  usage          TenantUsage[]
 
   @@map("tenants")
 }
@@ -222,4 +224,42 @@ model AnalyticsDaily {
   @@unique([tenantId, date])
   @@index([tenantId])
   @@map("analytics_daily")
+}
+
+model ApiKey {
+  id         String     @id @default(uuid())
+  tenantId   String     @map("tenant_id")
+  type       ApiKeyType
+  keyPrefix  String     @map("key_prefix")
+  keyHash    String     @unique @map("key_hash")
+  label      String?
+  lastUsedAt DateTime?  @map("last_used_at")
+  revokedAt  DateTime?  @map("revoked_at")
+  createdAt  DateTime   @default(now()) @map("created_at")
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId])
+  @@map("api_keys")
+}
+
+enum ApiKeyType {
+  publishable
+  secret
+}
+
+model TenantUsage {
+  id            String   @id @default(uuid())
+  tenantId      String   @map("tenant_id")
+  date          DateTime @db.Date
+  totalMessages Int      @default(0) @map("total_messages")
+  totalTokens   Int      @default(0) @map("total_tokens")
+  totalStorage  Int      @default(0) @map("total_storage")
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, date])
+  @@index([tenantId])
+  @@map("tenant_usage")
 }

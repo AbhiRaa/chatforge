@@ -13,8 +13,11 @@ import { createKnowledgeRouter } from './modules/knowledge/knowledge.router.js';
 import { createIntegrationRouter } from './modules/integration/integration.router.js';
 import { createWidgetRouter } from './modules/widget/widget.router.js';
 import { createAdminRouter } from './modules/admin/admin.router.js';
+import { createOnboardingRouter } from './modules/onboarding/onboarding.router.js';
+import { createUsageRouter } from './modules/usage/usage.router.js';
 import { startSyncWorker, scheduleProductSyncForAllTenants } from './modules/integration/sync.worker.js';
 import { startAnalyticsWorker, scheduleAnalyticsAggregation } from './modules/analytics/analytics.worker.js';
+import { startUsageWorker, scheduleUsageFlush } from './modules/usage/usage.worker.js';
 
 export function createApp(): { app: Express; logger: pino.Logger; env: Env } {
   const env = parseEnv();
@@ -40,6 +43,8 @@ export function createApp(): { app: Express; logger: pino.Logger; env: Env } {
   app.use('/api/integration', resolveTenant, createIntegrationRouter());
   app.use('/api/widget', createWidgetRouter());
   app.use('/api/admin', createAdminRouter());
+  app.use('/api/admin', createOnboardingRouter());
+  app.use('/api/admin/usage', createUsageRouter());
   app.use('/api/admin/jobs', createIntegrationRouter());
 
   app.use(errorHandler);
@@ -60,6 +65,11 @@ app.listen(env.PORT, () => {
     startAnalyticsWorker();
     scheduleAnalyticsAggregation().catch((err) => {
       logger.error({ error: err }, 'Failed to schedule analytics aggregation jobs');
+    });
+
+    startUsageWorker();
+    scheduleUsageFlush().catch((err) => {
+      logger.error({ error: err }, 'Failed to schedule usage flush jobs');
     });
   }
 });

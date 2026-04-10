@@ -44,6 +44,12 @@ vi.mock('../../knowledge/knowledge.service.js', () => ({
   },
 }));
 
+vi.mock('../../usage/usage.service.js', () => ({
+  UsageService: class {
+    trackMessage = vi.fn().mockResolvedValue(undefined);
+  },
+}));
+
 const mockLeadFindFirst = vi.fn();
 const mockLeadCreate = vi.fn();
 const mockConversationUpdate = vi.fn();

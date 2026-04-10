@@ -4,6 +4,7 @@ import { parseEnv } from '../../config/env.js';
 export const QUEUE_NAMES = {
   PRODUCT_SYNC: 'product-sync',
   ANALYTICS_AGGREGATION: 'analytics-aggregation',
+  USAGE_FLUSH: 'usage-flush',
 } as const;
 
 let connection: { host: string; port: number } | undefined;

@@ -10,6 +10,7 @@ import {
 } from '../integration/order-tracking.service.js';
 import type { ProductSearchResult } from './productSearch.service.js';
 import type { SendMessageInput } from './chat.schema.js';
+import { UsageService } from '../usage/usage.service.js';
 
 export interface TenantConfig {
   name: string;
@@ -149,6 +150,7 @@ export class ChatService {
   private readonly llmProvider: LLMProvider;
   private readonly knowledgeService: KnowledgeService;
   private readonly orderTrackingService: OrderTrackingService;
+  private readonly usageService: UsageService;
   private productSearchService: {
     searchProducts(tenantId: string, query: string, limit?: number): Promise<ProductSearchResult[]>;
   } | null = null;
@@ -160,6 +162,7 @@ export class ChatService {
     this.llmProvider = createLLMProvider(env.LLM_PROVIDER, apiKey);
     this.knowledgeService = new KnowledgeService();
     this.orderTrackingService = new OrderTrackingService();
+    this.usageService = new UsageService();
   }
 
   setProductSearchService(service: {
@@ -350,6 +353,7 @@ export class ChatService {
     const conversationId = conversation.id;
     const handoffContact = tenantConfig.handoffContact ?? tenantConfig.contactInfo;
     const currentFailedAttempts = failedAttempts;
+    const usageService = this.usageService;
 
     async function* tokenGenerator(): AsyncIterable<string> {
       let fullContent = '';
@@ -385,6 +389,10 @@ export class ChatService {
           metadata: metadata as Record<string, string | number | boolean | string[]>,
         },
       });
+
+      // Track usage (fire-and-forget)
+      const tokenEstimate = Math.ceil(fullContent.length / 4);
+      usageService.trackMessage(tenantId, tokenEstimate).catch(() => {});
 
       // If this is the 2nd+ uncertain response, trigger handoff suggestion
       if (isUncertain && currentFailedAttempts >= 1 && handoffContact) {

@@ -10,6 +10,7 @@ export interface WidgetConfig {
 
 export interface TenantWidgetConfig {
   tenantName: string;
+  botName?: string;
   theme: WidgetTheme;
   avatar?: string;
   welcomeMessage: string;

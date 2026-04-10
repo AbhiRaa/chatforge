@@ -22,6 +22,8 @@ export type UpdateTenantInput = z.infer<typeof UpdateTenantSchema>;
 
 export const WidgetConfigSchema = z.object({
   tenantName: z.string().optional(),
+  botName: z.string().optional(),
+  companyName: z.string().optional(),
   theme: z.object({
     primaryColor: z.string().optional(),
     secondaryColor: z.string().optional(),

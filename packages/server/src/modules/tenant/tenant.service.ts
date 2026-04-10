@@ -4,8 +4,12 @@ import { generateId } from '@chatforge/core';
 import { getDatabase } from '../../config/database.js';
 import type { CreateTenantInput, UpdateTenantInput } from './tenant.schema.js';
 
+export interface CreateTenantOptions {
+  skipLegacyKey?: boolean;
+}
+
 export class TenantService {
-  async create(input: CreateTenantInput) {
+  async create(input: CreateTenantInput, options?: CreateTenantOptions) {
     const db = getDatabase();
 
     const existing = await db.tenant.findUnique({ where: { slug: input.slug } });
@@ -15,8 +19,13 @@ export class TenantService {
       throw error;
     }
 
-    const apiKey = `cf_${crypto.randomBytes(32).toString('hex')}`;
-    const apiKeyHash = crypto.createHash('sha256').update(apiKey).digest('hex');
+    let apiKey: string | undefined;
+    let apiKeyHash: string | undefined;
+
+    if (!options?.skipLegacyKey) {
+      apiKey = `cf_${crypto.randomBytes(32).toString('hex')}`;
+      apiKeyHash = crypto.createHash('sha256').update(apiKey).digest('hex');
+    }
 
     const tenant = await db.tenant.create({
       data: {
@@ -24,12 +33,12 @@ export class TenantService {
         name: input.name,
         slug: input.slug,
         domain: input.domain,
-        apiKey,
-        apiKeyHash,
+        apiKey: apiKey ?? null,
+        apiKeyHash: apiKeyHash ?? null,
       },
     });
 
-    return { ...tenant, apiKey };
+    return { ...tenant, apiKey: apiKey ?? null };
   }
 
   async getById(id: string) {

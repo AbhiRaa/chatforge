@@ -47,3 +47,6 @@ export const requireRole = (...roles: string[]): RequestHandler => {
     next();
   };
 };
+
+export const requireOwnerOrAbove: RequestHandler = requireRole('owner');
+export const requireAdminOrAbove: RequestHandler = requireRole('owner', 'admin');

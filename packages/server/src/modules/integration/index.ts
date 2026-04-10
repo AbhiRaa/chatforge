@@ -4,6 +4,9 @@ export {
   WooCommerceApiError,
   type WooCommerceConfig,
 } from './woocommerce.adapter.js';
+export { ShopifyAdapter, NotImplementedError, type ShopifyConfig } from './shopify.adapter.js';
+export { CustomAdapter, type CustomPlatformConfig } from './custom.adapter.js';
+export { createPlatformAdapter } from './adapter.factory.js';
 export { ShiprocketAdapter, type ShiprocketConfig } from './shiprocket.adapter.js';
 export { SyncService, productToDocument, hashContent } from './sync.service.js';
 export { OrderTrackingService, type OrderTrackingConfig } from './order-tracking.service.js';

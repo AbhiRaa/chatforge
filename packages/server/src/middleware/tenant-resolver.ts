@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import type { RequestHandler } from 'express';
 import { getDatabase } from '../config/database.js';
 import { HTTP_STATUS } from '@chatforge/core';
@@ -12,6 +13,29 @@ export const resolveTenant: RequestHandler = async (req, res, next) => {
     }
 
     const prisma = getDatabase();
+    const keyHash = crypto.createHash('sha256').update(apiKey).digest('hex');
+
+    // Try new ApiKey table first
+    const apiKeyRecord = await prisma.apiKey.findUnique({
+      where: { keyHash },
+      include: { tenant: true },
+    });
+
+    if (apiKeyRecord && !apiKeyRecord.revokedAt) {
+      res.locals.tenantId = apiKeyRecord.tenantId;
+      res.locals.tenant = apiKeyRecord.tenant;
+      res.locals.keyType = apiKeyRecord.type;
+
+      // Fire-and-forget lastUsedAt update
+      prisma.apiKey
+        .update({ where: { id: apiKeyRecord.id }, data: { lastUsedAt: new Date() } })
+        .catch(() => {});
+
+      next();
+      return;
+    }
+
+    // Fall back to legacy Tenant.apiKey for backward compatibility
     const tenant = await prisma.tenant.findUnique({ where: { apiKey } });
 
     if (!tenant) {
@@ -21,6 +45,7 @@ export const resolveTenant: RequestHandler = async (req, res, next) => {
 
     res.locals.tenantId = tenant.id;
     res.locals.tenant = tenant;
+    res.locals.keyType = 'publishable';
 
     next();
   } catch (err) {

@@ -28,7 +28,7 @@ export function createChatWindow(
   container.setAttribute('role', 'dialog');
   container.setAttribute('aria-label', `Chat with ${tenantConfig.tenantName}`);
 
-  const header = createHeader(tenantConfig.tenantName, tenantConfig.avatar, onClose);
+  const header = createHeader(tenantConfig.botName ?? tenantConfig.tenantName, tenantConfig.avatar, onClose);
   const messageList = createMessageList();
   const inputArea = createInputArea(onSend);
 

@@ -52,12 +52,12 @@ export async function scheduleProductSyncForAllTenants(): Promise<void> {
 
   const tenants = await db.tenant.findMany({
     where: { platform: 'WOOCOMMERCE' },
-    select: { id: true, siteUrl: true, config: true },
+    select: { id: true, siteUrl: true, settings: true },
   });
 
   for (const tenant of tenants) {
-    const config = tenant.config as Record<string, unknown>;
-    const wooConfig = config['woocommerce'] as WooCommerceConfig | undefined;
+    const settings = (tenant.settings ?? {}) as Record<string, unknown>;
+    const wooConfig = settings['woocommerce'] as WooCommerceConfig | undefined;
 
     if (!wooConfig?.url || !wooConfig?.consumerKey || !wooConfig?.consumerSecret) {
       logger.warn({ tenantId: tenant.id }, 'Skipping tenant — missing WooCommerce config');
