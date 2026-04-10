@@ -22,6 +22,10 @@ vi.mock('@chatforge/core', () => ({
   generateId: () => 'test-uuid',
 }));
 
+vi.mock('../../../lib/url-guard.js', () => ({
+  validateOutboundUrl: vi.fn().mockResolvedValue(undefined),
+}));
+
 import { LeadService } from '../lead.service.js';
 
 describe('LeadService', () => {

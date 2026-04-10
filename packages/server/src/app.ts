@@ -45,7 +45,6 @@ export function createApp(): { app: Express; logger: pino.Logger; env: Env } {
   app.use('/api/admin', createAdminRouter());
   app.use('/api/admin', createOnboardingRouter());
   app.use('/api/admin/usage', createUsageRouter());
-  app.use('/api/admin/jobs', createIntegrationRouter());
 
   app.use(errorHandler);
 

@@ -1,4 +1,5 @@
 import type { Product, Category, Order, PaginatedResult } from '@chatforge/core';
+import { validateOutboundUrlSync } from '../../lib/url-guard.js';
 import type { PlatformAdapter } from './platform.adapter.js';
 
 export interface WooCommerceConfig {
@@ -120,6 +121,7 @@ export class WooCommerceAdapter implements PlatformAdapter {
   private readonly minRequestInterval: number;
 
   constructor(config: WooCommerceConfig) {
+    validateOutboundUrlSync(config.url);
     this.baseUrl = `${config.url.replace(/\/$/, '')}/wp-json/wc/v3`;
     this.authMethod = config.authMethod ?? 'header';
     this.authHeader =

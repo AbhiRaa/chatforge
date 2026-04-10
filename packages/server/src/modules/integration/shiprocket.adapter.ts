@@ -1,4 +1,5 @@
 import type { ShipmentTracking } from '@chatforge/core';
+import { validateOutboundUrlSync } from '../../lib/url-guard.js';
 
 export interface ShiprocketConfig {
   email: string;
@@ -49,7 +50,11 @@ export class ShiprocketAdapter {
   private tokenExpiry = 0;
 
   constructor(private readonly config: ShiprocketConfig) {
-    this.baseUrl = (config.baseUrl ?? 'https://apiv2.shiprocket.in/v1/external').replace(/\/$/, '');
+    const baseUrl = (config.baseUrl ?? 'https://apiv2.shiprocket.in/v1/external').replace(/\/$/, '');
+    if (config.baseUrl) {
+      validateOutboundUrlSync(config.baseUrl);
+    }
+    this.baseUrl = baseUrl;
   }
 
   async trackByAwb(awbCode: string): Promise<ShipmentTracking | null> {

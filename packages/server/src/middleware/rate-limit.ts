@@ -9,8 +9,8 @@ export function createRateLimiter(windowMs: number, maxRequests: number): Reques
     try {
       const redis = getRedis();
       const tenantId = res.locals.tenantId as string | undefined;
-      const visitorId = req.body?.visitorId || req.ip || 'unknown';
-      const key = `ratelimit:${tenantId ?? 'global'}:${visitorId}`;
+      const clientIp = req.ip || 'unknown';
+      const key = `ratelimit:${tenantId ?? 'global'}:${clientIp}`;
 
       const count = await redis.incr(key);
 

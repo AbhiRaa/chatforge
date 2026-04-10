@@ -1,6 +1,7 @@
 import type { Request, Response } from 'express';
 import { HTTP_STATUS } from '@chatforge/core';
 import { AdminService } from './admin.service.js';
+import { WidgetConfigSchema } from '../tenant/tenant.schema.js';
 
 export class AdminController {
   constructor(private readonly adminService: AdminService) {}
@@ -49,7 +50,8 @@ export class AdminController {
 
   async updateWidgetConfig(req: Request, res: Response): Promise<void> {
     const tenantId = req.user!.tenantId;
-    const tenant = await this.adminService.updateWidgetConfig(tenantId, req.body);
+    const input = WidgetConfigSchema.parse(req.body);
+    const tenant = await this.adminService.updateWidgetConfig(tenantId, input);
     res.status(HTTP_STATUS.OK).json(tenant.config);
   }
 

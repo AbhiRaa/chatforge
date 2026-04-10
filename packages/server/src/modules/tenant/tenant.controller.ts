@@ -14,17 +14,26 @@ export class TenantController {
 
   async getById(req: Request, res: Response): Promise<void> {
     const id = String(req.params['id']);
+    if (id !== req.user!.tenantId) {
+      res.status(HTTP_STATUS.FORBIDDEN).json({ error: 'Access denied' });
+      return;
+    }
     const tenant = await this.tenantService.getById(id);
     res.status(HTTP_STATUS.OK).json(tenant);
   }
 
-  async list(_req: Request, res: Response): Promise<void> {
-    const tenants = await this.tenantService.list();
-    res.status(HTTP_STATUS.OK).json(tenants);
+  async list(req: Request, res: Response): Promise<void> {
+    const tenantId = req.user!.tenantId;
+    const tenant = await this.tenantService.getById(tenantId);
+    res.status(HTTP_STATUS.OK).json(tenant ? [tenant] : []);
   }
 
   async update(req: Request, res: Response): Promise<void> {
     const id = String(req.params['id']);
+    if (id !== req.user!.tenantId) {
+      res.status(HTTP_STATUS.FORBIDDEN).json({ error: 'Access denied' });
+      return;
+    }
     const input = UpdateTenantSchema.parse(req.body);
     const tenant = await this.tenantService.update(id, input);
     res.status(HTTP_STATUS.OK).json(tenant);
@@ -32,6 +41,10 @@ export class TenantController {
 
   async delete(req: Request, res: Response): Promise<void> {
     const id = String(req.params['id']);
+    if (id !== req.user!.tenantId) {
+      res.status(HTTP_STATUS.FORBIDDEN).json({ error: 'Access denied' });
+      return;
+    }
     await this.tenantService.delete(id);
     res.status(HTTP_STATUS.NO_CONTENT).send();
   }

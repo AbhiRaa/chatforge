@@ -7,8 +7,8 @@ import { triggerProductSync } from './sync.worker.js';
 import type { WooCommerceConfig } from './woocommerce.adapter.js';
 
 export class IntegrationController {
-  async triggerSync(req: Request, res: Response): Promise<void> {
-    const tenantId = (req.body.tenantId as string) ?? (res.locals['tenantId'] as string);
+  async triggerSync(_req: Request, res: Response): Promise<void> {
+    const tenantId = res.locals['tenantId'] as string;
 
     if (!tenantId) {
       res.status(HTTP_STATUS.BAD_REQUEST).json({ error: 'tenantId is required' });

@@ -2,6 +2,7 @@ import { generateId } from '@chatforge/core';
 import pino from 'pino';
 
 import { getDatabase } from '../../config/database.js';
+import { validateOutboundUrl } from '../../lib/url-guard.js';
 
 const logger = pino({ name: 'lead-service' });
 
@@ -88,6 +89,8 @@ export class LeadService {
     const db = getDatabase();
 
     try {
+      await validateOutboundUrl(url);
+
       const response = await fetch(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
