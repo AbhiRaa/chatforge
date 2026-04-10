@@ -1,0 +1,46 @@
+import { Router } from 'express';
+import { requireAuth } from '../../middleware/index.js';
+import { AdminController } from './admin.controller.js';
+import { AdminService } from './admin.service.js';
+
+export function createAdminRouter(): Router {
+  const router = Router();
+  const service = new AdminService();
+  const controller = new AdminController(service);
+
+  router.use(requireAuth);
+
+  router.get('/dashboard', (req, res, next) => {
+    controller.getDashboardMetrics(req, res).catch(next);
+  });
+
+  router.get('/conversations', (req, res, next) => {
+    controller.listConversations(req, res).catch(next);
+  });
+
+  router.get('/conversations/:id', (req, res, next) => {
+    controller.getConversation(req, res).catch(next);
+  });
+
+  router.get('/analytics', (req, res, next) => {
+    controller.getAnalytics(req, res).catch(next);
+  });
+
+  router.get('/widget-config', (req, res, next) => {
+    controller.getWidgetConfig(req, res).catch(next);
+  });
+
+  router.put('/widget-config', (req, res, next) => {
+    controller.updateWidgetConfig(req, res).catch(next);
+  });
+
+  router.get('/knowledge', (req, res, next) => {
+    controller.getKnowledgeDocuments(req, res).catch(next);
+  });
+
+  router.get('/integrations', (req, res, next) => {
+    controller.getIntegrationStatus(req, res).catch(next);
+  });
+
+  return router;
+}

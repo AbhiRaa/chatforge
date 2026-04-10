@@ -15,6 +15,26 @@ export const UpdateTenantSchema = z.object({
   name: z.string().min(1).optional(),
   domain: z.string().optional(),
   settings: z.record(z.unknown()).optional(),
+  config: z.record(z.unknown()).optional(),
 });
 
 export type UpdateTenantInput = z.infer<typeof UpdateTenantSchema>;
+
+export const WidgetConfigSchema = z.object({
+  tenantName: z.string().optional(),
+  theme: z.object({
+    primaryColor: z.string().optional(),
+    secondaryColor: z.string().optional(),
+    fontFamily: z.string().optional(),
+    borderRadius: z.string().optional(),
+  }).optional(),
+  avatar: z.string().optional(),
+  welcomeMessage: z.string().optional(),
+  quickActions: z.array(z.string()).optional(),
+  proactiveTrigger: z.object({
+    message: z.string(),
+    delayMs: z.number(),
+  }).optional(),
+});
+
+export type WidgetConfigInput = z.infer<typeof WidgetConfigSchema>;
