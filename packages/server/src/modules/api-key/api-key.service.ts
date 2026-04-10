@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { generateId } from '@chatforge/core';
 
 import { getDatabase } from '../../config/database.js';
+import { AppError } from '../../lib/errors.js';
 import type { CreateApiKeyInput } from './api-key.schema.js';
 
 export interface ApiKeyRecord {
@@ -84,9 +85,7 @@ export class ApiKeyService {
     });
 
     if (!key) {
-      const error = new Error('API key not found');
-      (error as Error & { statusCode?: number }).statusCode = 404;
-      throw error;
+      throw new AppError('API key not found', 404, 'API_KEY_NOT_FOUND');
     }
 
     await db.apiKey.update({
@@ -103,9 +102,7 @@ export class ApiKeyService {
     });
 
     if (!oldKey) {
-      const error = new Error('API key not found');
-      (error as Error & { statusCode?: number }).statusCode = 404;
-      throw error;
+      throw new AppError('API key not found', 404, 'API_KEY_NOT_FOUND');
     }
 
     await db.apiKey.update({

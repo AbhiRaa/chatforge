@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { generateId } from '@chatforge/core';
 
 import { getDatabase } from '../../config/database.js';
+import { AppError } from '../../lib/errors.js';
 import type { CreateTenantInput, UpdateTenantInput } from './tenant.schema.js';
 
 export interface CreateTenantOptions {
@@ -14,9 +15,7 @@ export class TenantService {
 
     const existing = await db.tenant.findUnique({ where: { slug: input.slug } });
     if (existing) {
-      const error = new Error(`Tenant with slug "${input.slug}" already exists`);
-      (error as Error & { statusCode?: number }).statusCode = 409;
-      throw error;
+      throw new AppError(`Tenant with slug "${input.slug}" already exists`, 409, 'TENANT_SLUG_EXISTS');
     }
 
     let apiKey: string | undefined;
@@ -47,9 +46,7 @@ export class TenantService {
     const tenant = await db.tenant.findUnique({ where: { id } });
 
     if (!tenant) {
-      const error = new Error('Tenant not found');
-      (error as Error & { statusCode?: number }).statusCode = 404;
-      throw error;
+      throw new AppError('Tenant not found', 404, 'TENANT_NOT_FOUND');
     }
 
     return tenant;
@@ -65,9 +62,7 @@ export class TenantService {
 
     const tenant = await db.tenant.findUnique({ where: { id } });
     if (!tenant) {
-      const error = new Error('Tenant not found');
-      (error as Error & { statusCode?: number }).statusCode = 404;
-      throw error;
+      throw new AppError('Tenant not found', 404, 'TENANT_NOT_FOUND');
     }
 
     return db.tenant.update({
@@ -86,9 +81,7 @@ export class TenantService {
 
     const tenant = await db.tenant.findUnique({ where: { id } });
     if (!tenant) {
-      const error = new Error('Tenant not found');
-      (error as Error & { statusCode?: number }).statusCode = 404;
-      throw error;
+      throw new AppError('Tenant not found', 404, 'TENANT_NOT_FOUND');
     }
 
     await db.tenant.delete({ where: { id } });
@@ -99,9 +92,7 @@ export class TenantService {
     const tenant = await db.tenant.findUnique({ where: { id: tenantId } });
 
     if (!tenant) {
-      const error = new Error('Tenant not found');
-      (error as Error & { statusCode?: number }).statusCode = 404;
-      throw error;
+      throw new AppError('Tenant not found', 404, 'TENANT_NOT_FOUND');
     }
 
     return tenant.config;

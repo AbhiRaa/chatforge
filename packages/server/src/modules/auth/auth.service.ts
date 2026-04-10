@@ -5,6 +5,7 @@ import { generateId } from '@chatforge/core';
 
 import { getDatabase } from '../../config/database.js';
 import { parseEnv } from '../../config/env.js';
+import { AppError } from '../../lib/errors.js';
 import type { LoginInput, RegisterInput, RefreshTokenInput } from './auth.schema.js';
 
 export interface AuthTokens {
@@ -36,7 +37,7 @@ export class AuthService {
     });
 
     if (!tenant) {
-      throw createAuthError('Invalid credentials');
+      throw new AppError('Invalid credentials', 401, 'INVALID_CREDENTIALS');
     }
 
     const user = await db.user.findUnique({
@@ -44,12 +45,12 @@ export class AuthService {
     });
 
     if (!user) {
-      throw createAuthError('Invalid credentials');
+      throw new AppError('Invalid credentials', 401, 'INVALID_CREDENTIALS');
     }
 
     const validPassword = await bcrypt.compare(input.password, user.password);
     if (!validPassword) {
-      throw createAuthError('Invalid credentials');
+      throw new AppError('Invalid credentials', 401, 'INVALID_CREDENTIALS');
     }
 
     return this.generateTokens(user.id, tenant.id, user.role, {
@@ -69,9 +70,7 @@ export class AuthService {
     });
 
     if (!tenant) {
-      const error = new Error('Tenant not found');
-      (error as Error & { statusCode?: number }).statusCode = 404;
-      throw error;
+      throw new AppError('Tenant not found', 404, 'TENANT_NOT_FOUND');
     }
 
     const existing = await db.user.findUnique({
@@ -79,9 +78,7 @@ export class AuthService {
     });
 
     if (existing) {
-      const error = new Error('Email already registered');
-      (error as Error & { statusCode?: number }).statusCode = 409;
-      throw error;
+      throw new AppError('Email already registered', 409, 'EMAIL_ALREADY_REGISTERED');
     }
 
     const hashedPassword = await bcrypt.hash(input.password, SALT_ROUNDS);
@@ -131,7 +128,7 @@ export class AuthService {
       if (storedToken) {
         await db.refreshToken.delete({ where: { id: storedToken.id } });
       }
-      throw createAuthError('Invalid or expired refresh token');
+      throw new AppError('Invalid or expired refresh token', 401, 'INVALID_REFRESH_TOKEN');
     }
 
     await db.refreshToken.delete({ where: { id: storedToken.id } });
@@ -178,12 +175,6 @@ export class AuthService {
 
     return { accessToken, refreshToken, user };
   }
-}
-
-function createAuthError(message: string): Error & { statusCode: number } {
-  const error = new Error(message) as Error & { statusCode: number };
-  error.statusCode = 401;
-  return error;
 }
 
 function parseDuration(duration: string): number {

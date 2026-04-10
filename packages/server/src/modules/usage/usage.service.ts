@@ -34,44 +34,54 @@ export class UsageService {
     const redis = getRedis();
     const db = getDatabase();
 
+    // Collect all keys
+    const allKeys: string[] = [];
     let cursor = '0';
     do {
       const [nextCursor, keys] = await redis.scan(cursor, 'MATCH', 'usage:*', 'COUNT', 100);
       cursor = nextCursor;
-
-      for (const key of keys) {
-        const data = await redis.hgetall(key);
-        const messages = parseInt(data['messages'] ?? '0', 10);
-        const tokens = parseInt(data['tokens'] ?? '0', 10);
-
-        if (messages === 0 && tokens === 0) continue;
-
-        // Parse tenant ID and date from key: usage:{tenantId}:{YYYY-MM-DD}
-        const parts = key.split(':');
-        const tenantId = parts[1]!;
-        const dateStr = parts[2]!;
-        const date = new Date(dateStr);
-
-        await db.tenantUsage.upsert({
-          where: {
-            tenantId_date: { tenantId, date },
-          },
-          create: {
-            id: generateId(),
-            tenantId,
-            date,
-            totalMessages: messages,
-            totalTokens: tokens,
-          },
-          update: {
-            totalMessages: { increment: messages },
-            totalTokens: { increment: tokens },
-          },
-        });
-
-        await redis.del(key);
-      }
+      allKeys.push(...keys);
     } while (cursor !== '0');
+
+    if (allKeys.length === 0) return;
+
+    // Pipeline all HGETALL calls
+    const pipeline = redis.pipeline();
+    for (const key of allKeys) {
+      pipeline.hgetall(key);
+    }
+    const results = await pipeline.exec();
+
+    // Parallelize DB upserts
+    const upserts = allKeys.map(async (key, i) => {
+      const [err, data] = results![i]!;
+      if (err || !data) return;
+      const hash = data as Record<string, string>;
+      const messages = parseInt(hash['messages'] ?? '0', 10);
+      const tokens = parseInt(hash['tokens'] ?? '0', 10);
+      if (messages === 0 && tokens === 0) return;
+
+      // Parse tenant ID and date from key: usage:{tenantId}:{YYYY-MM-DD}
+      const parts = key.split(':');
+      const tenantId = parts[1]!;
+      const dateStr = parts[2]!;
+      const date = new Date(dateStr);
+
+      await db.tenantUsage.upsert({
+        where: { tenantId_date: { tenantId, date } },
+        create: { id: generateId(), tenantId, date, totalMessages: messages, totalTokens: tokens },
+        update: { totalMessages: { increment: messages }, totalTokens: { increment: tokens } },
+      });
+    });
+
+    await Promise.all(upserts);
+
+    // Pipeline all DEL calls
+    const delPipeline = redis.pipeline();
+    for (const key of allKeys) {
+      delPipeline.del(key);
+    }
+    await delPipeline.exec();
   }
 
   async getUsageHistory(tenantId: string, days: number = 30) {

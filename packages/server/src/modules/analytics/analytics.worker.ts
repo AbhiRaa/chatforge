@@ -1,7 +1,7 @@
 import type { Job } from 'bullmq';
 import pino from 'pino';
 
-import { generateId } from '@chatforge/core';
+import { generateId, extractKeywords } from '@chatforge/core';
 import { getDatabase } from '../../config/database.js';
 import { getQueue, createWorker, defaultJobOptions, QUEUE_NAMES } from '../../lib/queue/index.js';
 
@@ -64,35 +64,17 @@ async function processAnalyticsAggregation(
   const avgResponseTimeMs = responseCount > 0 ? totalResponseTimeMs / responseCount : 0;
 
   // Top questions (extract keywords from user messages)
-  const wordCounts = new Map<string, number>();
-  const stopWords = new Set([
-    'the', 'a', 'an', 'is', 'are', 'was', 'were', 'do', 'does', 'did',
-    'have', 'has', 'had', 'be', 'been', 'being', 'i', 'me', 'my', 'you',
-    'your', 'we', 'our', 'it', 'its', 'this', 'that', 'what', 'which',
-    'who', 'how', 'can', 'will', 'would', 'could', 'should', 'to', 'of',
-    'in', 'for', 'on', 'with', 'at', 'by', 'from', 'and', 'or', 'not',
-    'no', 'but', 'if', 'so', 'as', 'about',
-  ]);
-
   const userMessages: string[] = [];
   for (const conv of conversations) {
     for (const msg of conv.messages) {
       if (msg.role === 'user') {
         userMessages.push(msg.content);
-        const words = msg.content.toLowerCase().replace(/[^\w\s]/g, '').split(/\s+/);
-        for (const word of words) {
-          if (word.length > 2 && !stopWords.has(word)) {
-            wordCounts.set(word, (wordCounts.get(word) ?? 0) + 1);
-          }
-        }
       }
     }
   }
 
-  const topQuestions = Array.from(wordCounts.entries())
-    .sort((a, b) => b[1] - a[1])
-    .slice(0, 20)
-    .map(([question, count]) => ({ question, count }));
+  const topQuestions = extractKeywords(userMessages, 20)
+    .map(({ word, count }) => ({ question: word, count }));
 
   // Product mentions (products referenced in assistant metadata)
   const productMentionCounts = new Map<string, number>();

@@ -1,4 +1,5 @@
 import { getDatabase } from '../../config/database.js';
+import { AppError } from '../../lib/errors.js';
 import { AnalyticsService } from '../analytics/analytics.service.js';
 import { TenantService } from '../tenant/tenant.service.js';
 import { LeadService } from '../lead/lead.service.js';
@@ -91,9 +92,7 @@ export class AdminService {
     });
 
     if (!conversation) {
-      const error = new Error('Conversation not found');
-      (error as Error & { statusCode?: number }).statusCode = 404;
-      throw error;
+      throw new AppError('Conversation not found', 404, 'CONVERSATION_NOT_FOUND');
     }
 
     return {
@@ -158,9 +157,7 @@ export class AdminService {
     const tenant = await db.tenant.findUnique({ where: { id: tenantId } });
 
     if (!tenant) {
-      const error = new Error('Tenant not found');
-      (error as Error & { statusCode?: number }).statusCode = 404;
-      throw error;
+      throw new AppError('Tenant not found', 404, 'TENANT_NOT_FOUND');
     }
 
     const settings = tenant.settings as Record<string, unknown>;

@@ -1,8 +1,10 @@
 import type { Request, Response } from 'express';
 import { HTTP_STATUS } from '@chatforge/core';
+import { getAuthUser } from '../../lib/request-context.js';
 import { OnboardingService } from './onboarding.service.js';
 import { OnboardTenantSchema } from './onboarding.schema.js';
 import { ApiKeyService } from '../api-key/api-key.service.js';
+import { CreateApiKeySchema, RevokeApiKeySchema, RotateApiKeySchema } from '../api-key/api-key.schema.js';
 
 export class OnboardingController {
   constructor(
@@ -17,23 +19,19 @@ export class OnboardingController {
   }
 
   async listApiKeys(req: Request, res: Response): Promise<void> {
-    const tenantId = req.user!.tenantId;
+    const tenantId = getAuthUser(req).tenantId;
     const keys = await this.apiKeyService.listByTenant(tenantId);
     res.status(HTTP_STATUS.OK).json(keys);
   }
 
   async createApiKey(req: Request, res: Response): Promise<void> {
-    const tenantId = req.user!.tenantId;
-    const { type, label } = req.body as { type: string; label?: string };
-
-    if (!type || !['publishable', 'secret'].includes(type)) {
-      res.status(HTTP_STATUS.BAD_REQUEST).json({ error: 'type must be "publishable" or "secret"' });
-      return;
-    }
+    const tenantId = getAuthUser(req).tenantId;
+    const input = CreateApiKeySchema.parse({ ...req.body, tenantId });
+    const { type, label } = input;
 
     const result = await this.apiKeyService.create({
       tenantId,
-      type: type as 'publishable' | 'secret',
+      type,
       label,
     });
 
@@ -47,16 +45,16 @@ export class OnboardingController {
   }
 
   async revokeApiKey(req: Request, res: Response): Promise<void> {
-    const tenantId = req.user!.tenantId;
-    const keyId = String(req.params['id']);
+    const tenantId = getAuthUser(req).tenantId;
+    const { keyId } = RevokeApiKeySchema.parse({ keyId: req.params['id'] });
 
     await this.apiKeyService.revoke(tenantId, keyId);
     res.status(HTTP_STATUS.OK).json({ message: 'API key revoked' });
   }
 
   async rotateApiKey(req: Request, res: Response): Promise<void> {
-    const tenantId = req.user!.tenantId;
-    const keyId = String(req.params['id']);
+    const tenantId = getAuthUser(req).tenantId;
+    const { keyId } = RotateApiKeySchema.parse({ keyId: req.params['id'] });
 
     const result = await this.apiKeyService.rotate(tenantId, keyId);
     res.status(HTTP_STATUS.OK).json({

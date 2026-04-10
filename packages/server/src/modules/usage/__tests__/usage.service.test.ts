@@ -1,12 +1,24 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { UsageService } from '../usage.service.js';
 
+function createMockPipeline() {
+  const commands: Array<{ cmd: string; args: unknown[] }> = [];
+  const pipeline = {
+    hgetall: vi.fn((...args: unknown[]) => { commands.push({ cmd: 'hgetall', args }); return pipeline; }),
+    del: vi.fn((...args: unknown[]) => { commands.push({ cmd: 'del', args }); return pipeline; }),
+    exec: vi.fn(async () => commands.map(() => [null, {}])),
+    _commands: commands,
+  };
+  return pipeline;
+}
+
 const mockRedis = {
   hincrby: vi.fn(),
   hgetall: vi.fn(),
   scan: vi.fn(),
   del: vi.fn(),
   expire: vi.fn(),
+  pipeline: vi.fn(() => createMockPipeline()),
 };
 
 const mockDb = {
@@ -76,21 +88,41 @@ describe('UsageService', () => {
     it('should upsert usage records and clear Redis keys', async () => {
       mockRedis.scan
         .mockResolvedValueOnce(['0', ['usage:tenant-1:2026-04-10', 'usage:tenant-2:2026-04-10']]);
-      mockRedis.hgetall
-        .mockResolvedValueOnce({ messages: '10', tokens: '5000' })
-        .mockResolvedValueOnce({ messages: '5', tokens: '2000' });
-      mockRedis.del.mockResolvedValue(1);
+
+      const hgetallPipeline = createMockPipeline();
+      hgetallPipeline.exec.mockResolvedValue([
+        [null, { messages: '10', tokens: '5000' }],
+        [null, { messages: '5', tokens: '2000' }],
+      ]);
+      const delPipeline = createMockPipeline();
+      delPipeline.exec.mockResolvedValue([[null, 1], [null, 1]]);
+
+      mockRedis.pipeline
+        .mockReturnValueOnce(hgetallPipeline)
+        .mockReturnValueOnce(delPipeline);
+
       mockDb.tenantUsage.upsert.mockResolvedValue({});
 
       await service.flushToDatabase();
 
       expect(mockDb.tenantUsage.upsert).toHaveBeenCalledTimes(2);
-      expect(mockRedis.del).toHaveBeenCalledTimes(2);
+      expect(hgetallPipeline.hgetall).toHaveBeenCalledTimes(2);
+      expect(delPipeline.del).toHaveBeenCalledTimes(2);
     });
 
     it('should skip keys with no data', async () => {
       mockRedis.scan.mockResolvedValueOnce(['0', ['usage:tenant-1:2026-04-10']]);
-      mockRedis.hgetall.mockResolvedValueOnce({});
+
+      const hgetallPipeline = createMockPipeline();
+      hgetallPipeline.exec.mockResolvedValue([
+        [null, { messages: '0', tokens: '0' }],
+      ]);
+      const delPipeline = createMockPipeline();
+      delPipeline.exec.mockResolvedValue([[null, 1]]);
+
+      mockRedis.pipeline
+        .mockReturnValueOnce(hgetallPipeline)
+        .mockReturnValueOnce(delPipeline);
 
       await service.flushToDatabase();
 

@@ -160,30 +160,23 @@ export class AnalyticsService {
 
   async getPopularQuestions(tenantId: string, limit: number = 20) {
     const db = getDatabase();
-
-    const messages = await db.chatMessage.findMany({
-      where: {
-        conversation: { tenantId },
-        role: 'user',
-      },
-      select: { content: true },
-      orderBy: { createdAt: 'desc' },
-      take: 500,
+    const recent = await db.analyticsDaily.findMany({
+      where: { tenantId },
+      orderBy: { date: 'desc' },
+      take: 7,
+      select: { topQuestions: true },
     });
 
-    const wordCounts = new Map<string, number>();
-    const stopWords = new Set(['the', 'a', 'an', 'is', 'are', 'was', 'were', 'do', 'does', 'did', 'have', 'has', 'had', 'be', 'been', 'being', 'i', 'me', 'my', 'you', 'your', 'we', 'our', 'it', 'its', 'this', 'that', 'what', 'which', 'who', 'how', 'can', 'will', 'would', 'could', 'should', 'to', 'of', 'in', 'for', 'on', 'with', 'at', 'by', 'from', 'and', 'or', 'not', 'no', 'but', 'if', 'so', 'as', 'about']);
-
-    for (const msg of messages) {
-      const words = msg.content.toLowerCase().replace(/[^\w\s]/g, '').split(/\s+/);
-      for (const word of words) {
-        if (word.length > 2 && !stopWords.has(word)) {
-          wordCounts.set(word, (wordCounts.get(word) ?? 0) + 1);
-        }
+    // Merge keyword counts from last 7 days
+    const merged = new Map<string, number>();
+    for (const day of recent) {
+      const questions = day.topQuestions as Array<{ question: string; count: number }>;
+      for (const q of questions) {
+        merged.set(q.question, (merged.get(q.question) ?? 0) + q.count);
       }
     }
 
-    return Array.from(wordCounts.entries())
+    return Array.from(merged.entries())
       .sort((a, b) => b[1] - a[1])
       .slice(0, limit)
       .map(([word, count]) => ({ word, count }));

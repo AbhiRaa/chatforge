@@ -1,5 +1,6 @@
 import type { Request, Response } from 'express';
 import { HTTP_STATUS } from '@chatforge/core';
+import { getAuthUser } from '../../lib/request-context.js';
 import { AdminService } from './admin.service.js';
 import { WidgetConfigSchema } from '../tenant/tenant.schema.js';
 
@@ -7,13 +8,13 @@ export class AdminController {
   constructor(private readonly adminService: AdminService) {}
 
   async getDashboardMetrics(req: Request, res: Response): Promise<void> {
-    const tenantId = req.user!.tenantId;
+    const tenantId = getAuthUser(req).tenantId;
     const metrics = await this.adminService.getDashboardMetrics(tenantId);
     res.status(HTTP_STATUS.OK).json(metrics);
   }
 
   async listConversations(req: Request, res: Response): Promise<void> {
-    const tenantId = req.user!.tenantId;
+    const tenantId = getAuthUser(req).tenantId;
     const pageParam = req.query['page'];
     const limitParam = req.query['limit'];
     const searchParam = req.query['search'];
@@ -26,7 +27,7 @@ export class AdminController {
   }
 
   async getConversation(req: Request, res: Response): Promise<void> {
-    const tenantId = req.user!.tenantId;
+    const tenantId = getAuthUser(req).tenantId;
     const conversationId = String(req.params['id']);
 
     const conversation = await this.adminService.getConversation(tenantId, conversationId);
@@ -34,7 +35,7 @@ export class AdminController {
   }
 
   async getAnalytics(req: Request, res: Response): Promise<void> {
-    const tenantId = req.user!.tenantId;
+    const tenantId = getAuthUser(req).tenantId;
     const daysParam = req.query['days'];
     const days = Math.min(Math.max(typeof daysParam === 'string' ? Number(daysParam) || 30 : 30, 1), 365);
 
@@ -43,32 +44,32 @@ export class AdminController {
   }
 
   async getWidgetConfig(req: Request, res: Response): Promise<void> {
-    const tenantId = req.user!.tenantId;
+    const tenantId = getAuthUser(req).tenantId;
     const config = await this.adminService.getWidgetConfig(tenantId);
     res.status(HTTP_STATUS.OK).json(config);
   }
 
   async updateWidgetConfig(req: Request, res: Response): Promise<void> {
-    const tenantId = req.user!.tenantId;
+    const tenantId = getAuthUser(req).tenantId;
     const input = WidgetConfigSchema.parse(req.body);
     const tenant = await this.adminService.updateWidgetConfig(tenantId, input);
     res.status(HTTP_STATUS.OK).json(tenant.config);
   }
 
   async getKnowledgeDocuments(req: Request, res: Response): Promise<void> {
-    const tenantId = req.user!.tenantId;
+    const tenantId = getAuthUser(req).tenantId;
     const documents = await this.adminService.getKnowledgeDocuments(tenantId);
     res.status(HTTP_STATUS.OK).json(documents);
   }
 
   async getIntegrationStatus(req: Request, res: Response): Promise<void> {
-    const tenantId = req.user!.tenantId;
+    const tenantId = getAuthUser(req).tenantId;
     const status = await this.adminService.getIntegrationStatus(tenantId);
     res.status(HTTP_STATUS.OK).json(status);
   }
 
   async getLeads(req: Request, res: Response): Promise<void> {
-    const tenantId = req.user!.tenantId;
+    const tenantId = getAuthUser(req).tenantId;
     const limitParam = req.query['limit'];
     const offsetParam = req.query['offset'];
     const limit = typeof limitParam === 'string' ? Number(limitParam) : 50;

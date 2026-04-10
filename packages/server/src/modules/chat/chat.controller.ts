@@ -2,6 +2,7 @@ import type { Request, Response } from 'express';
 
 import { HTTP_STATUS } from '@chatforge/core';
 
+import { getTenantId } from '../../lib/request-context.js';
 import {
   SendMessageSchema,
   GetConversationSchema,
@@ -13,7 +14,7 @@ import type { ProductSearchService } from './productSearch.service.js';
 import { LeadService } from '../lead/lead.service.js';
 
 function extractTenantConfig(res: Response): { tenantId: string; tenantConfig: TenantConfig } {
-  const tenantId = res.locals['tenantId'] as string;
+  const tenantId = getTenantId(res);
   const tenant = res.locals['tenant'] as {
     id: string;
     name: string;
@@ -110,7 +111,7 @@ export class ChatController {
 
   async captureLead(req: Request, res: Response): Promise<void> {
     const input = CaptureLeadSchema.parse(req.body);
-    const tenantId = res.locals['tenantId'] as string;
+    const tenantId = getTenantId(res);
     const tenantConfig = extractTenantConfig(res).tenantConfig;
 
     const lead = await this.leadService.capture({
@@ -148,7 +149,7 @@ export class ChatController {
     }
 
     const input = ProductSearchSchema.parse(req.body);
-    const tenantId = res.locals['tenantId'] as string;
+    const tenantId = getTenantId(res);
 
     const results = await this.productSearchService.searchProducts(
       tenantId,

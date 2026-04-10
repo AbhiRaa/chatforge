@@ -12,6 +12,8 @@ export type LLMProvider = (typeof SUPPORTED_LLM_PROVIDERS)[number];
 export const SUPPORTED_EMBEDDING_PROVIDERS = ['openai'] as const;
 export type EmbeddingProvider = (typeof SUPPORTED_EMBEDDING_PROVIDERS)[number];
 
+export { STOP_WORDS } from './stop-words.js';
+
 export const HTTP_STATUS = {
   OK: 200,
   CREATED: 201,

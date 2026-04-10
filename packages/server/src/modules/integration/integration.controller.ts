@@ -1,6 +1,7 @@
 import type { Request, Response } from 'express';
 import { HTTP_STATUS } from '@chatforge/core';
 
+import { getTenantId } from '../../lib/request-context.js';
 import { getDatabase } from '../../config/database.js';
 import { getQueue, QUEUE_NAMES } from '../../lib/queue/index.js';
 import { triggerProductSync } from './sync.worker.js';
@@ -8,12 +9,7 @@ import type { WooCommerceConfig } from './woocommerce.adapter.js';
 
 export class IntegrationController {
   async triggerSync(_req: Request, res: Response): Promise<void> {
-    const tenantId = res.locals['tenantId'] as string;
-
-    if (!tenantId) {
-      res.status(HTTP_STATUS.BAD_REQUEST).json({ error: 'tenantId is required' });
-      return;
-    }
+    const tenantId = getTenantId(res);
 
     const db = getDatabase();
     const tenant = await db.tenant.findUnique({

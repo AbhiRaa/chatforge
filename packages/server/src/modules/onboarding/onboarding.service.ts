@@ -4,6 +4,7 @@ import { generateId } from '@chatforge/core';
 
 import { getDatabase } from '../../config/database.js';
 import { parseEnv } from '../../config/env.js';
+import { AppError } from '../../lib/errors.js';
 import { ApiKeyService } from '../api-key/api-key.service.js';
 import type { OnboardTenantInput } from './onboarding.schema.js';
 
@@ -38,9 +39,7 @@ export class OnboardingService {
     // Check for duplicate slug
     const existing = await db.tenant.findUnique({ where: { slug: input.slug } });
     if (existing) {
-      const error = new Error(`Tenant with slug "${input.slug}" already exists`);
-      (error as Error & { statusCode?: number }).statusCode = 409;
-      throw error;
+      throw new AppError(`Tenant with slug "${input.slug}" already exists`, 409, 'TENANT_SLUG_EXISTS');
     }
 
     const tenantId = generateId();

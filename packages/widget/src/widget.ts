@@ -26,6 +26,8 @@ export class ChatForgeWidget {
   private proactiveEl: HTMLElement | null = null;
   private proactiveTimer: ReturnType<typeof setTimeout> | null = null;
   private abortController: AbortController | null = null;
+  private darkModeMq: MediaQueryList | null = null;
+  private darkModeHandler: ((e: MediaQueryListEvent) => void) | null = null;
 
   constructor(config: WidgetConfig) {
     this.config = config;
@@ -140,6 +142,9 @@ export class ChatForgeWidget {
   destroy(): void {
     this.abortController?.abort();
     if (this.proactiveTimer) clearTimeout(this.proactiveTimer);
+    if (this.darkModeMq && this.darkModeHandler) {
+      this.darkModeMq.removeEventListener('change', this.darkModeHandler);
+    }
     this.host.remove();
   }
 
@@ -242,9 +247,9 @@ export class ChatForgeWidget {
     } else if (dark === 'auto') {
       const mq = window.matchMedia('(prefers-color-scheme: dark)');
       if (mq.matches) this.host.classList.add('cf-dark');
-      mq.addEventListener('change', (e) => {
-        this.host.classList.toggle('cf-dark', e.matches);
-      });
+      this.darkModeMq = mq;
+      this.darkModeHandler = (e) => this.host.classList.toggle('cf-dark', e.matches);
+      mq.addEventListener('change', this.darkModeHandler);
     }
   }
 

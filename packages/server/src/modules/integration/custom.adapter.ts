@@ -1,5 +1,6 @@
 import type { Product, Category, Order, PaginatedResult } from '@chatforge/core';
 import { getDatabase } from '../../config/database.js';
+import { AppError } from '../../lib/errors.js';
 import type { PlatformAdapter } from './platform.adapter.js';
 
 export interface CustomPlatformConfig {
@@ -42,9 +43,7 @@ export class CustomAdapter implements PlatformAdapter {
     });
 
     if (!doc) {
-      const error = new Error('Product not found');
-      (error as Error & { statusCode?: number }).statusCode = 404;
-      throw error;
+      throw new AppError('Product not found', 404, 'PRODUCT_NOT_FOUND');
     }
 
     return this.docToProduct(doc);

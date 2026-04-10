@@ -1,5 +1,6 @@
 import type { Request, Response } from 'express';
 import { HTTP_STATUS } from '@chatforge/core';
+import { getAuthUser } from '../../lib/request-context.js';
 import { TenantService } from './tenant.service.js';
 import { CreateTenantSchema, UpdateTenantSchema } from './tenant.schema.js';
 
@@ -14,7 +15,7 @@ export class TenantController {
 
   async getById(req: Request, res: Response): Promise<void> {
     const id = String(req.params['id']);
-    if (id !== req.user!.tenantId) {
+    if (id !== getAuthUser(req).tenantId) {
       res.status(HTTP_STATUS.FORBIDDEN).json({ error: 'Access denied' });
       return;
     }
@@ -23,14 +24,14 @@ export class TenantController {
   }
 
   async list(req: Request, res: Response): Promise<void> {
-    const tenantId = req.user!.tenantId;
+    const tenantId = getAuthUser(req).tenantId;
     const tenant = await this.tenantService.getById(tenantId);
     res.status(HTTP_STATUS.OK).json(tenant ? [tenant] : []);
   }
 
   async update(req: Request, res: Response): Promise<void> {
     const id = String(req.params['id']);
-    if (id !== req.user!.tenantId) {
+    if (id !== getAuthUser(req).tenantId) {
       res.status(HTTP_STATUS.FORBIDDEN).json({ error: 'Access denied' });
       return;
     }
@@ -41,7 +42,7 @@ export class TenantController {
 
   async delete(req: Request, res: Response): Promise<void> {
     const id = String(req.params['id']);
-    if (id !== req.user!.tenantId) {
+    if (id !== getAuthUser(req).tenantId) {
       res.status(HTTP_STATUS.FORBIDDEN).json({ error: 'Access denied' });
       return;
     }

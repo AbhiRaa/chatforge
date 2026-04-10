@@ -2,6 +2,7 @@ import { generateId } from '@chatforge/core';
 
 import { getDatabase } from '../../config/database.js';
 import { parseEnv } from '../../config/env.js';
+import { AppError } from '../../lib/errors.js';
 import { createLLMProvider, type LLMProvider, type LLMMessage } from '../../lib/index.js';
 import { KnowledgeService, type BuildContextResult } from '../knowledge/knowledge.service.js';
 import {
@@ -451,9 +452,7 @@ export class ChatService {
     });
 
     if (!conversation) {
-      const error = new Error(`Conversation ${conversationId} not found`);
-      (error as NodeJS.ErrnoException & { statusCode?: number }).statusCode = 404;
-      throw error;
+      throw new AppError(`Conversation ${conversationId} not found`, 404, 'CONVERSATION_NOT_FOUND');
     }
 
     return conversation;
