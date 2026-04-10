@@ -1,4 +1,5 @@
 import { generateId } from '@chatforge/core';
+import type { Prisma } from '@prisma/client';
 
 import { getDatabase } from '../../config/database.js';
 import type { TrackEventInput, GetAnalyticsInput } from './analytics.schema.js';
@@ -36,7 +37,7 @@ export class AnalyticsService {
         id: generateId(),
         tenantId,
         eventType: input.eventType,
-        payload: input.payload,
+        payload: input.payload as Prisma.InputJsonValue,
       },
     });
   }
@@ -207,5 +208,19 @@ export class AnalyticsService {
     }
 
     return hourCounts.map((count, hour) => ({ hour, count }));
+  }
+
+  async getDailyAggregates(tenantId: string, days: number = 30) {
+    const db = getDatabase();
+    const startDate = new Date();
+    startDate.setDate(startDate.getDate() - days);
+
+    return db.analyticsDaily.findMany({
+      where: {
+        tenantId,
+        date: { gte: startDate },
+      },
+      orderBy: { date: 'asc' },
+    });
   }
 }

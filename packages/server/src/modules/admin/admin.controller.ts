@@ -64,4 +64,15 @@ export class AdminController {
     const status = await this.adminService.getIntegrationStatus(tenantId);
     res.status(HTTP_STATUS.OK).json(status);
   }
+
+  async getLeads(req: Request, res: Response): Promise<void> {
+    const tenantId = req.user!.tenantId;
+    const limitParam = req.query['limit'];
+    const offsetParam = req.query['offset'];
+    const limit = typeof limitParam === 'string' ? Number(limitParam) : 50;
+    const offset = typeof offsetParam === 'string' ? Number(offsetParam) : 0;
+
+    const result = await this.adminService.getLeads(tenantId, limit, offset);
+    res.status(HTTP_STATUS.OK).json(result);
+  }
 }

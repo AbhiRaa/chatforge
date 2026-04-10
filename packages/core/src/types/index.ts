@@ -47,3 +47,5 @@ export {
   type OrderAddress,
   type ShipmentTracking,
 } from './order.js';
+export { LeadSchema, type Lead } from './lead.js';
+export { AnalyticsDailySchema, type AnalyticsDaily } from './analytics-daily.js';

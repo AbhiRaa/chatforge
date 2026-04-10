@@ -20,3 +20,13 @@ export const ProductSearchSchema = z.object({
 });
 
 export type ProductSearchInput = z.infer<typeof ProductSearchSchema>;
+
+export const CaptureLeadSchema = z.object({
+  email: z.string().email(),
+  name: z.string().optional(),
+  phone: z.string().optional(),
+  conversationId: z.string().uuid().optional(),
+  interestedProduct: z.string().optional(),
+});
+
+export type CaptureLeadInput = z.infer<typeof CaptureLeadSchema>;

@@ -44,16 +44,25 @@ vi.mock('../../knowledge/knowledge.service.js', () => ({
   },
 }));
 
+const mockLeadFindFirst = vi.fn();
+const mockLeadCreate = vi.fn();
+const mockConversationUpdate = vi.fn();
+
 vi.mock('../../../config/database.js', () => ({
   getDatabase: () => ({
     conversation: {
       create: mockConversationCreate,
       findFirst: mockConversationFindFirst,
       findMany: mockConversationFindMany,
+      update: mockConversationUpdate,
     },
     chatMessage: {
       create: mockMessageCreate,
       findMany: mockMessageFindMany,
+    },
+    lead: {
+      findFirst: mockLeadFindFirst,
+      create: mockLeadCreate,
     },
   }),
 }));
@@ -140,7 +149,7 @@ describe('ChatService', () => {
 
       const systemMessage = mockChat.mock.calls[0]![0]![0] as { role: string; content: string };
       expect(systemMessage.role).toBe('system');
-      expect(systemMessage.content).toContain("Test Store's assistant");
+      expect(systemMessage.content).toContain("Test Store's");
       expect(systemMessage.content).toContain('support@test.com');
     });
 
@@ -251,6 +260,286 @@ describe('ChatService', () => {
         where: { id: 'conv-1', tenantId: 'tenant-B' },
         include: { messages: { orderBy: { createdAt: 'asc' } } },
       });
+    });
+  });
+
+  describe('human handoff', () => {
+    beforeEach(() => {
+      mockConversationFindFirst.mockResolvedValue(null);
+      mockConversationCreate.mockResolvedValue({
+        id: 'conv-1',
+        tenantId: 'tenant-1',
+        visitorId: 'v-1',
+        metadata: {},
+        startedAt: new Date(),
+        endedAt: null,
+      });
+      mockMessageCreate.mockResolvedValue({ id: 'msg-1' });
+      mockConversationUpdate.mockResolvedValue({});
+    });
+
+    it('detects handoff request phrases', async () => {
+      const result = await service.sendMessageStream(
+        'tenant-1',
+        { message: 'I want to talk to a human', visitorId: 'v-1' },
+        { ...tenantConfig, handoffContact: '+91-8588855749' },
+      );
+
+      expect(result.needsHandoff).toBe(true);
+
+      const tokens: string[] = [];
+      for await (const token of result.stream) {
+        tokens.push(token);
+      }
+
+      expect(tokens.join('')).toContain('connect you with our team');
+    });
+
+    it('marks conversation as needs_human', async () => {
+      const result = await service.sendMessageStream(
+        'tenant-1',
+        { message: 'speak to someone please', visitorId: 'v-1' },
+        { ...tenantConfig, handoffContact: '+91-8588855749' },
+      );
+
+      // Consume the stream
+      for await (const _token of result.stream) { /* no-op */ }
+
+      expect(mockConversationUpdate).toHaveBeenCalledWith({
+        where: { id: 'conv-1' },
+        data: { metadata: { needsHuman: true } },
+      });
+    });
+
+    it('includes handoff contact info in response', async () => {
+      const result = await service.sendMessageStream(
+        'tenant-1',
+        { message: 'connect me to real person', visitorId: 'v-1' },
+        { ...tenantConfig, handoffContact: '+91-9999999999' },
+      );
+
+      const tokens: string[] = [];
+      for await (const token of result.stream) {
+        tokens.push(token);
+      }
+
+      expect(tokens.join('')).toContain('+91-9999999999');
+    });
+  });
+
+  describe('lead capture', () => {
+    beforeEach(() => {
+      mockConversationFindFirst.mockResolvedValue(null);
+      mockConversationCreate.mockResolvedValue({
+        id: 'conv-1',
+        tenantId: 'tenant-1',
+        visitorId: 'v-1',
+        metadata: {},
+        startedAt: new Date(),
+        endedAt: null,
+      });
+      mockMessageFindMany.mockResolvedValue([]);
+      mockBuildContext.mockResolvedValue({ context: 'test', sources: [] });
+      mockLeadFindFirst.mockResolvedValue(null);
+      mockLeadCreate.mockResolvedValue({ id: 'lead-1' });
+      mockMessageCreate.mockResolvedValue({ id: 'msg-1' });
+    });
+
+    it('captures email from user message', async () => {
+      async function* fakeStream() {
+        yield 'Thanks for sharing!';
+      }
+      mockChatStream.mockReturnValue(fakeStream());
+
+      const result = await service.sendMessageStream(
+        'tenant-1',
+        { message: 'my email is user@test.com', visitorId: 'v-1' },
+        tenantConfig,
+      );
+
+      // Consume stream
+      for await (const _token of result.stream) { /* no-op */ }
+
+      expect(mockLeadCreate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            email: 'user@test.com',
+            tenantId: 'tenant-1',
+          }),
+        }),
+      );
+    });
+
+    it('does not duplicate leads', async () => {
+      mockLeadFindFirst.mockResolvedValue({ id: 'existing-lead', email: 'user@test.com' });
+      async function* fakeStream() {
+        yield 'Ok';
+      }
+      mockChatStream.mockReturnValue(fakeStream());
+
+      const result = await service.sendMessageStream(
+        'tenant-1',
+        { message: 'my email is user@test.com', visitorId: 'v-1' },
+        tenantConfig,
+      );
+
+      for await (const _token of result.stream) { /* no-op */ }
+
+      expect(mockLeadCreate).not.toHaveBeenCalled();
+    });
+
+    it('extracts name from message when present', async () => {
+      async function* fakeStream() {
+        yield 'Got it!';
+      }
+      mockChatStream.mockReturnValue(fakeStream());
+
+      const result = await service.sendMessageStream(
+        'tenant-1',
+        { message: "I'm John, my email is john@test.com", visitorId: 'v-1' },
+        tenantConfig,
+      );
+
+      for await (const _token of result.stream) { /* no-op */ }
+
+      expect(mockLeadCreate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            email: 'john@test.com',
+            name: 'John',
+          }),
+        }),
+      );
+    });
+  });
+
+  describe('product recommendations', () => {
+    beforeEach(() => {
+      mockConversationFindFirst.mockResolvedValue(null);
+      mockConversationCreate.mockResolvedValue({
+        id: 'conv-1',
+        tenantId: 'tenant-1',
+        visitorId: 'v-1',
+        metadata: {},
+        startedAt: new Date(),
+        endedAt: null,
+      });
+      mockMessageFindMany.mockResolvedValue([]);
+      mockBuildContext.mockResolvedValue({ context: 'test', sources: [] });
+      mockMessageCreate.mockResolvedValue({ id: 'msg-1' });
+      mockLeadFindFirst.mockResolvedValue(null);
+    });
+
+    it('includes product results when product intent detected', async () => {
+      const products = [
+        { id: 'p1', name: 'Stethoscope Pro', price: 1500, description: 'Premium', images: [], sourceUrl: 'http://test.com/p1', score: 0.95, stockStatus: 'in_stock' },
+      ];
+
+      const mockSearch = vi.fn().mockResolvedValue(products);
+      service.setProductSearchService({ searchProducts: mockSearch });
+
+      async function* fakeStream() {
+        yield 'I recommend the Stethoscope Pro.';
+      }
+      mockChatStream.mockReturnValue(fakeStream());
+
+      const result = await service.sendMessageStream(
+        'tenant-1',
+        { message: 'looking for a stethoscope', visitorId: 'v-1' },
+        tenantConfig,
+      );
+
+      expect(result.products).toBeDefined();
+      expect(result.products).toHaveLength(1);
+      expect(result.products![0]!.name).toBe('Stethoscope Pro');
+      expect(mockSearch).toHaveBeenCalledWith('tenant-1', 'looking for a stethoscope', 3);
+    });
+
+    it('does not search products for non-product queries', async () => {
+      const mockSearch = vi.fn().mockResolvedValue([]);
+      service.setProductSearchService({ searchProducts: mockSearch });
+
+      async function* fakeStream() {
+        yield 'We accept COD.';
+      }
+      mockChatStream.mockReturnValue(fakeStream());
+
+      const result = await service.sendMessageStream(
+        'tenant-1',
+        { message: 'Do you accept cash on delivery?', visitorId: 'v-1' },
+        tenantConfig,
+      );
+
+      for await (const _token of result.stream) { /* no-op */ }
+
+      // No product intent in "Do you accept cash on delivery?"
+      expect(mockSearch).not.toHaveBeenCalled();
+      expect(result.products).toBeUndefined();
+    });
+
+    it('includes product context in system prompt when products found', async () => {
+      const products = [
+        { id: 'p1', name: 'BP Monitor', price: 2000, description: 'Digital', images: [], sourceUrl: 'http://test.com/p1', score: 0.9, stockStatus: 'in_stock' },
+      ];
+
+      service.setProductSearchService({ searchProducts: vi.fn().mockResolvedValue(products) });
+
+      async function* fakeStream() {
+        yield 'The BP Monitor is great.';
+      }
+      mockChatStream.mockReturnValue(fakeStream());
+
+      await service.sendMessageStream(
+        'tenant-1',
+        { message: 'I need a blood pressure monitor', visitorId: 'v-1' },
+        tenantConfig,
+      );
+
+      // Check system prompt includes product context
+      const systemMessage = mockChatStream.mock.calls[0]?.[0]?.[0] as { role: string; content: string } | undefined;
+      expect(systemMessage?.content).toContain('BP Monitor');
+      expect(systemMessage?.content).toContain('Product Recommendations');
+    });
+  });
+
+  describe('multi-language system prompt', () => {
+    it('includes language rules in system prompt', async () => {
+      mockConversationFindFirst.mockResolvedValue(null);
+      mockConversationCreate.mockResolvedValue({
+        id: 'conv-1', tenantId: 'tenant-1', visitorId: 'v-1',
+        metadata: {}, startedAt: new Date(), endedAt: null,
+      });
+      mockMessageFindMany.mockResolvedValue([]);
+      mockBuildContext.mockResolvedValue({ context: 'test', sources: [] });
+      mockChat.mockResolvedValue('response');
+      mockMessageCreate.mockResolvedValue({ id: 'msg-1', conversationId: 'conv-1', role: 'assistant', content: 'response', metadata: {}, createdAt: new Date() });
+
+      await service.sendMessage('tenant-1', { message: 'hello', visitorId: 'v-1' }, tenantConfig);
+
+      const systemMessage = mockChat.mock.calls[0]![0]![0] as { role: string; content: string };
+      expect(systemMessage.content).toContain('Language Rules');
+      expect(systemMessage.content).toContain('SAME language');
+      expect(systemMessage.content).toContain('Hindi');
+      expect(systemMessage.content).toContain('Hinglish');
+    });
+
+    it('includes smart FAQ understanding rules', async () => {
+      mockConversationFindFirst.mockResolvedValue(null);
+      mockConversationCreate.mockResolvedValue({
+        id: 'conv-1', tenantId: 'tenant-1', visitorId: 'v-1',
+        metadata: {}, startedAt: new Date(), endedAt: null,
+      });
+      mockMessageFindMany.mockResolvedValue([]);
+      mockBuildContext.mockResolvedValue({ context: 'test', sources: [] });
+      mockChat.mockResolvedValue('response');
+      mockMessageCreate.mockResolvedValue({ id: 'msg-1', conversationId: 'conv-1', role: 'assistant', content: 'response', metadata: {}, createdAt: new Date() });
+
+      await service.sendMessage('tenant-1', { message: 'hello', visitorId: 'v-1' }, tenantConfig);
+
+      const systemMessage = mockChat.mock.calls[0]![0]![0] as { role: string; content: string };
+      expect(systemMessage.content).toContain('Understanding Queries');
+      expect(systemMessage.content).toContain('COD');
+      expect(systemMessage.content).toContain('cash on delivery');
     });
   });
 });

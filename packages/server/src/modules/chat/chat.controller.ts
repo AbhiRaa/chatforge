@@ -2,9 +2,15 @@ import type { Request, Response } from 'express';
 
 import { HTTP_STATUS } from '@chatforge/core';
 
-import { SendMessageSchema, GetConversationSchema, ProductSearchSchema } from './chat.schema.js';
+import {
+  SendMessageSchema,
+  GetConversationSchema,
+  ProductSearchSchema,
+  CaptureLeadSchema,
+} from './chat.schema.js';
 import { ChatService, type TenantConfig } from './chat.service.js';
 import type { ProductSearchService } from './productSearch.service.js';
+import { LeadService } from '../lead/lead.service.js';
 
 function extractTenantConfig(res: Response): { tenantId: string; tenantConfig: TenantConfig } {
   const tenantId = res.locals['tenantId'] as string;
@@ -19,6 +25,8 @@ function extractTenantConfig(res: Response): { tenantId: string; tenantConfig: T
   const config: TenantConfig = {
     name: tenant.name,
     contactInfo: tenant.config.contactInfo as string | undefined,
+    handoffContact: tenant.config.handoffContact as string | undefined,
+    webhookUrl: tenant.config.webhookUrl as string | undefined,
   };
 
   const wc = tenant.config.woocommerce as
@@ -42,10 +50,14 @@ function extractTenantConfig(res: Response): { tenantId: string; tenantConfig: T
 }
 
 export class ChatController {
+  private readonly leadService: LeadService;
+
   constructor(
     private readonly chatService: ChatService,
     private readonly productSearchService?: ProductSearchService,
-  ) {}
+  ) {
+    this.leadService = new LeadService();
+  }
 
   async sendMessage(req: Request, res: Response): Promise<void> {
     const input = SendMessageSchema.parse(req.body);
@@ -57,23 +69,61 @@ export class ChatController {
     res.flushHeaders();
 
     try {
-      const { conversationId, stream } = await this.chatService.sendMessageStream(
-        tenantId,
-        input,
-        tenantConfig,
-      );
+      const { conversationId, stream, products, needsHandoff } =
+        await this.chatService.sendMessageStream(tenantId, input, tenantConfig);
+
+      // Send product cards before text stream if available
+      if (products && products.length > 0) {
+        res.write(
+          `data: ${JSON.stringify({
+            products: products.map((p) => ({
+              id: p.id,
+              name: p.name,
+              price: p.price ? String(p.price) : null,
+              description: p.description,
+              image: p.images[0] ?? null,
+              url: p.sourceUrl ?? '',
+              sourceUrl: p.sourceUrl ?? '',
+              stockStatus: p.stockStatus,
+            })),
+          })}\n\n`,
+        );
+      }
 
       for await (const token of stream) {
         res.write(`data: ${JSON.stringify({ token })}\n\n`);
       }
 
-      res.write(`data: ${JSON.stringify({ done: true, conversationId })}\n\n`);
+      const donePayload: Record<string, unknown> = { done: true, conversationId };
+      if (needsHandoff) {
+        donePayload['needsHandoff'] = true;
+      }
+
+      res.write(`data: ${JSON.stringify(donePayload)}\n\n`);
       res.end();
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Internal server error';
       res.write(`data: ${JSON.stringify({ error: message })}\n\n`);
       res.end();
     }
+  }
+
+  async captureLead(req: Request, res: Response): Promise<void> {
+    const input = CaptureLeadSchema.parse(req.body);
+    const tenantId = res.locals['tenantId'] as string;
+    const tenantConfig = extractTenantConfig(res).tenantConfig;
+
+    const lead = await this.leadService.capture({
+      tenantId,
+      conversationId: input.conversationId,
+      email: input.email,
+      name: input.name,
+      phone: input.phone,
+      interestedProduct: input.interestedProduct,
+      webhookUrl: tenantConfig.webhookUrl,
+    });
+
+    res.status(HTTP_STATUS.CREATED).json(lead);
   }
 
   async getConversation(req: Request, res: Response): Promise<void> {

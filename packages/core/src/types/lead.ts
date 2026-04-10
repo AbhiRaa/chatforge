@@ -1,0 +1,17 @@
+import { z } from 'zod';
+
+export const LeadSchema = z.object({
+  id: z.string().uuid(),
+  tenantId: z.string().uuid(),
+  conversationId: z.string().uuid().nullable(),
+  name: z.string().nullable(),
+  email: z.string().email(),
+  phone: z.string().nullable(),
+  interestedProduct: z.string().nullable(),
+  source: z.string().default('chat'),
+  webhookPushed: z.boolean().default(false),
+  metadata: z.record(z.unknown()).default({}),
+  createdAt: z.date(),
+});
+
+export type Lead = z.infer<typeof LeadSchema>;

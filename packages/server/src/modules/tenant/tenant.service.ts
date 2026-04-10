@@ -102,7 +102,7 @@ export class TenantService {
     const db = getDatabase();
     return db.tenant.update({
       where: { id: tenantId },
-      data: { config },
+      data: { config: config as import('@prisma/client').Prisma.InputJsonValue },
     });
   }
 }

@@ -49,7 +49,7 @@ export class KnowledgeService {
         title: input.title,
         content: input.content,
         sourceUrl: input.sourceUrl,
-        metadata: input.metadata,
+        metadata: input.metadata as import('@prisma/client').Prisma.InputJsonValue,
         status: 'processing',
       },
     });

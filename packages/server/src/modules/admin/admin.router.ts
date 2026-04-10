@@ -42,5 +42,9 @@ export function createAdminRouter(): Router {
     controller.getIntegrationStatus(req, res).catch(next);
   });
 
+  router.get('/leads', (req, res, next) => {
+    controller.getLeads(req, res).catch(next);
+  });
+
   return router;
 }

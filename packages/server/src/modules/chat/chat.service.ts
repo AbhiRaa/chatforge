@@ -8,12 +8,15 @@ import {
   OrderTrackingService,
   type OrderTrackingConfig,
 } from '../integration/order-tracking.service.js';
+import type { ProductSearchResult } from './productSearch.service.js';
 import type { SendMessageInput } from './chat.schema.js';
 
 export interface TenantConfig {
   name: string;
   contactInfo?: string;
   orderTracking?: OrderTrackingConfig;
+  handoffContact?: string;
+  webhookUrl?: string;
 }
 
 interface SendMessageResult {
@@ -36,24 +39,119 @@ interface SendMessageResult {
   sources: BuildContextResult['sources'];
 }
 
-interface SendMessageStreamResult {
+export interface SendMessageStreamResult {
   conversationId: string;
   stream: AsyncIterable<string>;
+  products?: ProductSearchResult[];
+  needsHandoff?: boolean;
 }
 
-function buildSystemPrompt(tenantName: string, context: string, contactInfo?: string): string {
+interface SystemPromptOptions {
+  tenantName: string;
+  context: string;
+  contactInfo?: string;
+  handoffContact?: string;
+  productContext?: string;
+  failedAttempts?: number;
+}
+
+function buildSystemPrompt(options: SystemPromptOptions): string {
+  const { tenantName, context, contactInfo, handoffContact, productContext, failedAttempts } = options;
   const contactSuffix = contactInfo ? ` at ${contactInfo}` : '';
-  return (
-    `You are ${tenantName}'s assistant. Answer based ONLY on the provided context. ` +
-    `If unsure, say you don't know and suggest contacting support${contactSuffix}.\n\n` +
-    `Context:\n${context}`
-  );
+  const handoffSuffix = handoffContact ?? contactInfo ?? '';
+
+  let prompt =
+    `You are ${tenantName}'s helpful shopping assistant. Answer based ONLY on the provided context.\n\n` +
+    `## Language Rules\n` +
+    `- ALWAYS respond in the SAME language the customer writes in.\n` +
+    `- If the customer writes in Hindi, respond in Hindi. If Hinglish (mixed Hindi-English), respond in Hinglish.\n` +
+    `- Supported: English, Hindi, Hinglish.\n\n` +
+    `## Understanding Queries\n` +
+    `- Understand colloquial and informal language:\n` +
+    `  - "COD" / "cash on delivery" / "pay when it arrives" / "payment on delivery" all mean the same\n` +
+    `  - "EMI" means installment payments\n` +
+    `  - "return policy" / "can I return" / "exchange" are related\n` +
+    `  - "How long will delivery take" = shipping time question\n` +
+    `- Understand Hindi: "Kya COD available hai?" = "Is COD available?"\n` +
+    `- Combine information from different sources (e.g., shipping policy + location) to give complete answers.\n\n`;
+
+  if (productContext) {
+    prompt +=
+      `## Product Recommendations\n` +
+      `When the customer asks about products or describes a need:\n` +
+      `- Recommend the most relevant products from the product context below.\n` +
+      `- For each product, mention: name, key features, price (note: prices are exclusive of GST unless stated), and availability.\n` +
+      `- If multiple products match, recommend up to 3 best matches with a brief comparison.\n` +
+      `- Product cards will be shown separately — focus on helpful comparison and advice in your text.\n\n` +
+      `Product Matches:\n${productContext}\n\n`;
+  }
+
+  prompt +=
+    `## When You Don't Know\n` +
+    `- If unsure, say you don't know and suggest contacting support${contactSuffix}.\n`;
+
+  if (failedAttempts && failedAttempts >= 2 && handoffSuffix) {
+    prompt +=
+      `- The customer has asked ${failedAttempts} questions you couldn't fully answer.\n` +
+      `- Proactively offer to connect them with the team: "${handoffSuffix}"\n`;
+  }
+
+  prompt +=
+    `\n## Lead Capture\n` +
+    `- If the customer shows purchase intent but seems hesitant (asking about price, comparing, saying "I'll think about it"):\n` +
+    `  - Offer: "Would you like me to notify you about deals on this product? Just share your email!"\n` +
+    `  - If they share an email, respond confirming you've saved it.\n\n` +
+    `Context:\n${context}`;
+
+  return prompt;
+}
+
+const HANDOFF_PHRASES = [
+  'talk to a human', 'speak to someone', 'real person', 'customer support',
+  'talk to support', 'human agent', 'connect me', 'transfer me',
+  'agent please', 'live chat', 'speak to agent',
+];
+
+const UNCERTAIN_PHRASES = [
+  "i don't have", "i'm not sure", "i don't know", "i cannot find",
+  "i couldn't find", "not in the provided context", "no information",
+  "unfortunately, i don't", "i'm unable to",
+];
+
+function detectHandoffRequest(message: string): boolean {
+  const lower = message.toLowerCase();
+  return HANDOFF_PHRASES.some((phrase) => lower.includes(phrase));
+}
+
+function detectUncertainResponse(response: string): boolean {
+  const lower = response.toLowerCase();
+  return UNCERTAIN_PHRASES.some((phrase) => lower.includes(phrase));
+}
+
+function detectEmailInMessage(message: string): string | null {
+  const match = message.match(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/);
+  return match ? match[0] : null;
+}
+
+function detectProductIntent(message: string): boolean {
+  const lower = message.toLowerCase();
+  const productKeywords = [
+    'looking for', 'need a', 'recommend', 'suggest', 'best',
+    'buy', 'purchase', 'price', 'cost', 'how much',
+    'stethoscope', 'equipment', 'product', 'show me',
+    'available', 'stock', 'compare', 'alternative',
+    'which one', 'what do you have', 'options for',
+  ];
+  return productKeywords.some((kw) => lower.includes(kw));
 }
 
 export class ChatService {
   private readonly llmProvider: LLMProvider;
   private readonly knowledgeService: KnowledgeService;
   private readonly orderTrackingService: OrderTrackingService;
+  private productSearchService: {
+    searchProducts(tenantId: string, query: string, limit?: number): Promise<ProductSearchResult[]>;
+  } | null = null;
 
   constructor() {
     const env = parseEnv();
@@ -62,6 +160,12 @@ export class ChatService {
     this.llmProvider = createLLMProvider(env.LLM_PROVIDER, apiKey);
     this.knowledgeService = new KnowledgeService();
     this.orderTrackingService = new OrderTrackingService();
+  }
+
+  setProductSearchService(service: {
+    searchProducts(tenantId: string, query: string, limit?: number): Promise<ProductSearchResult[]>;
+  }): void {
+    this.productSearchService = service;
   }
 
   async sendMessage(
@@ -81,7 +185,11 @@ export class ChatService {
 
     const { context, sources } = await this.knowledgeService.buildContext(tenantId, input.message);
 
-    const systemPrompt = buildSystemPrompt(tenantConfig.name, context, tenantConfig.contactInfo);
+    const systemPrompt = buildSystemPrompt({
+      tenantName: tenantConfig.name,
+      context,
+      contactInfo: tenantConfig.contactInfo,
+    });
 
     await db.chatMessage.create({
       data: {
@@ -149,6 +257,17 @@ export class ChatService {
       },
     });
 
+    // Check for human handoff request
+    if (detectHandoffRequest(input.message)) {
+      return this.handleHandoff(conversation.id, tenantConfig);
+    }
+
+    // Check for lead capture (email in message)
+    const emailInMessage = detectEmailInMessage(input.message);
+    if (emailInMessage) {
+      await this.captureLead(tenantId, conversation.id, emailInMessage, input.message);
+    }
+
     // Check for order tracking intent before going to RAG
     if (tenantConfig.orderTracking) {
       const orderId = this.orderTrackingService.detectOrderIntent(input.message);
@@ -182,9 +301,41 @@ export class ChatService {
 
     const history = await this.getConversationHistory(conversation.id);
 
-    const { context, sources } = await this.knowledgeService.buildContext(tenantId, input.message);
+    // Count failed attempts (uncertain responses) for handoff detection
+    const failedAttempts = await this.countFailedAttempts(conversation.id);
 
-    const systemPrompt = buildSystemPrompt(tenantConfig.name, context, tenantConfig.contactInfo);
+    // Run product search in parallel with RAG if product intent detected
+    const hasProductIntent = detectProductIntent(input.message);
+    const [ragResult, productResults] = await Promise.all([
+      this.knowledgeService.buildContext(tenantId, input.message),
+      hasProductIntent && this.productSearchService
+        ? this.productSearchService.searchProducts(tenantId, input.message, 3)
+        : Promise.resolve([] as ProductSearchResult[]),
+    ]);
+
+    const { context, sources } = ragResult;
+
+    // Build product context string for system prompt
+    let productContext: string | undefined;
+    if (productResults.length > 0) {
+      productContext = productResults
+        .map(
+          (p, i) =>
+            `${i + 1}. ${p.name} — ₹${p.price ?? 'N/A'} (${p.stockStatus ?? 'unknown'})` +
+            (p.description ? `\n   ${p.description.slice(0, 150)}` : '') +
+            (p.sourceUrl ? `\n   URL: ${p.sourceUrl}` : ''),
+        )
+        .join('\n');
+    }
+
+    const systemPrompt = buildSystemPrompt({
+      tenantName: tenantConfig.name,
+      context,
+      contactInfo: tenantConfig.contactInfo,
+      handoffContact: tenantConfig.handoffContact,
+      productContext,
+      failedAttempts,
+    });
 
     const messages: LLMMessage[] = [
       { role: 'system', content: systemPrompt },
@@ -197,6 +348,8 @@ export class ChatService {
 
     const llmStream = this.llmProvider.chatStream(messages);
     const conversationId = conversation.id;
+    const handoffContact = tenantConfig.handoffContact ?? tenantConfig.contactInfo;
+    const currentFailedAttempts = failedAttempts;
 
     async function* tokenGenerator(): AsyncIterable<string> {
       let fullContent = '';
@@ -206,28 +359,71 @@ export class ChatService {
         yield token;
       }
 
+      const isUncertain = detectUncertainResponse(fullContent);
+      const metadata: Record<string, unknown> = {
+        sources: sources.map((s) => ({
+          id: s.id,
+          documentId: s.documentId,
+          score: s.score,
+        })),
+        tokenEstimate: Math.ceil(fullContent.length / 4),
+      };
+
+      if (isUncertain) {
+        metadata['uncertain'] = true;
+      }
+      if (productResults.length > 0) {
+        metadata['productRecommendations'] = productResults.map((p) => p.id);
+      }
+
       await db.chatMessage.create({
         data: {
           id: generateId(),
           conversationId,
           role: 'assistant',
           content: fullContent,
-          metadata: {
-            sources: sources.map((s) => ({
-              id: s.id,
-              documentId: s.documentId,
-              score: s.score,
-            })),
-            tokenEstimate: Math.ceil(fullContent.length / 4),
-          },
+          metadata: metadata as Record<string, string | number | boolean | string[]>,
         },
       });
+
+      // If this is the 2nd+ uncertain response, trigger handoff suggestion
+      if (isUncertain && currentFailedAttempts >= 1 && handoffContact) {
+        const handoffMsg =
+          `\n\nI'll connect you with our team. You can reach them on WhatsApp: ${handoffContact}`;
+        yield handoffMsg;
+
+        await db.chatMessage.create({
+          data: {
+            id: generateId(),
+            conversationId,
+            role: 'assistant',
+            content: handoffMsg.trim(),
+            metadata: { intent: 'human_handoff' },
+          },
+        });
+
+        await db.conversation.update({
+          where: { id: conversationId },
+          data: { metadata: { needsHuman: true } },
+        });
+      }
     }
 
-    return {
+    const result: SendMessageStreamResult = {
       conversationId: conversation.id,
       stream: tokenGenerator(),
     };
+
+    if (productResults.length > 0) {
+      result.products = productResults;
+    }
+
+    // Pre-check: will this be a handoff situation?
+    if (failedAttempts >= 2) {
+      result.needsHandoff = true;
+    }
+
+    return result;
   }
 
   async getConversation(tenantId: string, conversationId: string) {
@@ -316,5 +512,91 @@ export class ChatService {
     });
 
     return messages.reverse();
+  }
+
+  private async countFailedAttempts(conversationId: string): Promise<number> {
+    const db = getDatabase();
+
+    const recentMessages = await db.chatMessage.findMany({
+      where: { conversationId, role: 'assistant' },
+      orderBy: { createdAt: 'desc' },
+      take: 5,
+      select: { metadata: true },
+    });
+
+    return recentMessages.filter(
+      (msg) => (msg.metadata as Record<string, unknown>)?.['uncertain'] === true,
+    ).length;
+  }
+
+  private async handleHandoff(
+    conversationId: string,
+    tenantConfig: TenantConfig,
+  ): Promise<SendMessageStreamResult> {
+    const db = getDatabase();
+    const contact = tenantConfig.handoffContact ?? tenantConfig.contactInfo ?? 'our support team';
+
+    const content =
+      `I'll connect you with our team right away. You can reach them on WhatsApp: ${contact}\n\n` +
+      `Alternatively, share your email and question here, and our team will get back to you.`;
+
+    await db.chatMessage.create({
+      data: {
+        id: generateId(),
+        conversationId,
+        role: 'assistant',
+        content,
+        metadata: { intent: 'human_handoff' },
+      },
+    });
+
+    await db.conversation.update({
+      where: { id: conversationId },
+      data: { metadata: { needsHuman: true } },
+    });
+
+    async function* singleResponse(): AsyncIterable<string> {
+      yield content;
+    }
+
+    return { conversationId, stream: singleResponse(), needsHandoff: true };
+  }
+
+  private async captureLead(
+    tenantId: string,
+    conversationId: string,
+    email: string,
+    message: string,
+  ): Promise<void> {
+    const db = getDatabase();
+
+    // Extract name if present (simple heuristic: "my name is X" or "I'm X")
+    const nameMatch = message.match(/(?:my name is|i'm|i am)\s+([a-zA-Z]+)/i);
+    const name = nameMatch ? nameMatch[1]! : null;
+
+    // Extract phone if present
+    const phoneMatch = message.match(/(?:\+91[\s-]?)?[6-9]\d{9}/);
+    const phone = phoneMatch ? phoneMatch[0] : null;
+
+    // Check if lead already exists for this email+tenant
+    const existing = await db.lead.findFirst({
+      where: { email, tenantId },
+    });
+
+    if (existing) {
+      return; // Don't duplicate leads
+    }
+
+    await db.lead.create({
+      data: {
+        id: generateId(),
+        tenantId,
+        conversationId,
+        name,
+        email,
+        phone,
+        source: 'chat',
+      },
+    });
   }
 }

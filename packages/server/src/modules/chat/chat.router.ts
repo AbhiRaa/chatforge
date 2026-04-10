@@ -20,10 +20,18 @@ export function createChatRouter(): Router {
 
   const chatService = new ChatService();
   const productSearchService = new ProductSearchService(embeddingProvider, vectorStore);
+
+  // Wire up product search into chat service for inline recommendations
+  chatService.setProductSearchService(productSearchService);
+
   const controller = new ChatController(chatService, productSearchService);
 
   router.post('/messages', (req, res, next) => {
     controller.sendMessage(req, res).catch(next);
+  });
+
+  router.post('/leads', (req, res, next) => {
+    controller.captureLead(req, res).catch(next);
   });
 
   router.post('/search', (req, res, next) => {

@@ -14,6 +14,7 @@ import { createIntegrationRouter } from './modules/integration/integration.route
 import { createWidgetRouter } from './modules/widget/widget.router.js';
 import { createAdminRouter } from './modules/admin/admin.router.js';
 import { startSyncWorker, scheduleProductSyncForAllTenants } from './modules/integration/sync.worker.js';
+import { startAnalyticsWorker, scheduleAnalyticsAggregation } from './modules/analytics/analytics.worker.js';
 
 export function createApp(): { app: Express; logger: pino.Logger; env: Env } {
   const env = parseEnv();
@@ -54,6 +55,11 @@ app.listen(env.PORT, () => {
     startSyncWorker();
     scheduleProductSyncForAllTenants().catch((err) => {
       logger.error({ error: err }, 'Failed to schedule product sync jobs');
+    });
+
+    startAnalyticsWorker();
+    scheduleAnalyticsAggregation().catch((err) => {
+      logger.error({ error: err }, 'Failed to schedule analytics aggregation jobs');
     });
   }
 });

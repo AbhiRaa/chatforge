@@ -23,11 +23,13 @@ model Tenant {
   createdAt      DateTime @default(now()) @map("created_at")
   updatedAt      DateTime @updatedAt @map("updated_at")
 
-  users         User[]
-  conversations Conversation[]
-  documents     KnowledgeDocument[]
-  chunks        KnowledgeChunk[]
-  events        AnalyticsEvent[]
+  users          User[]
+  conversations  Conversation[]
+  documents      KnowledgeDocument[]
+  chunks         KnowledgeChunk[]
+  events         AnalyticsEvent[]
+  leads          Lead[]
+  analyticsDaily AnalyticsDaily[]
 
   @@map("tenants")
 }
@@ -84,6 +86,7 @@ model Conversation {
 
   tenant   Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   messages ChatMessage[]
+  leads    Lead[]
 
   @@index([tenantId])
   @@index([visitorId])
@@ -175,4 +178,48 @@ model AnalyticsEvent {
   @@index([tenantId])
   @@index([eventType])
   @@map("analytics_events")
+}
+
+model Lead {
+  id                String   @id @default(uuid())
+  tenantId          String   @map("tenant_id")
+  conversationId    String?  @map("conversation_id")
+  name              String?
+  email             String
+  phone             String?
+  interestedProduct String?  @map("interested_product")
+  source            String   @default("chat")
+  webhookPushed     Boolean  @default(false) @map("webhook_pushed")
+  metadata          Json     @default("{}")
+  createdAt         DateTime @default(now()) @map("created_at")
+
+  tenant       Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  conversation Conversation? @relation(fields: [conversationId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId])
+  @@index([email, tenantId])
+  @@map("leads")
+}
+
+model AnalyticsDaily {
+  id                  String   @id @default(uuid())
+  tenantId            String   @map("tenant_id")
+  date                DateTime @db.Date
+  totalChats          Int      @default(0) @map("total_chats")
+  uniqueVisitors      Int      @default(0) @map("unique_visitors")
+  avgMessagesPerChat  Float    @default(0) @map("avg_messages_per_chat")
+  avgResponseTimeMs   Float    @default(0) @map("avg_response_time_ms")
+  topQuestions        Json     @default("[]") @map("top_questions")
+  productMentions     Json     @default("[]") @map("product_mentions")
+  resolutionRate      Float    @default(0) @map("resolution_rate")
+  peakHours           Json     @default("[]") @map("peak_hours")
+  totalLeads          Int      @default(0) @map("total_leads")
+  handoffCount        Int      @default(0) @map("handoff_count")
+  createdAt           DateTime @default(now()) @map("created_at")
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, date])
+  @@index([tenantId])
+  @@map("analytics_daily")
 }

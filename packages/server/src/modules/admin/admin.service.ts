@@ -1,6 +1,7 @@
 import { getDatabase } from '../../config/database.js';
 import { AnalyticsService } from '../analytics/analytics.service.js';
 import { TenantService } from '../tenant/tenant.service.js';
+import { LeadService } from '../lead/lead.service.js';
 
 export interface ConversationListItem {
   id: string;
@@ -29,6 +30,7 @@ export interface ConversationDetail {
 export class AdminService {
   private readonly analyticsService = new AnalyticsService();
   private readonly tenantService = new TenantService();
+  private readonly leadService = new LeadService();
 
   async getDashboardMetrics(tenantId: string) {
     return this.analyticsService.getDashboardMetrics(tenantId);
@@ -111,13 +113,18 @@ export class AdminService {
   }
 
   async getAnalyticsData(tenantId: string, days: number = 30) {
-    const [chatsOverTime, popularQuestions, busiestHours] = await Promise.all([
+    const [chatsOverTime, popularQuestions, busiestHours, dailyAggregates] = await Promise.all([
       this.analyticsService.getChatsOverTime(tenantId, days),
       this.analyticsService.getPopularQuestions(tenantId),
       this.analyticsService.getBusiestHours(tenantId),
+      this.analyticsService.getDailyAggregates(tenantId, days),
     ]);
 
-    return { chatsOverTime, popularQuestions, busiestHours };
+    return { chatsOverTime, popularQuestions, busiestHours, dailyAggregates };
+  }
+
+  async getLeads(tenantId: string, limit: number = 50, offset: number = 0) {
+    return this.leadService.list(tenantId, limit, offset);
   }
 
   async getWidgetConfig(tenantId: string) {
