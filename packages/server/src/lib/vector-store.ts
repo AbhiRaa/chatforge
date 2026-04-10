@@ -25,10 +25,15 @@ export interface SearchParams {
   topK: number;
 }
 
+/** Interface for storing and searching document embeddings via pgvector. */
 export interface VectorStore {
+  /** Insert or update a single embedding chunk. */
   upsert(params: UpsertParams): Promise<void>;
+  /** Insert or update multiple embedding chunks in batches of 50. */
   batchUpsert(params: UpsertParams[]): Promise<void>;
+  /** Find the top-K most similar chunks to the given embedding, scoped by tenant. */
   search(params: SearchParams): Promise<VectorSearchResult[]>;
+  /** Delete all embedding chunks for a document within a tenant. */
   deleteByDocument(documentId: string, tenantId: string): Promise<void>;
 }
 
@@ -140,6 +145,7 @@ class PgVectorStore implements VectorStore {
   }
 }
 
+/** Create a VectorStore backed by pgvector on the application's PostgreSQL database. */
 export function createVectorStore(): VectorStore {
   return new PgVectorStore(getDatabase());
 }

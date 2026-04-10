@@ -1,3 +1,4 @@
+/** Operational error with HTTP status code and machine-readable error code. */
 export class AppError extends Error {
   public readonly statusCode: number;
   public readonly code: string;

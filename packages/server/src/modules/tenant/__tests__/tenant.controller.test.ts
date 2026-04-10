@@ -1,0 +1,189 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import type { Request, Response } from 'express';
+
+const mockCreate = vi.fn();
+const mockGetById = vi.fn();
+const mockUpdate = vi.fn();
+const mockDelete = vi.fn();
+
+vi.mock('../tenant.service.js', () => ({
+  TenantService: vi.fn().mockImplementation(() => ({
+    create: mockCreate,
+    getById: mockGetById,
+    update: mockUpdate,
+    delete: mockDelete,
+  })),
+}));
+
+import { TenantController } from '../tenant.controller.js';
+import { TenantService } from '../tenant.service.js';
+
+function createMockReq(
+  overrides: { params?: Record<string, string>; body?: Record<string, unknown>; user?: { userId: string; tenantId: string; role: string } } = {},
+): Partial<Request> {
+  return {
+    params: overrides.params ?? {},
+    body: overrides.body ?? {},
+    user: overrides.user ?? { userId: 'user-1', tenantId: 'tenant-1', role: 'owner' },
+  } as Partial<Request>;
+}
+
+function createMockRes(): Partial<Response> {
+  const res: Partial<Response> = {
+    status: vi.fn().mockReturnThis() as unknown as Response['status'],
+    json: vi.fn().mockReturnThis() as unknown as Response['json'],
+    send: vi.fn().mockReturnThis() as unknown as Response['send'],
+  };
+  return res;
+}
+
+describe('TenantController', () => {
+  let controller: TenantController;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    controller = new TenantController(new TenantService() as unknown as InstanceType<typeof TenantService>);
+  });
+
+  describe('create', () => {
+    it('should return 201 with created tenant', async () => {
+      const tenant = { id: 'tenant-1', name: 'Test', slug: 'test' };
+      mockCreate.mockResolvedValue(tenant);
+
+      const req = createMockReq({ body: { name: 'Test', slug: 'test' } });
+      const res = createMockRes();
+
+      await controller.create(req as Request, res as Response);
+
+      expect(mockCreate).toHaveBeenCalledWith({ name: 'Test', slug: 'test' });
+      expect(res.status).toHaveBeenCalledWith(201);
+      expect(res.json).toHaveBeenCalledWith(tenant);
+    });
+
+    it('should throw ZodError on invalid slug', async () => {
+      const req = createMockReq({ body: { name: 'Test', slug: 'INVALID SLUG!' } });
+      const res = createMockRes();
+
+      await expect(controller.create(req as Request, res as Response)).rejects.toThrow();
+    });
+
+    it('should throw ZodError when name is empty', async () => {
+      const req = createMockReq({ body: { name: '', slug: 'test' } });
+      const res = createMockRes();
+
+      await expect(controller.create(req as Request, res as Response)).rejects.toThrow();
+    });
+  });
+
+  describe('getById', () => {
+    it('should return 200 with tenant when id matches auth tenant', async () => {
+      const tenant = { id: 'tenant-1', name: 'Test' };
+      mockGetById.mockResolvedValue(tenant);
+
+      const req = createMockReq({ params: { id: 'tenant-1' } });
+      const res = createMockRes();
+
+      await controller.getById(req as Request, res as Response);
+
+      expect(mockGetById).toHaveBeenCalledWith('tenant-1');
+      expect(res.status).toHaveBeenCalledWith(200);
+      expect(res.json).toHaveBeenCalledWith(tenant);
+    });
+
+    it('should return 403 when id does not match auth tenant', async () => {
+      const req = createMockReq({ params: { id: 'other-tenant' } });
+      const res = createMockRes();
+
+      await controller.getById(req as Request, res as Response);
+
+      expect(res.status).toHaveBeenCalledWith(403);
+      expect(res.json).toHaveBeenCalledWith({ error: 'Access denied' });
+      expect(mockGetById).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('list', () => {
+    it('should return 200 with array containing the auth user tenant', async () => {
+      const tenant = { id: 'tenant-1', name: 'Test' };
+      mockGetById.mockResolvedValue(tenant);
+
+      const req = createMockReq();
+      const res = createMockRes();
+
+      await controller.list(req as Request, res as Response);
+
+      expect(mockGetById).toHaveBeenCalledWith('tenant-1');
+      expect(res.status).toHaveBeenCalledWith(200);
+      expect(res.json).toHaveBeenCalledWith([tenant]);
+    });
+
+    it('should return 200 with empty array when tenant not found', async () => {
+      mockGetById.mockResolvedValue(null);
+
+      const req = createMockReq();
+      const res = createMockRes();
+
+      await controller.list(req as Request, res as Response);
+
+      expect(res.status).toHaveBeenCalledWith(200);
+      expect(res.json).toHaveBeenCalledWith([]);
+    });
+  });
+
+  describe('update', () => {
+    it('should return 200 with updated tenant when id matches', async () => {
+      const updated = { id: 'tenant-1', name: 'Updated' };
+      mockUpdate.mockResolvedValue(updated);
+
+      const req = createMockReq({
+        params: { id: 'tenant-1' },
+        body: { name: 'Updated' },
+      });
+      const res = createMockRes();
+
+      await controller.update(req as Request, res as Response);
+
+      expect(mockUpdate).toHaveBeenCalledWith('tenant-1', { name: 'Updated' });
+      expect(res.status).toHaveBeenCalledWith(200);
+      expect(res.json).toHaveBeenCalledWith(updated);
+    });
+
+    it('should return 403 when id does not match auth tenant', async () => {
+      const req = createMockReq({
+        params: { id: 'other-tenant' },
+        body: { name: 'Updated' },
+      });
+      const res = createMockRes();
+
+      await controller.update(req as Request, res as Response);
+
+      expect(res.status).toHaveBeenCalledWith(403);
+      expect(mockUpdate).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('delete', () => {
+    it('should return 204 when id matches auth tenant', async () => {
+      mockDelete.mockResolvedValue(undefined);
+
+      const req = createMockReq({ params: { id: 'tenant-1' } });
+      const res = createMockRes();
+
+      await controller.delete(req as Request, res as Response);
+
+      expect(mockDelete).toHaveBeenCalledWith('tenant-1');
+      expect(res.status).toHaveBeenCalledWith(204);
+      expect(res.send).toHaveBeenCalled();
+    });
+
+    it('should return 403 when id does not match auth tenant', async () => {
+      const req = createMockReq({ params: { id: 'other-tenant' } });
+      const res = createMockRes();
+
+      await controller.delete(req as Request, res as Response);
+
+      expect(res.status).toHaveBeenCalledWith(403);
+      expect(mockDelete).not.toHaveBeenCalled();
+    });
+  });
+});

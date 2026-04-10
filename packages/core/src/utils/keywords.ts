@@ -1,5 +1,6 @@
 import { STOP_WORDS } from '../constants/stop-words.js';
 
+/** Extract the most frequent keywords from an array of messages, excluding stop words. */
 export function extractKeywords(messages: string[], limit: number = 20): Array<{ word: string; count: number }> {
   const wordCounts = new Map<string, number>();
   for (const content of messages) {

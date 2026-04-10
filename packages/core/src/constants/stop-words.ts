@@ -1,3 +1,4 @@
+/** Common English stop words filtered out during keyword extraction. */
 export const STOP_WORDS = new Set([
   'the', 'a', 'an', 'is', 'are', 'was', 'were', 'do', 'does', 'did',
   'have', 'has', 'had', 'be', 'been', 'being', 'i', 'me', 'my', 'you',

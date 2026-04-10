@@ -69,6 +69,14 @@ export class ChatController {
     res.setHeader('Connection', 'keep-alive');
     res.flushHeaders();
 
+    const heartbeat = setInterval(() => {
+      res.write(':\n\n');
+    }, 30_000);
+
+    req.on('close', () => {
+      clearInterval(heartbeat);
+    });
+
     try {
       const { conversationId, stream, products, needsHandoff } =
         await this.chatService.sendMessageStream(tenantId, input, tenantConfig);
@@ -100,9 +108,11 @@ export class ChatController {
         donePayload['needsHandoff'] = true;
       }
 
+      clearInterval(heartbeat);
       res.write(`data: ${JSON.stringify(donePayload)}\n\n`);
       res.end();
     } catch (error) {
+      clearInterval(heartbeat);
       const message = error instanceof Error ? error.message : 'Internal server error';
       res.write(`data: ${JSON.stringify({ error: message })}\n\n`);
       res.end();

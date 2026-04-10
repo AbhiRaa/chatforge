@@ -4,6 +4,8 @@ import helmet from 'helmet';
 import pinoHttp from 'pino-http';
 import pino from 'pino';
 import { parseEnv, type Env } from './config/index.js';
+import { getDatabase } from './config/database.js';
+import { getRedis } from './config/redis.js';
 import { errorHandler, resolveTenant, createRateLimiter } from './middleware/index.js';
 import { createAuthRouter } from './modules/auth/auth.router.js';
 import { createChatRouter } from './modules/chat/chat.router.js';
@@ -15,6 +17,7 @@ import { createWidgetRouter } from './modules/widget/widget.router.js';
 import { createAdminRouter } from './modules/admin/admin.router.js';
 import { createOnboardingRouter } from './modules/onboarding/onboarding.router.js';
 import { createUsageRouter } from './modules/usage/usage.router.js';
+import { closeAllQueues } from './lib/queue/index.js';
 import { startSyncWorker, scheduleProductSyncForAllTenants } from './modules/integration/sync.worker.js';
 import { startAnalyticsWorker, scheduleAnalyticsAggregation } from './modules/analytics/analytics.worker.js';
 import { startUsageWorker, scheduleUsageFlush } from './modules/usage/usage.worker.js';
@@ -31,6 +34,28 @@ export function createApp(): { app: Express; logger: pino.Logger; env: Env } {
 
   app.get('/health', (_req, res) => {
     res.json({ status: 'ok' });
+  });
+
+  app.get('/healthz', async (_req, res) => {
+    let db = false;
+    let redis = false;
+
+    try {
+      await getDatabase().$queryRaw`SELECT 1`;
+      db = true;
+    } catch {
+      // db unreachable
+    }
+
+    try {
+      await getRedis().ping();
+      redis = true;
+    } catch {
+      // redis unreachable
+    }
+
+    const healthy = db && redis;
+    res.status(healthy ? 200 : 503).json({ status: healthy ? 'healthy' : 'unhealthy', db, redis });
   });
 
   const chatRateLimiter = createRateLimiter(3600000, 60);
@@ -52,7 +77,7 @@ export function createApp(): { app: Express; logger: pino.Logger; env: Env } {
 }
 
 const { app, logger, env } = createApp();
-app.listen(env.PORT, () => {
+const server = app.listen(env.PORT, () => {
   logger.info(`ChatForge server listening on port ${env.PORT}`);
 
   if (env.NODE_ENV !== 'test') {
@@ -72,3 +97,31 @@ app.listen(env.PORT, () => {
     });
   }
 });
+
+function gracefulShutdown(signal: string): void {
+  logger.info(`Received ${signal}. Shutting down gracefully...`);
+
+  const forceExitTimeout = setTimeout(() => {
+    logger.error('Graceful shutdown timed out after 10s, forcing exit');
+    process.exit(1);
+  }, 10_000);
+
+  server.close(async () => {
+    try {
+      await closeAllQueues();
+      await getDatabase().$disconnect();
+      await getRedis().quit();
+
+      clearTimeout(forceExitTimeout);
+      logger.info('Graceful shutdown complete');
+      process.exit(0);
+    } catch (err) {
+      logger.error({ error: err }, 'Error during graceful shutdown');
+      clearTimeout(forceExitTimeout);
+      process.exit(1);
+    }
+  });
+}
+
+process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
+process.on('SIGINT', () => gracefulShutdown('SIGINT'));
