@@ -5,6 +5,7 @@ import { getTenantId } from '../../lib/request-context.js';
 import { getDatabase } from '../../config/database.js';
 import { getQueue, QUEUE_NAMES } from '../../lib/queue/index.js';
 import { triggerProductSync } from './sync.worker.js';
+import { triggerContentSync, type ContentSyncCadence } from './content-sync.worker.js';
 import type { WooCommerceConfig } from './woocommerce.adapter.js';
 
 export class IntegrationController {
@@ -41,6 +42,46 @@ export class IntegrationController {
       message: 'Product sync triggered',
       jobId,
       tenantId,
+    });
+  }
+
+  async triggerContentSync(req: Request, res: Response): Promise<void> {
+    const tenantId = getTenantId(res);
+
+    const db = getDatabase();
+    const tenant = await db.tenant.findUnique({
+      where: { id: tenantId },
+      select: { id: true, platform: true, config: true },
+    });
+
+    if (!tenant) {
+      res.status(HTTP_STATUS.NOT_FOUND).json({ error: 'Tenant not found' });
+      return;
+    }
+
+    if (tenant.platform !== 'WOOCOMMERCE') {
+      res.status(HTTP_STATUS.BAD_REQUEST).json({ error: 'Tenant is not a WooCommerce store' });
+      return;
+    }
+
+    const config = tenant.config as Record<string, unknown>;
+    const wooConfig = config['woocommerce'] as WooCommerceConfig | undefined;
+
+    if (!wooConfig?.consumerKey) {
+      res.status(HTTP_STATUS.BAD_REQUEST).json({ error: 'WooCommerce not configured for tenant' });
+      return;
+    }
+
+    const requested = (req.body?.cadence ?? req.query.cadence) as string | undefined;
+    const cadence: ContentSyncCadence = requested === 'weekly' ? 'weekly' : 'daily';
+
+    const jobId = await triggerContentSync(tenantId, cadence);
+
+    res.status(HTTP_STATUS.OK).json({
+      message: `Content sync (${cadence}) triggered`,
+      jobId,
+      tenantId,
+      cadence,
     });
   }
 

@@ -26,6 +26,23 @@ export function createMessageList(): {
   let streamingBubble: HTMLElement | null = null;
   let errorBanner: HTMLElement | null = null;
 
+  // During streaming we only set textContent (near-zero cost). Markdown
+  // formatting is applied once in finishStreaming(). This keeps the main thread
+  // free — even 1000-token responses won't cause "Page Unresponsive".
+  let lastStreamedContent: string | null = null;
+  let rafId: number | null = null;
+
+  function flushStreamingText() {
+    rafId = null;
+    if (lastStreamedContent !== null && streamingBubble) {
+      // textContent is orders of magnitude cheaper than innerHTML — no HTML
+      // parsing, no DOM tree rebuild, no style recalc. Markdown formatting
+      // (bold, lists, links) appears when the stream ends.
+      streamingBubble.textContent = lastStreamedContent;
+      container.scrollTop = container.scrollHeight;
+    }
+  }
+
   function scrollToBottom() {
     requestAnimationFrame(() => {
       container.scrollTop = container.scrollHeight;
@@ -44,16 +61,31 @@ export function createMessageList(): {
       wrapper.className = 'cf-message cf-message-assistant';
       const bubble = document.createElement('div');
       bubble.className = 'cf-message-bubble';
+      bubble.style.whiteSpace = 'pre-wrap';
       wrapper.appendChild(bubble);
       container.insertBefore(wrapper, typing.element);
       streamingBubble = bubble;
     }
-    streamingBubble.innerHTML = renderMarkdown(content);
-    scrollToBottom();
+    lastStreamedContent = content;
+    if (rafId === null) {
+      rafId = requestAnimationFrame(flushStreamingText);
+    }
   }
 
   function finishStreaming() {
+    // Cancel any pending rAF — we'll do the final render synchronously
+    if (rafId !== null) {
+      cancelAnimationFrame(rafId);
+      rafId = null;
+    }
+
+    // Apply full markdown formatting once now that streaming is done
     if (streamingBubble) {
+      const content = lastStreamedContent ?? '';
+      streamingBubble.style.whiteSpace = '';
+      streamingBubble.innerHTML = renderMarkdown(content);
+      container.scrollTop = container.scrollHeight;
+
       const wrapper = streamingBubble.parentElement;
       if (wrapper) {
         const time = document.createElement('div');
@@ -63,6 +95,7 @@ export function createMessageList(): {
       }
     }
     streamingBubble = null;
+    lastStreamedContent = null;
   }
 
   function showWelcome(title: string, message: string) {

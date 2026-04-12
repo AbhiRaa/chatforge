@@ -23,6 +23,35 @@ export interface BuildContextResult {
   sources: VectorSearchResult[];
 }
 
+/**
+ * Queries about policies, FAQs, contact info, shipping, returns, etc. benefit
+ * from biasing retrieval toward non-product documents. Without this bias a
+ * catalog of 2000+ product docs tends to dominate the top-K for vague queries
+ * like "what is your return policy?", drowning out the one FAQ/POLICY chunk
+ * that actually answers the question.
+ *
+ * The regex is deliberately broad (prefix matches via `\b` with no trailing
+ * anchor) so morphological variants like warrant/warranty/warranties all hit.
+ */
+const POLICY_INTENT_REGEX =
+  /\b(return|refund|warrant|dispatch|ship|engrav|charge|fee|contact|email|phone|polic|cod|upi|paymen|deliver|cancel|exchange|book|font|metro|address|location|office|store|gift|dealer|pay|order|faq|hours|support|track)/i;
+
+export function detectPolicyIntent(query: string): boolean {
+  return POLICY_INTENT_REGEX.test(query);
+}
+
+/**
+ * Constant added to the cosine similarity of hits returned by the
+ * type-filtered (FAQ/POLICY/CUSTOM) search. Tuned to be large enough that a
+ * moderately-relevant policy chunk outranks a marginally-better product chunk,
+ * but small enough that a clearly-irrelevant policy chunk still loses to a
+ * strongly-matching product chunk. Revisit if we see policy spam on product
+ * queries.
+ */
+const POLICY_BOOST = 0.15;
+
+const POLICY_DOC_TYPES = ['FAQ', 'POLICY', 'CUSTOM'] as const;
+
 export class KnowledgeService {
   private readonly embeddingProvider: EmbeddingProvider;
   private readonly vectorStore: VectorStore;
@@ -115,11 +144,52 @@ export class KnowledgeService {
   ): Promise<BuildContextResult> {
     const queryEmbedding = await this.embeddingProvider.embed(query);
 
-    const sources = await this.vectorStore.search({
-      embedding: queryEmbedding,
-      tenantId,
-      topK,
-    });
+    let sources: VectorSearchResult[];
+
+    if (detectPolicyIntent(query)) {
+      // Two parallel searches — unrestricted + FAQ/POLICY/CUSTOM-only — merged
+      // with a constant boost on the type-filtered hits. This pulls policy
+      // chunks above product chunks for questions about shipping, returns,
+      // contact info, etc. without starving genuinely product-ish queries.
+      const [general, policy] = await Promise.all([
+        this.vectorStore.search({
+          embedding: queryEmbedding,
+          tenantId,
+          topK,
+        }),
+        this.vectorStore.search({
+          embedding: queryEmbedding,
+          tenantId,
+          topK,
+          types: [...POLICY_DOC_TYPES],
+        }),
+      ]);
+
+      const merged = new Map<string, VectorSearchResult>();
+      for (const hit of general) {
+        merged.set(hit.id, hit);
+      }
+      for (const hit of policy) {
+        const boosted = { ...hit, score: hit.score + POLICY_BOOST };
+        const existing = merged.get(hit.id);
+        // Prefer the boosted entry whenever it outranks the existing one
+        // (which will always be true for chunks only present in the policy
+        // search, and usually true for chunks present in both).
+        if (!existing || boosted.score > existing.score) {
+          merged.set(hit.id, boosted);
+        }
+      }
+
+      sources = [...merged.values()]
+        .sort((a, b) => b.score - a.score)
+        .slice(0, topK);
+    } else {
+      sources = await this.vectorStore.search({
+        embedding: queryEmbedding,
+        tenantId,
+        topK,
+      });
+    }
 
     const context = sources
       .map((source) => {

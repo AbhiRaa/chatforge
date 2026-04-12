@@ -23,6 +23,13 @@ export interface SearchParams {
   embedding: number[];
   tenantId: string;
   topK: number;
+  /**
+   * Optional filter on the parent document's `type` (FAQ/POLICY/CUSTOM/PRODUCT).
+   * When present, the query joins `knowledge_documents` and restricts to the
+   * listed types. Used by `KnowledgeService.buildContext` to run a parallel
+   * policy-only search alongside the unrestricted one.
+   */
+  types?: string[];
 }
 
 /** Interface for storing and searching document embeddings via pgvector. */
@@ -104,7 +111,7 @@ class PgVectorStore implements VectorStore {
   }
 
   async search(params: SearchParams): Promise<VectorSearchResult[]> {
-    const { embedding, tenantId, topK } = params;
+    const { embedding, tenantId, topK, types } = params;
     const embeddingLiteral = formatEmbedding(embedding);
 
     interface ChunkRow {
@@ -115,17 +122,38 @@ class PgVectorStore implements VectorStore {
       score: number;
     }
 
-    const rows = (await this.prisma.$queryRawUnsafe(
-      `SELECT id, document_id, content, metadata,
-              1 - (embedding <=> $1::vector) AS score
-       FROM knowledge_chunks
-       WHERE tenant_id = $2
-       ORDER BY embedding <=> $1::vector
-       LIMIT $3`,
-      embeddingLiteral,
-      tenantId,
-      topK,
-    )) as ChunkRow[];
+    let rows: ChunkRow[];
+
+    if (types && types.length > 0) {
+      // Filtered variant: join knowledge_documents so we can restrict by type.
+      // Uses the composite (tenant_id, type) index on knowledge_documents.
+      rows = (await this.prisma.$queryRawUnsafe(
+        `SELECT c.id, c.document_id, c.content, c.metadata,
+                1 - (c.embedding <=> $1::vector) AS score
+         FROM knowledge_chunks c
+         JOIN knowledge_documents d ON d.id = c.document_id
+         WHERE c.tenant_id = $2
+           AND d.type::text = ANY($3::text[])
+         ORDER BY c.embedding <=> $1::vector
+         LIMIT $4`,
+        embeddingLiteral,
+        tenantId,
+        types,
+        topK,
+      )) as ChunkRow[];
+    } else {
+      rows = (await this.prisma.$queryRawUnsafe(
+        `SELECT id, document_id, content, metadata,
+                1 - (embedding <=> $1::vector) AS score
+         FROM knowledge_chunks
+         WHERE tenant_id = $2
+         ORDER BY embedding <=> $1::vector
+         LIMIT $3`,
+        embeddingLiteral,
+        tenantId,
+        topK,
+      )) as ChunkRow[];
+    }
 
     return rows.map((row) => ({
       id: row.id,

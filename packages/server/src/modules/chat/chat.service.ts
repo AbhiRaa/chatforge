@@ -108,10 +108,16 @@ function buildSystemPrompt(options: SystemPromptOptions): string {
   return prompt;
 }
 
+// Phrases that unambiguously signal "stop answering me, connect me to a
+// person." Bare `customer support` was removed because it false-matched
+// benign questions like "what is your customer support email?" — the
+// preposition-anchored `to customer support` still catches the genuine
+// handoff verb phrase ("please transfer me to customer support").
 const HANDOFF_PHRASES = [
-  'talk to a human', 'speak to someone', 'real person', 'customer support',
-  'talk to support', 'human agent', 'connect me', 'transfer me',
-  'agent please', 'live chat', 'speak to agent',
+  'talk to a human', 'speak to someone', 'real person',
+  'talk to support', 'to customer support', 'human agent',
+  'connect me', 'transfer me', 'agent please', 'live chat',
+  'speak to agent',
 ];
 
 const UNCERTAIN_PHRASES = [

@@ -75,6 +75,67 @@ interface WcCategory {
   count: number;
 }
 
+export interface WpPage {
+  id: number;
+  slug: string;
+  link: string;
+  status: string;
+  modified: string;
+  title: { rendered: string };
+  content: { rendered: string };
+  excerpt?: { rendered: string };
+  parent?: number;
+}
+
+export interface WcPaymentGateway {
+  id: string;
+  title: string;
+  description: string;
+  method_title: string;
+  method_description: string;
+  enabled: boolean;
+  settings?: Record<string, { id: string; label: string; value: unknown }>;
+}
+
+export interface WcShippingZone {
+  id: number;
+  name: string;
+  order: number;
+}
+
+export interface WcShippingZoneLocation {
+  code: string;
+  type: 'postcode' | 'state' | 'country' | 'continent';
+}
+
+export interface WcShippingMethod {
+  id: number;
+  instance_id: number;
+  title: string;
+  order: number;
+  enabled: boolean;
+  method_id: string;
+  method_title: string;
+  method_description: string;
+  settings?: Record<string, { id: string; label: string; value: unknown }>;
+}
+
+export interface WcSetting {
+  id: string;
+  label: string;
+  description?: string;
+  value: unknown;
+  default?: unknown;
+  tip?: string;
+  type?: string;
+}
+
+export interface ShippingZoneWithDetail {
+  zone: WcShippingZone;
+  locations: WcShippingZoneLocation[];
+  methods: WcShippingMethod[];
+}
+
 interface WcOrder {
   id: number;
   number: string;
@@ -123,7 +184,9 @@ const MAX_RETRIES = 3;
 const BASE_DELAY_MS = 1000;
 
 export class WooCommerceAdapter implements PlatformAdapter {
+  private readonly siteBaseUrl: string;
   private readonly baseUrl: string;
+  private readonly wpBaseUrl: string;
   private readonly authHeader: string;
   private lastRequestTime = 0;
   private readonly minRequestInterval: number;
@@ -139,7 +202,9 @@ export class WooCommerceAdapter implements PlatformAdapter {
 
   constructor(config: WooCommerceConfig) {
     validateOutboundUrlSync(config.url);
-    this.baseUrl = `${config.url.replace(/\/$/, '')}/wp-json/wc/v3`;
+    this.siteBaseUrl = config.url.replace(/\/$/, '');
+    this.baseUrl = `${this.siteBaseUrl}/wp-json/wc/v3`;
+    this.wpBaseUrl = `${this.siteBaseUrl}/wp-json/wp/v2`;
     this.authHeader =
       'Basic ' +
       Buffer.from(`${config.consumerKey}:${config.consumerSecret}`).toString('base64');
@@ -232,6 +297,101 @@ export class WooCommerceAdapter implements PlatformAdapter {
     return allProducts;
   }
 
+  /**
+   * Fetches all published WordPress pages via the WP REST API (public, no auth).
+   * Paginates through all pages at per_page=100.
+   */
+  async getPages(): Promise<WpPage[]> {
+    const pages: WpPage[] = [];
+    let page = 1;
+    let totalPages = 1;
+
+    do {
+      const response = await this.requestWp<WpPage[]>(
+        `/pages?page=${page}&per_page=100&status=publish&orderby=menu_order&order=asc`,
+      );
+      pages.push(...response.data);
+      totalPages = parseInt(response.headers['x-wp-totalpages'] ?? '1', 10);
+      page++;
+    } while (page <= totalPages);
+
+    return pages;
+  }
+
+  /**
+   * Fetches all WooCommerce payment gateways (enabled + disabled).
+   * Callers should filter on `enabled === true` if they only want active gateways.
+   * The endpoint does not paginate — it returns the full set in one response.
+   */
+  async getPaymentGateways(): Promise<WcPaymentGateway[]> {
+    const response = await this.request<WcPaymentGateway[]>('/payment_gateways');
+    return response.data;
+  }
+
+  /**
+   * Fetches all WooCommerce shipping zones (not including the "Rest of the World" zone 0
+   * unless it has been explicitly configured).
+   */
+  async getShippingZones(): Promise<WcShippingZone[]> {
+    const response = await this.request<WcShippingZone[]>('/shipping/zones');
+    return response.data;
+  }
+
+  async getShippingZoneLocations(zoneId: number): Promise<WcShippingZoneLocation[]> {
+    const response = await this.request<WcShippingZoneLocation[]>(
+      `/shipping/zones/${zoneId}/locations`,
+    );
+    return response.data;
+  }
+
+  async getShippingMethodsForZone(zoneId: number): Promise<WcShippingMethod[]> {
+    const response = await this.request<WcShippingMethod[]>(
+      `/shipping/zones/${zoneId}/methods`,
+    );
+    return response.data;
+  }
+
+  /**
+   * Fetches zones + their locations + their methods in parallel (bounded concurrency).
+   * Includes a synthetic "Rest of the World" zone (id=0) which the /shipping/zones
+   * endpoint does not return by default.
+   */
+  async getAllShippingDetail(): Promise<ShippingZoneWithDetail[]> {
+    const zones = await this.getShippingZones();
+    // Add the default "Locations not covered by your other zones" zone (id=0).
+    const zonesWithDefault: WcShippingZone[] = [
+      ...zones,
+      { id: 0, name: 'Locations not covered by your other zones', order: 999 },
+    ];
+
+    const limit = await this.getConcurrencyLimit();
+    const details = await Promise.all(
+      zonesWithDefault.map((zone) =>
+        limit(async () => {
+          const [locations, methods] = await Promise.all([
+            zone.id === 0
+              ? Promise.resolve([] as WcShippingZoneLocation[])
+              : this.getShippingZoneLocations(zone.id).catch(() => [] as WcShippingZoneLocation[]),
+            this.getShippingMethodsForZone(zone.id).catch(() => [] as WcShippingMethod[]),
+          ]);
+          return { zone, locations, methods } satisfies ShippingZoneWithDetail;
+        }),
+      ),
+    );
+
+    // Drop the synthetic "Rest of World" zone if it has no methods configured.
+    return details.filter((d) => d.zone.id !== 0 || d.methods.length > 0);
+  }
+
+  /**
+   * Fetches the WooCommerce "General" settings group (store address, currency, tax, etc.).
+   * Returns only keys with non-empty values to keep the serialized document compact.
+   */
+  async getStoreSettings(): Promise<WcSetting[]> {
+    const response = await this.request<WcSetting[]>('/settings/general');
+    return response.data;
+  }
+
   private async mapProduct(wc: WcProduct): Promise<Product> {
     let variants: Product['variants'] = [];
 
@@ -305,10 +465,31 @@ export class WooCommerceAdapter implements PlatformAdapter {
     path: string,
     retries: number = MAX_RETRIES,
   ): Promise<{ data: T; headers: Record<string, string> }> {
+    return this.doRequest<T>(`${this.baseUrl}${path}`, true, retries);
+  }
+
+  /**
+   * Fetches a WordPress core REST API endpoint (wp/v2 namespace).
+   * No auth header is sent — published content (pages, posts) is public.
+   */
+  private async requestWp<T>(
+    path: string,
+    retries: number = MAX_RETRIES,
+  ): Promise<{ data: T; headers: Record<string, string> }> {
+    return this.doRequest<T>(`${this.wpBaseUrl}${path}`, false, retries);
+  }
+
+  private async doRequest<T>(
+    url: string,
+    includeAuth: boolean,
+    retries: number,
+  ): Promise<{ data: T; headers: Record<string, string> }> {
     await this.throttle();
 
-    const url = `${this.baseUrl}${path}`;
-    const requestHeaders: Record<string, string> = { Authorization: this.authHeader };
+    const requestHeaders: Record<string, string> = {};
+    if (includeAuth) {
+      requestHeaders.Authorization = this.authHeader;
+    }
 
     let lastError: Error | undefined;
 

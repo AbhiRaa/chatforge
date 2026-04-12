@@ -11,6 +11,10 @@ export function createIntegrationRouter(): Router {
     controller.triggerSync(req, res).catch(next);
   });
 
+  router.post('/content-sync', requireAuth, requireAdminOrAbove, (req, res, next) => {
+    controller.triggerContentSync(req, res).catch(next);
+  });
+
   router.get('/jobs', requireAuth, requireAdminOrAbove, (req, res, next) => {
     controller.getJobs(req, res).catch(next);
   });

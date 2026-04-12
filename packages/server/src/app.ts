@@ -19,6 +19,10 @@ import { createOnboardingRouter } from './modules/onboarding/onboarding.router.j
 import { createUsageRouter } from './modules/usage/usage.router.js';
 import { closeAllQueues } from './lib/queue/index.js';
 import { startSyncWorker, scheduleProductSyncForAllTenants } from './modules/integration/sync.worker.js';
+import {
+  startContentSyncWorker,
+  scheduleContentSyncForAllTenants,
+} from './modules/integration/content-sync.worker.js';
 import { startAnalyticsWorker, scheduleAnalyticsAggregation } from './modules/analytics/analytics.worker.js';
 import { startUsageWorker, scheduleUsageFlush } from './modules/usage/usage.worker.js';
 
@@ -84,6 +88,11 @@ const server = app.listen(env.PORT, () => {
     startSyncWorker();
     scheduleProductSyncForAllTenants().catch((err) => {
       logger.error({ error: err }, 'Failed to schedule product sync jobs');
+    });
+
+    startContentSyncWorker();
+    scheduleContentSyncForAllTenants().catch((err) => {
+      logger.error({ error: err }, 'Failed to schedule content sync jobs');
     });
 
     startAnalyticsWorker();
