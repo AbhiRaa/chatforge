@@ -65,13 +65,21 @@ export class TenantService {
       throw new AppError('Tenant not found', 404, 'TENANT_NOT_FOUND');
     }
 
+    // Deep-merge settings and config so partial updates don't wipe existing keys
+    const mergedSettings = input.settings
+      ? { ...((tenant.settings as Record<string, unknown>) ?? {}), ...input.settings }
+      : undefined;
+    const mergedConfig = input.config
+      ? deepMerge((tenant.config as Record<string, unknown>) ?? {}, input.config as Record<string, unknown>)
+      : undefined;
+
     return db.tenant.update({
       where: { id },
       data: {
         name: input.name,
         domain: input.domain,
-        settings: input.settings as object | undefined,
-        config: input.config as object | undefined,
+        settings: mergedSettings as object | undefined,
+        config: mergedConfig as object | undefined,
       },
     });
   }
@@ -105,4 +113,20 @@ export class TenantService {
       data: { config: config as import('@prisma/client').Prisma.InputJsonValue },
     });
   }
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function deepMerge(target: Record<string, unknown>, source: Record<string, unknown>): Record<string, unknown> {
+  const result = { ...target };
+  for (const key of Object.keys(source)) {
+    if (isPlainObject(result[key]) && isPlainObject(source[key])) {
+      result[key] = deepMerge(result[key] as Record<string, unknown>, source[key] as Record<string, unknown>);
+    } else {
+      result[key] = source[key];
+    }
+  }
+  return result;
 }

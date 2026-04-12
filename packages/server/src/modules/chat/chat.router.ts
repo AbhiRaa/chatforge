@@ -34,6 +34,10 @@ export function createChatRouter(): Router {
     controller.captureLead(req, res).catch(next);
   });
 
+  router.get('/history', (req, res, next) => {
+    controller.getHistory(req, res).catch(next);
+  });
+
   router.post('/search', (req, res, next) => {
     controller.searchProducts(req, res).catch(next);
   });

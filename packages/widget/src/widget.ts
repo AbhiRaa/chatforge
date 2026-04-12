@@ -109,7 +109,10 @@ export class ChatForgeWidget {
     );
     this.shadow.appendChild(this.chatWindow.element);
 
-    // schedule proactive trigger
+    // attempt session recovery before showing proactive trigger
+    await this.recoverSession();
+
+    // schedule proactive trigger only if no messages were recovered
     if (this.tenantConfig.proactiveTrigger && this.state.messages.length === 0) {
       this.scheduleProactiveTrigger(this.tenantConfig.proactiveTrigger);
     }
@@ -146,6 +149,40 @@ export class ChatForgeWidget {
       this.darkModeMq.removeEventListener('change', this.darkModeHandler);
     }
     this.host.remove();
+  }
+
+  private async recoverSession(): Promise<void> {
+    if (this.config.persistSession === false) return;
+
+    try {
+      const history = await this.api.fetchHistory(
+        this.state.visitorId,
+        this.state.conversationId ?? undefined,
+      );
+
+      if (history.messages.length > 0 && history.conversationId) {
+        // Remove welcome message since we have prior conversation
+        this.chatWindow?.clearWelcome();
+
+        // Restore conversation state
+        this.state.conversationId = history.conversationId;
+        storage.set('conversation_id', history.conversationId);
+
+        // Render recovered messages
+        for (const msg of history.messages) {
+          const chatMsg: ChatMessage = {
+            id: msg.id,
+            role: msg.role as 'user' | 'assistant',
+            content: msg.content,
+            timestamp: new Date(msg.createdAt).getTime(),
+          };
+          this.state.messages.push(chatMsg);
+          this.chatWindow?.addMessage(chatMsg);
+        }
+      }
+    } catch {
+      // History fetch failed — silently start fresh with welcome message
+    }
   }
 
   private async sendMessage(text: string): Promise<void> {

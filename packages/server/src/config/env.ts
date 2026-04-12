@@ -26,6 +26,12 @@ export const EnvSchema = z.object({
   RATE_LIMIT_MAX_REQUESTS: z.coerce.number().default(60),
 
   BULL_REDIS_URL: z.string().default('redis://localhost:6379'),
+
+  SMTP_HOST: z.string().optional(),
+  SMTP_PORT: z.coerce.number().default(587),
+  SMTP_USER: z.string().optional(),
+  SMTP_PASS: z.string().optional(),
+  SMTP_FROM: z.string().default('noreply@chatforge.dev'),
 });
 
 export type Env = z.infer<typeof EnvSchema>;

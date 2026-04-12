@@ -2,7 +2,7 @@ import { generateId } from '@chatforge/core';
 import pino from 'pino';
 
 import { getDatabase } from '../../config/database.js';
-import { validateOutboundUrl } from '../../lib/url-guard.js';
+import { enqueueWebhook } from './webhook.worker.js';
 
 const logger = pino({ name: 'lead-service' });
 
@@ -37,9 +37,9 @@ export class LeadService {
         },
       });
 
-      // Push to webhook if not already pushed
+      // Enqueue webhook if not already pushed
       if (!existing.webhookPushed && input.webhookUrl) {
-        await this.pushToWebhook(input.webhookUrl, updated);
+        await this.enqueueWebhookDelivery(input.webhookUrl, updated);
       }
 
       return updated;
@@ -58,9 +58,9 @@ export class LeadService {
       },
     });
 
-    // Push to webhook if configured
+    // Enqueue webhook if configured
     if (input.webhookUrl) {
-      await this.pushToWebhook(input.webhookUrl, lead);
+      await this.enqueueWebhookDelivery(input.webhookUrl, lead);
     }
 
     return lead;
@@ -82,41 +82,25 @@ export class LeadService {
     return { leads, total };
   }
 
-  private async pushToWebhook(
-    url: string,
+  private async enqueueWebhookDelivery(
+    webhookUrl: string,
     lead: { id: string; email: string; name: string | null; phone: string | null; interestedProduct: string | null },
   ): Promise<void> {
-    const db = getDatabase();
-
     try {
-      await validateOutboundUrl(url);
-
-      const response = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          event: 'lead_captured',
-          lead: {
-            id: lead.id,
-            email: lead.email,
-            name: lead.name,
-            phone: lead.phone,
-            interestedProduct: lead.interestedProduct,
-          },
-        }),
-        signal: AbortSignal.timeout(10000),
+      await enqueueWebhook({
+        leadId: lead.id,
+        webhookUrl,
+        lead: {
+          id: lead.id,
+          email: lead.email,
+          name: lead.name,
+          phone: lead.phone,
+          interestedProduct: lead.interestedProduct,
+        },
       });
-
-      if (response.ok) {
-        await db.lead.update({
-          where: { id: lead.id },
-          data: { webhookPushed: true },
-        });
-      } else {
-        logger.warn({ leadId: lead.id, status: response.status }, 'Webhook push failed');
-      }
+      logger.info({ leadId: lead.id, webhookUrl }, 'Webhook delivery enqueued');
     } catch (error) {
-      logger.error({ leadId: lead.id, error }, 'Webhook push error');
+      logger.error({ leadId: lead.id, webhookUrl, error }, 'Failed to enqueue webhook delivery');
     }
   }
 }

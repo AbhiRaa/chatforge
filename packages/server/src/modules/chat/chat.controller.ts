@@ -3,9 +3,11 @@ import type { Request, Response } from 'express';
 import { HTTP_STATUS } from '@chatforge/core';
 
 import { getTenantId } from '../../lib/request-context.js';
+import { chatMessagesTotal, activeSseConnections } from '../../middleware/metrics.js';
 import {
   SendMessageSchema,
   GetConversationSchema,
+  GetHistorySchema,
   ProductSearchSchema,
   CaptureLeadSchema,
 } from './chat.schema.js';
@@ -64,10 +66,14 @@ export class ChatController {
     const input = SendMessageSchema.parse(req.body);
     const { tenantId, tenantConfig } = extractTenantConfig(res);
 
+    chatMessagesTotal.inc({ tenant_id: tenantId });
+
     res.setHeader('Content-Type', 'text/event-stream');
     res.setHeader('Cache-Control', 'no-cache');
     res.setHeader('Connection', 'keep-alive');
     res.flushHeaders();
+
+    activeSseConnections.inc();
 
     const heartbeat = setInterval(() => {
       res.write(':\n\n');
@@ -75,6 +81,7 @@ export class ChatController {
 
     req.on('close', () => {
       clearInterval(heartbeat);
+      activeSseConnections.dec();
     });
 
     try {
@@ -135,6 +142,14 @@ export class ChatController {
     });
 
     res.status(HTTP_STATUS.CREATED).json(lead);
+  }
+
+  async getHistory(req: Request, res: Response): Promise<void> {
+    const { visitorId, sessionId } = GetHistorySchema.parse(req.query);
+    const tenantId = getTenantId(res);
+
+    const result = await this.chatService.getHistory(tenantId, visitorId, sessionId);
+    res.status(HTTP_STATUS.OK).json(result);
   }
 
   async getConversation(req: Request, res: Response): Promise<void> {

@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { ShoppingCart, Mail, Phone, Check, AlertCircle } from 'lucide-react';
 import { api } from '../api/client.js';
 import { useAuth } from '../hooks/use-auth.js';
+import { ErrorBanner } from '../components/ErrorBanner.js';
 
 interface IntegrationStatus {
   platform: string;
@@ -17,7 +18,7 @@ export function IntegrationsPage() {
   const queryClient = useQueryClient();
   const { user } = useAuth();
 
-  const { data: status, isLoading } = useQuery<IntegrationStatus>({
+  const { data: status, isLoading, isError, error, refetch } = useQuery<IntegrationStatus>({
     queryKey: ['integrations'],
     queryFn: () => api.get('/admin/integrations').then((r) => r.data),
   });
@@ -31,10 +32,12 @@ export function IntegrationsPage() {
   const connectMutation = useMutation({
     mutationFn: (data: typeof wooForm) =>
       api.patch(`/tenants/${user?.tenantId}`, {
-        settings: {
-          woocommerceSiteUrl: data.siteUrl,
-          woocommerceConsumerKey: data.consumerKey,
-          woocommerceConsumerSecret: data.consumerSecret,
+        config: {
+          woocommerce: {
+            url: data.siteUrl,
+            consumerKey: data.consumerKey,
+            consumerSecret: data.consumerSecret,
+          },
         },
       }),
     onSuccess: () => {
@@ -44,6 +47,15 @@ export function IntegrationsPage() {
 
   if (isLoading) {
     return <div className="animate-pulse h-96 bg-gray-200 rounded-xl" />;
+  }
+
+  if (isError) {
+    return (
+      <div>
+        <h2 className="text-2xl font-bold text-gray-900 mb-6">Integrations</h2>
+        <ErrorBanner message={(error as Error)?.message} onRetry={() => refetch()} />
+      </div>
+    );
   }
 
   return (
@@ -124,6 +136,11 @@ export function IntegrationsPage() {
               </button>
               {connectMutation.isSuccess && (
                 <p className="text-sm text-green-600">WooCommerce connected successfully.</p>
+              )}
+              {connectMutation.isError && (
+                <p className="text-sm text-red-600">
+                  Failed to connect: {(connectMutation.error as Error)?.message ?? 'Unknown error'}
+                </p>
               )}
             </div>
           )}

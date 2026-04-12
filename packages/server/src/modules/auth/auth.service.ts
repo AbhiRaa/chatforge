@@ -6,7 +6,8 @@ import { generateId } from '@chatforge/core';
 import { getDatabase } from '../../config/database.js';
 import { parseEnv } from '../../config/env.js';
 import { AppError } from '../../lib/errors.js';
-import type { LoginInput, RegisterInput, RefreshTokenInput } from './auth.schema.js';
+import { sendEmail } from '../../lib/email.js';
+import type { LoginInput, RegisterInput, RefreshTokenInput, ForgotPasswordInput, ResetPasswordInput } from './auth.schema.js';
 
 export interface AuthTokens {
   accessToken: string;
@@ -142,6 +143,100 @@ export class AuthService {
       role: user.role,
       tenantId: user.tenantId,
     });
+  }
+
+  async requestPasswordReset(input: ForgotPasswordInput): Promise<void> {
+    const db = getDatabase();
+    const env = parseEnv();
+
+    const tenant = await db.tenant.findUnique({
+      where: { slug: input.tenantSlug },
+    });
+
+    if (!tenant) {
+      // Return silently to avoid leaking whether tenant/email exist
+      return;
+    }
+
+    const user = await db.user.findUnique({
+      where: { email_tenantId: { email: input.email, tenantId: tenant.id } },
+    });
+
+    if (!user) {
+      // Return silently to avoid leaking whether tenant/email exist
+      return;
+    }
+
+    // Invalidate any existing reset tokens for this user
+    await db.passwordReset.deleteMany({ where: { userId: user.id } });
+
+    const token = crypto.randomUUID();
+    const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
+    const expiresAt = new Date(Date.now() + 60 * 60 * 1000); // 1 hour
+
+    await db.passwordReset.create({
+      data: {
+        id: generateId(),
+        userId: user.id,
+        tokenHash,
+        expiresAt,
+      },
+    });
+
+    const resetLink = `${env.API_BASE_URL}/reset-password?token=${token}`;
+
+    await sendEmail({
+      to: user.email,
+      subject: 'Password Reset Request',
+      text: [
+        `Hi ${user.name},`,
+        '',
+        'You requested a password reset. Click the link below to reset your password:',
+        '',
+        resetLink,
+        '',
+        'This link expires in 1 hour.',
+        '',
+        'If you did not request this, please ignore this email.',
+      ].join('\n'),
+      html: [
+        `<p>Hi ${user.name},</p>`,
+        '<p>You requested a password reset. Click the link below to reset your password:</p>',
+        `<p><a href="${resetLink}">${resetLink}</a></p>`,
+        '<p>This link expires in 1 hour.</p>',
+        '<p>If you did not request this, please ignore this email.</p>',
+      ].join('\n'),
+    });
+  }
+
+  async resetPassword(input: ResetPasswordInput): Promise<void> {
+    const db = getDatabase();
+
+    const tokenHash = crypto.createHash('sha256').update(input.token).digest('hex');
+
+    const resetRecord = await db.passwordReset.findUnique({
+      where: { tokenHash },
+    });
+
+    if (!resetRecord || resetRecord.usedAt) {
+      throw new AppError('Invalid or expired reset token', 400, 'INVALID_RESET_TOKEN');
+    }
+
+    if (resetRecord.expiresAt < new Date()) {
+      // Clean up expired token
+      await db.passwordReset.delete({ where: { id: resetRecord.id } });
+      throw new AppError('Invalid or expired reset token', 400, 'INVALID_RESET_TOKEN');
+    }
+
+    const hashedPassword = await bcrypt.hash(input.newPassword, SALT_ROUNDS);
+
+    await db.$transaction([
+      db.user.update({
+        where: { id: resetRecord.userId },
+        data: { password: hashedPassword },
+      }),
+      db.passwordReset.delete({ where: { id: resetRecord.id } }),
+    ]);
   }
 
   private async generateTokens(

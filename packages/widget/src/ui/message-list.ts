@@ -11,6 +11,7 @@ export function createMessageList(): {
   showTyping: () => void;
   hideTyping: () => void;
   showWelcome: (title: string, message: string) => void;
+  clearWelcome: () => void;
   showError: (message: string) => void;
   hideError: () => void;
   scrollToBottom: () => void;
@@ -25,6 +26,7 @@ export function createMessageList(): {
 
   let streamingBubble: HTMLElement | null = null;
   let errorBanner: HTMLElement | null = null;
+  let welcomeEl: HTMLElement | null = null;
 
   // During streaming we only set textContent (near-zero cost). Markdown
   // formatting is applied once in finishStreaming(). This keeps the main thread
@@ -103,6 +105,14 @@ export function createMessageList(): {
     el.className = 'cf-welcome';
     el.innerHTML = `<div class="cf-welcome-title">${escapeText(title)}</div><div>${escapeText(message)}</div>`;
     container.insertBefore(el, typing.element);
+    welcomeEl = el;
+  }
+
+  function clearWelcome() {
+    if (welcomeEl) {
+      welcomeEl.remove();
+      welcomeEl = null;
+    }
   }
 
   function showError(message: string) {
@@ -128,6 +138,7 @@ export function createMessageList(): {
     showTyping: typing.show,
     hideTyping: typing.hide,
     showWelcome,
+    clearWelcome,
     showError,
     hideError,
     scrollToBottom,

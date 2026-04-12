@@ -1,3 +1,4 @@
+import pino from 'pino';
 import { generateId } from '@chatforge/core';
 
 import { getDatabase } from '../../config/database.js';
@@ -12,6 +13,8 @@ import {
 import type { ProductSearchResult } from './productSearch.service.js';
 import type { SendMessageInput } from './chat.schema.js';
 import { UsageService } from '../usage/usage.service.js';
+
+const logger = pino({ name: 'chat-service' });
 
 export interface TenantConfig {
   name: string;
@@ -371,6 +374,10 @@ export class ChatService {
         yield token;
       }
 
+      // --- Post-response operations ---
+      // These run after the user has received all streamed tokens.
+      // Failures must never surface to the user; log and continue.
+
       const isUncertain = detectUncertainResponse(fullContent);
       const metadata: Record<string, unknown> = {
         sources: sources.map((s) => ({
@@ -388,19 +395,25 @@ export class ChatService {
         metadata['productRecommendations'] = productResults.map((p) => p.id);
       }
 
-      await db.chatMessage.create({
-        data: {
-          id: generateId(),
-          conversationId,
-          role: 'assistant',
-          content: fullContent,
-          metadata: metadata as Record<string, string | number | boolean | string[]>,
-        },
-      });
+      try {
+        await db.chatMessage.create({
+          data: {
+            id: generateId(),
+            conversationId,
+            role: 'assistant',
+            content: fullContent,
+            metadata: metadata as Record<string, string | number | boolean | string[]>,
+          },
+        });
+      } catch (err) {
+        logger.error({ err, conversationId, tenantId }, 'Failed to persist assistant message');
+      }
 
       // Track usage (fire-and-forget)
       const tokenEstimate = Math.ceil(fullContent.length / 4);
-      usageService.trackMessage(tenantId, tokenEstimate).catch(() => {});
+      usageService.trackMessage(tenantId, tokenEstimate).catch((err: unknown) => {
+        logger.error({ err, tenantId, tokenEstimate }, 'Failed to track usage');
+      });
 
       // If this is the 2nd+ uncertain response, trigger handoff suggestion
       if (isUncertain && currentFailedAttempts >= 1 && handoffContact) {
@@ -408,20 +421,24 @@ export class ChatService {
           `\n\nI'll connect you with our team. You can reach them on WhatsApp: ${handoffContact}`;
         yield handoffMsg;
 
-        await db.chatMessage.create({
-          data: {
-            id: generateId(),
-            conversationId,
-            role: 'assistant',
-            content: handoffMsg.trim(),
-            metadata: { intent: 'human_handoff' },
-          },
-        });
+        try {
+          await db.chatMessage.create({
+            data: {
+              id: generateId(),
+              conversationId,
+              role: 'assistant',
+              content: handoffMsg.trim(),
+              metadata: { intent: 'human_handoff' },
+            },
+          });
 
-        await db.conversation.update({
-          where: { id: conversationId },
-          data: { metadata: { needsHuman: true } },
-        });
+          await db.conversation.update({
+            where: { id: conversationId },
+            data: { metadata: { needsHuman: true } },
+          });
+        } catch (err) {
+          logger.error({ err, conversationId }, 'Failed to persist handoff message/metadata');
+        }
       }
     }
 
@@ -440,6 +457,43 @@ export class ChatService {
     }
 
     return result;
+  }
+
+  async getHistory(tenantId: string, visitorId: string, sessionId?: string) {
+    const db = getDatabase();
+
+    // If sessionId is provided, try to find that conversation first
+    let conversation = sessionId
+      ? await db.conversation.findFirst({
+          where: { id: sessionId, tenantId, visitorId },
+        })
+      : null;
+
+    // Fall back to most recent conversation for this visitor
+    if (!conversation) {
+      conversation = await db.conversation.findFirst({
+        where: { tenantId, visitorId },
+        orderBy: { startedAt: 'desc' },
+      });
+    }
+
+    if (!conversation) {
+      return { messages: [], conversationId: null };
+    }
+
+    const messages = await db.chatMessage.findMany({
+      where: { conversationId: conversation.id },
+      orderBy: { createdAt: 'asc' },
+      take: 50,
+      select: {
+        id: true,
+        role: true,
+        content: true,
+        createdAt: true,
+      },
+    });
+
+    return { messages, conversationId: conversation.id };
   }
 
   async getConversation(tenantId: string, conversationId: string) {

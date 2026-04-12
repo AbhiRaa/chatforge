@@ -3,6 +3,7 @@ import { useState, useEffect } from 'react';
 import { Save, Copy, Eye, EyeOff, Check } from 'lucide-react';
 import { api } from '../api/client.js';
 import { useAuth } from '../hooks/use-auth.js';
+import { ErrorBanner } from '../components/ErrorBanner.js';
 
 interface TenantData {
   id: string;
@@ -22,7 +23,7 @@ export function SettingsPage() {
   const [showApiKey, setShowApiKey] = useState(false);
   const [copied, setCopied] = useState(false);
 
-  const { data: tenant, isLoading } = useQuery<TenantData>({
+  const { data: tenant, isLoading, isError, error, refetch } = useQuery<TenantData>({
     queryKey: ['tenant', user?.tenantId],
     queryFn: () => api.get(`/tenants/${user?.tenantId}`).then((r) => r.data),
     enabled: !!user?.tenantId,
@@ -52,6 +53,15 @@ export function SettingsPage() {
 
   if (isLoading) {
     return <div className="animate-pulse h-96 bg-gray-200 rounded-xl" />;
+  }
+
+  if (isError) {
+    return (
+      <div>
+        <h2 className="text-2xl font-bold text-gray-900 mb-6">Settings</h2>
+        <ErrorBanner message={(error as Error)?.message} onRetry={() => refetch()} />
+      </div>
+    );
   }
 
   return (
@@ -92,6 +102,11 @@ export function SettingsPage() {
             </button>
             {saveMutation.isSuccess && (
               <p className="text-sm text-green-600">Settings saved successfully.</p>
+            )}
+            {saveMutation.isError && (
+              <p className="text-sm text-red-600">
+                Failed to save: {(saveMutation.error as Error)?.message ?? 'Unknown error'}
+              </p>
             )}
           </div>
         </div>

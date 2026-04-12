@@ -6,6 +6,7 @@ export const QUEUE_NAMES = {
   CONTENT_SYNC: 'content-sync',
   ANALYTICS_AGGREGATION: 'analytics-aggregation',
   USAGE_FLUSH: 'usage-flush',
+  WEBHOOK: 'webhook',
 } as const;
 
 let connection: { host: string; port: number } | undefined;

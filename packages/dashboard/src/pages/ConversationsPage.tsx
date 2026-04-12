@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import { Search, MessageSquare, ChevronRight } from 'lucide-react';
 import { api } from '../api/client.js';
+import { ErrorBanner } from '../components/ErrorBanner.js';
 
 interface ConversationListItem {
   id: string;
@@ -29,7 +30,7 @@ export function ConversationsPage() {
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
 
-  const { data, isLoading } = useQuery<{ conversations: ConversationListItem[]; total: number }>({
+  const { data, isLoading, isError, error, refetch } = useQuery<{ conversations: ConversationListItem[]; total: number }>({
     queryKey: ['conversations', page, search],
     queryFn: () =>
       api
@@ -61,6 +62,12 @@ export function ConversationsPage() {
           />
         </div>
       </div>
+
+      {isError && (
+        <div className="mb-4">
+          <ErrorBanner message={(error as Error)?.message} onRetry={() => refetch()} />
+        </div>
+      )}
 
       <div className="bg-white rounded-xl border border-gray-200 divide-y divide-gray-100">
         {isLoading ? (

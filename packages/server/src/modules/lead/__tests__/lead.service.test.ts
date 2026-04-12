@@ -22,8 +22,10 @@ vi.mock('@chatforge/core', () => ({
   generateId: () => 'test-uuid',
 }));
 
-vi.mock('../../../lib/url-guard.js', () => ({
-  validateOutboundUrl: vi.fn().mockResolvedValue(undefined),
+const mockEnqueueWebhook = vi.fn().mockResolvedValue('job-1');
+
+vi.mock('../webhook.worker.js', () => ({
+  enqueueWebhook: (...args: unknown[]) => mockEnqueueWebhook(...args),
 }));
 
 import { LeadService } from '../lead.service.js';
@@ -91,7 +93,7 @@ describe('LeadService', () => {
       });
     });
 
-    it('pushes to webhook when URL configured', async () => {
+    it('enqueues webhook when URL configured', async () => {
       mockLeadFindFirst.mockResolvedValue(null);
       mockLeadCreate.mockResolvedValue({
         id: 'test-uuid',
@@ -100,10 +102,6 @@ describe('LeadService', () => {
         phone: null,
         interestedProduct: null,
       });
-
-      const mockFetch = vi.fn().mockResolvedValue({ ok: true });
-      global.fetch = mockFetch;
-      mockLeadUpdate.mockResolvedValue({});
 
       await service.capture({
         tenantId: 'tenant-1',
@@ -111,22 +109,20 @@ describe('LeadService', () => {
         webhookUrl: 'https://hooks.example.com/leads',
       });
 
-      expect(mockFetch).toHaveBeenCalledWith(
-        'https://hooks.example.com/leads',
-        expect.objectContaining({
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-        }),
-      );
-
-      // Should mark as webhook pushed
-      expect(mockLeadUpdate).toHaveBeenCalledWith({
-        where: { id: 'test-uuid' },
-        data: { webhookPushed: true },
+      expect(mockEnqueueWebhook).toHaveBeenCalledWith({
+        leadId: 'test-uuid',
+        webhookUrl: 'https://hooks.example.com/leads',
+        lead: {
+          id: 'test-uuid',
+          email: 'user@test.com',
+          name: null,
+          phone: null,
+          interestedProduct: null,
+        },
       });
     });
 
-    it('handles webhook failure gracefully', async () => {
+    it('handles webhook enqueue failure gracefully', async () => {
       mockLeadFindFirst.mockResolvedValue(null);
       mockLeadCreate.mockResolvedValue({
         id: 'test-uuid',
@@ -136,9 +132,9 @@ describe('LeadService', () => {
         interestedProduct: null,
       });
 
-      global.fetch = vi.fn().mockRejectedValue(new Error('Network error'));
+      mockEnqueueWebhook.mockRejectedValueOnce(new Error('Redis unavailable'));
 
-      // Should not throw
+      // Should not throw — enqueue failure is caught
       await expect(
         service.capture({
           tenantId: 'tenant-1',

@@ -2,6 +2,7 @@ import { useParams, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { ArrowLeft, User, Bot } from 'lucide-react';
 import { api } from '../api/client.js';
+import { ErrorBanner } from '../components/ErrorBanner.js';
 
 interface Message {
   id: string;
@@ -22,7 +23,7 @@ export function ConversationDetailPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
 
-  const { data: conversation, isLoading } = useQuery<ConversationDetail>({
+  const { data: conversation, isLoading, isError, error, refetch } = useQuery<ConversationDetail>({
     queryKey: ['conversation', id],
     queryFn: () => api.get(`/admin/conversations/${id}`).then((r) => r.data),
     enabled: !!id,
@@ -30,6 +31,10 @@ export function ConversationDetailPage() {
 
   if (isLoading) {
     return <div className="animate-pulse h-96 bg-gray-200 rounded-xl" />;
+  }
+
+  if (isError) {
+    return <ErrorBanner message={(error as Error)?.message} onRetry={() => refetch()} />;
   }
 
   if (!conversation) {

@@ -2,9 +2,13 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState, useEffect } from 'react';
 import { Save, MessageSquare } from 'lucide-react';
 import { api } from '../api/client.js';
+import { ErrorBanner } from '../components/ErrorBanner.js';
 
 interface WidgetConfig {
   tenantName?: string;
+  botName?: string;
+  companyName?: string;
+  darkMode?: boolean | 'auto' | 'light' | 'dark';
   theme?: {
     primaryColor?: string;
     secondaryColor?: string;
@@ -23,7 +27,7 @@ interface WidgetConfig {
 export function WidgetConfigPage() {
   const queryClient = useQueryClient();
 
-  const { data: config, isLoading } = useQuery<WidgetConfig>({
+  const { data: config, isLoading, isError, error, refetch } = useQuery<WidgetConfig>({
     queryKey: ['widget-config'],
     queryFn: () => api.get('/admin/widget-config').then((r) => r.data),
   });
@@ -42,6 +46,15 @@ export function WidgetConfigPage() {
 
   if (isLoading) {
     return <div className="animate-pulse h-96 bg-gray-200 rounded-xl" />;
+  }
+
+  if (isError) {
+    return (
+      <div>
+        <h2 className="text-2xl font-bold text-gray-900 mb-6">Widget Configuration</h2>
+        <ErrorBanner message={(error as Error)?.message} onRetry={() => refetch()} />
+      </div>
+    );
   }
 
   const primaryColor = form.theme?.primaryColor ?? '#4F46E5';
@@ -65,13 +78,83 @@ export function WidgetConfigPage() {
           Widget configuration saved successfully.
         </div>
       )}
+      {saveMutation.isError && (
+        <div className="mb-4">
+          <ErrorBanner
+            message={(saveMutation.error as Error)?.message ?? 'Failed to save widget configuration'}
+            onRetry={() => saveMutation.mutate(form)}
+          />
+        </div>
+      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Settings Form */}
         <div className="space-y-4">
           <div className="bg-white rounded-xl border border-gray-200 p-5">
+            <h3 className="font-medium text-gray-900 mb-4">Branding</h3>
+            <div className="space-y-3">
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">Bot Name</label>
+                <input
+                  type="text"
+                  value={form.botName ?? ''}
+                  onChange={(e) => setForm({ ...form, botName: e.target.value })}
+                  placeholder="Assistant"
+                  className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500 outline-none"
+                />
+                <p className="mt-1 text-xs text-gray-500">
+                  Name shown in the chat header
+                </p>
+              </div>
+
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">
+                  Company Name
+                </label>
+                <input
+                  type="text"
+                  value={form.companyName ?? ''}
+                  onChange={(e) => setForm({ ...form, companyName: e.target.value })}
+                  placeholder="Your Company"
+                  className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500 outline-none"
+                />
+                <p className="mt-1 text-xs text-gray-500">
+                  Company name used in greetings and context
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <div className="bg-white rounded-xl border border-gray-200 p-5">
             <h3 className="font-medium text-gray-900 mb-4">Appearance</h3>
             <div className="space-y-3">
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">
+                  Dark Mode
+                </label>
+                <select
+                  value={
+                    form.darkMode === true
+                      ? 'dark'
+                      : form.darkMode === false
+                        ? 'light'
+                        : form.darkMode ?? 'auto'
+                  }
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setForm({
+                      ...form,
+                      darkMode: val === 'auto' ? 'auto' : val === 'dark' ? 'dark' : 'light',
+                    });
+                  }}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500 outline-none"
+                >
+                  <option value="auto">Auto (follows user preference)</option>
+                  <option value="light">Light</option>
+                  <option value="dark">Dark</option>
+                </select>
+              </div>
+
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">
                   Primary Color
@@ -263,7 +346,7 @@ export function WidgetConfigPage() {
                     />
                   )}
                   <div>
-                    <p className="font-medium text-sm">{form.tenantName ?? 'Assistant'}</p>
+                    <p className="font-medium text-sm">{form.botName || form.tenantName || 'Assistant'}</p>
                     <p className="text-xs opacity-80">Online</p>
                   </div>
                 </div>

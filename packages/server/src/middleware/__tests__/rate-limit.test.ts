@@ -108,4 +108,64 @@ describe('createRateLimiter', () => {
 
     expect(next).toHaveBeenCalledWith(redisError);
   });
+
+  it('should use different Redis keys for different tenants (tenant isolation)', async () => {
+    mockEval.mockResolvedValue([1, 60]);
+
+    const limiter = createRateLimiter(60000, 100);
+    const ip = '192.168.1.1';
+
+    // Tenant A request
+    const reqA = createMockReq(ip);
+    const resA = createMockRes();
+    resA.locals.tenantId = 'tenant-a';
+    const nextA = vi.fn();
+    await limiter(reqA as Request, resA as Response, nextA as NextFunction);
+
+    // Tenant B request (same IP)
+    const reqB = createMockReq(ip);
+    const resB = createMockRes();
+    resB.locals.tenantId = 'tenant-b';
+    const nextB = vi.fn();
+    await limiter(reqB as Request, resB as Response, nextB as NextFunction);
+
+    const keyA = mockEval.mock.calls[0]![2] as string;
+    const keyB = mockEval.mock.calls[1]![2] as string;
+
+    expect(keyA).toBe(`ratelimit:tenant-a:${ip}`);
+    expect(keyB).toBe(`ratelimit:tenant-b:${ip}`);
+    expect(keyA).not.toBe(keyB);
+  });
+
+  it('should include both tenantId and IP in the rate limit key', async () => {
+    mockEval.mockResolvedValue([1, 60]);
+
+    const limiter = createRateLimiter(60000, 100);
+    const req = createMockReq('10.0.0.1');
+    const res = createMockRes();
+    res.locals.tenantId = 'my-tenant';
+    const next = vi.fn();
+
+    await limiter(req as Request, res as Response, next as NextFunction);
+
+    const key = mockEval.mock.calls[0]![2] as string;
+    expect(key).toBe('ratelimit:my-tenant:10.0.0.1');
+    expect(key).toContain('my-tenant');
+    expect(key).toContain('10.0.0.1');
+  });
+
+  it('should fall back to global bucket when tenantId is absent', async () => {
+    mockEval.mockResolvedValue([1, 60]);
+
+    const limiter = createRateLimiter(60000, 100);
+    const req = createMockReq('10.0.0.1');
+    const res = createMockRes();
+    res.locals.tenantId = undefined;
+    const next = vi.fn();
+
+    await limiter(req as Request, res as Response, next as NextFunction);
+
+    const key = mockEval.mock.calls[0]![2] as string;
+    expect(key).toBe('ratelimit:global:10.0.0.1');
+  });
 });

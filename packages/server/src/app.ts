@@ -6,7 +6,7 @@ import pino from 'pino';
 import { parseEnv, type Env } from './config/index.js';
 import { getDatabase } from './config/database.js';
 import { getRedis } from './config/redis.js';
-import { errorHandler, resolveTenant, createRateLimiter } from './middleware/index.js';
+import { errorHandler, resolveTenant, createRateLimiter, metricsMiddleware, metricsHandler } from './middleware/index.js';
 import { createAuthRouter } from './modules/auth/auth.router.js';
 import { createChatRouter } from './modules/chat/chat.router.js';
 import { createTenantRouter } from './modules/tenant/tenant.router.js';
@@ -25,6 +25,7 @@ import {
 } from './modules/integration/content-sync.worker.js';
 import { startAnalyticsWorker, scheduleAnalyticsAggregation } from './modules/analytics/analytics.worker.js';
 import { startUsageWorker, scheduleUsageFlush } from './modules/usage/usage.worker.js';
+import { startWebhookWorker } from './modules/lead/webhook.worker.js';
 
 export function createApp(): { app: Express; logger: pino.Logger; env: Env } {
   const env = parseEnv();
@@ -35,6 +36,9 @@ export function createApp(): { app: Express; logger: pino.Logger; env: Env } {
   app.use(cors({ origin: env.CORS_ORIGINS.split(','), credentials: true }));
   app.use(express.json());
   app.use(pinoHttp({ logger }));
+  app.use(metricsMiddleware);
+
+  app.get('/metrics', metricsHandler);
 
   app.get('/health', (_req, res) => {
     res.json({ status: 'ok' });
@@ -104,6 +108,8 @@ const server = app.listen(env.PORT, () => {
     scheduleUsageFlush().catch((err) => {
       logger.error({ error: err }, 'Failed to schedule usage flush jobs');
     });
+
+    startWebhookWorker();
   }
 });
 

@@ -67,3 +67,15 @@ export interface SSEChunk {
   conversationId?: string;
   error?: string;
 }
+
+export interface HistoryMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  createdAt: string;
+}
+
+export interface HistoryResponse {
+  messages: HistoryMessage[];
+  conversationId: string | null;
+}

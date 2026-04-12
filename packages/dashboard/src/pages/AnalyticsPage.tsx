@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { ErrorBanner } from '../components/ErrorBanner.js';
 import {
   LineChart,
   Line,
@@ -22,7 +23,7 @@ interface AnalyticsData {
 export function AnalyticsPage() {
   const [days, setDays] = useState(30);
 
-  const { data, isLoading } = useQuery<AnalyticsData>({
+  const { data, isLoading, isError, error, refetch } = useQuery<AnalyticsData>({
     queryKey: ['analytics', days],
     queryFn: () => api.get('/admin/analytics', { params: { days } }).then((r) => r.data),
   });
@@ -32,6 +33,15 @@ export function AnalyticsPage() {
       <div className="animate-pulse space-y-6">
         <div className="h-8 w-48 bg-gray-200 rounded" />
         <div className="h-80 bg-gray-200 rounded-xl" />
+      </div>
+    );
+  }
+
+  if (isError) {
+    return (
+      <div>
+        <h2 className="text-2xl font-bold text-gray-900 mb-6">Analytics</h2>
+        <ErrorBanner message={(error as Error)?.message} onRetry={() => refetch()} />
       </div>
     );
   }

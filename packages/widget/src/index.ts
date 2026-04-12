@@ -1,7 +1,7 @@
 import { ChatForgeWidget } from './widget';
 import type { WidgetConfig } from './types';
 
-export type { WidgetConfig, TenantWidgetConfig, ChatMessage, ProductCard } from './types';
+export type { WidgetConfig, TenantWidgetConfig, ChatMessage, ProductCard, HistoryResponse, HistoryMessage } from './types';
 export { ChatForgeWidget } from './widget';
 
 function autoInit(): void {

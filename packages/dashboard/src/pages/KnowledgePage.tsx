@@ -2,6 +2,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { FileText, Trash2, Plus, RefreshCw, X } from 'lucide-react';
 import { api } from '../api/client.js';
+import { ErrorBanner } from '../components/ErrorBanner.js';
 
 interface KnowledgeDocument {
   id: string;
@@ -26,7 +27,7 @@ export function KnowledgePage() {
   const [showAdd, setShowAdd] = useState(false);
   const [newDoc, setNewDoc] = useState({ title: '', content: '', type: 'CUSTOM' as string });
 
-  const { data: documents, isLoading } = useQuery<KnowledgeDocument[]>({
+  const { data: documents, isLoading, isError, error, refetch } = useQuery<KnowledgeDocument[]>({
     queryKey: ['knowledge-documents'],
     queryFn: () => api.get('/admin/knowledge').then((r) => r.data),
   });
@@ -119,7 +120,18 @@ export function KnowledgePage() {
             >
               {addMutation.isPending ? 'Adding...' : 'Add Document'}
             </button>
+            {addMutation.isError && (
+              <p className="text-sm text-red-600">
+                Failed to add document: {(addMutation.error as Error)?.message ?? 'Unknown error'}
+              </p>
+            )}
           </div>
+        </div>
+      )}
+
+      {isError && (
+        <div className="mb-4">
+          <ErrorBanner message={(error as Error)?.message} onRetry={() => refetch()} />
         </div>
       )}
 

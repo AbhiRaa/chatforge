@@ -1,4 +1,4 @@
-import type { TenantWidgetConfig, SSEChunk } from '../types';
+import type { TenantWidgetConfig, SSEChunk, HistoryResponse } from '../types';
 import { readSSEStream } from './sse-parser';
 
 export class ApiClient {
@@ -16,6 +16,23 @@ export class ApiClient {
     );
     if (!res.ok) throw new Error(`Failed to fetch widget config: ${res.status}`);
     return res.json() as Promise<TenantWidgetConfig>;
+  }
+
+  async fetchHistory(visitorId: string, sessionId?: string): Promise<HistoryResponse> {
+    const params = new URLSearchParams({ visitorId });
+    if (sessionId) {
+      params.set('sessionId', sessionId);
+    }
+
+    const res = await fetch(`${this.baseUrl}/api/chat/history?${params.toString()}`, {
+      headers: { 'x-api-key': this.apiKey },
+    });
+
+    if (!res.ok) {
+      throw new Error(`Failed to fetch history: ${res.status}`);
+    }
+
+    return res.json() as Promise<HistoryResponse>;
   }
 
   async sendMessage(

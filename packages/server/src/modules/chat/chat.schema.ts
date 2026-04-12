@@ -21,6 +21,13 @@ export const ProductSearchSchema = z.object({
 
 export type ProductSearchInput = z.infer<typeof ProductSearchSchema>;
 
+export const GetHistorySchema = z.object({
+  visitorId: z.string().min(1).max(128),
+  sessionId: z.string().uuid().optional(),
+});
+
+export type GetHistoryInput = z.infer<typeof GetHistorySchema>;
+
 export const CaptureLeadSchema = z.object({
   email: z.string().email(),
   name: z.string().optional(),

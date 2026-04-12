@@ -13,6 +13,7 @@ export function createChatWindow(
   show: () => void;
   hide: () => void;
   addMessage: (msg: ChatMessage) => void;
+  clearWelcome: () => void;
   updateStreamingMessage: (content: string) => void;
   finishStreaming: () => void;
   showTyping: () => void;
@@ -57,6 +58,7 @@ export function createChatWindow(
       container.classList.remove('cf-visible');
     },
     addMessage: messageList.addMessage,
+    clearWelcome: messageList.clearWelcome,
     updateStreamingMessage: messageList.updateStreamingMessage,
     finishStreaming: messageList.finishStreaming,
     showTyping: messageList.showTyping,

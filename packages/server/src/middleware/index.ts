@@ -3,3 +3,11 @@ export { requireAuth, requireRole, requireOwnerOrAbove, requireAdminOrAbove } fr
 export { createRateLimiter } from './rate-limit.js';
 export { resolveTenant } from './tenant-resolver.js';
 export { requireSecretKey } from './require-secret-key.js';
+export {
+  metricsMiddleware,
+  metricsHandler,
+  httpRequestDuration,
+  httpRequestsTotal,
+  chatMessagesTotal,
+  activeSseConnections,
+} from './metrics.js';

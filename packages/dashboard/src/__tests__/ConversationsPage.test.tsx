@@ -1,0 +1,126 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MemoryRouter } from 'react-router-dom';
+import { ConversationsPage } from '../pages/ConversationsPage.js';
+
+const mockGet = vi.fn();
+
+vi.mock('../api/client.js', () => ({
+  api: {
+    get: (...args: unknown[]) => mockGet(...args),
+    post: vi.fn(),
+    put: vi.fn(),
+    delete: vi.fn(),
+  },
+}));
+
+vi.mock('react-router-dom', async () => {
+  const actual = await vi.importActual<typeof import('react-router-dom')>('react-router-dom');
+  return {
+    ...actual,
+    useNavigate: () => vi.fn(),
+  };
+});
+
+function createQueryClient() {
+  return new QueryClient({
+    defaultOptions: {
+      queries: { retry: false },
+      mutations: { retry: false },
+    },
+  });
+}
+
+function renderConversationsPage() {
+  const queryClient = createQueryClient();
+  return render(
+    <QueryClientProvider client={queryClient}>
+      <MemoryRouter>
+        <ConversationsPage />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
+describe('ConversationsPage', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('renders conversation list', async () => {
+    mockGet.mockResolvedValueOnce({
+      data: {
+        conversations: [
+          {
+            id: 'conv-1',
+            visitorId: 'visitor-abcdef12',
+            startedAt: new Date().toISOString(),
+            endedAt: null,
+            messageCount: 5,
+            lastMessage: 'Do you ship internationally?',
+          },
+          {
+            id: 'conv-2',
+            visitorId: 'visitor-99887766',
+            startedAt: new Date().toISOString(),
+            endedAt: null,
+            messageCount: 3,
+            lastMessage: 'Thanks for your help!',
+          },
+        ],
+        total: 2,
+      },
+    });
+
+    renderConversationsPage();
+
+    await waitFor(() => {
+      expect(screen.getByText('Do you ship internationally?')).toBeInTheDocument();
+    });
+    expect(screen.getByText('Thanks for your help!')).toBeInTheDocument();
+    expect(screen.getByText('5 messages')).toBeInTheDocument();
+    expect(screen.getByText('3 messages')).toBeInTheDocument();
+  });
+
+  it('shows empty state', async () => {
+    mockGet.mockResolvedValueOnce({
+      data: {
+        conversations: [],
+        total: 0,
+      },
+    });
+
+    renderConversationsPage();
+
+    await waitFor(() => {
+      expect(screen.getByText('No conversations found')).toBeInTheDocument();
+    });
+  });
+
+  it('search input filters conversations', async () => {
+    const user = userEvent.setup();
+    mockGet.mockResolvedValue({
+      data: {
+        conversations: [],
+        total: 0,
+      },
+    });
+
+    renderConversationsPage();
+
+    await waitFor(() => {
+      expect(screen.getByText('No conversations found')).toBeInTheDocument();
+    });
+
+    const searchInput = screen.getByPlaceholderText(/search by visitor id/i);
+    await user.type(searchInput, 'visitor-abc');
+
+    await waitFor(() => {
+      expect(mockGet).toHaveBeenCalledWith('/admin/conversations', {
+        params: { page: 1, limit: 20, search: 'visitor-abc' },
+      });
+    });
+  });
+});

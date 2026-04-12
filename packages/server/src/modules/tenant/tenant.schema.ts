@@ -24,6 +24,7 @@ export const WidgetConfigSchema = z.object({
   tenantName: z.string().optional(),
   botName: z.string().optional(),
   companyName: z.string().optional(),
+  darkMode: z.union([z.boolean(), z.enum(['auto', 'light', 'dark'])]).optional(),
   theme: z.object({
     primaryColor: z.string().optional(),
     secondaryColor: z.string().optional(),

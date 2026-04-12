@@ -9,6 +9,7 @@ import {
   Minus,
 } from 'lucide-react';
 import { api } from '../api/client.js';
+import { ErrorBanner } from '../components/ErrorBanner.js';
 
 interface DashboardMetrics {
   totalChatsToday: number;
@@ -44,7 +45,7 @@ function TrendIndicator({ current, previous }: { current: number; previous: numb
 }
 
 export function DashboardPage() {
-  const { data: metrics, isLoading } = useQuery<DashboardMetrics>({
+  const { data: metrics, isLoading, isError, error, refetch } = useQuery<DashboardMetrics>({
     queryKey: ['dashboard-metrics'],
     queryFn: () => api.get('/admin/dashboard').then((r) => r.data),
     refetchInterval: 30000,
@@ -59,6 +60,15 @@ export function DashboardPage() {
             <div key={i} className="h-32 bg-gray-200 rounded-xl" />
           ))}
         </div>
+      </div>
+    );
+  }
+
+  if (isError) {
+    return (
+      <div>
+        <h2 className="text-2xl font-bold text-gray-900 mb-6">Dashboard</h2>
+        <ErrorBanner message={(error as Error)?.message} onRetry={() => refetch()} />
       </div>
     );
   }
