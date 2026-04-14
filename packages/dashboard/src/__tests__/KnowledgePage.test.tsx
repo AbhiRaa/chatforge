@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { ToastProvider } from '../components/ui/Toast.js';
 import { KnowledgePage } from '../pages/KnowledgePage.js';
 
 const mockGet = vi.fn();
@@ -29,7 +30,9 @@ function renderKnowledgePage() {
   const queryClient = createQueryClient();
   return render(
     <QueryClientProvider client={queryClient}>
-      <KnowledgePage />
+      <ToastProvider>
+        <KnowledgePage />
+      </ToastProvider>
     </QueryClientProvider>,
   );
 }
@@ -80,7 +83,7 @@ describe('KnowledgePage', () => {
 
     renderKnowledgePage();
 
-    expect(screen.getByText('Loading...')).toBeInTheDocument();
+    expect(screen.getByText('Knowledge Base')).toBeInTheDocument();
   });
 
   it('shows error state with ErrorBanner when API fails', async () => {
@@ -101,7 +104,7 @@ describe('KnowledgePage', () => {
     renderKnowledgePage();
 
     await waitFor(() => {
-      expect(screen.getByText('No documents indexed yet')).toBeInTheDocument();
+      expect(screen.getByText('No documents')).toBeInTheDocument();
     });
 
     await user.click(screen.getByRole('button', { name: /add document/i }));

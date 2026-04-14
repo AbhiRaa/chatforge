@@ -3,6 +3,7 @@ import { useState, useEffect } from 'react';
 import { Save, MessageSquare } from 'lucide-react';
 import { api } from '../api/client.js';
 import { ErrorBanner } from '../components/ErrorBanner.js';
+import { PageHeader, Button, useToast } from '../components/ui/index.js';
 
 interface WidgetConfig {
   tenantName?: string;
@@ -26,6 +27,7 @@ interface WidgetConfig {
 
 export function WidgetConfigPage() {
   const queryClient = useQueryClient();
+  const { toast } = useToast();
 
   const { data: config, isLoading, isError, error, refetch } = useQuery<WidgetConfig>({
     queryKey: ['widget-config'],
@@ -41,7 +43,13 @@ export function WidgetConfigPage() {
 
   const saveMutation = useMutation({
     mutationFn: (data: WidgetConfig) => api.put('/admin/widget-config', data),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['widget-config'] }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['widget-config'] });
+      toast.success('Widget configuration saved');
+    },
+    onError: () => {
+      toast.error('Failed to save widget configuration');
+    },
   });
 
   if (isLoading) {
@@ -51,7 +59,7 @@ export function WidgetConfigPage() {
   if (isError) {
     return (
       <div>
-        <h2 className="text-2xl font-bold text-gray-900 mb-6">Widget Configuration</h2>
+        <PageHeader title="Widget Configuration" />
         <ErrorBanner message={(error as Error)?.message} onRetry={() => refetch()} />
       </div>
     );
@@ -59,33 +67,19 @@ export function WidgetConfigPage() {
 
   const primaryColor = form.theme?.primaryColor ?? '#4F46E5';
 
+  const saveButton = (
+    <Button
+      onClick={() => saveMutation.mutate(form)}
+      loading={saveMutation.isPending}
+      icon={<Save size={14} />}
+    >
+      Save Changes
+    </Button>
+  );
+
   return (
     <div>
-      <div className="flex items-center justify-between mb-6">
-        <h2 className="text-2xl font-bold text-gray-900">Widget Configuration</h2>
-        <button
-          onClick={() => saveMutation.mutate(form)}
-          disabled={saveMutation.isPending}
-          className="flex items-center gap-2 px-4 py-2 bg-indigo-600 text-white rounded-lg text-sm font-medium hover:bg-indigo-700 disabled:opacity-50"
-        >
-          <Save size={14} />
-          {saveMutation.isPending ? 'Saving...' : 'Save Changes'}
-        </button>
-      </div>
-
-      {saveMutation.isSuccess && (
-        <div className="mb-4 p-3 rounded-lg bg-green-50 border border-green-200 text-green-700 text-sm">
-          Widget configuration saved successfully.
-        </div>
-      )}
-      {saveMutation.isError && (
-        <div className="mb-4">
-          <ErrorBanner
-            message={(saveMutation.error as Error)?.message ?? 'Failed to save widget configuration'}
-            onRetry={() => saveMutation.mutate(form)}
-          />
-        </div>
-      )}
+      <PageHeader title="Widget Configuration" actions={saveButton} />
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Settings Form */}

@@ -3,6 +3,18 @@ import { useState } from 'react';
 import { FileText, Trash2, Plus, RefreshCw, X } from 'lucide-react';
 import { api } from '../api/client.js';
 import { ErrorBanner } from '../components/ErrorBanner.js';
+import {
+  PageHeader,
+  Button,
+  Badge,
+  ConfirmModal,
+  useToast,
+  LoadingSkeleton,
+  EmptyState,
+  Input,
+  Select,
+  Textarea,
+} from '../components/ui/index.js';
 
 interface KnowledgeDocument {
   id: string;
@@ -15,17 +27,19 @@ interface KnowledgeDocument {
   updatedAt: string;
 }
 
-const statusColors: Record<string, string> = {
-  indexed: 'bg-green-100 text-green-700',
-  pending: 'bg-yellow-100 text-yellow-700',
-  processing: 'bg-blue-100 text-blue-700',
-  failed: 'bg-red-100 text-red-700',
+const statusVariant: Record<string, 'success' | 'warning' | 'info' | 'error' | 'neutral'> = {
+  indexed: 'success',
+  pending: 'warning',
+  processing: 'info',
+  failed: 'error',
 };
 
 export function KnowledgePage() {
   const queryClient = useQueryClient();
+  const { toast } = useToast();
   const [showAdd, setShowAdd] = useState(false);
   const [newDoc, setNewDoc] = useState({ title: '', content: '', type: 'CUSTOM' as string });
+  const [deleteTarget, setDeleteTarget] = useState<string | null>(null);
 
   const { data: documents, isLoading, isError, error, refetch } = useQuery<KnowledgeDocument[]>({
     queryKey: ['knowledge-documents'],
@@ -34,7 +48,13 @@ export function KnowledgePage() {
 
   const deleteMutation = useMutation({
     mutationFn: (id: string) => api.delete(`/knowledge/documents/${id}`),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['knowledge-documents'] }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['knowledge-documents'] });
+      toast.success('Document deleted');
+    },
+    onError: () => {
+      toast.error('Failed to delete document');
+    },
   });
 
   const addMutation = useMutation({
@@ -44,6 +64,10 @@ export function KnowledgePage() {
       queryClient.invalidateQueries({ queryKey: ['knowledge-documents'] });
       setShowAdd(false);
       setNewDoc({ title: '', content: '', type: 'CUSTOM' });
+      toast.success('Document added successfully');
+    },
+    onError: () => {
+      toast.error('Failed to add document');
     },
   });
 
@@ -53,26 +77,27 @@ export function KnowledgePage() {
 
   return (
     <div>
-      <div className="flex items-center justify-between mb-6">
-        <h2 className="text-2xl font-bold text-gray-900">Knowledge Base</h2>
-        <div className="flex gap-2">
-          <button
-            onClick={() => syncMutation.mutate()}
-            disabled={syncMutation.isPending}
-            className="flex items-center gap-2 px-3 py-2 text-sm border border-gray-300 rounded-lg hover:bg-gray-50 disabled:opacity-50"
-          >
-            <RefreshCw size={14} className={syncMutation.isPending ? 'animate-spin' : ''} />
-            Re-index
-          </button>
-          <button
-            onClick={() => setShowAdd(true)}
-            className="flex items-center gap-2 px-3 py-2 text-sm bg-indigo-600 text-white rounded-lg hover:bg-indigo-700"
-          >
-            <Plus size={14} />
-            Add Document
-          </button>
-        </div>
-      </div>
+      <PageHeader
+        title="Knowledge Base"
+        actions={
+          <>
+            <Button
+              variant="secondary"
+              onClick={() => syncMutation.mutate()}
+              loading={syncMutation.isPending}
+              icon={<RefreshCw size={14} className={syncMutation.isPending ? 'animate-spin' : ''} />}
+            >
+              Re-index
+            </Button>
+            <Button
+              onClick={() => setShowAdd(true)}
+              icon={<Plus size={14} />}
+            >
+              Add Document
+            </Button>
+          </>
+        }
+      />
 
       {showAdd && (
         <div className="bg-white rounded-xl border border-gray-200 p-5 mb-4">
@@ -83,48 +108,33 @@ export function KnowledgePage() {
             </button>
           </div>
           <div className="space-y-3">
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">Title</label>
-              <input
-                type="text"
-                value={newDoc.title}
-                onChange={(e) => setNewDoc({ ...newDoc, title: e.target.value })}
-                className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none"
-              />
-            </div>
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">Type</label>
-              <select
-                value={newDoc.type}
-                onChange={(e) => setNewDoc({ ...newDoc, type: e.target.value })}
-                className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none"
-              >
-                <option value="CUSTOM">Custom</option>
-                <option value="FAQ">FAQ</option>
-                <option value="POLICY">Policy</option>
-              </select>
-            </div>
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">Content</label>
-              <textarea
-                value={newDoc.content}
-                onChange={(e) => setNewDoc({ ...newDoc, content: e.target.value })}
-                rows={5}
-                className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none resize-none"
-              />
-            </div>
-            <button
+            <Input
+              label="Title"
+              value={newDoc.title}
+              onChange={(e) => setNewDoc({ ...newDoc, title: e.target.value })}
+            />
+            <Select
+              label="Type"
+              value={newDoc.type}
+              onChange={(e) => setNewDoc({ ...newDoc, type: e.target.value })}
+            >
+              <option value="CUSTOM">Custom</option>
+              <option value="FAQ">FAQ</option>
+              <option value="POLICY">Policy</option>
+            </Select>
+            <Textarea
+              label="Content"
+              value={newDoc.content}
+              onChange={(e) => setNewDoc({ ...newDoc, content: e.target.value })}
+              rows={5}
+            />
+            <Button
               onClick={() => addMutation.mutate(newDoc)}
-              disabled={!newDoc.title || !newDoc.content || addMutation.isPending}
-              className="px-4 py-2 bg-indigo-600 text-white rounded-lg text-sm hover:bg-indigo-700 disabled:opacity-50"
+              disabled={!newDoc.title || !newDoc.content}
+              loading={addMutation.isPending}
             >
               {addMutation.isPending ? 'Adding...' : 'Add Document'}
-            </button>
-            {addMutation.isError && (
-              <p className="text-sm text-red-600">
-                Failed to add document: {(addMutation.error as Error)?.message ?? 'Unknown error'}
-              </p>
-            )}
+            </Button>
           </div>
         </div>
       )}
@@ -137,12 +147,15 @@ export function KnowledgePage() {
 
       <div className="bg-white rounded-xl border border-gray-200">
         {isLoading ? (
-          <div className="p-8 text-center text-gray-500">Loading...</div>
-        ) : documents?.length === 0 ? (
-          <div className="p-8 text-center text-gray-500">
-            <FileText size={32} className="mx-auto mb-2 text-gray-300" />
-            <p>No documents indexed yet</p>
+          <div className="p-5">
+            <LoadingSkeleton variant="table" />
           </div>
+        ) : documents?.length === 0 ? (
+          <EmptyState
+            icon={FileText}
+            title="No documents"
+            description="Add FAQs, policies, or product info to train your chatbot."
+          />
         ) : (
           <table className="w-full text-sm">
             <thead>
@@ -161,25 +174,22 @@ export function KnowledgePage() {
                   <td className="px-5 py-3 font-medium text-gray-900">{doc.title}</td>
                   <td className="px-5 py-3 text-gray-500">{doc.type}</td>
                   <td className="px-5 py-3">
-                    <span
-                      className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium ${statusColors[doc.status] ?? 'bg-gray-100 text-gray-700'}`}
-                    >
+                    <Badge variant={statusVariant[doc.status] ?? 'neutral'}>
                       {doc.status}
-                    </span>
+                    </Badge>
                   </td>
                   <td className="px-5 py-3 text-gray-500">{doc.chunkCount}</td>
                   <td className="px-5 py-3 text-gray-500">
                     {new Date(doc.updatedAt).toLocaleDateString()}
                   </td>
                   <td className="px-5 py-3 text-right">
-                    <button
-                      onClick={() => {
-                        if (confirm('Delete this document?')) deleteMutation.mutate(doc.id);
-                      }}
-                      className="text-red-500 hover:text-red-700 p-1"
-                    >
-                      <Trash2 size={16} />
-                    </button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => setDeleteTarget(doc.id)}
+                      icon={<Trash2 size={16} />}
+                      className="text-red-500 hover:text-red-700 hover:bg-red-50"
+                    />
                   </td>
                 </tr>
               ))}
@@ -187,6 +197,19 @@ export function KnowledgePage() {
           </table>
         )}
       </div>
+
+      <ConfirmModal
+        open={!!deleteTarget}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={() => {
+          deleteMutation.mutate(deleteTarget!);
+          setDeleteTarget(null);
+        }}
+        title="Delete Document"
+        description="This will permanently delete the document and its indexed chunks."
+        variant="danger"
+        confirmLabel="Delete"
+      />
     </div>
   );
 }

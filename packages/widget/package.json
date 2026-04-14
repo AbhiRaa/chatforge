@@ -8,6 +8,7 @@
   "scripts": {
     "build": "vite build",
     "dev": "vite build --watch",
+    "dev:serve": "npx serve -l 5174 --no-clipboard",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",

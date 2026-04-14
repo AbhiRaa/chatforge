@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { ArrowLeft, User, Bot } from 'lucide-react';
 import { api } from '../api/client.js';
 import { ErrorBanner } from '../components/ErrorBanner.js';
+import { LoadingSkeleton, PageHeader } from '../components/ui/index.js';
 
 interface Message {
   id: string;
@@ -30,7 +31,7 @@ export function ConversationDetailPage() {
   });
 
   if (isLoading) {
-    return <div className="animate-pulse h-96 bg-gray-200 rounded-xl" />;
+    return <LoadingSkeleton variant="page" />;
   }
 
   if (isError) {
@@ -45,22 +46,18 @@ export function ConversationDetailPage() {
 
   return (
     <div>
-      <div className="flex items-center gap-3 mb-6">
-        <button
-          onClick={() => navigate('/conversations')}
-          className="p-2 rounded-lg hover:bg-gray-100 transition-colors"
-        >
-          <ArrowLeft size={20} />
-        </button>
-        <div>
-          <h2 className="text-2xl font-bold text-gray-900">Conversation</h2>
-          <p className="text-sm text-gray-500">
-            Visitor {conversation.visitorId.slice(0, 8)}... &middot;{' '}
-            {new Date(conversation.startedAt).toLocaleString()} &middot;{' '}
-            {conversation.messages.length} messages
-          </p>
-        </div>
-      </div>
+      <PageHeader
+        title="Conversation"
+        subtitle={`${conversation.visitorId.slice(0, 8)}... \u00b7 ${conversation.messages.length} messages`}
+        actions={
+          <button
+            onClick={() => navigate('/conversations')}
+            className="p-2 rounded-lg hover:bg-gray-100 transition-colors"
+          >
+            <ArrowLeft size={20} />
+          </button>
+        }
+      />
 
       <div className="bg-white rounded-xl border border-gray-200 divide-y divide-gray-100">
         {conversation.messages

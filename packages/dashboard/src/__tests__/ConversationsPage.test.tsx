@@ -95,7 +95,7 @@ describe('ConversationsPage', () => {
     renderConversationsPage();
 
     await waitFor(() => {
-      expect(screen.getByText('No conversations found')).toBeInTheDocument();
+      expect(screen.getByText('No conversations')).toBeInTheDocument();
     });
   });
 
@@ -111,7 +111,7 @@ describe('ConversationsPage', () => {
     renderConversationsPage();
 
     await waitFor(() => {
-      expect(screen.getByText('No conversations found')).toBeInTheDocument();
+      expect(screen.getByText('No conversations')).toBeInTheDocument();
     });
 
     const searchInput = screen.getByPlaceholderText(/search by visitor id/i);

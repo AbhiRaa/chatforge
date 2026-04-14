@@ -65,6 +65,7 @@ vi.mock('../../../config/database.js', () => ({
     chatMessage: {
       create: mockMessageCreate,
       findMany: mockMessageFindMany,
+      findFirst: vi.fn().mockResolvedValue(null),
     },
     lead: {
       findFirst: mockLeadFindFirst,
@@ -524,9 +525,10 @@ describe('ChatService', () => {
 
       const systemMessage = mockChat.mock.calls[0]![0]![0] as { role: string; content: string };
       expect(systemMessage.content).toContain('Language Rules');
-      expect(systemMessage.content).toContain('SAME language');
+      expect(systemMessage.content).toContain('You MUST respond in **English**');
       expect(systemMessage.content).toContain('Hindi');
       expect(systemMessage.content).toContain('Hinglish');
+      expect(systemMessage.content).toContain('Do NOT switch languages');
     });
 
     it('includes smart FAQ understanding rules', async () => {

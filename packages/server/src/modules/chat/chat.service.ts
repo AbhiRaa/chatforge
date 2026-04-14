@@ -58,19 +58,31 @@ interface SystemPromptOptions {
   handoffContact?: string;
   productContext?: string;
   failedAttempts?: number;
+  detectedLanguage?: DetectedLanguage;
 }
 
 function buildSystemPrompt(options: SystemPromptOptions): string {
-  const { tenantName, context, contactInfo, handoffContact, productContext, failedAttempts } = options;
+  const { tenantName, context, contactInfo, handoffContact, productContext, failedAttempts, detectedLanguage } = options;
   const contactSuffix = contactInfo ? ` at ${contactInfo}` : '';
   const handoffSuffix = handoffContact ?? contactInfo ?? '';
 
   let prompt =
     `You are ${tenantName}'s helpful shopping assistant. Answer based ONLY on the provided context.\n\n` +
-    `## Language Rules\n` +
-    `- ALWAYS respond in the SAME language the customer writes in.\n` +
+    `## Language Rules\n`;
+
+  if (detectedLanguage) {
+    prompt +=
+      `- The customer's current message is in: **${detectedLanguage}**.\n` +
+      `- You MUST respond in **${detectedLanguage}**.\n`;
+  } else {
+    prompt +=
+      `- ALWAYS respond in the SAME language the customer writes in.\n`;
+  }
+
+  prompt +=
     `- If the customer writes in Hindi, respond in Hindi. If Hinglish (mixed Hindi-English), respond in Hinglish.\n` +
-    `- Supported: English, Hindi, Hinglish.\n\n` +
+    `- Supported: English, Hindi, Hinglish.\n` +
+    `- IMPORTANT: Do NOT switch languages unless the customer switches first.\n\n` +
     `## Understanding Queries\n` +
     `- Understand colloquial and informal language:\n` +
     `  - "COD" / "cash on delivery" / "pay when it arrives" / "payment on delivery" all mean the same\n` +
@@ -140,7 +152,8 @@ function detectUncertainResponse(response: string): boolean {
 }
 
 function detectEmailInMessage(message: string): string | null {
-  const match = message.match(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/);
+  // Match email that is NOT preceded by another @ (reject "3399@abhinav@gmail.com")
+  const match = message.match(/(?<![@\w])[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/);
   return match ? match[0] : null;
 }
 
@@ -154,6 +167,46 @@ function detectProductIntent(message: string): boolean {
     'which one', 'what do you have', 'options for',
   ];
   return productKeywords.some((kw) => lower.includes(kw));
+}
+
+/** Conversation inactivity timeout — 30 minutes */
+const CONVERSATION_INACTIVITY_MS = 30 * 60 * 1000;
+
+type DetectedLanguage = 'Hindi' | 'Hinglish' | 'English';
+
+const HINGLISH_MARKERS = [
+  'kya', 'hai', 'nahi', 'haan', 'acha', 'theek', 'kaise',
+  'kaha', 'kab', 'kaun', 'kitna', 'kitne', 'abhi', 'mujhe',
+  'mera', 'tumhara', 'aapka', 'yeh', 'woh', 'bahut', 'accha',
+  'bhai', 'didi', 'arre', 'bolo', 'batao', 'chahiye',
+  'milega', 'hoga', 'sakta', 'wala', 'karke', 'leke',
+  'karo', 'dekho', 'bata', 'toh', 'aur', 'lekin',
+];
+
+function detectLanguage(message: string): DetectedLanguage {
+  const devanagariChars = (message.match(/[\u0900-\u097F]/g) ?? []).length;
+  const latinChars = (message.match(/[a-zA-Z]/g) ?? []).length;
+  const totalChars = devanagariChars + latinChars;
+
+  if (totalChars === 0) return 'English';
+
+  const devanagariRatio = devanagariChars / totalChars;
+
+  if (devanagariRatio > 0.3) {
+    return latinChars > 0 && devanagariRatio < 0.8 ? 'Hinglish' : 'Hindi';
+  }
+
+  // Check for romanized Hindi (Hinglish in Latin script)
+  const words = message.toLowerCase().split(/\s+/);
+  const hinglishCount = words.filter((w) =>
+    HINGLISH_MARKERS.some((m) => w === m || w.startsWith(m)),
+  ).length;
+
+  if (hinglishCount >= 2 || (words.length <= 5 && hinglishCount >= 1)) {
+    return 'Hinglish';
+  }
+
+  return 'English';
 }
 
 export class ChatService {
@@ -198,10 +251,13 @@ export class ChatService {
 
     const { context, sources } = await this.knowledgeService.buildContext(tenantId, input.message);
 
+    const detectedLanguage = detectLanguage(input.message);
+
     const systemPrompt = buildSystemPrompt({
       tenantName: tenantConfig.name,
       context,
       contactInfo: tenantConfig.contactInfo,
+      detectedLanguage,
     });
 
     await db.chatMessage.create({
@@ -210,6 +266,7 @@ export class ChatService {
         conversationId: conversation.id,
         role: 'user',
         content: input.message,
+        metadata: { detectedLanguage },
       },
     });
 
@@ -261,12 +318,15 @@ export class ChatService {
       input.sessionId,
     );
 
+    const detectedLanguage = detectLanguage(input.message);
+
     await db.chatMessage.create({
       data: {
         id: generateId(),
         conversationId: conversation.id,
         role: 'user',
         content: input.message,
+        metadata: { detectedLanguage },
       },
     });
 
@@ -349,6 +409,7 @@ export class ChatService {
       handoffContact: tenantConfig.handoffContact,
       productContext,
       failedAttempts,
+      detectedLanguage,
     });
 
     const messages: LLMMessage[] = [
@@ -481,6 +542,14 @@ export class ChatService {
       return { messages: [], conversationId: null };
     }
 
+    // If conversation is already ended or stale, return empty to start fresh
+    if (conversation.endedAt || await this.isConversationStale(conversation.id)) {
+      if (!conversation.endedAt) {
+        await this.closeConversation(conversation.id);
+      }
+      return { messages: [], conversationId: null };
+    }
+
     const messages = await db.chatMessage.findMany({
       where: { conversationId: conversation.id },
       orderBy: { createdAt: 'asc' },
@@ -532,35 +601,63 @@ export class ChatService {
     });
   }
 
+  private async isConversationStale(conversationId: string): Promise<boolean> {
+    const db = getDatabase();
+    const lastMessage = await db.chatMessage.findFirst({
+      where: { conversationId },
+      orderBy: { createdAt: 'desc' },
+      select: { createdAt: true },
+    });
+
+    if (!lastMessage) return false; // No messages yet — not stale
+
+    return Date.now() - lastMessage.createdAt.getTime() > CONVERSATION_INACTIVITY_MS;
+  }
+
+  private async closeConversation(conversationId: string): Promise<void> {
+    const db = getDatabase();
+    await db.conversation.update({
+      where: { id: conversationId },
+      data: { endedAt: new Date() },
+    });
+  }
+
   private async getOrCreateConversation(tenantId: string, visitorId: string, sessionId?: string) {
     const db = getDatabase();
 
+    // Path 1: Try to resume by sessionId
     if (sessionId) {
       const existing = await db.conversation.findFirst({
-        where: {
-          id: sessionId,
-          tenantId,
-        },
+        where: { id: sessionId, tenantId },
       });
 
       if (existing) {
-        return existing;
+        if (existing.endedAt) {
+          // Already closed — fall through to create new
+        } else if (await this.isConversationStale(existing.id)) {
+          await this.closeConversation(existing.id);
+          // Fall through to create new
+        } else {
+          return existing;
+        }
       }
     }
 
+    // Path 2: Find most recent open conversation for this visitor
     const existing = await db.conversation.findFirst({
-      where: {
-        tenantId,
-        visitorId,
-        endedAt: null,
-      },
+      where: { tenantId, visitorId, endedAt: null },
       orderBy: { startedAt: 'desc' },
     });
 
     if (existing) {
-      return existing;
+      if (await this.isConversationStale(existing.id)) {
+        await this.closeConversation(existing.id);
+      } else {
+        return existing;
+      }
     }
 
+    // Path 3: Create new conversation
     return db.conversation.create({
       data: {
         id: generateId(),
@@ -646,6 +743,45 @@ export class ChatService {
     const phoneMatch = message.match(/(?:\+91[\s-]?)?[6-9]\d{9}/);
     const phone = phoneMatch ? phoneMatch[0] : null;
 
+    // Extract product interest from recent conversation messages
+    let interestedProduct: string | null = null;
+    try {
+      const recentMessages = await db.chatMessage.findMany({
+        where: { conversationId },
+        orderBy: { createdAt: 'desc' },
+        take: 10,
+        select: { content: true, role: true },
+      });
+
+      const productKeywords = [
+        'bp monitor', 'blood pressure', 'stethoscope', 'wheelchair',
+        'thermometer', 'oximeter', 'nebulizer', 'glucometer',
+        'syringe', 'bandage', 'surgical', 'medical',
+      ];
+
+      // Check user messages for product mentions
+      for (const msg of recentMessages) {
+        if (msg.role !== 'user') continue;
+        const lower = msg.content.toLowerCase();
+        for (const kw of productKeywords) {
+          if (lower.includes(kw)) {
+            interestedProduct = kw;
+            break;
+          }
+        }
+        // Also check for generic interest patterns
+        if (!interestedProduct) {
+          const interestMatch = msg.content.match(/(?:interested in|looking for|need a|want a)\s+(.{3,30}?)(?:\.|,|$)/i);
+          if (interestMatch) {
+            interestedProduct = interestMatch[1]!.trim();
+          }
+        }
+        if (interestedProduct) break;
+      }
+    } catch {
+      // Non-critical — proceed without product interest
+    }
+
     // Check if lead already exists for this email+tenant
     const existing = await db.lead.findFirst({
       where: { email, tenantId },
@@ -664,6 +800,7 @@ export class ChatService {
         email,
         phone,
         source: 'chat',
+        interestedProduct,
       },
     });
   }

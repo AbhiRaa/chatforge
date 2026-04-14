@@ -13,6 +13,7 @@ import {
   ResponsiveContainer,
 } from 'recharts';
 import { api } from '../api/client.js';
+import { PageHeader, Card, Select, LoadingSkeleton } from '../components/ui/index.js';
 
 interface AnalyticsData {
   chatsOverTime: Array<{ date: string; count: number }>;
@@ -29,18 +30,13 @@ export function AnalyticsPage() {
   });
 
   if (isLoading) {
-    return (
-      <div className="animate-pulse space-y-6">
-        <div className="h-8 w-48 bg-gray-200 rounded" />
-        <div className="h-80 bg-gray-200 rounded-xl" />
-      </div>
-    );
+    return <LoadingSkeleton variant="page" />;
   }
 
   if (isError) {
     return (
       <div>
-        <h2 className="text-2xl font-bold text-gray-900 mb-6">Analytics</h2>
+        <PageHeader title="Analytics" />
         <ErrorBanner message={(error as Error)?.message} onRetry={() => refetch()} />
       </div>
     );
@@ -51,26 +47,25 @@ export function AnalyticsPage() {
     label: `${h.hour.toString().padStart(2, '0')}:00`,
   }));
 
+  const daysSelect = (
+    <Select
+      value={days}
+      onChange={(e) => setDays(Number(e.target.value))}
+    >
+      <option value={7}>Last 7 days</option>
+      <option value={14}>Last 14 days</option>
+      <option value={30}>Last 30 days</option>
+      <option value={90}>Last 90 days</option>
+    </Select>
+  );
+
   return (
     <div>
-      <div className="flex items-center justify-between mb-6">
-        <h2 className="text-2xl font-bold text-gray-900">Analytics</h2>
-        <select
-          value={days}
-          onChange={(e) => setDays(Number(e.target.value))}
-          className="px-3 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500 outline-none"
-        >
-          <option value={7}>Last 7 days</option>
-          <option value={14}>Last 14 days</option>
-          <option value={30}>Last 30 days</option>
-          <option value={90}>Last 90 days</option>
-        </select>
-      </div>
+      <PageHeader title="Analytics" actions={daysSelect} />
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Chats Over Time */}
-        <div className="bg-white rounded-xl border border-gray-200 p-5">
-          <h3 className="font-medium text-gray-900 mb-4">Chats Over Time</h3>
+        <Card title="Chats Over Time">
           <div className="h-64">
             <ResponsiveContainer width="100%" height="100%">
               <LineChart data={data?.chatsOverTime}>
@@ -98,11 +93,10 @@ export function AnalyticsPage() {
               </LineChart>
             </ResponsiveContainer>
           </div>
-        </div>
+        </Card>
 
         {/* Busiest Hours */}
-        <div className="bg-white rounded-xl border border-gray-200 p-5">
-          <h3 className="font-medium text-gray-900 mb-4">Busiest Hours</h3>
+        <Card title="Busiest Hours">
           <div className="h-64">
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={hourLabels}>
@@ -120,11 +114,10 @@ export function AnalyticsPage() {
               </BarChart>
             </ResponsiveContainer>
           </div>
-        </div>
+        </Card>
 
         {/* Popular Words */}
-        <div className="bg-white rounded-xl border border-gray-200 p-5 lg:col-span-2">
-          <h3 className="font-medium text-gray-900 mb-4">Popular Keywords</h3>
+        <Card title="Popular Keywords" className="lg:col-span-2">
           {data?.popularQuestions.length === 0 ? (
             <p className="text-gray-500 text-sm">No data yet</p>
           ) : (
@@ -146,7 +139,7 @@ export function AnalyticsPage() {
               })}
             </div>
           )}
-        </div>
+        </Card>
       </div>
     </div>
   );

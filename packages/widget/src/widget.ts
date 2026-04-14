@@ -179,6 +179,10 @@ export class ChatForgeWidget {
           this.state.messages.push(chatMsg);
           this.chatWindow?.addMessage(chatMsg);
         }
+      } else {
+        // Server returned no active conversation (expired or none) — clear stale reference
+        storage.remove('conversation_id');
+        this.state.conversationId = null;
       }
     } catch {
       // History fetch failed — silently start fresh with welcome message
