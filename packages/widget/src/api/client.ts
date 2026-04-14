@@ -1,4 +1,4 @@
-import type { TenantWidgetConfig, SSEChunk, HistoryResponse } from '../types';
+import type { TenantWidgetConfig, SSEChunk, HistoryResponse, CustomerData } from '../types';
 import { readSSEStream } from './sse-parser';
 
 export class ApiClient {
@@ -41,14 +41,20 @@ export class ApiClient {
     sessionId: string,
     onChunk: (chunk: SSEChunk) => void,
     signal?: AbortSignal,
+    customerData?: CustomerData,
   ): Promise<void> {
+    const body: Record<string, unknown> = { message, visitorId, sessionId };
+    if (customerData) {
+      body.customerData = customerData;
+    }
+
     const res = await fetch(`${this.baseUrl}/api/chat/messages`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         'x-api-key': this.apiKey,
       },
-      body: JSON.stringify({ message, visitorId, sessionId }),
+      body: JSON.stringify(body),
       signal,
     });
 

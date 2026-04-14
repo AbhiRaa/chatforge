@@ -4,6 +4,13 @@ export const SendMessageSchema = z.object({
   message: z.string().min(1).max(4000),
   sessionId: z.string().uuid().optional(),
   visitorId: z.string().min(1).max(128),
+  customerData: z.object({
+    id: z.number().optional(),
+    email: z.string().email().optional(),
+    firstName: z.string().max(100).optional(),
+    lastName: z.string().max(100).optional(),
+    phone: z.string().max(20).optional(),
+  }).optional(),
 });
 
 export type SendMessageInput = z.infer<typeof SendMessageSchema>;
@@ -29,11 +36,14 @@ export const GetHistorySchema = z.object({
 export type GetHistoryInput = z.infer<typeof GetHistorySchema>;
 
 export const CaptureLeadSchema = z.object({
-  email: z.string().email(),
+  email: z.string().email().optional(),
   name: z.string().optional(),
   phone: z.string().optional(),
   conversationId: z.string().uuid().optional(),
   interestedProduct: z.string().optional(),
+  visitorId: z.string().optional(),
+  type: z.enum(['warm', 'contact', 'customer', 'b2b']).optional(),
+  productInterests: z.array(z.string()).optional(),
 });
 
 export type CaptureLeadInput = z.infer<typeof CaptureLeadSchema>;

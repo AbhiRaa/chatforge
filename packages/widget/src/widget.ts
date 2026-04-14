@@ -4,6 +4,7 @@ import type {
   TenantWidgetConfig,
   ChatMessage,
   SSEChunk,
+  CustomerData,
 } from './types';
 import { ApiClient } from './api/client';
 import { getOrCreateVisitorId, getOrCreateSessionId, storage } from './lib/storage';
@@ -33,6 +34,9 @@ export class ChatForgeWidget {
     this.config = config;
     this.api = new ApiClient(config.apiUrl, config.tenantKey);
 
+    // Detect WooCommerce logged-in customer
+    const wcCustomer = (window as unknown as Record<string, unknown>).__chatforge_customer as CustomerData | undefined;
+
     this.state = {
       open: false,
       messages: [],
@@ -42,6 +46,7 @@ export class ChatForgeWidget {
       isStreaming: false,
       unreadCount: 0,
       connectionError: false,
+      customerData: wcCustomer ?? null,
     };
 
     // restore conversation id if persisting
@@ -89,6 +94,12 @@ export class ChatForgeWidget {
         welcomeMessage: 'Hi! How can I help you?',
         quickActions: [],
       };
+    }
+
+    // Personalize welcome for logged-in customers
+    if (this.state.customerData?.firstName && this.tenantConfig) {
+      const name = this.state.customerData.firstName;
+      this.tenantConfig.welcomeMessage = `Hi ${name}! Welcome back to ${this.tenantConfig.tenantName}. How can I help you today?`;
     }
 
     // apply theme
@@ -236,6 +247,7 @@ export class ChatForgeWidget {
           }
         },
         this.abortController.signal,
+        this.state.customerData ?? undefined,
       );
 
       // finalize the streamed message

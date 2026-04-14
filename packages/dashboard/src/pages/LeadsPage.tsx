@@ -20,15 +20,32 @@ interface Lead {
   tenantId: string;
   conversationId?: string | null;
   name?: string | null;
-  email: string;
+  email?: string | null;
   phone?: string | null;
   interestedProduct?: string | null;
+  type: string;
+  priority: string;
+  tags: string[];
+  productInterests: string[];
+  visitorId?: string | null;
   source: string;
   webhookPushed: boolean;
   createdAt: string;
 }
 
 const PAGE_SIZE = 20;
+
+const TYPE_BADGE_COLORS: Record<string, string> = {
+  warm: 'bg-gray-100 text-gray-700',
+  contact: 'bg-blue-100 text-blue-700',
+  customer: 'bg-green-100 text-green-700',
+  b2b: 'bg-amber-100 text-amber-700',
+};
+
+const PRIORITY_BADGE_COLORS: Record<string, string> = {
+  high: 'bg-yellow-100 text-yellow-700',
+  urgent: 'bg-red-100 text-red-700',
+};
 
 function formatRelativeTime(dateStr: string): string {
   const d = new Date(dateStr);
@@ -42,10 +59,25 @@ function formatRelativeTime(dateStr: string): string {
   return d.toLocaleDateString();
 }
 
+function sortLeads(leads: Lead[]): Lead[] {
+  const typeOrder: Record<string, number> = { b2b: 0, customer: 1, contact: 2, warm: 3 };
+  const priorityOrder: Record<string, number> = { urgent: 0, high: 1, normal: 2, low: 3 };
+
+  return [...leads].sort((a, b) => {
+    const priorityDiff = (priorityOrder[a.priority] ?? 2) - (priorityOrder[b.priority] ?? 2);
+    if (priorityDiff !== 0) return priorityDiff;
+    const typeDiff = (typeOrder[a.type] ?? 3) - (typeOrder[b.type] ?? 3);
+    if (typeDiff !== 0) return typeDiff;
+    return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+  });
+}
+
 export function LeadsPage() {
   const navigate = useNavigate();
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
+  const [typeFilter, setTypeFilter] = useState<string>('');
+  const [priorityFilter, setPriorityFilter] = useState<string>('');
 
   const { data, isLoading, isError, error, refetch } = useQuery<{
     leads: Lead[];
@@ -58,14 +90,19 @@ export function LeadsPage() {
         .then((r) => r.data),
   });
 
-  const filteredLeads = (data?.leads ?? []).filter((lead) => {
-    if (!search) return true;
-    const term = search.toLowerCase();
-    return (
-      lead.email.toLowerCase().includes(term) ||
-      (lead.name?.toLowerCase().includes(term) ?? false)
-    );
-  });
+  const filteredLeads = sortLeads(
+    (data?.leads ?? []).filter((lead) => {
+      if (typeFilter && lead.type !== typeFilter) return false;
+      if (priorityFilter && lead.priority !== priorityFilter) return false;
+      if (!search) return true;
+      const term = search.toLowerCase();
+      return (
+        (lead.email?.toLowerCase().includes(term) ?? false) ||
+        (lead.name?.toLowerCase().includes(term) ?? false) ||
+        (lead.phone?.includes(term) ?? false)
+      );
+    }),
+  );
 
   const totalPages = Math.ceil(filteredLeads.length / PAGE_SIZE);
   const paginatedLeads = filteredLeads.slice(
@@ -77,10 +114,14 @@ export function LeadsPage() {
     if (!data?.leads.length) return;
     const rows = data.leads.map((lead) => ({
       name: lead.name ?? '',
-      email: lead.email,
+      email: lead.email ?? '',
       phone: lead.phone ?? '',
+      type: lead.type,
+      priority: lead.priority,
       source: lead.source,
       interestedProduct: lead.interestedProduct ?? '',
+      productInterests: lead.productInterests.join(', '),
+      tags: lead.tags.join(', '),
       webhookPushed: lead.webhookPushed,
       createdAt: lead.createdAt,
     }));
@@ -120,22 +161,54 @@ export function LeadsPage() {
         }
       />
 
-      <SearchInput
-        value={search}
-        onChange={(value) => {
-          setSearch(value);
-          setPage(1);
-        }}
-        placeholder="Filter by email or name..."
-        className="mb-4"
-      />
+      <div className="flex flex-wrap items-center gap-3 mb-4">
+        <SearchInput
+          value={search}
+          onChange={(value) => {
+            setSearch(value);
+            setPage(1);
+          }}
+          placeholder="Filter by email, name, or phone..."
+          className="flex-1 min-w-[200px]"
+        />
+
+        <select
+          value={typeFilter}
+          onChange={(e) => {
+            setTypeFilter(e.target.value);
+            setPage(1);
+          }}
+          className="rounded-lg border border-gray-300 px-3 py-2 text-sm bg-white"
+        >
+          <option value="">All types</option>
+          <option value="warm">Warm</option>
+          <option value="contact">Contact</option>
+          <option value="customer">Customer</option>
+          <option value="b2b">B2B</option>
+        </select>
+
+        <select
+          value={priorityFilter}
+          onChange={(e) => {
+            setPriorityFilter(e.target.value);
+            setPage(1);
+          }}
+          className="rounded-lg border border-gray-300 px-3 py-2 text-sm bg-white"
+        >
+          <option value="">All priorities</option>
+          <option value="low">Low</option>
+          <option value="normal">Normal</option>
+          <option value="high">High</option>
+          <option value="urgent">Urgent</option>
+        </select>
+      </div>
 
       {filteredLeads.length === 0 ? (
         <div className="bg-white rounded-xl border border-gray-200 py-4">
           <EmptyState
             icon={Users}
             title="No leads captured yet"
-            description="Leads are automatically captured when visitors share their email in chat."
+            description="Leads are automatically captured when visitors show product interest or share contact info in chat."
           />
         </div>
       ) : (
@@ -145,10 +218,11 @@ export function LeadsPage() {
               <Table.Head>
                 <Table.Row>
                   <Table.HeaderCell>Name</Table.HeaderCell>
-                  <Table.HeaderCell>Email</Table.HeaderCell>
-                  <Table.HeaderCell>Phone</Table.HeaderCell>
+                  <Table.HeaderCell>Contact</Table.HeaderCell>
+                  <Table.HeaderCell>Type</Table.HeaderCell>
+                  <Table.HeaderCell>Priority</Table.HeaderCell>
+                  <Table.HeaderCell>Product Interests</Table.HeaderCell>
                   <Table.HeaderCell>Source</Table.HeaderCell>
-                  <Table.HeaderCell>Product Interest</Table.HeaderCell>
                   <Table.HeaderCell>Captured</Table.HeaderCell>
                   <Table.HeaderCell>Actions</Table.HeaderCell>
                 </Table.Row>
@@ -157,14 +231,61 @@ export function LeadsPage() {
                 {paginatedLeads.map((lead) => (
                   <Table.Row key={lead.id}>
                     <Table.Cell>{lead.name ?? '-'}</Table.Cell>
-                    <Table.Cell>{lead.email}</Table.Cell>
-                    <Table.Cell>{lead.phone ?? '-'}</Table.Cell>
+                    <Table.Cell>
+                      <div className="space-y-0.5">
+                        {lead.email ? (
+                          <div className="text-sm">{lead.email}</div>
+                        ) : null}
+                        {lead.phone ? (
+                          <div className="text-xs text-gray-500">{lead.phone}</div>
+                        ) : null}
+                        {!lead.email && !lead.phone ? (
+                          <span className="text-gray-400">-</span>
+                        ) : null}
+                      </div>
+                    </Table.Cell>
+                    <Table.Cell>
+                      <span
+                        className={`inline-block px-2 py-0.5 rounded-full text-xs font-medium ${TYPE_BADGE_COLORS[lead.type] ?? 'bg-gray-100 text-gray-700'}`}
+                      >
+                        {lead.type}
+                      </span>
+                    </Table.Cell>
+                    <Table.Cell>
+                      {PRIORITY_BADGE_COLORS[lead.priority] ? (
+                        <span
+                          className={`inline-block px-2 py-0.5 rounded-full text-xs font-medium ${PRIORITY_BADGE_COLORS[lead.priority]}`}
+                        >
+                          {lead.priority}
+                        </span>
+                      ) : (
+                        <span className="text-xs text-gray-500">{lead.priority}</span>
+                      )}
+                    </Table.Cell>
+                    <Table.Cell>
+                      <div>
+                        {lead.productInterests.length > 0
+                          ? lead.productInterests.join(', ')
+                          : lead.interestedProduct ?? '-'}
+                      </div>
+                      {lead.tags.length > 0 && (
+                        <div className="flex flex-wrap gap-1 mt-1">
+                          {lead.tags.map((tag) => (
+                            <span
+                              key={tag}
+                              className="inline-block px-1.5 py-0.5 rounded bg-gray-50 border border-gray-200 text-gray-600 text-[10px]"
+                            >
+                              {tag}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </Table.Cell>
                     <Table.Cell>
                       <span className="inline-block px-2 py-0.5 rounded-full bg-gray-100 text-gray-700 text-xs font-medium">
                         {lead.source}
                       </span>
                     </Table.Cell>
-                    <Table.Cell>{lead.interestedProduct ?? '-'}</Table.Cell>
                     <Table.Cell className="whitespace-nowrap">
                       {formatRelativeTime(lead.createdAt)}
                     </Table.Cell>

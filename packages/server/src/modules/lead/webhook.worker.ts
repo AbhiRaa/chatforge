@@ -12,10 +12,15 @@ export interface WebhookJobData {
   webhookUrl: string;
   lead: {
     id: string;
-    email: string;
+    email: string | null;
     name: string | null;
     phone: string | null;
     interestedProduct: string | null;
+    type?: string;
+    priority?: string;
+    tags?: string[];
+    productInterests?: string[];
+    visitorId?: string | null;
   };
 }
 
@@ -38,6 +43,11 @@ export async function processWebhookDelivery(job: Job<WebhookJobData>): Promise<
         name: lead.name,
         phone: lead.phone,
         interestedProduct: lead.interestedProduct,
+        type: lead.type,
+        priority: lead.priority,
+        tags: lead.tags,
+        productInterests: lead.productInterests,
+        visitorId: lead.visitorId,
       },
     }),
     signal: AbortSignal.timeout(10000),

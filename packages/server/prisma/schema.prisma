@@ -193,9 +193,14 @@ model Lead {
   tenantId          String   @map("tenant_id")
   conversationId    String?  @map("conversation_id")
   name              String?
-  email             String
+  email             String?
   phone             String?
   interestedProduct String?  @map("interested_product")
+  type              String   @default("warm") @map("lead_type")
+  priority          String   @default("normal")
+  tags              String[] @default([])
+  productInterests  String[] @default([]) @map("product_interests")
+  visitorId         String?  @map("visitor_id")
   source            String   @default("chat")
   webhookPushed     Boolean  @default(false) @map("webhook_pushed")
   metadata          Json     @default("{}")
@@ -206,6 +211,8 @@ model Lead {
 
   @@index([tenantId])
   @@index([email, tenantId])
+  @@index([tenantId, type], map: "leads_tenant_id_lead_type_idx")
+  @@index([visitorId, tenantId])
   @@map("leads")
 }
 

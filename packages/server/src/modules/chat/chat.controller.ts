@@ -138,6 +138,9 @@ export class ChatController {
       name: input.name,
       phone: input.phone,
       interestedProduct: input.interestedProduct,
+      visitorId: input.visitorId,
+      type: input.type,
+      productInterests: input.productInterests,
       webhookUrl: tenantConfig.webhookUrl,
     });
 

@@ -39,7 +39,7 @@ describe('LeadService', () => {
   });
 
   describe('capture', () => {
-    it('creates a new lead', async () => {
+    it('creates a new lead with email', async () => {
       mockLeadFindFirst.mockResolvedValue(null);
       mockLeadCreate.mockResolvedValue({
         id: 'test-uuid',
@@ -48,6 +48,10 @@ describe('LeadService', () => {
         name: null,
         phone: null,
         source: 'chat',
+        type: 'contact',
+        priority: 'normal',
+        tags: [],
+        productInterests: [],
       });
 
       const result = await service.capture({
@@ -62,6 +66,89 @@ describe('LeadService', () => {
             tenantId: 'tenant-1',
             email: 'user@test.com',
             source: 'chat',
+            type: 'contact',
+          }),
+        }),
+      );
+    });
+
+    it('creates a warm lead without email', async () => {
+      mockLeadFindFirst.mockResolvedValue(null);
+      mockLeadCreate.mockResolvedValue({
+        id: 'test-uuid',
+        tenantId: 'tenant-1',
+        visitorId: 'v-1',
+        email: null,
+        name: null,
+        phone: null,
+        source: 'chat',
+        type: 'warm',
+        priority: 'normal',
+      });
+
+      const result = await service.capture({
+        tenantId: 'tenant-1',
+        visitorId: 'v-1',
+        productInterests: ['stethoscope'],
+      });
+
+      expect(result.id).toBe('test-uuid');
+      expect(mockLeadCreate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            tenantId: 'tenant-1',
+            type: 'warm',
+            visitorId: 'v-1',
+          }),
+        }),
+      );
+    });
+
+    it('auto-detects customer type from customerData', async () => {
+      mockLeadFindFirst.mockResolvedValue(null);
+      mockLeadCreate.mockResolvedValue({
+        id: 'test-uuid',
+        tenantId: 'tenant-1',
+        type: 'customer',
+      });
+
+      await service.capture({
+        tenantId: 'tenant-1',
+        email: 'customer@test.com',
+        customerData: {
+          wcCustomerId: 123,
+          email: 'customer@test.com',
+          firstName: 'John',
+        },
+      });
+
+      expect(mockLeadCreate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            type: 'customer',
+          }),
+        }),
+      );
+    });
+
+    it('auto-detects b2b type from tags', async () => {
+      mockLeadFindFirst.mockResolvedValue(null);
+      mockLeadCreate.mockResolvedValue({
+        id: 'test-uuid',
+        tenantId: 'tenant-1',
+        type: 'b2b',
+      });
+
+      await service.capture({
+        tenantId: 'tenant-1',
+        visitorId: 'v-1',
+        tags: ['bulk_inquiry'],
+      });
+
+      expect(mockLeadCreate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            type: 'b2b',
           }),
         }),
       );
@@ -71,7 +158,15 @@ describe('LeadService', () => {
       mockLeadFindFirst.mockResolvedValue({
         id: 'existing-lead',
         email: 'user@test.com',
+        phone: null,
+        name: null,
+        type: 'contact',
+        priority: 'normal',
+        tags: [],
+        productInterests: [],
         webhookPushed: false,
+        visitorId: null,
+        interestedProduct: null,
       });
       mockLeadUpdate.mockResolvedValue({
         id: 'existing-lead',
@@ -93,6 +188,98 @@ describe('LeadService', () => {
       });
     });
 
+    it('promotes type upward on update (warm -> contact)', async () => {
+      mockLeadFindFirst.mockResolvedValue({
+        id: 'existing-lead',
+        email: null,
+        phone: null,
+        name: null,
+        type: 'warm',
+        priority: 'normal',
+        tags: [],
+        productInterests: ['stethoscope'],
+        webhookPushed: false,
+        visitorId: 'v-1',
+        interestedProduct: null,
+      });
+      mockLeadUpdate.mockResolvedValue({
+        id: 'existing-lead',
+        type: 'contact',
+      });
+
+      await service.capture({
+        tenantId: 'tenant-1',
+        visitorId: 'v-1',
+        email: 'user@test.com',
+      });
+
+      expect(mockLeadUpdate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            type: 'contact',
+            email: 'user@test.com',
+          }),
+        }),
+      );
+    });
+
+    it('merges productInterests arrays on update', async () => {
+      mockLeadFindFirst.mockResolvedValue({
+        id: 'existing-lead',
+        email: 'user@test.com',
+        phone: null,
+        name: null,
+        type: 'contact',
+        priority: 'normal',
+        tags: [],
+        productInterests: ['stethoscope'],
+        webhookPushed: false,
+        visitorId: null,
+        interestedProduct: null,
+      });
+      mockLeadUpdate.mockResolvedValue({ id: 'existing-lead' });
+
+      await service.capture({
+        tenantId: 'tenant-1',
+        email: 'user@test.com',
+        productInterests: ['oximeter', 'stethoscope'],
+      });
+
+      expect(mockLeadUpdate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            productInterests: expect.arrayContaining(['stethoscope', 'oximeter']),
+          }),
+        }),
+      );
+    });
+
+    it('short-circuits for existing contact/customer with email+phone', async () => {
+      const existingLead = {
+        id: 'existing-lead',
+        email: 'user@test.com',
+        phone: '9876543210',
+        name: 'John',
+        type: 'contact',
+        priority: 'normal',
+        tags: [],
+        productInterests: [],
+        webhookPushed: true,
+        visitorId: 'v-1',
+        interestedProduct: null,
+      };
+      mockLeadFindFirst.mockResolvedValue(existingLead);
+
+      const result = await service.capture({
+        tenantId: 'tenant-1',
+        email: 'user@test.com',
+      });
+
+      expect(result).toBe(existingLead);
+      expect(mockLeadCreate).not.toHaveBeenCalled();
+      expect(mockLeadUpdate).not.toHaveBeenCalled();
+    });
+
     it('enqueues webhook when URL configured', async () => {
       mockLeadFindFirst.mockResolvedValue(null);
       mockLeadCreate.mockResolvedValue({
@@ -101,6 +288,11 @@ describe('LeadService', () => {
         name: null,
         phone: null,
         interestedProduct: null,
+        type: 'contact',
+        priority: 'normal',
+        tags: [],
+        productInterests: [],
+        visitorId: null,
       });
 
       await service.capture({
@@ -109,17 +301,16 @@ describe('LeadService', () => {
         webhookUrl: 'https://hooks.example.com/leads',
       });
 
-      expect(mockEnqueueWebhook).toHaveBeenCalledWith({
-        leadId: 'test-uuid',
-        webhookUrl: 'https://hooks.example.com/leads',
-        lead: {
-          id: 'test-uuid',
-          email: 'user@test.com',
-          name: null,
-          phone: null,
-          interestedProduct: null,
-        },
-      });
+      expect(mockEnqueueWebhook).toHaveBeenCalledWith(
+        expect.objectContaining({
+          leadId: 'test-uuid',
+          webhookUrl: 'https://hooks.example.com/leads',
+          lead: expect.objectContaining({
+            id: 'test-uuid',
+            email: 'user@test.com',
+          }),
+        }),
+      );
     });
 
     it('handles webhook enqueue failure gracefully', async () => {
@@ -130,6 +321,11 @@ describe('LeadService', () => {
         name: null,
         phone: null,
         interestedProduct: null,
+        type: 'contact',
+        priority: 'normal',
+        tags: [],
+        productInterests: [],
+        visitorId: null,
       });
 
       mockEnqueueWebhook.mockRejectedValueOnce(new Error('Redis unavailable'));
@@ -162,6 +358,32 @@ describe('LeadService', () => {
           where: { tenantId: 'tenant-1' },
           take: 2,
           skip: 0,
+        }),
+      );
+    });
+
+    it('applies type filter', async () => {
+      mockLeadFindMany.mockResolvedValue([]);
+      mockLeadCount.mockResolvedValue(0);
+
+      await service.list('tenant-1', 50, 0, { type: 'b2b' });
+
+      expect(mockLeadFindMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { tenantId: 'tenant-1', type: 'b2b' },
+        }),
+      );
+    });
+
+    it('applies tag filter', async () => {
+      mockLeadFindMany.mockResolvedValue([]);
+      mockLeadCount.mockResolvedValue(0);
+
+      await service.list('tenant-1', 50, 0, { tag: 'bulk_inquiry' });
+
+      expect(mockLeadFindMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { tenantId: 'tenant-1', tags: { has: 'bulk_inquiry' } },
         }),
       );
     });

@@ -13,6 +13,7 @@ import {
 import type { ProductSearchResult } from './productSearch.service.js';
 import type { SendMessageInput } from './chat.schema.js';
 import { UsageService } from '../usage/usage.service.js';
+import { LeadService } from '../lead/lead.service.js';
 
 const logger = pino({ name: 'chat-service' });
 
@@ -59,10 +60,20 @@ interface SystemPromptOptions {
   productContext?: string;
   failedAttempts?: number;
   detectedLanguage?: DetectedLanguage;
+  hasContactInfo?: boolean;
+  hasBulkInquiry?: boolean;
+  outOfStockProducts?: string[];
+  isExitIntent?: boolean;
+  customerName?: string;
+  leadCaptureAsked?: boolean;
 }
 
 function buildSystemPrompt(options: SystemPromptOptions): string {
-  const { tenantName, context, contactInfo, handoffContact, productContext, failedAttempts, detectedLanguage } = options;
+  const {
+    tenantName, context, contactInfo, handoffContact, productContext,
+    failedAttempts, detectedLanguage, hasContactInfo, hasBulkInquiry,
+    outOfStockProducts, isExitIntent, customerName, leadCaptureAsked,
+  } = options;
   const contactSuffix = contactInfo ? ` at ${contactInfo}` : '';
   const handoffSuffix = handoffContact ?? contactInfo ?? '';
 
@@ -92,6 +103,14 @@ function buildSystemPrompt(options: SystemPromptOptions): string {
     `- Understand Hindi: "Kya COD available hai?" = "Is COD available?"\n` +
     `- Combine information from different sources (e.g., shipping policy + location) to give complete answers.\n\n`;
 
+  // Customer Context section
+  if (customerName) {
+    prompt +=
+      `## Customer Context\n` +
+      `- This is a returning customer: **${customerName}**\n` +
+      `- Address them by their first name naturally in conversation.\n\n`;
+  }
+
   if (productContext) {
     prompt +=
       `## Product Recommendations\n` +
@@ -113,12 +132,68 @@ function buildSystemPrompt(options: SystemPromptOptions): string {
       `- Proactively offer to connect them with the team: "${handoffSuffix}"\n`;
   }
 
-  prompt +=
-    `\n## Lead Capture\n` +
-    `- If the customer shows purchase intent but seems hesitant (asking about price, comparing, saying "I'll think about it"):\n` +
-    `  - Offer: "Would you like me to notify you about deals on this product? Just share your email!"\n` +
-    `  - If they share an email, respond confirming you've saved it.\n\n` +
-    `Context:\n${context}`;
+  // Lead Capture section — conditional on leadCaptureAsked
+  if (leadCaptureAsked) {
+    // Already asked, include lead status only if they have contact info
+    if (hasContactInfo) {
+      prompt +=
+        `\n## Lead Status\n` +
+        `- The customer has already shared their contact information. Do NOT ask for email/phone again.\n\n`;
+    }
+    // Otherwise, just skip all lead capture sections
+  } else if (hasContactInfo) {
+    prompt +=
+      `\n## Lead Status\n` +
+      `- The customer has already shared their contact information. Do NOT ask for email/phone again.\n\n`;
+  } else {
+    prompt +=
+      `\n## Lead Capture Strategy\n` +
+      `Your goal is to naturally capture visitor contact information during conversation.\n\n` +
+      `When to capture:\n` +
+      `- Customer asks about specific products (pricing, availability, comparison)\n` +
+      `- Customer shows purchase hesitation ("I'll think about it", "let me check")\n` +
+      `- Customer asks about bulk/institutional orders\n` +
+      `- Customer inquires about out-of-stock items\n\n` +
+      `How to capture:\n` +
+      `- Be natural, not pushy. Offer VALUE in exchange for contact info.\n` +
+      `- For product interest: "I can send you a detailed comparison — what's your email?"\n` +
+      `- For price shoppers: "Want me to notify you when this goes on sale? Drop your email!"\n` +
+      `- For out-of-stock: "I'll alert you when it's back — your WhatsApp number?"\n` +
+      `- For bulk: "I'll have our sales team reach out — your email and organization?"\n` +
+      `- NEVER ask for contact info more than once if the customer declines.\n` +
+      `- If the customer has already shared email/phone, do NOT ask again.\n\n`;
+  }
+
+  // Bulk Inquiry section (conditional)
+  if (hasBulkInquiry && !leadCaptureAsked) {
+    prompt +=
+      `## Institutional/Bulk Inquiry\n` +
+      `This customer appears to be making a bulk or institutional inquiry.\n` +
+      `- Ask for their organization name and contact details.\n` +
+      `- Mention that bulk/institutional pricing is available.\n` +
+      `- Offer to connect them with the sales team for a custom quotation.\n\n`;
+  }
+
+  // Out-of-Stock section (conditional)
+  if (outOfStockProducts && outOfStockProducts.length > 0 && !leadCaptureAsked) {
+    prompt +=
+      `## Stock Notifications\n` +
+      `The following products are currently out of stock: ${outOfStockProducts.join(', ')}.\n` +
+      `If the customer asks about them:\n` +
+      `- Inform them the product is temporarily out of stock.\n` +
+      `- Offer: "Would you like to be notified when it's back in stock? Just share your email or WhatsApp number!"\n\n`;
+  }
+
+  // Exit Intent section (conditional)
+  if (isExitIntent && !leadCaptureAsked) {
+    prompt +=
+      `## Exit Capture\n` +
+      `The customer appears to be ending the conversation and showed interest in products but hasn't shared contact details.\n` +
+      `- Naturally ask: "Before you go, would you like me to save your preferences? Just share your email or WhatsApp number!"\n` +
+      `- Keep it brief and non-pushy. One ask only.\n\n`;
+  }
+
+  prompt += `Context:\n${context}`;
 
   return prompt;
 }
@@ -139,6 +214,22 @@ const UNCERTAIN_PHRASES = [
   "i don't have", "i'm not sure", "i don't know", "i cannot find",
   "i couldn't find", "not in the provided context", "no information",
   "unfortunately, i don't", "i'm unable to",
+];
+
+const EXIT_SIGNALS = [
+  'bye', 'goodbye', 'thanks bye', 'ok thanks', 'thank you bye',
+  "that's all", 'no more questions', 'done for now', 'ok bye',
+  'dhanyavaad', 'shukriya', 'theek hai bas', 'bas itna hi',
+  'alvida', 'chalo bye',
+];
+
+const BULK_SIGNALS = [
+  'bulk order', 'bulk pricing', 'wholesale', 'institutional',
+  'hospital', 'clinic', 'for our hospital', 'for our clinic',
+  'quantity discount', 'large order', 'purchase order',
+  'quotation', 'quote for', 'tender', 'government order',
+  'gst billing', 'gst invoice', 'company name',
+  'thok', 'wholesale rate', 'hospital ke liye',
 ];
 
 function detectHandoffRequest(message: string): boolean {
@@ -167,6 +258,137 @@ function detectProductIntent(message: string): boolean {
     'which one', 'what do you have', 'options for',
   ];
   return productKeywords.some((kw) => lower.includes(kw));
+}
+
+function detectExitIntent(message: string): boolean {
+  const lower = message.toLowerCase().trim();
+  return EXIT_SIGNALS.some((signal) => lower.includes(signal));
+}
+
+function detectBulkInquiry(messages: string[]): boolean {
+  for (const msg of messages) {
+    const lower = msg.toLowerCase();
+
+    if (BULK_SIGNALS.some((signal) => lower.includes(signal))) {
+      return true;
+    }
+
+    // Match "50 units", "100 pieces", etc. where number >= 10
+    const quantityMatch = lower.match(/(\d{2,})\s*(units?|pieces?|pcs|nos|numbers?|qty|quantity)/i);
+    if (quantityMatch && parseInt(quantityMatch[1]!) >= 10) return true;
+
+    // Match "50 stethoscopes", "100 oximeters", etc.
+    const productQuantityMatch = lower.match(
+      /(\d{2,})\s*(stethoscope|oximeter|thermometer|sphygmomanometer|device|instrument|product|monitor|wheelchair|nebulizer|glucometer)/i,
+    );
+    if (productQuantityMatch && parseInt(productQuantityMatch[1]!) >= 10) return true;
+  }
+  return false;
+}
+
+function detectOutOfStockContext(
+  productResults: ProductSearchResult[],
+  assistantContent: string,
+): string[] {
+  const oosProducts: string[] = [];
+
+  for (const p of productResults) {
+    if (p.stockStatus === 'out_of_stock') {
+      oosProducts.push(p.name);
+    }
+  }
+
+  if (oosProducts.length === 0) {
+    const lower = assistantContent.toLowerCase();
+    if (
+      lower.includes('out of stock') ||
+      lower.includes('currently unavailable') ||
+      lower.includes('not available right now')
+    ) {
+      // We know something is OOS but don't have product names from results
+      // Return generic indicator
+      for (const p of productResults) {
+        oosProducts.push(p.name);
+      }
+    }
+  }
+
+  return oosProducts;
+}
+
+function scanConversationMessagesForLeadData(
+  messages: { content: string; role: string }[],
+): { email: string | null; phone: string | null; name: string | null; productInterests: string[] } {
+  let email: string | null = null;
+  let phone: string | null = null;
+  let name: string | null = null;
+  const productInterestsSet = new Set<string>();
+
+  const productKeywords = [
+    'bp monitor', 'blood pressure', 'stethoscope', 'wheelchair',
+    'thermometer', 'oximeter', 'nebulizer', 'glucometer',
+    'syringe', 'bandage', 'surgical', 'medical',
+  ];
+
+  for (const msg of messages) {
+    if (msg.role !== 'user') continue;
+    const content = msg.content;
+
+    // Email detection
+    if (!email) {
+      email = detectEmailInMessage(content);
+    }
+
+    // Phone detection — WhatsApp prefixed
+    if (!phone) {
+      const waMatch = content.match(
+        /(?:whatsapp|wa)\s*(?:no\.?|number|num)?\s*[:=\-]?\s*\+?(?:91[\s-]?)?([6-9]\d{9})/i,
+      );
+      if (waMatch) {
+        phone = waMatch[1]!;
+      }
+    }
+    // Phone detection — Standard Indian mobile
+    if (!phone) {
+      const phoneMatch = content.match(/(?:\+91[\s-]?)?([6-9]\d{9})/);
+      if (phoneMatch) {
+        phone = phoneMatch[1]!;
+      }
+    }
+
+    // Name detection
+    if (!name) {
+      const nameMatch = content.match(
+        /(?:my name is|i'm|i am|this is|naam hai|mera naam)\s+([A-Z][a-zA-Z]+(?:\s+[A-Z][a-zA-Z]+)?)/i,
+      );
+      if (nameMatch) {
+        name = nameMatch[1]!;
+      }
+    }
+
+    // Product interest detection
+    const lower = content.toLowerCase();
+    for (const kw of productKeywords) {
+      if (lower.includes(kw)) {
+        productInterestsSet.add(kw);
+      }
+    }
+
+    // Interest pattern
+    const interestMatch = content.match(
+      /(?:interested in|looking for|need a|want a)\s+(.{3,30}?)(?:\.|,|$)/i,
+    );
+    if (interestMatch) {
+      productInterestsSet.add(interestMatch[1]!.trim());
+    }
+  }
+
+  return {
+    email,
+    phone,
+    name,
+    productInterests: [...productInterestsSet],
+  };
 }
 
 /** Conversation inactivity timeout — 30 minutes */
@@ -209,11 +431,21 @@ function detectLanguage(message: string): DetectedLanguage {
   return 'English';
 }
 
+// Export detection functions for testing
+export {
+  detectExitIntent,
+  detectBulkInquiry,
+  detectOutOfStockContext,
+  scanConversationMessagesForLeadData,
+  buildSystemPrompt,
+};
+
 export class ChatService {
   private readonly llmProvider: LLMProvider;
   private readonly knowledgeService: KnowledgeService;
   private readonly orderTrackingService: OrderTrackingService;
   private readonly usageService: UsageService;
+  private readonly leadService: LeadService;
   private productSearchService: {
     searchProducts(tenantId: string, query: string, limit?: number): Promise<ProductSearchResult[]>;
   } | null = null;
@@ -226,6 +458,7 @@ export class ChatService {
     this.knowledgeService = new KnowledgeService();
     this.orderTrackingService = new OrderTrackingService();
     this.usageService = new UsageService();
+    this.leadService = new LeadService();
   }
 
   setProductSearchService(service: {
@@ -335,12 +568,6 @@ export class ChatService {
       return this.handleHandoff(conversation.id, tenantConfig);
     }
 
-    // Check for lead capture (email in message)
-    const emailInMessage = detectEmailInMessage(input.message);
-    if (emailInMessage) {
-      await this.captureLead(tenantId, conversation.id, emailInMessage, input.message);
-    }
-
     // Check for order tracking intent before going to RAG
     if (tenantConfig.orderTracking) {
       const orderId = this.orderTrackingService.detectOrderIntent(input.message);
@@ -402,6 +629,38 @@ export class ChatService {
         .join('\n');
     }
 
+    // Gather conversation metadata for lead capture prompt context
+    const conversationMetadata = (conversation.metadata ?? {}) as Record<string, unknown>;
+    const leadCaptureAsked = conversationMetadata['leadCaptureAsked'] === true;
+
+    // Check if we already have contact info (check existing leads for this visitor)
+    let hasContactInfo = false;
+    try {
+      const existingLead = await db.lead.findFirst({
+        where: { visitorId: input.visitorId, tenantId },
+        select: { email: true, phone: true },
+      });
+      if (existingLead && (existingLead.email || existingLead.phone)) {
+        hasContactInfo = true;
+      }
+    } catch {
+      // Non-critical
+    }
+
+    // Detect context signals from conversation history
+    const userMessages = history
+      .filter((m: { role: string }) => m.role === 'user')
+      .map((m: { content: string }) => m.content);
+    userMessages.push(input.message);
+
+    const isExitIntent = detectExitIntent(input.message);
+    const hasBulkInquiry = detectBulkInquiry(userMessages);
+    const customerName = input.customerData?.firstName;
+
+    // Determine if we should include lead capture prompts and mark them as asked
+    const shouldAskForLead = !leadCaptureAsked && !hasContactInfo &&
+      (isExitIntent || hasBulkInquiry || hasProductIntent);
+
     const systemPrompt = buildSystemPrompt({
       tenantName: tenantConfig.name,
       context,
@@ -410,7 +669,27 @@ export class ChatService {
       productContext,
       failedAttempts,
       detectedLanguage,
+      hasContactInfo,
+      hasBulkInquiry,
+      outOfStockProducts: [], // Will be populated post-response
+      isExitIntent,
+      customerName,
+      leadCaptureAsked,
     });
+
+    // Mark leadCaptureAsked if we included lead capture sections
+    if (shouldAskForLead) {
+      try {
+        await db.conversation.update({
+          where: { id: conversation.id },
+          data: {
+            metadata: { ...conversationMetadata, leadCaptureAsked: true },
+          },
+        });
+      } catch (err) {
+        logger.error({ err, conversationId: conversation.id }, 'Failed to update leadCaptureAsked');
+      }
+    }
 
     const messages: LLMMessage[] = [
       { role: 'system', content: systemPrompt },
@@ -426,6 +705,10 @@ export class ChatService {
     const handoffContact = tenantConfig.handoffContact ?? tenantConfig.contactInfo;
     const currentFailedAttempts = failedAttempts;
     const usageService = this.usageService;
+    const leadService = this.leadService;
+    const visitorId = input.visitorId;
+    const customerData = input.customerData;
+    const webhookUrl = tenantConfig.webhookUrl;
 
     async function* tokenGenerator(): AsyncIterable<string> {
       let fullContent = '';
@@ -475,6 +758,92 @@ export class ChatService {
       usageService.trackMessage(tenantId, tokenEstimate).catch((err: unknown) => {
         logger.error({ err, tenantId, tokenEstimate }, 'Failed to track usage');
       });
+
+      // Lead capture — runs after response is complete
+      try {
+        // Fetch all user messages for scanning
+        const allMessages = await db.chatMessage.findMany({
+          where: { conversationId, role: 'user' },
+          orderBy: { createdAt: 'asc' },
+          select: { content: true, role: true },
+        });
+
+        const scannedData = scanConversationMessagesForLeadData(allMessages);
+        const isBulk = detectBulkInquiry(allMessages.map((m) => m.content));
+
+        // Detect out-of-stock products
+        const oosProducts = detectOutOfStockContext(productResults, fullContent);
+
+        // Auto-create from customerData
+        if (customerData?.email) {
+          await leadService.capture({
+            tenantId,
+            conversationId,
+            visitorId,
+            email: customerData.email,
+            name: customerData.firstName
+              ? `${customerData.firstName}${customerData.lastName ? ` ${customerData.lastName}` : ''}`
+              : undefined,
+            phone: customerData.phone,
+            type: 'customer',
+            priority: 'high',
+            source: 'auto_customer',
+            productInterests: scannedData.productInterests,
+            tags: oosProducts.length > 0 ? ['out_of_stock'] : [],
+            webhookUrl,
+            customerData: {
+              wcCustomerId: customerData.id,
+              firstName: customerData.firstName,
+              lastName: customerData.lastName,
+              email: customerData.email,
+              phone: customerData.phone,
+            },
+          });
+        } else {
+          // Determine type and priority from scanned data
+          let leadType: 'warm' | 'contact' | 'customer' | 'b2b' = 'warm';
+          let leadPriority: 'low' | 'normal' | 'high' | 'urgent' = 'normal';
+          const leadTags: string[] = [];
+
+          if (isBulk) {
+            leadType = 'b2b';
+            leadPriority = 'high';
+            leadTags.push('bulk_inquiry');
+          } else if (scannedData.email || scannedData.phone) {
+            leadType = 'contact';
+          }
+
+          if (oosProducts.length > 0) {
+            leadTags.push('out_of_stock');
+          }
+
+          if (isExitIntent) {
+            leadTags.push('exit_intent');
+          }
+
+          // Only create warm leads if there are product interests (to avoid noise)
+          if (leadType === 'warm' && scannedData.productInterests.length === 0) {
+            // Skip — no actionable signal
+          } else {
+            await leadService.capture({
+              tenantId,
+              conversationId,
+              visitorId,
+              email: scannedData.email ?? undefined,
+              name: scannedData.name ?? undefined,
+              phone: scannedData.phone ?? undefined,
+              type: leadType,
+              priority: leadPriority,
+              tags: leadTags,
+              productInterests: scannedData.productInterests,
+              interestedProduct: scannedData.productInterests[0],
+              webhookUrl,
+            });
+          }
+        }
+      } catch (err) {
+        logger.error({ err, conversationId }, 'Lead capture failed');
+      }
 
       // If this is the 2nd+ uncertain response, trigger handoff suggestion
       if (isUncertain && currentFailedAttempts >= 1 && handoffContact) {
@@ -725,83 +1094,5 @@ export class ChatService {
     }
 
     return { conversationId, stream: singleResponse(), needsHandoff: true };
-  }
-
-  private async captureLead(
-    tenantId: string,
-    conversationId: string,
-    email: string,
-    message: string,
-  ): Promise<void> {
-    const db = getDatabase();
-
-    // Extract name if present (simple heuristic: "my name is X" or "I'm X")
-    const nameMatch = message.match(/(?:my name is|i'm|i am)\s+([a-zA-Z]+)/i);
-    const name = nameMatch ? nameMatch[1]! : null;
-
-    // Extract phone if present
-    const phoneMatch = message.match(/(?:\+91[\s-]?)?[6-9]\d{9}/);
-    const phone = phoneMatch ? phoneMatch[0] : null;
-
-    // Extract product interest from recent conversation messages
-    let interestedProduct: string | null = null;
-    try {
-      const recentMessages = await db.chatMessage.findMany({
-        where: { conversationId },
-        orderBy: { createdAt: 'desc' },
-        take: 10,
-        select: { content: true, role: true },
-      });
-
-      const productKeywords = [
-        'bp monitor', 'blood pressure', 'stethoscope', 'wheelchair',
-        'thermometer', 'oximeter', 'nebulizer', 'glucometer',
-        'syringe', 'bandage', 'surgical', 'medical',
-      ];
-
-      // Check user messages for product mentions
-      for (const msg of recentMessages) {
-        if (msg.role !== 'user') continue;
-        const lower = msg.content.toLowerCase();
-        for (const kw of productKeywords) {
-          if (lower.includes(kw)) {
-            interestedProduct = kw;
-            break;
-          }
-        }
-        // Also check for generic interest patterns
-        if (!interestedProduct) {
-          const interestMatch = msg.content.match(/(?:interested in|looking for|need a|want a)\s+(.{3,30}?)(?:\.|,|$)/i);
-          if (interestMatch) {
-            interestedProduct = interestMatch[1]!.trim();
-          }
-        }
-        if (interestedProduct) break;
-      }
-    } catch {
-      // Non-critical — proceed without product interest
-    }
-
-    // Check if lead already exists for this email+tenant
-    const existing = await db.lead.findFirst({
-      where: { email, tenantId },
-    });
-
-    if (existing) {
-      return; // Don't duplicate leads
-    }
-
-    await db.lead.create({
-      data: {
-        id: generateId(),
-        tenantId,
-        conversationId,
-        name,
-        email,
-        phone,
-        source: 'chat',
-        interestedProduct,
-      },
-    });
   }
 }

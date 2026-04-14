@@ -50,6 +50,13 @@ vi.mock('../../usage/usage.service.js', () => ({
   },
 }));
 
+const mockLeadCapture = vi.fn().mockResolvedValue({ id: 'lead-1' });
+vi.mock('../../lead/lead.service.js', () => ({
+  LeadService: class {
+    capture = mockLeadCapture;
+  },
+}));
+
 const mockLeadFindFirst = vi.fn();
 const mockLeadCreate = vi.fn();
 const mockConversationUpdate = vi.fn();
@@ -88,6 +95,7 @@ describe('ChatService', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     service = new ChatService();
+    mockLeadFindFirst.mockResolvedValue(null);
   });
 
   describe('sendMessage', () => {
@@ -350,9 +358,19 @@ describe('ChatService', () => {
       mockLeadFindFirst.mockResolvedValue(null);
       mockLeadCreate.mockResolvedValue({ id: 'lead-1' });
       mockMessageCreate.mockResolvedValue({ id: 'msg-1' });
+      mockConversationUpdate.mockResolvedValue({});
     });
 
-    it('captures email from user message', async () => {
+    it('captures email from user messages via scan', async () => {
+      // mockMessageFindMany is called for:
+      // 1. getConversationHistory (take 10, desc)
+      // 2. countFailedAttempts (role: assistant, take 5)
+      // 3. chatMessage.findMany in lead capture scan (role: user)
+      mockMessageFindMany
+        .mockResolvedValueOnce([]) // getConversationHistory
+        .mockResolvedValueOnce([]) // countFailedAttempts
+        .mockResolvedValueOnce([{ content: 'my email is user@test.com', role: 'user' }]); // scanConversationMessagesForLeadData
+
       async function* fakeStream() {
         yield 'Thanks for sharing!';
       }
@@ -367,54 +385,86 @@ describe('ChatService', () => {
       // Consume stream
       for await (const _token of result.stream) { /* no-op */ }
 
-      expect(mockLeadCreate).toHaveBeenCalledWith(
+      expect(mockLeadCapture).toHaveBeenCalledWith(
         expect.objectContaining({
-          data: expect.objectContaining({
-            email: 'user@test.com',
-            tenantId: 'tenant-1',
-          }),
+          tenantId: 'tenant-1',
+          email: 'user@test.com',
+          type: 'contact',
         }),
       );
     });
 
-    it('does not duplicate leads', async () => {
-      mockLeadFindFirst.mockResolvedValue({ id: 'existing-lead', email: 'user@test.com' });
+    it('captures warm lead with product interest', async () => {
+      // mockMessageFindMany is called for:
+      // 1. getConversationHistory
+      // 2. countFailedAttempts
+      // 3. chatMessage.findMany in lead capture scan
+      mockMessageFindMany
+        .mockResolvedValueOnce([]) // getConversationHistory
+        .mockResolvedValueOnce([]) // countFailedAttempts
+        .mockResolvedValueOnce([{ content: 'I need a stethoscope', role: 'user' }]); // scan
+
       async function* fakeStream() {
-        yield 'Ok';
+        yield 'Here are some stethoscopes!';
       }
       mockChatStream.mockReturnValue(fakeStream());
 
       const result = await service.sendMessageStream(
         'tenant-1',
-        { message: 'my email is user@test.com', visitorId: 'v-1' },
+        { message: 'I need a stethoscope', visitorId: 'v-1' },
         tenantConfig,
       );
 
+      // Consume stream
       for await (const _token of result.stream) { /* no-op */ }
 
-      expect(mockLeadCreate).not.toHaveBeenCalled();
+      expect(mockLeadCapture).toHaveBeenCalledWith(
+        expect.objectContaining({
+          tenantId: 'tenant-1',
+          type: 'warm',
+          productInterests: expect.arrayContaining(['stethoscope']),
+        }),
+      );
     });
 
-    it('extracts name from message when present', async () => {
+    it('captures customer lead from customerData', async () => {
+      mockMessageFindMany
+        .mockResolvedValueOnce([]) // getConversationHistory
+        .mockResolvedValueOnce([]) // countFailedAttempts
+        .mockResolvedValueOnce([{ content: 'hi', role: 'user' }]); // scan
+
       async function* fakeStream() {
-        yield 'Got it!';
+        yield 'Hello!';
       }
       mockChatStream.mockReturnValue(fakeStream());
 
       const result = await service.sendMessageStream(
         'tenant-1',
-        { message: "I'm John, my email is john@test.com", visitorId: 'v-1' },
+        {
+          message: 'hi',
+          visitorId: 'v-1',
+          customerData: {
+            id: 123,
+            email: 'customer@test.com',
+            firstName: 'John',
+            lastName: 'Doe',
+            phone: '9876543210',
+          },
+        },
         tenantConfig,
       );
 
+      // Consume stream
       for await (const _token of result.stream) { /* no-op */ }
 
-      expect(mockLeadCreate).toHaveBeenCalledWith(
+      expect(mockLeadCapture).toHaveBeenCalledWith(
         expect.objectContaining({
-          data: expect.objectContaining({
-            email: 'john@test.com',
-            name: 'John',
-          }),
+          tenantId: 'tenant-1',
+          email: 'customer@test.com',
+          name: 'John Doe',
+          type: 'customer',
+          priority: 'high',
+          source: 'auto_customer',
         }),
       );
     });
@@ -435,6 +485,7 @@ describe('ChatService', () => {
       mockBuildContext.mockResolvedValue({ context: 'test', sources: [] });
       mockMessageCreate.mockResolvedValue({ id: 'msg-1' });
       mockLeadFindFirst.mockResolvedValue(null);
+      mockConversationUpdate.mockResolvedValue({});
     });
 
     it('includes product results when product intent detected', async () => {
@@ -548,6 +599,180 @@ describe('ChatService', () => {
       expect(systemMessage.content).toContain('Understanding Queries');
       expect(systemMessage.content).toContain('COD');
       expect(systemMessage.content).toContain('cash on delivery');
+    });
+  });
+
+  describe('detection functions', () => {
+    it('detectExitIntent detects goodbye phrases', async () => {
+      const { detectExitIntent } = await import('../chat.service.js');
+
+      expect(detectExitIntent('bye')).toBe(true);
+      expect(detectExitIntent('ok thanks')).toBe(true);
+      expect(detectExitIntent('dhanyavaad')).toBe(true);
+      expect(detectExitIntent('chalo bye')).toBe(true);
+      expect(detectExitIntent('I need a stethoscope')).toBe(false);
+      expect(detectExitIntent('hello')).toBe(false);
+    });
+
+    it('detectBulkInquiry detects bulk signals', async () => {
+      const { detectBulkInquiry } = await import('../chat.service.js');
+
+      expect(detectBulkInquiry(['I need bulk order of stethoscopes'])).toBe(true);
+      expect(detectBulkInquiry(['We need this for our hospital'])).toBe(true);
+      expect(detectBulkInquiry(['Can you send a quotation?'])).toBe(true);
+      expect(detectBulkInquiry(['I need 50 units of oximeters'])).toBe(true);
+      expect(detectBulkInquiry(['I need 100 stethoscopes'])).toBe(true);
+      expect(detectBulkInquiry(['I want one stethoscope'])).toBe(false);
+      expect(detectBulkInquiry(['What is your return policy?'])).toBe(false);
+    });
+
+    it('detectBulkInquiry detects quantity patterns', async () => {
+      const { detectBulkInquiry } = await import('../chat.service.js');
+
+      expect(detectBulkInquiry(['We need 25 pieces of thermometers'])).toBe(true);
+      expect(detectBulkInquiry(['Need 15 units'])).toBe(true);
+      expect(detectBulkInquiry(['I want 3 units'])).toBe(false); // <10 doesn't match
+    });
+
+    it('scanConversationMessagesForLeadData extracts data across messages', async () => {
+      const { scanConversationMessagesForLeadData } = await import('../chat.service.js');
+
+      const messages = [
+        { content: 'I need a stethoscope', role: 'user' },
+        { content: 'Here is a stethoscope', role: 'assistant' },
+        { content: 'My name is John Doe', role: 'user' },
+        { content: 'Nice to meet you', role: 'assistant' },
+        { content: 'My email is john@test.com and phone 9876543210', role: 'user' },
+      ];
+
+      const result = scanConversationMessagesForLeadData(messages);
+
+      expect(result.email).toBe('john@test.com');
+      expect(result.phone).toBe('9876543210');
+      expect(result.name).toBe('John Doe');
+      expect(result.productInterests).toContain('stethoscope');
+    });
+
+    it('scanConversationMessagesForLeadData handles WhatsApp numbers', async () => {
+      const { scanConversationMessagesForLeadData } = await import('../chat.service.js');
+
+      const messages = [
+        { content: 'my whatsapp number is 9876543210', role: 'user' },
+      ];
+
+      const result = scanConversationMessagesForLeadData(messages);
+      expect(result.phone).toBe('9876543210');
+    });
+
+    it('scanConversationMessagesForLeadData detects Hindi name patterns', async () => {
+      const { scanConversationMessagesForLeadData } = await import('../chat.service.js');
+
+      const messages = [
+        { content: 'Mera naam Rahul Kumar', role: 'user' },
+      ];
+
+      const result = scanConversationMessagesForLeadData(messages);
+      expect(result.name).toBe('Rahul Kumar');
+    });
+  });
+
+  describe('system prompt enhancements', () => {
+    it('includes lead capture strategy by default', async () => {
+      const { buildSystemPrompt } = await import('../chat.service.js');
+
+      const prompt = buildSystemPrompt({
+        tenantName: 'Test',
+        context: 'context',
+      });
+
+      expect(prompt).toContain('Lead Capture Strategy');
+      expect(prompt).toContain('When to capture');
+      expect(prompt).toContain('How to capture');
+    });
+
+    it('includes lead status when hasContactInfo is true', async () => {
+      const { buildSystemPrompt } = await import('../chat.service.js');
+
+      const prompt = buildSystemPrompt({
+        tenantName: 'Test',
+        context: 'context',
+        hasContactInfo: true,
+      });
+
+      expect(prompt).toContain('Lead Status');
+      expect(prompt).toContain('already shared their contact information');
+      expect(prompt).not.toContain('Lead Capture Strategy');
+    });
+
+    it('includes bulk inquiry section when hasBulkInquiry is true', async () => {
+      const { buildSystemPrompt } = await import('../chat.service.js');
+
+      const prompt = buildSystemPrompt({
+        tenantName: 'Test',
+        context: 'context',
+        hasBulkInquiry: true,
+      });
+
+      expect(prompt).toContain('Institutional/Bulk Inquiry');
+      expect(prompt).toContain('custom quotation');
+    });
+
+    it('includes out-of-stock section', async () => {
+      const { buildSystemPrompt } = await import('../chat.service.js');
+
+      const prompt = buildSystemPrompt({
+        tenantName: 'Test',
+        context: 'context',
+        outOfStockProducts: ['Stethoscope Pro', 'BP Monitor'],
+      });
+
+      expect(prompt).toContain('Stock Notifications');
+      expect(prompt).toContain('Stethoscope Pro');
+      expect(prompt).toContain('BP Monitor');
+    });
+
+    it('includes exit capture section', async () => {
+      const { buildSystemPrompt } = await import('../chat.service.js');
+
+      const prompt = buildSystemPrompt({
+        tenantName: 'Test',
+        context: 'context',
+        isExitIntent: true,
+      });
+
+      expect(prompt).toContain('Exit Capture');
+      expect(prompt).toContain('Before you go');
+    });
+
+    it('includes customer context when customerName provided', async () => {
+      const { buildSystemPrompt } = await import('../chat.service.js');
+
+      const prompt = buildSystemPrompt({
+        tenantName: 'Test',
+        context: 'context',
+        customerName: 'Rahul',
+      });
+
+      expect(prompt).toContain('Customer Context');
+      expect(prompt).toContain('Rahul');
+    });
+
+    it('suppresses lead capture sections when leadCaptureAsked is true', async () => {
+      const { buildSystemPrompt } = await import('../chat.service.js');
+
+      const prompt = buildSystemPrompt({
+        tenantName: 'Test',
+        context: 'context',
+        leadCaptureAsked: true,
+        isExitIntent: true,
+        hasBulkInquiry: true,
+        outOfStockProducts: ['Product A'],
+      });
+
+      expect(prompt).not.toContain('Lead Capture Strategy');
+      expect(prompt).not.toContain('Exit Capture');
+      expect(prompt).not.toContain('Institutional/Bulk Inquiry');
+      expect(prompt).not.toContain('Stock Notifications');
     });
   });
 });

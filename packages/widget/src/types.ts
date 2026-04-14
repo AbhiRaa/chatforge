@@ -50,6 +50,14 @@ export interface ProductCard {
   stockStatus?: 'in_stock' | 'out_of_stock' | 'on_backorder';
 }
 
+export interface CustomerData {
+  id?: number;
+  email?: string;
+  firstName?: string;
+  lastName?: string;
+  phone?: string;
+}
+
 export interface WidgetState {
   open: boolean;
   messages: ChatMessage[];
@@ -59,6 +67,7 @@ export interface WidgetState {
   isStreaming: boolean;
   unreadCount: number;
   connectionError: boolean;
+  customerData: CustomerData | null;
 }
 
 export interface SSEChunk {
