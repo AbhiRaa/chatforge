@@ -193,6 +193,7 @@ model Lead {
   tenantId          String   @map("tenant_id")
   conversationId    String?  @map("conversation_id")
   name              String?
+  organization      String?
   email             String?
   phone             String?
   interestedProduct String?  @map("interested_product")

@@ -27,6 +27,9 @@ export const EnvSchema = z.object({
 
   BULL_REDIS_URL: z.string().default('redis://localhost:6379'),
 
+  /** Conversation inactivity timeout in ms. Default: 30 minutes. */
+  CONVERSATION_INACTIVITY_MS: z.coerce.number().default(30 * 60 * 1000),
+
   SMTP_HOST: z.string().optional(),
   SMTP_PORT: z.coerce.number().default(587),
   SMTP_USER: z.string().optional(),

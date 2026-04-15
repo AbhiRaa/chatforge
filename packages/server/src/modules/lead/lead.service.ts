@@ -12,6 +12,7 @@ export interface CaptureLeadInput {
   visitorId?: string;
   email?: string;
   name?: string;
+  organization?: string;
   phone?: string;
   interestedProduct?: string;
   productInterests?: string[];
@@ -68,11 +69,14 @@ export class LeadService {
     const determinedPriority = input.priority ?? 'normal';
 
     // 2. Performance short-circuit: find existing lead
+    //    Look up by visitorId FIRST (this is the current visitor's lead),
+    //    then fall back to email (returning user with a new browser/visitor ID).
     let existing: {
       id: string;
       email: string | null;
       phone: string | null;
       name: string | null;
+      organization: string | null;
       type: string;
       priority: string;
       tags: string[];
@@ -82,26 +86,53 @@ export class LeadService {
       visitorId: string | null;
     } | null = null;
 
-    if (input.email) {
-      existing = await db.lead.findFirst({
-        where: { email: input.email, tenantId: input.tenantId },
-      });
-    }
-
-    if (!existing && input.visitorId) {
+    if (input.visitorId) {
       existing = await db.lead.findFirst({
         where: { visitorId: input.visitorId, tenantId: input.tenantId },
       });
     }
 
-    // Short-circuit: if existing is contact/customer with both email and phone, skip heavy work
-    if (
+    if (!existing && input.email) {
+      existing = await db.lead.findFirst({
+        where: { email: input.email, tenantId: input.tenantId },
+      });
+    }
+
+    // Short-circuit: if existing lead is "complete" (has actionable contact info),
+    // skip full upsert logic but still merge new productInterests/tags/conversationId.
+    // - contact/customer: email + phone are the signals
+    // - b2b: organization + (phone OR email) is enough (org may be priority over name)
+    const existingIsComplete =
       existing &&
-      (existing.type === 'contact' || existing.type === 'customer') &&
-      existing.email &&
-      existing.phone
-    ) {
-      return existing;
+      ((existing.type === 'contact' || existing.type === 'customer') &&
+        existing.email &&
+        existing.phone)
+      || (existing &&
+        existing.type === 'b2b' &&
+        existing.organization &&
+        (existing.email || existing.phone));
+
+    if (existingIsComplete && existing) {
+      const newProducts = input.productInterests ?? [];
+      const newTags = input.tags ?? [];
+      const hasNewData =
+        newProducts.length > 0 ||
+        newTags.length > 0 ||
+        (input.conversationId && input.conversationId !== existing.id);
+
+      if (!hasNewData) return existing;
+
+      return db.lead.update({
+        where: { id: existing.id },
+        data: {
+          ...(input.conversationId ? { conversationId: input.conversationId } : {}),
+          ...(input.interestedProduct ? { interestedProduct: input.interestedProduct } : {}),
+          productInterests: mergeArrays(existing.productInterests ?? [], newProducts),
+          tags: mergeArrays(existing.tags ?? [], newTags),
+          type: promoteType(existing.type, determinedType),
+          priority: promotePriority(existing.priority, determinedPriority),
+        },
+      });
     }
 
     // 3. Upsert logic
@@ -121,6 +152,7 @@ export class LeadService {
           ...(input.conversationId ? { conversationId: input.conversationId } : {}),
           ...(input.interestedProduct ? { interestedProduct: input.interestedProduct } : {}),
           ...(input.name && !existing.name ? { name: input.name } : {}),
+          ...(input.organization && !existing.organization ? { organization: input.organization } : {}),
           ...(input.phone && !existing.phone ? { phone: input.phone } : {}),
           ...(input.email && !existing.email ? { email: input.email } : {}),
           ...(input.visitorId && !existing.visitorId ? { visitorId: input.visitorId } : {}),
@@ -148,6 +180,7 @@ export class LeadService {
         visitorId: input.visitorId ?? null,
         email: input.email ?? null,
         name: input.name ?? null,
+        organization: input.organization ?? null,
         phone: input.phone ?? null,
         interestedProduct: input.interestedProduct ?? null,
         type: determinedType,
@@ -208,6 +241,7 @@ export class LeadService {
       id: string;
       email: string | null;
       name: string | null;
+      organization?: string | null;
       phone: string | null;
       interestedProduct: string | null;
       type?: string;
@@ -225,6 +259,7 @@ export class LeadService {
           id: lead.id,
           email: lead.email,
           name: lead.name,
+          organization: lead.organization,
           phone: lead.phone,
           interestedProduct: lead.interestedProduct,
           type: lead.type,

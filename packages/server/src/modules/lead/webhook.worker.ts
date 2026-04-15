@@ -14,6 +14,7 @@ export interface WebhookJobData {
     id: string;
     email: string | null;
     name: string | null;
+    organization?: string | null;
     phone: string | null;
     interestedProduct: string | null;
     type?: string;
@@ -41,6 +42,7 @@ export async function processWebhookDelivery(job: Job<WebhookJobData>): Promise<
         id: lead.id,
         email: lead.email,
         name: lead.name,
+        organization: lead.organization,
         phone: lead.phone,
         interestedProduct: lead.interestedProduct,
         type: lead.type,

@@ -1,7 +1,10 @@
 import OpenAI from 'openai';
-import type { LLMMessage, LLMOptions, LLMProvider } from './types.js';
+import { zodResponseFormat } from 'openai/helpers/zod';
+import type { z } from 'zod';
+import type { LLMMessage, LLMOptions, LLMProvider, StructuredOptions } from './types.js';
 
 const DEFAULT_MODEL = 'gpt-4o-mini';
+const DEFAULT_STRUCTURED_MODEL = 'gpt-4o-mini';
 
 export class OpenAIProvider implements LLMProvider {
   private readonly client: OpenAI;
@@ -47,5 +50,33 @@ export class OpenAIProvider implements LLMProvider {
         yield delta;
       }
     }
+  }
+
+  async completeStructured<T>(
+    messages: LLMMessage[],
+    schema: z.ZodType<T>,
+    options?: StructuredOptions,
+  ): Promise<T> {
+    const schemaName = options?.schemaName ?? 'structured_output';
+    const response = await this.client.chat.completions.parse({
+      model: options?.model ?? DEFAULT_STRUCTURED_MODEL,
+      temperature: options?.temperature ?? 0,
+      max_tokens: options?.maxTokens,
+      messages: messages.map((msg) => ({
+        role: msg.role,
+        content: msg.content,
+      })),
+      response_format: zodResponseFormat(schema, schemaName),
+    });
+
+    const parsed = response.choices[0]?.message?.parsed;
+    if (parsed === null || parsed === undefined) {
+      const refusal = response.choices[0]?.message?.refusal;
+      throw new Error(
+        refusal ? `OpenAI refused structured completion: ${refusal}` : 'OpenAI returned no parsed structured output',
+      );
+    }
+
+    return parsed as T;
   }
 }

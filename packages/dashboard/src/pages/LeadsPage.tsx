@@ -20,6 +20,7 @@ interface Lead {
   tenantId: string;
   conversationId?: string | null;
   name?: string | null;
+  organization?: string | null;
   email?: string | null;
   phone?: string | null;
   interestedProduct?: string | null;
@@ -99,6 +100,7 @@ export function LeadsPage() {
       return (
         (lead.email?.toLowerCase().includes(term) ?? false) ||
         (lead.name?.toLowerCase().includes(term) ?? false) ||
+        (lead.organization?.toLowerCase().includes(term) ?? false) ||
         (lead.phone?.includes(term) ?? false)
       );
     }),
@@ -114,6 +116,7 @@ export function LeadsPage() {
     if (!data?.leads.length) return;
     const rows = data.leads.map((lead) => ({
       name: lead.name ?? '',
+      organization: lead.organization ?? '',
       email: lead.email ?? '',
       phone: lead.phone ?? '',
       type: lead.type,
@@ -168,7 +171,7 @@ export function LeadsPage() {
             setSearch(value);
             setPage(1);
           }}
-          placeholder="Filter by email, name, or phone..."
+          placeholder="Filter by email, name, organization, or phone..."
           className="flex-1 min-w-[200px]"
         />
 
@@ -230,7 +233,14 @@ export function LeadsPage() {
               <Table.Body>
                 {paginatedLeads.map((lead) => (
                   <Table.Row key={lead.id}>
-                    <Table.Cell>{lead.name ?? '-'}</Table.Cell>
+                    <Table.Cell>
+                      <div className="space-y-0.5">
+                        <div>{lead.name ?? '-'}</div>
+                        {lead.organization ? (
+                          <div className="text-xs text-gray-500">{lead.organization}</div>
+                        ) : null}
+                      </div>
+                    </Table.Cell>
                     <Table.Cell>
                       <div className="space-y-0.5">
                         {lead.email ? (

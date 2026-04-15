@@ -3,6 +3,7 @@ import { ChatService } from '../chat.service.js';
 
 const mockChat = vi.fn();
 const mockChatStream = vi.fn();
+const mockCompleteStructured = vi.fn();
 const mockBuildContext = vi.fn();
 
 const mockConversationCreate = vi.fn();
@@ -18,6 +19,7 @@ vi.mock('../../../config/env.js', () => ({
     ANTHROPIC_API_KEY: undefined,
     EMBEDDING_PROVIDER: 'openai' as const,
     EMBEDDING_MODEL: 'text-embedding-3-small',
+    CONVERSATION_INACTIVITY_MS: 30 * 60 * 1000,
   }),
 }));
 
@@ -25,6 +27,7 @@ vi.mock('../../../lib/index.js', () => ({
   createLLMProvider: () => ({
     chat: mockChat,
     chatStream: mockChatStream,
+    completeStructured: mockCompleteStructured,
   }),
   createEmbeddingProvider: () => ({
     embed: vi.fn(),
@@ -67,6 +70,7 @@ vi.mock('../../../config/database.js', () => ({
       create: mockConversationCreate,
       findFirst: mockConversationFindFirst,
       findMany: mockConversationFindMany,
+      findUnique: vi.fn().mockResolvedValue({ metadata: {} }),
       update: mockConversationUpdate,
     },
     chatMessage: {
@@ -96,6 +100,9 @@ describe('ChatService', () => {
     vi.clearAllMocks();
     service = new ChatService();
     mockLeadFindFirst.mockResolvedValue(null);
+    // Default: extractor fails → regex fallback runs (preserves pre-Phase-C behavior).
+    // Individual tests can override with mockCompleteStructured.mockResolvedValueOnce(...)
+    mockCompleteStructured.mockRejectedValue(new Error('extractor disabled in test'));
   });
 
   describe('sendMessage', () => {
@@ -384,6 +391,7 @@ describe('ChatService', () => {
 
       // Consume stream
       for await (const _token of result.stream) { /* no-op */ }
+      await service.awaitPendingBackgroundWork();
 
       expect(mockLeadCapture).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -417,6 +425,7 @@ describe('ChatService', () => {
 
       // Consume stream
       for await (const _token of result.stream) { /* no-op */ }
+      await service.awaitPendingBackgroundWork();
 
       expect(mockLeadCapture).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -456,6 +465,7 @@ describe('ChatService', () => {
 
       // Consume stream
       for await (const _token of result.stream) { /* no-op */ }
+      await service.awaitPendingBackgroundWork();
 
       expect(mockLeadCapture).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -465,6 +475,134 @@ describe('ChatService', () => {
           type: 'customer',
           priority: 'high',
           source: 'auto_customer',
+        }),
+      );
+    });
+
+    it('extractor-driven: b2b lead with bulk_inquiry tag, no org over-match on "for our hospital"', async () => {
+      // Production bug: "I need 50 pulse oximeters for our hospital" used to capture
+      // organization='our hospital'. Extractor returns null for org; intent marks bulk.
+      mockCompleteStructured.mockResolvedValueOnce({
+        name: null,
+        organization: null,
+        email: null,
+        phone: null,
+        productInterests: ['pulse oximeter'],
+        intent: { bulkInquiry: true, exitIntent: false, humanHandoff: false, outOfStockAsk: false },
+        confidence: 'high',
+      });
+
+      mockMessageFindMany
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([
+          { content: 'I need 50 pulse oximeters for our hospital', role: 'user' },
+        ]);
+
+      async function* fakeStream() { yield 'Sure, here are the options.'; }
+      mockChatStream.mockReturnValue(fakeStream());
+
+      const result = await service.sendMessageStream(
+        'tenant-1',
+        { message: 'I need 50 pulse oximeters for our hospital', visitorId: 'v-1' },
+        tenantConfig,
+      );
+      for await (const _t of result.stream) { /* no-op */ }
+      await service.awaitPendingBackgroundWork();
+
+      expect(mockLeadCapture).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: 'b2b',
+          priority: 'high',
+          organization: undefined,
+          tags: expect.arrayContaining(['bulk_inquiry']),
+          productInterests: ['pulse oximeter'],
+        }),
+      );
+    });
+
+    it('extractor-driven: "connect me at <number>" is not a human handoff and does not truncate phone', async () => {
+      // Production bug: bare "connect me" triggered handoff; 12-digit "191919191919"
+      // got truncated to "9191919191". Extractor correctly: not-handoff, raw phone
+      // passed through validatePhone which rejects invalid 12-digit numbers.
+      mockCompleteStructured.mockResolvedValueOnce({
+        name: 'Abhinav',
+        organization: 'Aim Hospital',
+        email: null,
+        phone: '191919191919', // invalid 12-digit — validator should reject
+        productInterests: [],
+        intent: { bulkInquiry: false, exitIntent: false, humanHandoff: false, outOfStockAsk: false },
+        confidence: 'medium',
+      });
+
+      mockMessageFindMany
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([
+          {
+            content: 'My name is Abhinav, works for Aim hosptial connect me at 191919191919',
+            role: 'user',
+          },
+        ]);
+
+      async function* fakeStream() { yield 'Got it, Abhinav!'; }
+      mockChatStream.mockReturnValue(fakeStream());
+
+      const result = await service.sendMessageStream(
+        'tenant-1',
+        {
+          message: 'My name is Abhinav, works for Aim hosptial connect me at 191919191919',
+          visitorId: 'v-1',
+        },
+        tenantConfig,
+      );
+      for await (const _t of result.stream) { /* no-op */ }
+      await service.awaitPendingBackgroundWork();
+
+      expect(mockLeadCapture).toHaveBeenCalledWith(
+        expect.objectContaining({
+          name: 'Abhinav',
+          organization: 'Aim Hospital',
+          phone: undefined, // invalid 12-digit rejected by validatePhone
+          type: 'b2b', // org alone is b2b signal
+        }),
+      );
+    });
+
+    it('extractor-driven: exit_intent tag from Hindi goodbye', async () => {
+      mockCompleteStructured.mockResolvedValueOnce({
+        name: null,
+        organization: null,
+        email: null,
+        phone: null,
+        productInterests: ['stethoscope'],
+        intent: { bulkInquiry: false, exitIntent: true, humanHandoff: false, outOfStockAsk: false },
+        confidence: 'high',
+      });
+
+      mockMessageFindMany
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([
+          { content: 'show me stethoscopes', role: 'user' },
+          { content: 'bas itna hi, dhanyavaad', role: 'user' },
+        ]);
+
+      async function* fakeStream() { yield 'Alright, take care!'; }
+      mockChatStream.mockReturnValue(fakeStream());
+
+      const result = await service.sendMessageStream(
+        'tenant-1',
+        { message: 'bas itna hi, dhanyavaad', visitorId: 'v-1' },
+        tenantConfig,
+      );
+      for await (const _t of result.stream) { /* no-op */ }
+      await service.awaitPendingBackgroundWork();
+
+      expect(mockLeadCapture).toHaveBeenCalledWith(
+        expect.objectContaining({
+          tags: expect.arrayContaining(['exit_intent']),
+          productInterests: ['stethoscope'],
         }),
       );
     });
@@ -648,7 +786,7 @@ describe('ChatService', () => {
       const result = scanConversationMessagesForLeadData(messages);
 
       expect(result.email).toBe('john@test.com');
-      expect(result.phone).toBe('9876543210');
+      expect(result.phone).toBe('+919876543210');
       expect(result.name).toBe('John Doe');
       expect(result.productInterests).toContain('stethoscope');
     });
@@ -661,7 +799,7 @@ describe('ChatService', () => {
       ];
 
       const result = scanConversationMessagesForLeadData(messages);
-      expect(result.phone).toBe('9876543210');
+      expect(result.phone).toBe('+919876543210');
     });
 
     it('scanConversationMessagesForLeadData detects Hindi name patterns', async () => {
@@ -673,6 +811,199 @@ describe('ChatService', () => {
 
       const result = scanConversationMessagesForLeadData(messages);
       expect(result.name).toBe('Rahul Kumar');
+    });
+
+    it('phone Layer 3: captures numbers preceded by phone indicators', async () => {
+      const { scanConversationMessagesForLeadData } = await import('../chat.service.js');
+
+      const cases = [
+        // 9-digit run is not a valid Indian mobile — helper rejects it (tightened
+        // behavior; previously the scanner would have stored garbage).
+        { content: 'connect us at 989898989', expected: null },
+        { content: 'call me on 98765-43210', expected: '+919876543210' },
+        { content: 'reach us on 9876543210', expected: '+919876543210' },
+        { content: 'ping 9876543210 please', expected: '+919876543210' },
+      ];
+
+      for (const c of cases) {
+        const result = scanConversationMessagesForLeadData([{ content: c.content, role: 'user' }]);
+        expect(result.phone).toBe(c.expected);
+      }
+    });
+
+    it('phone Layer 4: captures bare numbers in short messages', async () => {
+      const { scanConversationMessagesForLeadData } = await import('../chat.service.js');
+
+      const result = scanConversationMessagesForLeadData([
+        { content: 'Abhinav 9876543210', role: 'user' },
+      ]);
+      expect(result.phone).toBe('+919876543210');
+      expect(result.name).toBe('Abhinav');
+    });
+
+    it('name Layer 2: captures name before phone in short replies', async () => {
+      const { scanConversationMessagesForLeadData } = await import('../chat.service.js');
+
+      const cases = [
+        { content: 'Abhinav - 9876543210', expectedName: 'Abhinav' },
+        { content: 'Rahul Kumar, 9876543210', expectedName: 'Rahul Kumar' },
+      ];
+
+      for (const c of cases) {
+        const result = scanConversationMessagesForLeadData([{ content: c.content, role: 'user' }]);
+        expect(result.name).toBe(c.expectedName);
+      }
+    });
+
+    it('org Layer 1: captures organization from explicit intro', async () => {
+      const { scanConversationMessagesForLeadData } = await import('../chat.service.js');
+
+      const cases = [
+        { content: 'name of org is BLK Hospital', expected: 'BLK Hospital' },
+        { content: 'our organization is Apollo Healthcare', expected: 'Apollo Healthcare' },
+      ];
+
+      for (const c of cases) {
+        const result = scanConversationMessagesForLeadData([{ content: c.content, role: 'user' }]);
+        expect(result.organization).toBe(c.expected);
+      }
+    });
+
+    it('org Layer 2: captures organization via suffix pattern', async () => {
+      const { scanConversationMessagesForLeadData } = await import('../chat.service.js');
+
+      const cases = [
+        { content: 'BLK Hospital - 9876543210', expectedOrg: 'BLK Hospital' },
+        { content: 'Apollo Clinic, 9876543210', expectedOrg: 'Apollo Clinic' },
+        { content: 'we are from ABC Pvt Ltd', expectedOrg: 'ABC Pvt Ltd' },
+      ];
+
+      for (const c of cases) {
+        const result = scanConversationMessagesForLeadData([{ content: c.content, role: 'user' }]);
+        expect(result.organization?.toLowerCase()).toContain(c.expectedOrg.toLowerCase().split(' ')[0]!);
+      }
+    });
+
+    it('profanity filter rejects bad names', async () => {
+      const { scanConversationMessagesForLeadData } = await import('../chat.service.js');
+
+      const cases = [
+        'my name is Fuckface',
+        'my name is Asshole',
+        "I'm Chutiya",
+        'my name is aaaaa',
+        'my name is xxx',
+      ];
+
+      for (const content of cases) {
+        const result = scanConversationMessagesForLeadData([{ content, role: 'user' }]);
+        expect(result.name).toBeNull();
+      }
+    });
+
+    it('profanity filter rejects bad org names', async () => {
+      const { scanConversationMessagesForLeadData } = await import('../chat.service.js');
+
+      const result = scanConversationMessagesForLeadData([
+        { content: 'our org is Fuck Hospital', role: 'user' },
+      ]);
+      expect(result.organization).toBeNull();
+    });
+
+    it('does not capture name from "BLK Hospital 9876543210" as personal name', async () => {
+      const { scanConversationMessagesForLeadData } = await import('../chat.service.js');
+
+      const result = scanConversationMessagesForLeadData([
+        { content: 'BLK Hospital 9876543210', role: 'user' },
+      ]);
+      expect(result.name).toBeNull();
+      expect(result.organization?.toLowerCase()).toContain('blk');
+      expect(result.phone).toBe('+919876543210');
+    });
+
+    // --- Phase A regression tests (bugs from live conversation 2026-04-14) ---
+
+    it('handoff: "connect me at <number>" is NOT a human handoff request', async () => {
+      const { detectHandoffRequest } = await import('../chat.service.js');
+
+      // The live bug: user said "connect me at 191919191919" (sharing phone),
+      // HANDOFF_PHRASES matched bare "connect me" and flipped needsHuman=true.
+      expect(
+        detectHandoffRequest(
+          'My name is Abhinav, works for Aim hosptial connect me at 191919191919',
+        ),
+      ).toBe(false);
+      expect(detectHandoffRequest('connect me at 9876543210')).toBe(false);
+      expect(detectHandoffRequest('please connect me at my number 9876543210')).toBe(false);
+
+      // Explicit handoff phrasings should still match.
+      expect(detectHandoffRequest('please connect me to a human')).toBe(true);
+      expect(detectHandoffRequest('connect me with an agent')).toBe(true);
+      expect(detectHandoffRequest('transfer me to support')).toBe(true);
+      expect(detectHandoffRequest('I want to talk to a human')).toBe(true);
+    });
+
+    it('phone Layer 1: does not silently truncate a longer digit run', async () => {
+      const { scanConversationMessagesForLeadData } = await import('../chat.service.js');
+
+      // The live bug: "191919191919" (12 digits, invalid) was matched as
+      // "9191919191" from offset 1 because Layer 1 had no digit boundaries.
+      // After the fix, Layer 1 must NOT match inside the 12-digit run, and
+      // `toE164IndianMobile` further rejects the whole run (no valid Indian
+      // mobile form — starts with 1, not [6-9]).
+      const result = scanConversationMessagesForLeadData([
+        { content: 'connect me at 191919191919', role: 'user' },
+      ]);
+      expect(result.phone).not.toBe('9191919191');
+      expect(result.phone).toBeNull();
+
+      // Sanity: a clean 10-digit number still captures correctly after anchoring.
+      const clean = scanConversationMessagesForLeadData([
+        { content: 'my number is 9876543210', role: 'user' },
+      ]);
+      expect(clean.phone).toBe('+919876543210');
+    });
+
+    it('org Layer 2: does NOT capture a generic phrase ending in a suffix word', async () => {
+      const { scanConversationMessagesForLeadData } = await import('../chat.service.js');
+
+      // The live bug: "I need 50 pulse oximeters for our hospital" was
+      // captured as organization because the old regex allowed whitespace
+      // inside the {1,40}? char class and matched the whole phrase.
+      const result = scanConversationMessagesForLeadData([
+        { content: 'I need 50 pulse oximeters for our hospital.', role: 'user' },
+      ]);
+      expect(result.organization).toBeNull();
+
+      // Lowercase-only phrases before suffix must not match.
+      const result2 = scanConversationMessagesForLeadData([
+        { content: 'we need something for our clinic', role: 'user' },
+      ]);
+      expect(result2.organization).toBeNull();
+
+      // Mixed lowercase/uppercase starts of token must not match either.
+      const result3 = scanConversationMessagesForLeadData([
+        { content: 'looking for a good hospital', role: 'user' },
+      ]);
+      expect(result3.organization).toBeNull();
+    });
+
+    it('org Layer 2 capitalization regression: valid orgs still capture', async () => {
+      const { scanConversationMessagesForLeadData } = await import('../chat.service.js');
+
+      // The fix must not break correctly-capitalized org names.
+      const cases = [
+        { content: 'BLK Hospital 9876543210', expect: 'blk' },
+        { content: 'Apollo Clinic, 9876543210', expect: 'apollo' },
+        { content: 'we are from ABC Pvt Ltd', expect: 'abc' },
+        { content: 'Fortis Healthcare', expect: 'fortis' },
+      ];
+      for (const c of cases) {
+        const result = scanConversationMessagesForLeadData([
+          { content: c.content, role: 'user' },
+        ]);
+        expect(result.organization?.toLowerCase()).toContain(c.expect);
+      }
     });
   });
 

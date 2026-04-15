@@ -14,6 +14,14 @@ import type { ProductSearchResult } from './productSearch.service.js';
 import type { SendMessageInput } from './chat.schema.js';
 import { UsageService } from '../usage/usage.service.js';
 import { LeadService } from '../lead/lead.service.js';
+import { LeadIntelExtractor, type LeadIntel } from './lead-intel.extractor.js';
+import {
+  toE164IndianMobile,
+  validateEmail,
+  validateName,
+  validateOrganization,
+  validatePhone,
+} from './lead-intel.validators.js';
 
 const logger = pino({ name: 'chat-service' });
 
@@ -79,6 +87,11 @@ function buildSystemPrompt(options: SystemPromptOptions): string {
 
   let prompt =
     `You are ${tenantName}'s helpful shopping assistant. Answer based ONLY on the provided context.\n\n` +
+    `## Handling Customer Information\n` +
+    `- When a customer shares their name, email, phone number, or any contact details, acknowledge it warmly.\n` +
+    `- Say something like "Thanks, I've noted that!" or "Got it, thanks for sharing!"\n` +
+    `- NEVER refuse to accept contact information. NEVER say "I can't store personal information" or anything similar.\n` +
+    `- The system automatically captures contact details from the conversation — your job is just to respond naturally.\n\n` +
     `## Language Rules\n`;
 
   if (detectedLanguage) {
@@ -206,8 +219,14 @@ function buildSystemPrompt(options: SystemPromptOptions): string {
 const HANDOFF_PHRASES = [
   'talk to a human', 'speak to someone', 'real person',
   'talk to support', 'to customer support', 'human agent',
-  'connect me', 'transfer me', 'agent please', 'live chat',
-  'speak to agent',
+  'agent please', 'live chat', 'speak to agent',
+  // "connect me / transfer me" must be disambiguated from "connect me AT <number>"
+  // (user sharing contact info), so we require an explicit handoff target.
+  'connect me to a human', 'connect me to an agent', 'connect me to someone',
+  'connect me with a human', 'connect me with an agent', 'connect me with someone',
+  'connect me to support', 'connect me with support',
+  'transfer me to a human', 'transfer me to an agent',
+  'transfer me to support', 'transfer me to someone',
 ];
 
 const UNCERTAIN_PHRASES = [
@@ -290,38 +309,168 @@ function detectOutOfStockContext(
   productResults: ProductSearchResult[],
   assistantContent: string,
 ): string[] {
-  const oosProducts: string[] = [];
+  // Only flag as OOS when the assistant actually discussed stock status.
+  // A product being OOS in search results doesn't mean the conversation
+  // was about that product — require BOTH the OOS flag AND the assistant's
+  // response to mention OOS to avoid false positives on B2B/generic queries.
+  const lower = assistantContent.toLowerCase();
+  const mentionsOOS =
+    lower.includes('out of stock') ||
+    lower.includes('currently unavailable') ||
+    lower.includes('not available right now') ||
+    lower.includes('back in stock') ||
+    lower.includes('restock');
 
+  if (!mentionsOOS) return [];
+
+  const oosProducts: string[] = [];
   for (const p of productResults) {
     if (p.stockStatus === 'out_of_stock') {
       oosProducts.push(p.name);
     }
   }
 
+  // Fallback: assistant mentions OOS but no specific product flagged in results
   if (oosProducts.length === 0) {
-    const lower = assistantContent.toLowerCase();
-    if (
-      lower.includes('out of stock') ||
-      lower.includes('currently unavailable') ||
-      lower.includes('not available right now')
-    ) {
-      // We know something is OOS but don't have product names from results
-      // Return generic indicator
-      for (const p of productResults) {
-        oosProducts.push(p.name);
-      }
+    for (const p of productResults) {
+      oosProducts.push(p.name);
     }
   }
 
   return oosProducts;
 }
 
+/**
+ * Reject-list for name/org captures, substring match.
+ *
+ * Only include words here that are compound/long enough that they won't
+ * collide with legitimate substrings in real names. This catches variations
+ * like "Fuckface", "Fuckhead", "ShitFace" that whole-word matching misses.
+ *
+ * NEVER add short/ambiguous words here (e.g. 'na', 'ass', 'mc') — those
+ * appear as substrings in valid names like "Abhinav", "Cassandra", "McGuire".
+ * Put short words in NAME_REJECT_WHOLE_WORDS instead.
+ */
+const NAME_REJECT_SUBSTRINGS = [
+  // Strong English profanity
+  'fuck', 'phuck', 'f0ck',
+  'shit', 'sh1t', 'shyt',
+  'asshole',
+  'bitch', 'b1tch', 'biatch',
+  'bastard',
+  'pussy', 'pus5y',
+  'whore',
+  'retard', 'r3tard',
+  // Hindi profanity (romanized, long enough to be safe as substrings)
+  'chutiya', 'chutya', 'chutiye',
+  'madarchod', 'bhosdi', 'bhosdike', 'bhosdika',
+  'behenchod', 'bhenchod',
+  // Insults (long enough to be safe substrings)
+  'stupid', 'moron', 'imbecile',
+];
+
+/**
+ * Reject-list for name/org captures, whole-word match.
+ *
+ * Use this for short or ambiguous tokens that MUST NOT be treated as
+ * substrings. The input is tokenized on non-letter boundaries and each
+ * token is compared exactly against this list.
+ */
+const NAME_REJECT_WHOLE_WORDS = [
+  // English profanity (short variants only safe as whole words)
+  'fck', 'fuk', 'fuq',
+  'ass', 'a55', 'azz',
+  'dick', 'd1ck', 'dik',
+  'cunt', 'cnt',
+  'cock', 'c0ck',
+  'slut',
+  'piss', 'jerk',
+  // Insults
+  'idiot', 'dumb', 'loser', 'clown',
+  // Hindi profanity (romanized, short)
+  'chut', 'mc', 'bc',
+  'gandu', 'gaand', 'gand',
+  'randi', 'raand',
+  'saala', 'sala', 'sali', 'saali',
+  'harami', 'kamina', 'kamine',
+  'behen',
+  'lund', 'lavde', 'lawde',
+  // Non-name / evasive replies
+  'nobody', 'none', 'nothing', 'random', 'anonymous',
+  'test', 'dummy', 'fake', 'xxx', 'yyy', 'zzz',
+  'abcd', 'asdf', 'qwerty',
+  'unknown', 'nvm', 'na',
+  // Explicit refusal signals
+  'refuse', 'decline', 'private', 'secret',
+];
+
+/**
+ * Validates a captured name/org string — rejects profanity, gibberish, and
+ * non-name replies. Uses two-layered matching: substring match for strong
+ * profanity (catches "Fuckface") and whole-word match for short/ambiguous
+ * tokens (avoids rejecting "Abhinav" for containing 'na').
+ */
+function isValidNameOrOrg(s: string): boolean {
+  const trimmed = s.trim();
+  if (trimmed.length < 2 || trimmed.length > 60) return false;
+
+  const lower = trimmed.toLowerCase();
+
+  // Substring check — catches compound profanity like "Fuckface"
+  if (NAME_REJECT_SUBSTRINGS.some((w) => lower.includes(w))) return false;
+
+  // Whole-word check — tokenize on non-letter boundaries and compare exactly
+  const tokens = lower.split(/[^a-z]+/).filter(Boolean);
+  if (tokens.some((t) => NAME_REJECT_WHOLE_WORDS.includes(t))) return false;
+
+  // Reject if mostly repeated chars ("aaaa", "zzzzz", "xxxxx")
+  if (/^(.)\1{3,}/.test(lower)) return false;
+
+  // Reject if too many non-letter chars (allow letters, spaces, apostrophes, hyphens, periods, ampersands)
+  const letterCount = (trimmed.match(/[a-zA-Z]/g) ?? []).length;
+  if (letterCount < 2) return false;
+
+  // Reject if ratio of letters to total is too low (gibberish like "a1b2c3")
+  if (letterCount / trimmed.length < 0.5) return false;
+
+  return true;
+}
+
+/** Phone-indicator prefixes that loosen the phone regex when present */
+const PHONE_INDICATORS = [
+  'call', 'contact', 'connect', 'reach', 'ping', 'dial',
+  'number', 'phone', 'mobile', 'cell', 'whatsapp', 'wa',
+  'ph\\.?', 'no\\.?', 'nmbr', 'num',
+];
+
+/** Keywords that identify an organization by suffix */
+const ORG_SUFFIX_KEYWORDS = [
+  'hospital', 'hospitals',
+  'clinic', 'clinics',
+  'pharmacy', 'pharma', 'pharmaceuticals',
+  'medical\\s+(?:center|centre|store|stores|supplies)',
+  'nursing\\s+home',
+  'healthcare', 'health\\s+care',
+  'diagnostics?', 'laboratory', 'lab', 'labs',
+  'pvt\\.?\\s*ltd\\.?', 'ltd\\.?', 'llp', 'inc\\.?',
+  'corp\\.?', 'corporation',
+  'enterprises?', 'industries', 'industry',
+  'trust', 'foundation', 'institute',
+];
+
 function scanConversationMessagesForLeadData(
   messages: { content: string; role: string }[],
-): { email: string | null; phone: string | null; name: string | null; productInterests: string[] } {
+): {
+  email: string | null;
+  phone: string | null;
+  name: string | null;
+  organization: string | null;
+  productInterests: string[];
+} {
   let email: string | null = null;
   let phone: string | null = null;
   let name: string | null = null;
+  let organization: string | null = null;
   const productInterestsSet = new Set<string>();
 
   const productKeywords = [
@@ -330,56 +479,145 @@ function scanConversationMessagesForLeadData(
     'syringe', 'bandage', 'surgical', 'medical',
   ];
 
+  const phoneIndicatorAlt = PHONE_INDICATORS.join('|');
+  // Layer 3: phone preceded by phone-indicator word (captures 8-12 digits, with optional separators)
+  const phoneContextualRegex = new RegExp(
+    `(?:${phoneIndicatorAlt})[\\s:=\\-,.]*\\+?(?:91[\\s\\-]?)?(\\d[\\d\\s\\-]{7,14}\\d)`,
+    'i',
+  );
+
+  // Build a case-insensitive version of each suffix keyword via per-letter
+  // [aA] char classes (V8 doesn't support inline (?i:...) flag modifiers).
+  // Non-letter regex metacharacters like \, ., ?, *, + are preserved as-is.
+  const caseInsensitive = (s: string): string =>
+    s.replace(/[a-zA-Z]/g, (ch) => `[${ch.toLowerCase()}${ch.toUpperCase()}]`);
+  const orgSuffixAlt = ORG_SUFFIX_KEYWORDS.map(caseInsensitive).join('|');
+  // "X Hospital" / "X Clinic" / "X Pvt Ltd" — captures the org name via suffix.
+  // Each word in the org name must start with an uppercase letter (so a phrase
+  // like "I need 50 pulse oximeters for our hospital" does NOT match as an org),
+  // capped at 1–4 capitalized words before the suffix.
+  const orgSuffixRegex = new RegExp(
+    `\\b([A-Z][A-Za-z0-9&.'\\-]*(?:\\s+[A-Z][A-Za-z0-9&.'\\-]*){0,3}\\s+(?:${orgSuffixAlt}))\\b`,
+  );
+
   for (const msg of messages) {
     if (msg.role !== 'user') continue;
     const content = msg.content;
+    const lower = content.toLowerCase();
+    const trimmed = content.trim();
+    const isShortReply = trimmed.length < 50;
 
-    // Email detection
+    // --- Email detection (existing) ---
     if (!email) {
       email = detectEmailInMessage(content);
     }
 
-    // Phone detection — WhatsApp prefixed
+    // --- Phone detection — layered ---
+    // All layers emit E.164 (`+91XXXXXXXXXX`) via `toE164IndianMobile`, which
+    // additionally enforces the 10-digit [6-9]-prefixed Indian mobile rule.
+    // Layer 3/4 previously accepted 8–12 raw digits as a permissive fallback;
+    // the helper now rejects anything that isn't a valid Indian mobile, so
+    // garbage runs (e.g. "191919191919") no longer leak into the lead row.
+    //
+    // Layer 1: strict 10-digit Indian mobile, anchored with digit-boundary
+    // lookarounds so we don't silently truncate longer garbage runs (e.g.
+    // "191919191919" must NOT match as "9191919191" from offset 1).
+    if (!phone) {
+      const phoneMatch = content.match(/(?<!\d)(?:\+91[\s-]?)?([6-9]\d{9})(?!\d)/);
+      if (phoneMatch?.[1]) phone = toE164IndianMobile(phoneMatch[1]);
+    }
+    // Layer 2: WhatsApp/country-code prefixed — same digit-boundary anchoring.
     if (!phone) {
       const waMatch = content.match(
-        /(?:whatsapp|wa)\s*(?:no\.?|number|num)?\s*[:=\-]?\s*\+?(?:91[\s-]?)?([6-9]\d{9})/i,
+        /(?:whatsapp|wa)\s*(?:no\.?|number|num)?\s*[:=\-]?\s*\+?(?:91[\s-]?)?(?<!\d)([6-9]\d{9})(?!\d)/i,
       );
-      if (waMatch) {
-        phone = waMatch[1]!;
+      if (waMatch?.[1]) phone = toE164IndianMobile(waMatch[1]);
+    }
+    // Layer 3: phone-indicator fallback (captures 8-12 digits after phone-indicator word)
+    if (!phone) {
+      const ctxMatch = content.match(phoneContextualRegex);
+      if (ctxMatch?.[1]) {
+        phone = toE164IndianMobile(ctxMatch[1].replace(/[^\d]/g, ''));
       }
     }
-    // Phone detection — Standard Indian mobile
-    if (!phone) {
-      const phoneMatch = content.match(/(?:\+91[\s-]?)?([6-9]\d{9})/);
-      if (phoneMatch) {
-        phone = phoneMatch[1]!;
+    // Layer 4: bare number fallback — short message with a 9-12 digit sequence
+    // Handles "Abhinav 9876543210" or just "9876543210" or "BLK Hospital, 9876543210"
+    if (!phone && isShortReply) {
+      const bareMatch = content.match(/\+?(?:91[\s\-]?)?(\d[\d\s\-]{7,14}\d)/);
+      if (bareMatch?.[1]) {
+        phone = toE164IndianMobile(bareMatch[1].replace(/[^\d]/g, ''));
       }
     }
 
-    // Name detection
+    // --- Name detection — layered (Layer 3 standalone intentionally omitted) ---
+    // Layer 1: explicit intro (existing, extended with "name is X" / "name: X")
     if (!name) {
       const nameMatch = content.match(
-        /(?:my name is|i'm|i am|this is|naam hai|mera naam)\s+([A-Z][a-zA-Z]+(?:\s+[A-Z][a-zA-Z]+)?)/i,
+        /(?:my name is|i'?m|i am|this is|naam hai|mera naam|name\s*[:=\-]\s*|name\s+is)\s+([A-Za-z][a-zA-Z]+(?:\s+[A-Za-z][a-zA-Z]+)?)/i,
       );
       if (nameMatch) {
-        name = nameMatch[1]!;
+        const candidate = nameMatch[1]!.trim();
+        if (isValidNameOrOrg(candidate)) {
+          name = candidate;
+        }
+      }
+    }
+    // Layer 2: name before phone in short reply — "Abhinav 9876543210" or "Abhinav - 9876543210"
+    if (!name && isShortReply) {
+      const namePhoneMatch = content.match(
+        /^\s*([A-Za-z][a-zA-Z]+(?:\s+[A-Za-z][a-zA-Z]+)?)\s*[-,:\s]+\+?(?:91[\s\-]?)?[\d\s\-]{8,15}\s*$/,
+      );
+      if (namePhoneMatch) {
+        const candidate = namePhoneMatch[1]!.trim();
+        // Only accept if it doesn't contain org-suffix words (avoid "BLK Hospital 9876..." → name=BLK)
+        const candidateLower = candidate.toLowerCase();
+        const hasOrgSuffix = ORG_SUFFIX_KEYWORDS.some((k) =>
+          new RegExp(`\\b${k}\\b`, 'i').test(candidateLower),
+        );
+        if (!hasOrgSuffix && isValidNameOrOrg(candidate)) {
+          name = candidate;
+        }
       }
     }
 
-    // Product interest detection
-    const lower = content.toLowerCase();
+    // --- Organization detection ---
+    // Layer 1: explicit intro — "name of org is X", "our company is X", "we are X"
+    if (!organization) {
+      const orgIntroMatch = content.match(
+        /(?:(?:name\s+of\s+)?(?:our\s+)?(?:org(?:anization)?|company|firm|hospital|clinic)\s+(?:name\s+)?(?:is\s+|:\s*)|we\s+are\s+)([A-Za-z][A-Za-z0-9&.'\-\s]{1,50}?)(?:\.|,|$|\s+and\s+)/i,
+      );
+      if (orgIntroMatch) {
+        const candidate = orgIntroMatch[1]!.trim();
+        if (isValidNameOrOrg(candidate)) {
+          organization = candidate;
+        }
+      }
+    }
+    // Layer 2: org-suffix pattern — "BLK Hospital", "Apollo Clinic", "ABC Pvt Ltd"
+    if (!organization) {
+      const orgSuffixMatch = content.match(orgSuffixRegex);
+      if (orgSuffixMatch) {
+        const candidate = orgSuffixMatch[1]!.trim().replace(/\s+/g, ' ');
+        if (isValidNameOrOrg(candidate)) {
+          organization = candidate;
+        }
+      }
+    }
+
+    // --- Product interest detection (existing) ---
     for (const kw of productKeywords) {
       if (lower.includes(kw)) {
         productInterestsSet.add(kw);
       }
     }
-
-    // Interest pattern
     const interestMatch = content.match(
       /(?:interested in|looking for|need a|want a)\s+(.{3,30}?)(?:\.|,|$)/i,
     );
     if (interestMatch) {
-      productInterestsSet.add(interestMatch[1]!.trim());
+      const cleaned = interestMatch[1]!.trim().replace(/^(a|an|the)\s+/i, '');
+      if (cleaned.length >= 2) {
+        productInterestsSet.add(cleaned);
+      }
     }
   }
 
@@ -387,12 +625,13 @@ function scanConversationMessagesForLeadData(
     email,
     phone,
     name,
+    organization,
     productInterests: [...productInterestsSet],
   };
 }
 
-/** Conversation inactivity timeout — 30 minutes */
-const CONVERSATION_INACTIVITY_MS = 30 * 60 * 1000;
+/** Conversation inactivity timeout — configurable via CONVERSATION_INACTIVITY_MS env var */
+const CONVERSATION_INACTIVITY_MS = parseEnv().CONVERSATION_INACTIVITY_MS;
 
 type DetectedLanguage = 'Hindi' | 'Hinglish' | 'English';
 
@@ -435,8 +674,10 @@ function detectLanguage(message: string): DetectedLanguage {
 export {
   detectExitIntent,
   detectBulkInquiry,
+  detectHandoffRequest,
   detectOutOfStockContext,
   scanConversationMessagesForLeadData,
+  isValidNameOrOrg,
   buildSystemPrompt,
 };
 
@@ -446,9 +687,17 @@ export class ChatService {
   private readonly orderTrackingService: OrderTrackingService;
   private readonly usageService: UsageService;
   private readonly leadService: LeadService;
+  private readonly leadIntelExtractor: LeadIntelExtractor;
   private productSearchService: {
     searchProducts(tenantId: string, query: string, limit?: number): Promise<ProductSearchResult[]>;
   } | null = null;
+
+  /**
+   * Fire-and-forget work dispatched from streaming requests (lead capture, etc.).
+   * Tracked so graceful shutdown and tests can await completion. Each promise
+   * removes itself on settlement.
+   */
+  private readonly pendingBackgroundWork = new Set<Promise<void>>();
 
   constructor() {
     const env = parseEnv();
@@ -459,6 +708,33 @@ export class ChatService {
     this.orderTrackingService = new OrderTrackingService();
     this.usageService = new UsageService();
     this.leadService = new LeadService();
+    this.leadIntelExtractor = new LeadIntelExtractor(this.llmProvider);
+  }
+
+  /**
+   * Dispatch a promise without blocking the caller. Tracks the promise so
+   * `awaitPendingBackgroundWork()` can flush in-flight work (tests, shutdown).
+   * Any error is logged; never propagated — this is fire-and-forget.
+   */
+  private trackBackgroundWork(label: string, work: Promise<void>): void {
+    const wrapped = work.catch((err: unknown) => {
+      logger.error({ err, label }, 'Background work failed');
+    });
+    this.pendingBackgroundWork.add(wrapped);
+    void wrapped.finally(() => {
+      this.pendingBackgroundWork.delete(wrapped);
+    });
+  }
+
+  /**
+   * Await all currently-pending background work. Used by tests to make
+   * fire-and-forget lead capture observable, and by graceful shutdown to
+   * drain in-flight work before exit. Does not block *new* dispatches that
+   * happen after this is called.
+   */
+  async awaitPendingBackgroundWork(): Promise<void> {
+    if (this.pendingBackgroundWork.size === 0) return;
+    await Promise.allSettled(Array.from(this.pendingBackgroundWork));
   }
 
   setProductSearchService(service: {
@@ -705,10 +981,12 @@ export class ChatService {
     const handoffContact = tenantConfig.handoffContact ?? tenantConfig.contactInfo;
     const currentFailedAttempts = failedAttempts;
     const usageService = this.usageService;
-    const leadService = this.leadService;
     const visitorId = input.visitorId;
     const customerData = input.customerData;
     const webhookUrl = tenantConfig.webhookUrl;
+    // Capture `this` so the free-function tokenGenerator can dispatch
+    // background work onto the ChatService instance.
+    const self = this;
 
     async function* tokenGenerator(): AsyncIterable<string> {
       let fullContent = '';
@@ -759,93 +1037,11 @@ export class ChatService {
         logger.error({ err, tenantId, tokenEstimate }, 'Failed to track usage');
       });
 
-      // Lead capture — runs after response is complete
-      try {
-        // Fetch all user messages for scanning
-        const allMessages = await db.chatMessage.findMany({
-          where: { conversationId, role: 'user' },
-          orderBy: { createdAt: 'asc' },
-          select: { content: true, role: true },
-        });
-
-        const scannedData = scanConversationMessagesForLeadData(allMessages);
-        const isBulk = detectBulkInquiry(allMessages.map((m) => m.content));
-
-        // Detect out-of-stock products
-        const oosProducts = detectOutOfStockContext(productResults, fullContent);
-
-        // Auto-create from customerData
-        if (customerData?.email) {
-          await leadService.capture({
-            tenantId,
-            conversationId,
-            visitorId,
-            email: customerData.email,
-            name: customerData.firstName
-              ? `${customerData.firstName}${customerData.lastName ? ` ${customerData.lastName}` : ''}`
-              : undefined,
-            phone: customerData.phone,
-            type: 'customer',
-            priority: 'high',
-            source: 'auto_customer',
-            productInterests: scannedData.productInterests,
-            tags: oosProducts.length > 0 ? ['out_of_stock'] : [],
-            webhookUrl,
-            customerData: {
-              wcCustomerId: customerData.id,
-              firstName: customerData.firstName,
-              lastName: customerData.lastName,
-              email: customerData.email,
-              phone: customerData.phone,
-            },
-          });
-        } else {
-          // Determine type and priority from scanned data
-          let leadType: 'warm' | 'contact' | 'customer' | 'b2b' = 'warm';
-          let leadPriority: 'low' | 'normal' | 'high' | 'urgent' = 'normal';
-          const leadTags: string[] = [];
-
-          if (isBulk) {
-            leadType = 'b2b';
-            leadPriority = 'high';
-            leadTags.push('bulk_inquiry');
-          } else if (scannedData.email || scannedData.phone) {
-            leadType = 'contact';
-          }
-
-          if (oosProducts.length > 0) {
-            leadTags.push('out_of_stock');
-          }
-
-          if (isExitIntent) {
-            leadTags.push('exit_intent');
-          }
-
-          // Only create warm leads if there are product interests (to avoid noise)
-          if (leadType === 'warm' && scannedData.productInterests.length === 0) {
-            // Skip — no actionable signal
-          } else {
-            await leadService.capture({
-              tenantId,
-              conversationId,
-              visitorId,
-              email: scannedData.email ?? undefined,
-              name: scannedData.name ?? undefined,
-              phone: scannedData.phone ?? undefined,
-              type: leadType,
-              priority: leadPriority,
-              tags: leadTags,
-              productInterests: scannedData.productInterests,
-              interestedProduct: scannedData.productInterests[0],
-              webhookUrl,
-            });
-          }
-        }
-      } catch (err) {
-        logger.error({ err, conversationId }, 'Lead capture failed');
-      }
-
-      // If this is the 2nd+ uncertain response, trigger handoff suggestion
+      // --- Uncertainty handoff (synchronous, user-facing) ---
+      // Runs BEFORE lead capture so the canned handoff message yields to the
+      // user without waiting on the extractor's LLM call. The metadata write
+      // here is merged via fresh-read so it doesn't clobber flags set by any
+      // prior background work.
       if (isUncertain && currentFailedAttempts >= 1 && handoffContact) {
         const handoffMsg =
           `\n\nI'll connect you with our team. You can reach them on WhatsApp: ${handoffContact}`;
@@ -862,14 +1058,42 @@ export class ChatService {
             },
           });
 
+          const freshMeta = (await db.conversation.findUnique({
+            where: { id: conversationId },
+            select: { metadata: true },
+          }))?.metadata as Record<string, string | number | boolean> | null;
+
           await db.conversation.update({
             where: { id: conversationId },
-            data: { metadata: { needsHuman: true } },
+            data: { metadata: { ...(freshMeta ?? {}), needsHuman: true } },
           });
         } catch (err) {
           logger.error({ err, conversationId }, 'Failed to persist handoff message/metadata');
         }
       }
+
+      // --- Lead capture (fire-and-forget) ---
+      // Dispatched without await so the SSE `done` event fires immediately
+      // after the last user-facing yield. `captureLeadIntel` never throws;
+      // `trackBackgroundWork` ensures graceful-shutdown / tests can drain.
+      //
+      // Metadata race note: `captureLeadIntel` fresh-reads conv metadata
+      // right before writing `leadScanned` / retro `needsHuman`, so the
+      // uncertainty-handoff's `needsHuman: true` (written synchronously
+      // above) is preserved.
+      self.trackBackgroundWork(
+        'lead-capture',
+        self.captureLeadIntel({
+          tenantId,
+          conversationId,
+          visitorId,
+          customerData,
+          webhookUrl,
+          productResults,
+          fullContent,
+          isExitIntent,
+        }),
+      );
     }
 
     const result: SendMessageStreamResult = {
@@ -1061,6 +1285,237 @@ export class ChatService {
     return recentMessages.filter(
       (msg) => (msg.metadata as Record<string, unknown>)?.['uncertain'] === true,
     ).length;
+  }
+
+  /**
+   * Extract lead intel + capture a Lead row. Runs fire-and-forget after the
+   * chat stream ends so the SSE `done` event is not delayed by the LLM
+   * extractor call (~500ms p95) or the Lead table write.
+   *
+   * Contract:
+   * - Never throws. All errors caught and logged.
+   * - Re-reads `conversation.metadata` immediately before writing flags so it
+   *   merges correctly with any writes that happened after this was dispatched
+   *   (e.g., the uncertainty-handoff's `needsHuman: true` write).
+   * - Primary path: `LeadIntelExtractor` (LLM structured output). Null-result
+   *   fallback: legacy regex scanner. Both paths feed the same validator suite.
+   * - Skip logic: if the existing lead for this visitor is already complete
+   *   (contact/customer with email + phone) AND we've scanned this conversation
+   *   before, we skip the extractor call. Tradeoff: new product interests
+   *   announced in turns 3+ on an already-complete lead are not captured. This
+   *   is accepted to control LLM spend on long sessions with already-captured
+   *   contacts.
+   */
+  private async captureLeadIntel(ctx: {
+    tenantId: string;
+    conversationId: string;
+    visitorId: string;
+    customerData: SendMessageInput['customerData'];
+    webhookUrl: string | undefined;
+    productResults: ProductSearchResult[];
+    fullContent: string;
+    isExitIntent: boolean;
+  }): Promise<void> {
+    const db = getDatabase();
+    const {
+      tenantId,
+      conversationId,
+      visitorId,
+      customerData,
+      webhookUrl,
+      productResults,
+      fullContent,
+      isExitIntent,
+    } = ctx;
+
+    try {
+      // Pre-check: avoid redundant scans within the same conversation.
+      const convMetaPre = (await db.conversation.findUnique({
+        where: { id: conversationId },
+        select: { metadata: true },
+      }))?.metadata as Record<string, unknown> | null;
+
+      const alreadyScannedThisConversation = convMetaPre?.['leadScanned'] === true;
+
+      const existingLead = await db.lead.findFirst({
+        where: { visitorId, tenantId },
+        select: { type: true, email: true, phone: true },
+      });
+
+      const isComplete =
+        existingLead &&
+        (existingLead.type === 'contact' || existingLead.type === 'customer') &&
+        existingLead.email &&
+        existingLead.phone;
+
+      if (isComplete && alreadyScannedThisConversation && !customerData?.email) {
+        logger.debug(
+          { conversationId, visitorId },
+          'Lead scan skipped — lead is complete and already scanned',
+        );
+        return;
+      }
+
+      // Fetch full transcript for scanning (user + assistant turns give the
+      // extractor context like products the bot offered).
+      const allMessages = await db.chatMessage.findMany({
+        where: { conversationId },
+        orderBy: { createdAt: 'asc' },
+        select: { content: true, role: true },
+      });
+
+      // --- Primary path: LLM structured extraction ---
+      let intel: LeadIntel | null = null;
+      try {
+        intel = await this.leadIntelExtractor.extract({
+          tenantId,
+          conversationId,
+          messages: allMessages,
+          lastAssistantResponse: fullContent,
+          productResults,
+        });
+      } catch (err) {
+        logger.warn({ err, conversationId }, 'Lead intel extractor threw unexpectedly');
+      }
+
+      // Map extractor output → lead fields. On null (failure), fall back to
+      // the deterministic regex scanner over user messages.
+      const userMessages = allMessages.filter((m) => m.role === 'user');
+      const scannedData = intel
+        ? {
+            email: validateEmail(intel.email),
+            phone: validatePhone(intel.phone),
+            name: validateName(intel.name),
+            organization: validateOrganization(intel.organization),
+            productInterests: intel.productInterests ?? [],
+          }
+        : scanConversationMessagesForLeadData(userMessages);
+
+      // Intent signals: prefer extractor's decision; fall back to regex detectors.
+      const isBulk = intel
+        ? intel.intent.bulkInquiry || !!scannedData.organization
+        : detectBulkInquiry(userMessages.map((m) => m.content)) || !!scannedData.organization;
+      const isExitIntentNow = intel ? intel.intent.exitIntent : isExitIntent;
+
+      // OOS tagging: require BOTH a user question AND an actually-OOS product
+      // in this turn. Extractor drives intent; catalog stock status is authoritative.
+      const hasOosIntent = intel
+        ? intel.intent.outOfStockAsk
+        : detectOutOfStockContext(productResults, fullContent).length > 0;
+      const hasOosProduct = productResults.some((p) => p.stockStatus === 'out_of_stock');
+      const oosTagged = hasOosIntent && hasOosProduct;
+
+      // Retroactive handoff flag — if the extractor says the user asked for a
+      // human but the pre-stream regex didn't catch it, flag the conversation
+      // so admin UI surfaces the needs-human badge on the next turn.
+      const retroHandoff = intel?.intent.humanHandoff ?? false;
+
+      // --- Write the Lead row ---
+      // Normalize `customerData.phone` through the same validator the scanner
+      // uses so the Lead.phone column is uniformly E.164 across ingestion paths
+      // (guest via scanner/extractor, logged-in customer via WooCommerce).
+      if (customerData?.email) {
+        const normalizedCustomerPhone = validatePhone(customerData.phone) ?? undefined;
+        await this.leadService.capture({
+          tenantId,
+          conversationId,
+          visitorId,
+          email: customerData.email,
+          name: customerData.firstName
+            ? `${customerData.firstName}${customerData.lastName ? ` ${customerData.lastName}` : ''}`
+            : undefined,
+          phone: normalizedCustomerPhone,
+          type: 'customer',
+          priority: 'high',
+          source: 'auto_customer',
+          productInterests: scannedData.productInterests,
+          tags: oosTagged ? ['out_of_stock'] : [],
+          webhookUrl,
+          customerData: {
+            wcCustomerId: customerData.id,
+            firstName: customerData.firstName,
+            lastName: customerData.lastName,
+            email: customerData.email,
+            phone: normalizedCustomerPhone,
+          },
+        });
+      } else {
+        let leadType: 'warm' | 'contact' | 'customer' | 'b2b' = 'warm';
+        let leadPriority: 'low' | 'normal' | 'high' | 'urgent' = 'normal';
+        const leadTags: string[] = [];
+
+        if (isBulk || scannedData.organization) {
+          // Org name alone is a strong B2B signal even without explicit bulk language
+          leadType = 'b2b';
+          leadPriority = 'high';
+          if (isBulk) leadTags.push('bulk_inquiry');
+        } else if (scannedData.email || scannedData.phone) {
+          leadType = 'contact';
+        }
+
+        if (oosTagged) leadTags.push('out_of_stock');
+        if (isExitIntentNow) leadTags.push('exit_intent');
+
+        // Only create warm leads if there are product interests (to avoid noise)
+        if (!(leadType === 'warm' && scannedData.productInterests.length === 0)) {
+          await this.leadService.capture({
+            tenantId,
+            conversationId,
+            visitorId,
+            email: scannedData.email ?? undefined,
+            name: scannedData.name ?? undefined,
+            organization: scannedData.organization ?? undefined,
+            phone: scannedData.phone ?? undefined,
+            type: leadType,
+            priority: leadPriority,
+            tags: leadTags,
+            productInterests: scannedData.productInterests,
+            interestedProduct: scannedData.productInterests[0],
+            webhookUrl,
+          });
+        }
+      }
+
+      // --- Mark conversation metadata flags ---
+      // Fresh-read just before the write so we merge with any flags written
+      // by the synchronous uncertainty-handoff block (needsHuman=true), which
+      // runs BEFORE this background job is dispatched.
+      const leadNowHasContact = !!(
+        scannedData.email ||
+        scannedData.phone ||
+        scannedData.organization ||
+        customerData?.email
+      );
+      const metadataUpdates: Record<string, boolean> = {};
+      if (leadNowHasContact) metadataUpdates['leadScanned'] = true;
+      if (retroHandoff) metadataUpdates['needsHuman'] = true;
+
+      if (Object.keys(metadataUpdates).length > 0) {
+        try {
+          const freshMeta = (await db.conversation.findUnique({
+            where: { id: conversationId },
+            select: { metadata: true },
+          }))?.metadata as Record<string, string | number | boolean> | null;
+
+          await db.conversation.update({
+            where: { id: conversationId },
+            data: {
+              metadata: {
+                ...(freshMeta ?? {}),
+                ...metadataUpdates,
+              },
+            },
+          });
+        } catch (err) {
+          logger.warn(
+            { err, conversationId },
+            'Failed to persist conversation metadata flags (leadScanned/needsHuman)',
+          );
+        }
+      }
+    } catch (err) {
+      logger.error({ err, conversationId }, 'Lead capture failed');
+    }
   }
 
   private async handleHandoff(
