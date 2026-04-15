@@ -14,6 +14,14 @@ import type { ProductSearchResult } from './productSearch.service.js';
 import type { SendMessageInput } from './chat.schema.js';
 import { UsageService } from '../usage/usage.service.js';
 import { LeadService } from '../lead/lead.service.js';
+import { LeadReducer } from '../lead/lead-reducer.js';
+import {
+  emitCatalogSignals,
+  emitIdentitySignals,
+  emitLlmSignals,
+  emitMetaSignals,
+  emitRegexSignals,
+} from '../lead/signal-emitter.js';
 import { LeadIntelExtractor, type LeadIntel } from './lead-intel.extractor.js';
 import {
   toE164IndianMobile,
@@ -687,6 +695,7 @@ export class ChatService {
   private readonly orderTrackingService: OrderTrackingService;
   private readonly usageService: UsageService;
   private readonly leadService: LeadService;
+  private readonly leadReducer: LeadReducer;
   private readonly leadIntelExtractor: LeadIntelExtractor;
   private productSearchService: {
     searchProducts(tenantId: string, query: string, limit?: number): Promise<ProductSearchResult[]>;
@@ -708,6 +717,7 @@ export class ChatService {
     this.orderTrackingService = new OrderTrackingService();
     this.usageService = new UsageService();
     this.leadService = new LeadService();
+    this.leadReducer = new LeadReducer();
     this.leadIntelExtractor = new LeadIntelExtractor(this.llmProvider);
   }
 
@@ -1435,7 +1445,74 @@ export class ChatService {
       if (oosTagged) leadTags.push('out_of_stock');
       if (isExitIntentNow) leadTags.push('exit_intent');
 
-      if (customerData?.email) {
+      const reducerEnabled = parseEnv().LEAD_REDUCER_ENABLED === '1';
+
+      if (reducerEnabled) {
+        // --- Signal-driven path (Phase 3): emit per-source signals, let the
+        // reducer reconcile them into the Lead row. Emitters are individually
+        // wrapped — a DB hiccup on one source must not block the others or
+        // prevent the reducer run.
+        const emitCtx = {
+          tenantId,
+          conversationId,
+          turnIndex: allMessages.length,
+        };
+
+        const normalizedCustomerPhone = customerData?.phone
+          ? (validatePhone(customerData.phone) ?? undefined)
+          : undefined;
+
+        await Promise.all([
+          emitLlmSignals(emitCtx, intel).catch((err) =>
+            logger.warn({ err, conversationId }, 'emitLlmSignals failed'),
+          ),
+          emitRegexSignals(emitCtx, {
+            email: scannedData.email,
+            phone: scannedData.phone,
+            name: scannedData.name,
+            organization: scannedData.organization,
+            productInterests: scannedData.productInterests,
+          }).catch((err) =>
+            logger.warn({ err, conversationId }, 'emitRegexSignals failed'),
+          ),
+          emitCatalogSignals(emitCtx, {
+            productResults: productResults.map((p) => ({
+              id: p.id,
+              name: p.name,
+              stockStatus: p.stockStatus ?? null,
+            })),
+            oosIntent: hasOosIntent,
+          }).catch((err) =>
+            logger.warn({ err, conversationId }, 'emitCatalogSignals failed'),
+          ),
+          emitIdentitySignals(
+            emitCtx,
+            customerData?.email
+              ? {
+                  wcCustomerId: customerData.id,
+                  email: customerData.email,
+                  firstName: customerData.firstName,
+                  lastName: customerData.lastName,
+                  phone: normalizedCustomerPhone,
+                }
+              : undefined,
+          ).catch((err) =>
+            logger.warn({ err, conversationId }, 'emitIdentitySignals failed'),
+          ),
+          emitMetaSignals(emitCtx, {
+            bulkInquiry: isBulk,
+            exitIntent: isExitIntentNow,
+            handoffRequested: retroHandoff,
+            oosAsk: hasOosIntent,
+          }).catch((err) =>
+            logger.warn({ err, conversationId }, 'emitMetaSignals failed'),
+          ),
+        ]);
+
+        // Reducer itself swallows errors and returns null on failure.
+        await this.leadReducer.rebuild(tenantId, conversationId, visitorId, webhookUrl);
+      } else if (customerData?.email) {
+        // --- Legacy direct-capture path (feature flag off). ---
         const normalizedCustomerPhone = validatePhone(customerData.phone) ?? undefined;
         await this.leadService.capture({
           tenantId,

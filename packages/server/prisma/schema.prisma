@@ -93,6 +93,8 @@ model Conversation {
   tenant   Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   messages ChatMessage[]
   leads    Lead[]
+  signals  LeadSignal[]
+  auditLog LeadAuditLog[]
 
   @@index([tenantId])
   @@index([visitorId])
@@ -278,6 +280,44 @@ model PasswordReset {
   @@index([userId])
   @@index([tokenHash])
   @@map("password_resets")
+}
+
+model LeadSignal {
+  id             String   @id @default(uuid())
+  tenantId       String   @map("tenant_id")
+  conversationId String   @map("conversation_id")
+  turnIndex      Int      @map("turn_index")
+  source         String
+  signalType     String   @map("signal_type")
+  value          Json
+  confidence     Float    @default(1.0)
+  dedupKey       String   @map("dedup_key")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@unique([conversationId, dedupKey])
+  @@index([conversationId, source])
+  @@index([conversationId, signalType])
+  @@index([conversationId, createdAt])
+  @@index([tenantId])
+  @@map("lead_signals")
+}
+
+model LeadAuditLog {
+  id             String   @id @default(uuid())
+  tenantId       String   @map("tenant_id")
+  conversationId String   @map("conversation_id")
+  action         String
+  payload        Json
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@index([conversationId])
+  @@index([createdAt])
+  @@index([tenantId])
+  @@map("lead_audit_log")
 }
 
 model Product {
