@@ -1,0 +1,42 @@
+{
+  "id": "contact-003",
+  "description": "Full contact: name, email, phone, one product interest",
+  "customerData": null,
+  "turns": [
+    {
+      "turnIndex": 0,
+      "userMessage": "Hi, I'm Priya Menon. Please reach me at priya.menon@outlook.com or +91 98204 31187. Looking for a digital stethoscope.",
+      "llmIntel": {
+        "email": "priya.menon@outlook.com",
+        "phone": "+919820431187",
+        "name": "Priya Menon",
+        "organization": null,
+        "confidence": "high",
+        "productInterests": ["stethoscope"],
+        "bulkInquiry": false,
+        "quantity": null,
+        "handoffRequested": false,
+        "exitIntent": false,
+        "oosIntent": false
+      },
+      "regexIntel": {
+        "email": "priya.menon@outlook.com",
+        "phone": "+919820431187",
+        "name": "Priya Menon",
+        "organization": null,
+        "productInterests": ["stethoscope"]
+      }
+    }
+  ],
+  "expected": {
+    "name": "Priya Menon",
+    "email": "priya.menon@outlook.com",
+    "phone": "+919820431187",
+    "organization": null,
+    "type": "contact",
+    "priority": "normal",
+    "tags": [],
+    "productInterests": ["stethoscope"],
+    "scoreRange": [45, 45]
+  }
+}

@@ -1,0 +1,42 @@
+{
+  "id": "exit-002",
+  "description": "User saying bye shares phone + product interest",
+  "customerData": null,
+  "turns": [
+    {
+      "turnIndex": 0,
+      "userMessage": "chalo bye, text me 9823456781 with thermometer price tomorrow",
+      "llmIntel": {
+        "email": null,
+        "phone": "9823456781",
+        "name": null,
+        "organization": null,
+        "confidence": "high",
+        "productInterests": ["thermometer"],
+        "bulkInquiry": false,
+        "quantity": null,
+        "handoffRequested": false,
+        "exitIntent": true,
+        "oosIntent": false
+      },
+      "regexIntel": {
+        "email": null,
+        "phone": "+919823456781",
+        "name": null,
+        "organization": null,
+        "productInterests": ["thermometer"]
+      }
+    }
+  ],
+  "expected": {
+    "name": null,
+    "email": null,
+    "phone": "+919823456781",
+    "organization": null,
+    "type": "warm",
+    "priority": "normal",
+    "tags": ["exit_intent"],
+    "productInterests": ["thermometer"],
+    "scoreRange": [30, 30]
+  }
+}

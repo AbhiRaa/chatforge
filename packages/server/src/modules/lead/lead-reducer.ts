@@ -205,9 +205,9 @@ export class LeadReducer {
       }
 
       // Webhook: only enqueue on the create transition — webhook partners
-      // expect one POST per lead, and the leadService path follows the same
-      // "fire once, then `webhookPushed=true`" convention (though the reducer
-      // currently lets the webhook worker set that flag).
+      // expect one POST per lead. The worker advances the lifecycle column
+      // `webhookStatus` (none → queued → delivered | failed_retrying | dead);
+      // we do not touch that column here.
       if (created && webhookUrl) {
         try {
           await enqueueWebhook({

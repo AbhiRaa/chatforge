@@ -1,0 +1,31 @@
+{
+  "id": "neg-002",
+  "description": "Visitor explicitly refuses to share any contact",
+  "customerData": null,
+  "turns": [
+    {
+      "turnIndex": 0,
+      "userMessage": "I don't want to share my details, just want to browse",
+      "llmIntel": {
+        "email": null,
+        "phone": null,
+        "name": null,
+        "organization": null,
+        "confidence": "high",
+        "productInterests": [],
+        "bulkInquiry": false,
+        "quantity": null,
+        "handoffRequested": false,
+        "exitIntent": false,
+        "oosIntent": false
+      },
+      "regexIntel": {
+        "email": null,
+        "phone": null,
+        "name": null,
+        "organization": null
+      }
+    }
+  ],
+  "expected": null
+}

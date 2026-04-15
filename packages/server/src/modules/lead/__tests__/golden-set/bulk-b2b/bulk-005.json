@@ -1,0 +1,65 @@
+{
+  "id": "bulk-005",
+  "description": "Government tender: org + email + phone + bulk + 2 products — urgent",
+  "customerData": null,
+  "turns": [
+    {
+      "turnIndex": 0,
+      "userMessage": "This is for AIIMS Delhi tender. We require 500 glucometers and 500 BP monitors. Please email tender@aiimsdelhi.in or call 011-26588500.",
+      "llmIntel": {
+        "email": "tender@aiimsdelhi.in",
+        "phone": null,
+        "name": null,
+        "organization": "AIIMS Delhi",
+        "confidence": "high",
+        "productInterests": ["glucometer", "bp monitor"],
+        "bulkInquiry": true,
+        "quantity": 500,
+        "handoffRequested": false,
+        "exitIntent": false,
+        "oosIntent": false
+      },
+      "regexIntel": {
+        "email": "tender@aiimsdelhi.in",
+        "phone": null,
+        "name": null,
+        "organization": "AIIMS Delhi",
+        "productInterests": ["glucometer", "bp monitor"]
+      }
+    },
+    {
+      "turnIndex": 1,
+      "userMessage": "Actually use my mobile +91 98188 22334 for faster response.",
+      "llmIntel": {
+        "email": null,
+        "phone": "+919818822334",
+        "name": null,
+        "organization": null,
+        "confidence": "high",
+        "productInterests": [],
+        "bulkInquiry": false,
+        "quantity": null,
+        "handoffRequested": false,
+        "exitIntent": false,
+        "oosIntent": false
+      },
+      "regexIntel": {
+        "email": null,
+        "phone": "+919818822334",
+        "name": null,
+        "organization": null
+      }
+    }
+  ],
+  "expected": {
+    "name": null,
+    "email": "tender@aiimsdelhi.in",
+    "phone": "+919818822334",
+    "organization": "AIIMS Delhi",
+    "type": "b2b",
+    "priority": "urgent",
+    "tags": ["bulk_inquiry"],
+    "productInterests": ["bp monitor", "glucometer"],
+    "scoreRange": [80, 80]
+  }
+}

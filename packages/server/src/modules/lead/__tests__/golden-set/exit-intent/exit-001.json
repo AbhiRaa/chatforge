@@ -1,0 +1,41 @@
+{
+  "id": "exit-001",
+  "description": "User about to leave drops email — 'send me info' last chance",
+  "customerData": null,
+  "turns": [
+    {
+      "turnIndex": 0,
+      "userMessage": "ok thanks, need to go — send the catalog to ishita.bose@gmail.com",
+      "llmIntel": {
+        "email": "ishita.bose@gmail.com",
+        "phone": null,
+        "name": null,
+        "organization": null,
+        "confidence": "high",
+        "productInterests": [],
+        "bulkInquiry": false,
+        "quantity": null,
+        "handoffRequested": false,
+        "exitIntent": true,
+        "oosIntent": false
+      },
+      "regexIntel": {
+        "email": "ishita.bose@gmail.com",
+        "phone": null,
+        "name": null,
+        "organization": null
+      }
+    }
+  ],
+  "expected": {
+    "name": null,
+    "email": "ishita.bose@gmail.com",
+    "phone": null,
+    "organization": null,
+    "type": "warm",
+    "priority": "normal",
+    "tags": ["exit_intent"],
+    "productInterests": [],
+    "scoreRange": [20, 20]
+  }
+}

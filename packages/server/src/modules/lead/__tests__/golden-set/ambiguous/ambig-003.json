@@ -1,0 +1,42 @@
+{
+  "id": "ambig-003",
+  "description": "Low-confidence LLM despite lots of fields — capped below contact",
+  "customerData": null,
+  "turns": [
+    {
+      "turnIndex": 0,
+      "userMessage": "uhh I think my name is maybe Tanvi, email tanvi@maybe.com, number 9988001122 or something about oximeter",
+      "llmIntel": {
+        "email": "tanvi@maybe.com",
+        "phone": "9988001122",
+        "name": "Tanvi",
+        "organization": null,
+        "confidence": "low",
+        "productInterests": ["oximeter"],
+        "bulkInquiry": false,
+        "quantity": null,
+        "handoffRequested": false,
+        "exitIntent": false,
+        "oosIntent": false
+      },
+      "regexIntel": {
+        "email": "tanvi@maybe.com",
+        "phone": "+919988001122",
+        "name": null,
+        "organization": null,
+        "productInterests": ["oximeter"]
+      }
+    }
+  ],
+  "expected": {
+    "name": "Tanvi",
+    "email": "tanvi@maybe.com",
+    "phone": "+919988001122",
+    "organization": null,
+    "type": "warm",
+    "priority": "normal",
+    "tags": [],
+    "productInterests": ["oximeter"],
+    "scoreRange": [31, 31]
+  }
+}

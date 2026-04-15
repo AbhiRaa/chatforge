@@ -1,0 +1,41 @@
+{
+  "id": "contact-001",
+  "description": "Visitor drops just an email, no other info",
+  "customerData": null,
+  "turns": [
+    {
+      "turnIndex": 0,
+      "userMessage": "please email me at rahul.verma@gmail.com",
+      "llmIntel": {
+        "email": "rahul.verma@gmail.com",
+        "phone": null,
+        "name": null,
+        "organization": null,
+        "confidence": "high",
+        "productInterests": [],
+        "bulkInquiry": false,
+        "quantity": null,
+        "handoffRequested": false,
+        "exitIntent": false,
+        "oosIntent": false
+      },
+      "regexIntel": {
+        "email": "rahul.verma@gmail.com",
+        "phone": null,
+        "name": null,
+        "organization": null
+      }
+    }
+  ],
+  "expected": {
+    "name": null,
+    "email": "rahul.verma@gmail.com",
+    "phone": null,
+    "organization": null,
+    "type": "warm",
+    "priority": "low",
+    "tags": [],
+    "productInterests": [],
+    "scoreRange": [15, 15]
+  }
+}

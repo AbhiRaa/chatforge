@@ -46,5 +46,17 @@ export function createAdminRouter(): Router {
     controller.getLeads(req, res).catch(next);
   });
 
+  router.get('/leads/review', (req, res, next) => {
+    controller.listLeadsForReview(req, res).catch(next);
+  });
+
+  router.patch('/leads/:id/review', (req, res, next) => {
+    controller.reviewLead(req, res).catch(next);
+  });
+
+  router.get('/lead-mismatches', (req, res, next) => {
+    controller.getLeadMismatches(req, res).catch(next);
+  });
+
   return router;
 }

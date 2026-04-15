@@ -1,0 +1,47 @@
+{
+  "id": "oos-003",
+  "description": "User asks about availability but catalog is in-stock — no OOS tag applied",
+  "customerData": null,
+  "turns": [
+    {
+      "turnIndex": 0,
+      "userMessage": "is the glucometer available? my email is anita.rao@gmail.com",
+      "llmIntel": {
+        "email": "anita.rao@gmail.com",
+        "phone": null,
+        "name": null,
+        "organization": null,
+        "confidence": "high",
+        "productInterests": [],
+        "bulkInquiry": false,
+        "quantity": null,
+        "handoffRequested": false,
+        "exitIntent": false,
+        "oosIntent": true
+      },
+      "regexIntel": {
+        "email": "anita.rao@gmail.com",
+        "phone": null,
+        "name": null,
+        "organization": null
+      },
+      "catalogIntel": {
+        "hasOosProduct": false,
+        "productResults": [
+          { "id": "prod-09", "name": "Accu-Chek Glucometer", "stockStatus": "instock" }
+        ]
+      }
+    }
+  ],
+  "expected": {
+    "name": null,
+    "email": "anita.rao@gmail.com",
+    "phone": null,
+    "organization": null,
+    "type": "warm",
+    "priority": "low",
+    "tags": [],
+    "productInterests": [],
+    "scoreRange": [15, 15]
+  }
+}

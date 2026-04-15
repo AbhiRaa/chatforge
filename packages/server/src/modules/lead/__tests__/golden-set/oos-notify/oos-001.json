@@ -1,0 +1,47 @@
+{
+  "id": "oos-001",
+  "description": "Visitor requests restock notification for an OOS oximeter, shares email",
+  "customerData": null,
+  "turns": [
+    {
+      "turnIndex": 0,
+      "userMessage": "The pulse oximeter is out of stock — please notify me when available at sneha.das@gmail.com",
+      "llmIntel": {
+        "email": "sneha.das@gmail.com",
+        "phone": null,
+        "name": null,
+        "organization": null,
+        "confidence": "high",
+        "productInterests": ["pulse oximeter"],
+        "bulkInquiry": false,
+        "quantity": null,
+        "handoffRequested": false,
+        "exitIntent": false,
+        "oosIntent": true
+      },
+      "regexIntel": {
+        "email": "sneha.das@gmail.com",
+        "phone": null,
+        "name": null,
+        "organization": null
+      },
+      "catalogIntel": {
+        "hasOosProduct": true,
+        "productResults": [
+          { "id": "prod-12", "name": "Pulse Oximeter X200", "stockStatus": "out_of_stock" }
+        ]
+      }
+    }
+  ],
+  "expected": {
+    "name": null,
+    "email": "sneha.das@gmail.com",
+    "phone": null,
+    "organization": null,
+    "type": "warm",
+    "priority": "normal",
+    "tags": ["out_of_stock"],
+    "productInterests": ["pulse oximeter"],
+    "scoreRange": [35, 35]
+  }
+}

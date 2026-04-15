@@ -105,7 +105,7 @@ export class LeadService {
         },
       });
 
-      if (!existing.webhookPushed && input.webhookUrl) {
+      if (existing.webhookStatus === 'none' && input.webhookUrl) {
         await this.enqueueWebhookDelivery(input.webhookUrl, updated, scoring);
       }
       return updated;

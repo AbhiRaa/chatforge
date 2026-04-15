@@ -1,0 +1,47 @@
+{
+  "id": "wc-001",
+  "description": "Logged-in WooCommerce customer with identity email + name",
+  "customerData": {
+    "wcCustomerId": 1234,
+    "email": "rajesh.singh@gmail.com",
+    "firstName": "Rajesh",
+    "lastName": "Singh"
+  },
+  "turns": [
+    {
+      "turnIndex": 0,
+      "userMessage": "Hi, can you show me bp monitors?",
+      "llmIntel": {
+        "email": null,
+        "phone": null,
+        "name": null,
+        "organization": null,
+        "confidence": "high",
+        "productInterests": ["bp monitor"],
+        "bulkInquiry": false,
+        "quantity": null,
+        "handoffRequested": false,
+        "exitIntent": false,
+        "oosIntent": false
+      },
+      "regexIntel": {
+        "email": null,
+        "phone": null,
+        "name": null,
+        "organization": null,
+        "productInterests": ["bp monitor"]
+      }
+    }
+  ],
+  "expected": {
+    "name": "Rajesh Singh",
+    "email": "rajesh.singh@gmail.com",
+    "phone": null,
+    "organization": null,
+    "type": "customer",
+    "priority": "normal",
+    "tags": [],
+    "productInterests": ["bp monitor"],
+    "scoreRange": [50, 50]
+  }
+}

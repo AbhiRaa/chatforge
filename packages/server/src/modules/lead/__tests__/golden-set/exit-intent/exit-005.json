@@ -1,0 +1,35 @@
+{
+  "id": "exit-005",
+  "description": "Meta-path exit intent (no LLM) + regex email",
+  "customerData": null,
+  "turns": [
+    {
+      "turnIndex": 0,
+      "userMessage": "ok bhai bye, mail me at krishna.m@live.com",
+      "llmIntel": null,
+      "regexIntel": {
+        "email": "krishna.m@live.com",
+        "phone": null,
+        "name": null,
+        "organization": null
+      },
+      "metaIntel": {
+        "bulkInquiry": false,
+        "exitIntent": true,
+        "handoffRequested": false,
+        "oosAsk": false
+      }
+    }
+  ],
+  "expected": {
+    "name": null,
+    "email": "krishna.m@live.com",
+    "phone": null,
+    "organization": null,
+    "type": "warm",
+    "priority": "normal",
+    "tags": ["exit_intent"],
+    "productInterests": [],
+    "scoreRange": [20, 20]
+  }
+}

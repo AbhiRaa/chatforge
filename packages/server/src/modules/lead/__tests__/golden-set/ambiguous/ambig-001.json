@@ -1,0 +1,41 @@
+{
+  "id": "ambig-001",
+  "description": "Low-confidence LLM extraction of email + phone — multiplier pulls score down",
+  "customerData": null,
+  "turns": [
+    {
+      "turnIndex": 0,
+      "userMessage": "hmm maybe call me 9234500011 or email xyz@test.co I dunno",
+      "llmIntel": {
+        "email": "xyz@test.co",
+        "phone": "9234500011",
+        "name": null,
+        "organization": null,
+        "confidence": "low",
+        "productInterests": [],
+        "bulkInquiry": false,
+        "quantity": null,
+        "handoffRequested": false,
+        "exitIntent": false,
+        "oosIntent": false
+      },
+      "regexIntel": {
+        "email": "xyz@test.co",
+        "phone": "+919234500011",
+        "name": null,
+        "organization": null
+      }
+    }
+  ],
+  "expected": {
+    "name": null,
+    "email": "xyz@test.co",
+    "phone": "+919234500011",
+    "organization": null,
+    "type": "warm",
+    "priority": "normal",
+    "tags": [],
+    "productInterests": [],
+    "scoreRange": [25, 25]
+  }
+}

@@ -1,0 +1,41 @@
+{
+  "id": "bulk-004",
+  "description": "Lab representative introduces org + email — no explicit bulk intent",
+  "customerData": null,
+  "turns": [
+    {
+      "turnIndex": 0,
+      "userMessage": "Greetings, I represent Thyrocare Labs. Kindly share product brochures at tenders@thyrocare.com",
+      "llmIntel": {
+        "email": "tenders@thyrocare.com",
+        "phone": null,
+        "name": null,
+        "organization": "Thyrocare Labs",
+        "confidence": "high",
+        "productInterests": [],
+        "bulkInquiry": false,
+        "quantity": null,
+        "handoffRequested": false,
+        "exitIntent": false,
+        "oosIntent": false
+      },
+      "regexIntel": {
+        "email": "tenders@thyrocare.com",
+        "phone": null,
+        "name": null,
+        "organization": "Thyrocare Labs"
+      }
+    }
+  ],
+  "expected": {
+    "name": null,
+    "email": "tenders@thyrocare.com",
+    "phone": null,
+    "organization": "Thyrocare Labs",
+    "type": "b2b",
+    "priority": "normal",
+    "tags": [],
+    "productInterests": [],
+    "scoreRange": [35, 35]
+  }
+}

@@ -1,0 +1,44 @@
+{
+  "id": "wc-004",
+  "description": "Minimal WC identity — email only, no name/phone",
+  "customerData": {
+    "wcCustomerId": 3344,
+    "email": "guest.buyer@hotmail.com"
+  },
+  "turns": [
+    {
+      "turnIndex": 0,
+      "userMessage": "just browsing",
+      "llmIntel": {
+        "email": null,
+        "phone": null,
+        "name": null,
+        "organization": null,
+        "confidence": "low",
+        "productInterests": [],
+        "bulkInquiry": false,
+        "quantity": null,
+        "handoffRequested": false,
+        "exitIntent": false,
+        "oosIntent": false
+      },
+      "regexIntel": {
+        "email": null,
+        "phone": null,
+        "name": null,
+        "organization": null
+      }
+    }
+  ],
+  "expected": {
+    "name": null,
+    "email": "guest.buyer@hotmail.com",
+    "phone": null,
+    "organization": null,
+    "type": "customer",
+    "priority": "normal",
+    "tags": [],
+    "productInterests": [],
+    "scoreRange": [40, 40]
+  }
+}

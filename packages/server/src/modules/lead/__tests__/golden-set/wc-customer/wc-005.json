@@ -1,0 +1,54 @@
+{
+  "id": "wc-005",
+  "description": "Known customer asks about an OOS item — urgent retention signal",
+  "customerData": {
+    "wcCustomerId": 7781,
+    "email": "sanjay.patil@gmail.com",
+    "firstName": "Sanjay",
+    "lastName": "Patil",
+    "phone": "+919890012345"
+  },
+  "turns": [
+    {
+      "turnIndex": 0,
+      "userMessage": "My usual nebulizer is out of stock — can you notify me when it's back?",
+      "llmIntel": {
+        "email": null,
+        "phone": null,
+        "name": null,
+        "organization": null,
+        "confidence": "high",
+        "productInterests": ["nebulizer"],
+        "bulkInquiry": false,
+        "quantity": null,
+        "handoffRequested": false,
+        "exitIntent": false,
+        "oosIntent": true
+      },
+      "regexIntel": {
+        "email": null,
+        "phone": null,
+        "name": null,
+        "organization": null,
+        "productInterests": ["nebulizer"]
+      },
+      "catalogIntel": {
+        "hasOosProduct": true,
+        "productResults": [
+          { "id": "prod-nb", "name": "Omron NE-C28 Nebulizer", "stockStatus": "out_of_stock" }
+        ]
+      }
+    }
+  ],
+  "expected": {
+    "name": "Sanjay Patil",
+    "email": "sanjay.patil@gmail.com",
+    "phone": "+919890012345",
+    "organization": null,
+    "type": "customer",
+    "priority": "urgent",
+    "tags": ["out_of_stock"],
+    "productInterests": ["nebulizer"],
+    "scoreRange": [85, 85]
+  }
+}

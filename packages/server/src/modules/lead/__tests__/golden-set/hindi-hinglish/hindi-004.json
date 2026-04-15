@@ -1,0 +1,48 @@
+{
+  "id": "hindi-004",
+  "description": "Hinglish OOS notify — glucometer restock ping on WhatsApp",
+  "customerData": null,
+  "turns": [
+    {
+      "turnIndex": 0,
+      "userMessage": "yeh glucometer out of stock dikh raha hai, WhatsApp kar dena 8877665544 pe jab aaye",
+      "llmIntel": {
+        "email": null,
+        "phone": "8877665544",
+        "name": null,
+        "organization": null,
+        "confidence": "high",
+        "productInterests": ["glucometer"],
+        "bulkInquiry": false,
+        "quantity": null,
+        "handoffRequested": false,
+        "exitIntent": false,
+        "oosIntent": true
+      },
+      "regexIntel": {
+        "email": null,
+        "phone": "+918877665544",
+        "name": null,
+        "organization": null,
+        "productInterests": ["glucometer"]
+      },
+      "catalogIntel": {
+        "hasOosProduct": true,
+        "productResults": [
+          { "id": "prod-g1", "name": "Dr Morepen Glucometer", "stockStatus": "out_of_stock" }
+        ]
+      }
+    }
+  ],
+  "expected": {
+    "name": null,
+    "email": null,
+    "phone": "+918877665544",
+    "organization": null,
+    "type": "contact",
+    "priority": "normal",
+    "tags": ["out_of_stock"],
+    "productInterests": ["glucometer"],
+    "scoreRange": [40, 40]
+  }
+}

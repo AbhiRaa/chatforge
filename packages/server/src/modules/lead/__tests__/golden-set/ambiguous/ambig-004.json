@@ -1,0 +1,42 @@
+{
+  "id": "ambig-004",
+  "description": "Medium-confidence email + product — no multiplier, normal warm lead",
+  "customerData": null,
+  "turns": [
+    {
+      "turnIndex": 0,
+      "userMessage": "interested in something like a glucometer. email: farhan_q@gmail.com",
+      "llmIntel": {
+        "email": "farhan_q@gmail.com",
+        "phone": null,
+        "name": null,
+        "organization": null,
+        "confidence": "medium",
+        "productInterests": ["glucometer"],
+        "bulkInquiry": false,
+        "quantity": null,
+        "handoffRequested": false,
+        "exitIntent": false,
+        "oosIntent": false
+      },
+      "regexIntel": {
+        "email": "farhan_q@gmail.com",
+        "phone": null,
+        "name": null,
+        "organization": null,
+        "productInterests": ["glucometer"]
+      }
+    }
+  ],
+  "expected": {
+    "name": null,
+    "email": "farhan_q@gmail.com",
+    "phone": null,
+    "organization": null,
+    "type": "warm",
+    "priority": "normal",
+    "tags": [],
+    "productInterests": ["glucometer"],
+    "scoreRange": [20, 20]
+  }
+}

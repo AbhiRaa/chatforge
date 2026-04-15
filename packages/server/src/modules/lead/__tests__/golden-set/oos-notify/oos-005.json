@@ -1,0 +1,48 @@
+{
+  "id": "oos-005",
+  "description": "On-backorder wheelchair also triggers OOS tag (stockStatus=on_backorder)",
+  "customerData": null,
+  "turns": [
+    {
+      "turnIndex": 0,
+      "userMessage": "wheelchair on backorder? please call 8220011223 when you have stock",
+      "llmIntel": {
+        "email": null,
+        "phone": "+918220011223",
+        "name": null,
+        "organization": null,
+        "confidence": "medium",
+        "productInterests": ["wheelchair"],
+        "bulkInquiry": false,
+        "quantity": null,
+        "handoffRequested": false,
+        "exitIntent": false,
+        "oosIntent": true
+      },
+      "regexIntel": {
+        "email": null,
+        "phone": "+918220011223",
+        "name": null,
+        "organization": null,
+        "productInterests": ["wheelchair"]
+      },
+      "catalogIntel": {
+        "hasOosProduct": true,
+        "productResults": [
+          { "id": "prod-22", "name": "Karma Wheelchair KM2501", "stockStatus": "on_backorder" }
+        ]
+      }
+    }
+  ],
+  "expected": {
+    "name": null,
+    "email": null,
+    "phone": "+918220011223",
+    "organization": null,
+    "type": "contact",
+    "priority": "normal",
+    "tags": ["out_of_stock"],
+    "productInterests": ["wheelchair"],
+    "scoreRange": [40, 40]
+  }
+}

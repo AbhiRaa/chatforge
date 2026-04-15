@@ -17,15 +17,26 @@ vi.mock('../../../lib/url-guard.js', () => ({
 
 const mockQueueAdd = vi.fn().mockResolvedValue({ id: 'job-1' });
 
+const workerListeners: Record<string, (...args: unknown[]) => void> = {};
+const mockWorker = {
+  on: vi.fn((event: string, fn: (...args: unknown[]) => void) => {
+    workerListeners[event] = fn;
+  }),
+};
+
 vi.mock('../../../lib/queue/index.js', () => ({
   QUEUE_NAMES: { WEBHOOK: 'webhook' },
   getQueue: () => ({ add: mockQueueAdd }),
-  createWorker: vi.fn().mockReturnValue({
-    on: vi.fn(),
-  }),
+  createWorker: vi.fn().mockImplementation(() => mockWorker),
 }));
 
-import { processWebhookDelivery, enqueueWebhook, type WebhookJobData } from '../webhook.worker.js';
+import {
+  processWebhookDelivery,
+  enqueueWebhook,
+  startWebhookWorker,
+  setOnDeadHook,
+  type WebhookJobData,
+} from '../webhook.worker.js';
 
 function createMockJob(data: WebhookJobData, attemptsMade: number = 0): Job<WebhookJobData> {
   return {
@@ -44,16 +55,19 @@ const sampleData: WebhookJobData = {
     name: 'John',
     phone: '+1234567890',
     interestedProduct: 'Widget Pro',
+    score: 55,
+    scoreBreakdown: { subtotal: 55, final: 55 },
   },
 };
 
 describe('webhook.worker', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    for (const key of Object.keys(workerListeners)) delete workerListeners[key];
   });
 
   describe('processWebhookDelivery', () => {
-    it('delivers webhook and marks lead as pushed on success', async () => {
+    it('delivers webhook and marks lead delivered on success', async () => {
       const mockFetch = vi.fn().mockResolvedValue({ ok: true, status: 200 });
       global.fetch = mockFetch;
       mockLeadUpdate.mockResolvedValue({});
@@ -61,69 +75,112 @@ describe('webhook.worker', () => {
       const job = createMockJob(sampleData);
       await processWebhookDelivery(job);
 
-      expect(mockFetch).toHaveBeenCalledWith(
-        'https://hooks.example.com/leads',
-        expect.objectContaining({
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            event: 'lead_captured',
-            lead: {
-              id: 'lead-1',
-              email: 'user@test.com',
-              name: 'John',
-              phone: '+1234567890',
-              interestedProduct: 'Widget Pro',
-            },
-          }),
-        }),
-      );
+      // Fetch payload includes score + scoreBreakdown + Idempotency-Key header.
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+      const firstCall = mockFetch.mock.calls[0]!;
+      const url = firstCall[0] as string;
+      const init = firstCall[1] as RequestInit;
+      expect(url).toBe('https://hooks.example.com/leads');
+      expect(init.method).toBe('POST');
+      expect((init.headers as Record<string, string>)['Content-Type']).toBe('application/json');
+      expect((init.headers as Record<string, string>)['Idempotency-Key']).toBe('lead-lead-1-0');
+      const body = JSON.parse(init.body as string);
+      expect(body.lead.score).toBe(55);
+      expect(body.lead.scoreBreakdown).toEqual({ subtotal: 55, final: 55 });
 
-      expect(mockLeadUpdate).toHaveBeenCalledWith({
+      // State machine: queued then delivered.
+      const calls = mockLeadUpdate.mock.calls;
+      expect(calls.length).toBeGreaterThanOrEqual(2);
+      expect(calls[0]![0]).toMatchObject({
         where: { id: 'lead-1' },
-        data: { webhookPushed: true },
+        data: expect.objectContaining({ webhookStatus: 'queued' }),
+      });
+      const last = calls[calls.length - 1]![0];
+      expect(last).toMatchObject({
+        where: { id: 'lead-1' },
+        data: { webhookStatus: 'delivered', webhookLastError: null },
       });
     });
 
-    it('throws on non-OK HTTP response to trigger BullMQ retry', async () => {
+    it('marks lead failed_retrying on non-OK HTTP response then rethrows', async () => {
       global.fetch = vi.fn().mockResolvedValue({ ok: false, status: 500 });
+      mockLeadUpdate.mockResolvedValue({});
 
-      const job = createMockJob(sampleData);
+      const job = createMockJob(sampleData, 0);
       await expect(processWebhookDelivery(job)).rejects.toThrow('Webhook returned HTTP 500');
-      expect(mockLeadUpdate).not.toHaveBeenCalled();
+
+      // queued (pre-fetch) + failed_retrying (on error) — 2 updates, no delivered.
+      const calls = mockLeadUpdate.mock.calls;
+      const statuses = calls.map((c) => (c[0] as { data: { webhookStatus: string } }).data.webhookStatus);
+      expect(statuses).toContain('queued');
+      expect(statuses).toContain('failed_retrying');
+      expect(statuses).not.toContain('delivered');
+      const failing = calls.find(
+        (c) => (c[0] as { data: { webhookStatus: string } }).data.webhookStatus === 'failed_retrying',
+      );
+      expect(failing![0].data).toMatchObject({
+        webhookLastError: 'Webhook returned HTTP 500',
+        webhookRetryCount: 1,
+      });
     });
 
-    it('throws on network error to trigger BullMQ retry', async () => {
+    it('marks lead failed_retrying on network error then rethrows', async () => {
       global.fetch = vi.fn().mockRejectedValue(new Error('Network unreachable'));
+      mockLeadUpdate.mockResolvedValue({});
 
       const job = createMockJob(sampleData);
       await expect(processWebhookDelivery(job)).rejects.toThrow('Network unreachable');
-      expect(mockLeadUpdate).not.toHaveBeenCalled();
+
+      const statuses = mockLeadUpdate.mock.calls.map(
+        (c) => (c[0] as { data: { webhookStatus: string } }).data.webhookStatus,
+      );
+      expect(statuses).toContain('failed_retrying');
+      expect(statuses).not.toContain('delivered');
     });
 
-    it('throws on URL validation failure', async () => {
+    it('throws on URL validation failure (marks failed_retrying)', async () => {
       const { validateOutboundUrl } = await import('../../../lib/url-guard.js');
       vi.mocked(validateOutboundUrl).mockRejectedValueOnce(new Error('SSRF blocked'));
+      global.fetch = vi.fn();
+      mockLeadUpdate.mockResolvedValue({});
 
       const job = createMockJob(sampleData);
       await expect(processWebhookDelivery(job)).rejects.toThrow('SSRF blocked');
       expect(global.fetch).not.toHaveBeenCalled();
     });
 
-    it('includes attempt number in processing context', async () => {
-      global.fetch = vi.fn().mockResolvedValue({ ok: true, status: 200 });
+    it('retry path: queued → failed_retrying → queued → delivered', async () => {
       mockLeadUpdate.mockResolvedValue({});
+      // First attempt fails
+      global.fetch = vi.fn().mockResolvedValueOnce({ ok: false, status: 503 });
+      const firstJob = createMockJob(sampleData, 0);
+      await expect(processWebhookDelivery(firstJob)).rejects.toThrow();
 
-      const job = createMockJob(sampleData, 2);
-      await processWebhookDelivery(job);
+      // Second attempt succeeds
+      (global.fetch as ReturnType<typeof vi.fn>).mockResolvedValueOnce({ ok: true, status: 200 });
+      const secondJob = createMockJob(sampleData, 1);
+      await processWebhookDelivery(secondJob);
 
-      // Should succeed on attempt 3 (attemptsMade=2 means this is the 3rd attempt)
-      expect(mockLeadUpdate).toHaveBeenCalled();
+      const statuses = mockLeadUpdate.mock.calls.map(
+        (c) => (c[0] as { data: { webhookStatus: string } }).data.webhookStatus,
+      );
+      // Expected sequence: queued, failed_retrying, queued, delivered.
+      expect(statuses.filter((s) => s === 'queued').length).toBe(2);
+      expect(statuses).toContain('failed_retrying');
+      expect(statuses[statuses.length - 1]).toBe('delivered');
+
+      // Idempotency-Key differs across attempts.
+      const calls = (global.fetch as ReturnType<typeof vi.fn>).mock.calls;
+      const init1 = calls[0]![1] as { headers: Record<string, string> };
+      const init2 = calls[1]![1] as { headers: Record<string, string> };
+      expect(init1.headers['Idempotency-Key']).toBe('lead-lead-1-0');
+      expect(init2.headers['Idempotency-Key']).toBe('lead-lead-1-1');
     });
   });
 
   describe('enqueueWebhook', () => {
-    it('adds job to webhook queue with retry config', async () => {
+    it('adds job to webhook queue with retry config and marks queued', async () => {
+      mockLeadUpdate.mockResolvedValue({});
       const jobId = await enqueueWebhook(sampleData);
 
       expect(jobId).toBe('job-1');
@@ -137,6 +194,53 @@ describe('webhook.worker', () => {
           removeOnFail: { count: 500 },
         },
       );
+      expect(mockLeadUpdate).toHaveBeenCalledWith({
+        where: { id: 'lead-1' },
+        data: expect.objectContaining({ webhookStatus: 'queued', webhookLastError: null }),
+      });
+    });
+  });
+
+  describe('terminal failure (dead)', () => {
+    it('marks webhook_status=dead and invokes onDeadHook after max retries', async () => {
+      mockLeadUpdate.mockResolvedValue({});
+      const deadSpy = vi.fn();
+      setOnDeadHook(deadSpy);
+
+      startWebhookWorker();
+      const failedHandler = workerListeners['failed'];
+      expect(failedHandler).toBeDefined();
+
+      const terminalJob = createMockJob(sampleData, 3);
+      failedHandler!(terminalJob, new Error('Timed out after 3 tries'));
+
+      // The handler schedules an async update — flush microtasks.
+      await new Promise((r) => setImmediate(r));
+
+      const deadCall = mockLeadUpdate.mock.calls.find(
+        (c) => (c[0] as { data: { webhookStatus: string } }).data.webhookStatus === 'dead',
+      );
+      expect(deadCall).toBeDefined();
+      expect(deadCall![0]).toMatchObject({
+        where: { id: 'lead-1' },
+        data: {
+          webhookStatus: 'dead',
+          webhookLastError: 'Timed out after 3 tries',
+        },
+      });
+
+      expect(deadSpy).toHaveBeenCalledTimes(1);
+      expect(deadSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id: 'lead-1',
+          email: 'user@test.com',
+          webhookUrl: 'https://hooks.example.com/leads',
+          lastError: 'Timed out after 3 tries',
+        }),
+      );
+
+      // Reset hook for other tests.
+      setOnDeadHook(() => {});
     });
   });
 });

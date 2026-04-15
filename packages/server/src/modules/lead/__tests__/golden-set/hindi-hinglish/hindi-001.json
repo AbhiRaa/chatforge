@@ -1,0 +1,42 @@
+{
+  "id": "hindi-001",
+  "description": "Hinglish — product interest + email shared casually",
+  "customerData": null,
+  "turns": [
+    {
+      "turnIndex": 0,
+      "userMessage": "Bhai mujhe oximeter chahiye, email amit.kumar@gmail.com pe bhejo price",
+      "llmIntel": {
+        "email": "amit.kumar@gmail.com",
+        "phone": null,
+        "name": null,
+        "organization": null,
+        "confidence": "high",
+        "productInterests": ["oximeter"],
+        "bulkInquiry": false,
+        "quantity": null,
+        "handoffRequested": false,
+        "exitIntent": false,
+        "oosIntent": false
+      },
+      "regexIntel": {
+        "email": "amit.kumar@gmail.com",
+        "phone": null,
+        "name": null,
+        "organization": null,
+        "productInterests": ["oximeter"]
+      }
+    }
+  ],
+  "expected": {
+    "name": null,
+    "email": "amit.kumar@gmail.com",
+    "phone": null,
+    "organization": null,
+    "type": "warm",
+    "priority": "normal",
+    "tags": [],
+    "productInterests": ["oximeter"],
+    "scoreRange": [20, 20]
+  }
+}

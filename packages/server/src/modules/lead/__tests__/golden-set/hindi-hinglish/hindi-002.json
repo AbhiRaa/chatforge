@@ -1,0 +1,42 @@
+{
+  "id": "hindi-002",
+  "description": "Hinglish intro — name + phone + product",
+  "customerData": null,
+  "turns": [
+    {
+      "turnIndex": 0,
+      "userMessage": "Mera naam Rohit Sharma hai, phone 9876512340, BP machine chahiye ghar ke liye",
+      "llmIntel": {
+        "email": null,
+        "phone": "9876512340",
+        "name": "Rohit Sharma",
+        "organization": null,
+        "confidence": "high",
+        "productInterests": ["bp monitor"],
+        "bulkInquiry": false,
+        "quantity": null,
+        "handoffRequested": false,
+        "exitIntent": false,
+        "oosIntent": false
+      },
+      "regexIntel": {
+        "email": null,
+        "phone": "+919876512340",
+        "name": "Rohit Sharma",
+        "organization": null,
+        "productInterests": ["bp monitor"]
+      }
+    }
+  ],
+  "expected": {
+    "name": "Rohit Sharma",
+    "email": null,
+    "phone": "+919876512340",
+    "organization": null,
+    "type": "warm",
+    "priority": "normal",
+    "tags": [],
+    "productInterests": ["bp monitor"],
+    "scoreRange": [30, 30]
+  }
+}

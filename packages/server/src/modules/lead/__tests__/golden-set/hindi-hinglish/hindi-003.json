@@ -1,0 +1,42 @@
+{
+  "id": "hindi-003",
+  "description": "Hinglish bulk — medical store owner asks for wholesale",
+  "customerData": null,
+  "turns": [
+    {
+      "turnIndex": 0,
+      "userMessage": "Humara Agarwal Medical Store hai, 50 oximeter chahiye wholesale mein, number 9911223344",
+      "llmIntel": {
+        "email": null,
+        "phone": "9911223344",
+        "name": null,
+        "organization": "Agarwal Medical Store",
+        "confidence": "high",
+        "productInterests": ["oximeter"],
+        "bulkInquiry": true,
+        "quantity": 50,
+        "handoffRequested": false,
+        "exitIntent": false,
+        "oosIntent": false
+      },
+      "regexIntel": {
+        "email": null,
+        "phone": "+919911223344",
+        "name": null,
+        "organization": "Agarwal Medical Store",
+        "productInterests": ["oximeter"]
+      }
+    }
+  ],
+  "expected": {
+    "name": null,
+    "email": null,
+    "phone": "+919911223344",
+    "organization": "Agarwal Medical Store",
+    "type": "b2b",
+    "priority": "high",
+    "tags": ["bulk_inquiry"],
+    "productInterests": ["oximeter"],
+    "scoreRange": [60, 60]
+  }
+}

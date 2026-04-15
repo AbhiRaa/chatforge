@@ -1,0 +1,41 @@
+{
+  "id": "contact-002",
+  "description": "Phone number only, shared as a callback request",
+  "customerData": null,
+  "turns": [
+    {
+      "turnIndex": 0,
+      "userMessage": "call me on 9876543210",
+      "llmIntel": {
+        "email": null,
+        "phone": "9876543210",
+        "name": null,
+        "organization": null,
+        "confidence": "high",
+        "productInterests": [],
+        "bulkInquiry": false,
+        "quantity": null,
+        "handoffRequested": false,
+        "exitIntent": false,
+        "oosIntent": false
+      },
+      "regexIntel": {
+        "email": null,
+        "phone": "+919876543210",
+        "name": null,
+        "organization": null
+      }
+    }
+  ],
+  "expected": {
+    "name": null,
+    "email": null,
+    "phone": "+919876543210",
+    "organization": null,
+    "type": "warm",
+    "priority": "normal",
+    "tags": [],
+    "productInterests": [],
+    "scoreRange": [20, 20]
+  }
+}

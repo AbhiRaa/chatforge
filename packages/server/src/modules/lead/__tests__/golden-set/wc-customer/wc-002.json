@@ -1,0 +1,47 @@
+{
+  "id": "wc-002",
+  "description": "Returning customer — identity provides email + phone + name",
+  "customerData": {
+    "wcCustomerId": 5678,
+    "email": "lakshmi.raman@gmail.com",
+    "firstName": "Lakshmi",
+    "lastName": "Raman",
+    "phone": "+919876550011"
+  },
+  "turns": [
+    {
+      "turnIndex": 0,
+      "userMessage": "Hi, tracking my last order — any updates on my stethoscope shipment?",
+      "llmIntel": {
+        "email": null,
+        "phone": null,
+        "name": null,
+        "organization": null,
+        "confidence": "high",
+        "productInterests": [],
+        "bulkInquiry": false,
+        "quantity": null,
+        "handoffRequested": false,
+        "exitIntent": false,
+        "oosIntent": false
+      },
+      "regexIntel": {
+        "email": null,
+        "phone": null,
+        "name": null,
+        "organization": null
+      }
+    }
+  ],
+  "expected": {
+    "name": "Lakshmi Raman",
+    "email": "lakshmi.raman@gmail.com",
+    "phone": "+919876550011",
+    "organization": null,
+    "type": "customer",
+    "priority": "high",
+    "tags": [],
+    "productInterests": [],
+    "scoreRange": [65, 65]
+  }
+}

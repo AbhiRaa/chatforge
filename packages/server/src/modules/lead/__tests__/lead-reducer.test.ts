@@ -100,7 +100,8 @@ describe('LeadReducer', () => {
         tags: args.data['tags'] ?? [],
         productInterests: args.data['productInterests'] ?? [],
         source: args.data['source'] ?? 'chat',
-        webhookPushed: false,
+        webhookStatus: 'none',
+        webhookRetryCount: 0,
         score: args.data['score'] ?? 0,
         scoreBreakdown: args.data['scoreBreakdown'] ?? null,
       }),
@@ -196,6 +197,8 @@ describe('LeadReducer', () => {
       tags: [],
       visitorId: 'visitor-1',
       interestedProduct: 'stethoscope',
+      webhookStatus: 'none',
+      webhookRetryCount: 0,
     });
     mockLeadUpdate.mockImplementation((args: { where: { id: string }; data: Record<string, unknown> }) =>
       Promise.resolve({
@@ -213,7 +216,8 @@ describe('LeadReducer', () => {
         tags: args.data['tags'] ?? [],
         productInterests: args.data['productInterests'] ?? [],
         source: 'chat',
-        webhookPushed: false,
+        webhookStatus: 'none',
+        webhookRetryCount: 0,
         score: args.data['score'] ?? 0,
         scoreBreakdown: args.data['scoreBreakdown'],
       }),
@@ -419,6 +423,8 @@ describe('LeadReducer', () => {
       tags: [],
       visitorId: 'visitor-1',
       interestedProduct: null,
+      webhookStatus: 'none',
+      webhookRetryCount: 0,
     });
     mockLeadUpdate.mockResolvedValue({
       id: 'existing',
@@ -435,7 +441,8 @@ describe('LeadReducer', () => {
       priority: 'low',
       score: 15,
       source: 'chat',
-      webhookPushed: false,
+      webhookStatus: 'none',
+      webhookRetryCount: 0,
       scoreBreakdown: null,
     });
 

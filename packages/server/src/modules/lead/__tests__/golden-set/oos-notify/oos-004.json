@@ -1,0 +1,48 @@
+{
+  "id": "oos-004",
+  "description": "OOS notify with full contact — email + phone + name",
+  "customerData": null,
+  "turns": [
+    {
+      "turnIndex": 0,
+      "userMessage": "Hi, I'm Karthik. Nebulizer is OOS. Ping me at karthik.n@outlook.com or +91 98765 55443.",
+      "llmIntel": {
+        "email": "karthik.n@outlook.com",
+        "phone": "+919876555443",
+        "name": "Karthik",
+        "organization": null,
+        "confidence": "high",
+        "productInterests": ["nebulizer"],
+        "bulkInquiry": false,
+        "quantity": null,
+        "handoffRequested": false,
+        "exitIntent": false,
+        "oosIntent": true
+      },
+      "regexIntel": {
+        "email": "karthik.n@outlook.com",
+        "phone": "+919876555443",
+        "name": "Karthik",
+        "organization": null,
+        "productInterests": ["nebulizer"]
+      },
+      "catalogIntel": {
+        "hasOosProduct": true,
+        "productResults": [
+          { "id": "prod-45", "name": "Omron Nebulizer NE-C28", "stockStatus": "out_of_stock" }
+        ]
+      }
+    }
+  ],
+  "expected": {
+    "name": "Karthik",
+    "email": "karthik.n@outlook.com",
+    "phone": "+919876555443",
+    "organization": null,
+    "type": "contact",
+    "priority": "high",
+    "tags": ["out_of_stock"],
+    "productInterests": ["nebulizer"],
+    "scoreRange": [60, 60]
+  }
+}

@@ -1,0 +1,42 @@
+{
+  "id": "ambig-005",
+  "description": "Ambiguous B2B — low-conf but org named, score still below high",
+  "customerData": null,
+  "turns": [
+    {
+      "turnIndex": 0,
+      "userMessage": "maybe from Starline Diagnostics? 9876543333 checking bp monitor",
+      "llmIntel": {
+        "email": null,
+        "phone": "9876543333",
+        "name": null,
+        "organization": "Starline Diagnostics",
+        "confidence": "low",
+        "productInterests": ["bp monitor"],
+        "bulkInquiry": false,
+        "quantity": null,
+        "handoffRequested": false,
+        "exitIntent": false,
+        "oosIntent": false
+      },
+      "regexIntel": {
+        "email": null,
+        "phone": "+919876543333",
+        "name": null,
+        "organization": "Starline Diagnostics",
+        "productInterests": ["bp monitor"]
+      }
+    }
+  ],
+  "expected": {
+    "name": null,
+    "email": null,
+    "phone": "+919876543333",
+    "organization": "Starline Diagnostics",
+    "type": "b2b",
+    "priority": "normal",
+    "tags": [],
+    "productInterests": ["bp monitor"],
+    "scoreRange": [31, 31]
+  }
+}

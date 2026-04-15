@@ -1,0 +1,41 @@
+{
+  "id": "contact-006",
+  "description": "Explicit human handoff request with phone + name",
+  "customerData": null,
+  "turns": [
+    {
+      "turnIndex": 0,
+      "userMessage": "Can I speak to a human agent please? My name is Suresh Pillai, phone 9123456780",
+      "llmIntel": {
+        "email": null,
+        "phone": "9123456780",
+        "name": "Suresh Pillai",
+        "organization": null,
+        "confidence": "high",
+        "productInterests": [],
+        "bulkInquiry": false,
+        "quantity": null,
+        "handoffRequested": true,
+        "exitIntent": false,
+        "oosIntent": false
+      },
+      "regexIntel": {
+        "email": null,
+        "phone": "+919123456780",
+        "name": "Suresh Pillai",
+        "organization": null
+      }
+    }
+  ],
+  "expected": {
+    "name": "Suresh Pillai",
+    "email": null,
+    "phone": "+919123456780",
+    "organization": null,
+    "type": "contact",
+    "priority": "normal",
+    "tags": [],
+    "productInterests": [],
+    "scoreRange": [45, 45]
+  }
+}

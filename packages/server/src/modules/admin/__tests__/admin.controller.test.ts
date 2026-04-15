@@ -2,10 +2,12 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { Request, Response } from 'express';
 
 const mockGetAnalyticsData = vi.fn().mockResolvedValue({ data: [] });
+const mockListLeadMismatches = vi.fn().mockResolvedValue({ mismatches: [], total: 0 });
 
 vi.mock('../admin.service.js', () => ({
   AdminService: vi.fn().mockImplementation(() => ({
     getAnalyticsData: mockGetAnalyticsData,
+    listLeadMismatches: mockListLeadMismatches,
   })),
 }));
 
@@ -77,5 +79,58 @@ describe('AdminController.getAnalytics days clamping', () => {
     const res = createMockRes();
     await controller.getAnalytics(req as Request, res as Response);
     expect(mockGetAnalyticsData).toHaveBeenCalledWith('tenant-1', 30);
+  });
+});
+
+describe('AdminController.getLeadMismatches', () => {
+  let controller: AdminController;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    controller = new AdminController(new AdminService() as unknown as InstanceType<typeof AdminService>);
+  });
+
+  it('uses default limit=50, offset=0 when no params provided', async () => {
+    const req = createMockReq({});
+    const res = createMockRes();
+    await controller.getLeadMismatches(req as Request, res as Response);
+    expect(mockListLeadMismatches).toHaveBeenCalledWith({
+      tenantId: 'tenant-1',
+      limit: 50,
+      offset: 0,
+    });
+  });
+
+  it('caps limit at 200', async () => {
+    const req = createMockReq({ limit: '500', offset: '10' });
+    const res = createMockRes();
+    await expect(
+      controller.getLeadMismatches(req as Request, res as Response),
+    ).rejects.toThrow();
+  });
+
+  it('accepts valid limit/offset/field/since', async () => {
+    const req = createMockReq({
+      limit: '100',
+      offset: '5',
+      field: 'phone',
+      since: '2026-04-01T00:00:00.000Z',
+    });
+    const res = createMockRes();
+    await controller.getLeadMismatches(req as Request, res as Response);
+    const call = mockListLeadMismatches.mock.calls[0]![0];
+    expect(call.tenantId).toBe('tenant-1');
+    expect(call.limit).toBe(100);
+    expect(call.offset).toBe(5);
+    expect(call.field).toBe('phone');
+    expect(call.since).toBeInstanceOf(Date);
+  });
+
+  it('rejects invalid field value', async () => {
+    const req = createMockReq({ field: 'organization' });
+    const res = createMockRes();
+    await expect(
+      controller.getLeadMismatches(req as Request, res as Response),
+    ).rejects.toThrow();
   });
 });

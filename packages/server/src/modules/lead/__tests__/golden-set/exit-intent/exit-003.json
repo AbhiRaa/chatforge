@@ -1,0 +1,41 @@
+{
+  "id": "exit-003",
+  "description": "Exit intent but no contact shared — tag applied, score 0",
+  "customerData": null,
+  "turns": [
+    {
+      "turnIndex": 0,
+      "userMessage": "bas itna hi, thanks",
+      "llmIntel": {
+        "email": null,
+        "phone": null,
+        "name": null,
+        "organization": null,
+        "confidence": "medium",
+        "productInterests": [],
+        "bulkInquiry": false,
+        "quantity": null,
+        "handoffRequested": false,
+        "exitIntent": true,
+        "oosIntent": false
+      },
+      "regexIntel": {
+        "email": null,
+        "phone": null,
+        "name": null,
+        "organization": null
+      }
+    }
+  ],
+  "expected": {
+    "name": null,
+    "email": null,
+    "phone": null,
+    "organization": null,
+    "type": "warm",
+    "priority": "low",
+    "tags": ["exit_intent"],
+    "productInterests": [],
+    "scoreRange": [0, 0]
+  }
+}

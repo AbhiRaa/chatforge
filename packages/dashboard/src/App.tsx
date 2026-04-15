@@ -14,6 +14,7 @@ import { AnalyticsPage } from './pages/AnalyticsPage.js';
 import { SettingsPage } from './pages/SettingsPage.js';
 import { IntegrationsPage } from './pages/IntegrationsPage.js';
 import { LeadsPage } from './pages/LeadsPage.js';
+import { LeadReviewPage } from './pages/LeadReviewPage.js';
 import { ApiKeysPage } from './pages/ApiKeysPage.js';
 import { UsagePage } from './pages/UsagePage.js';
 import { ForgotPasswordPage } from './pages/ForgotPasswordPage.js';
@@ -56,6 +57,7 @@ export function App() {
               <Route path="/settings" element={<SettingsPage />} />
               <Route path="/integrations" element={<IntegrationsPage />} />
               <Route path="/leads" element={<LeadsPage />} />
+              <Route path="/leads/review" element={<LeadReviewPage />} />
               <Route path="/api-keys" element={<ApiKeysPage />} />
               <Route path="/usage" element={<UsagePage />} />
             </Route>

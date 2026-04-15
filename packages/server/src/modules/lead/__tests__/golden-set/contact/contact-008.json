@@ -1,0 +1,41 @@
+{
+  "id": "contact-008",
+  "description": "Medium-confidence LLM; email + phone + name; score hits contact/normal at 40",
+  "customerData": null,
+  "turns": [
+    {
+      "turnIndex": 0,
+      "userMessage": "hi this is vikram - vikram.k@proton.me - 7890123456",
+      "llmIntel": {
+        "email": "vikram.k@proton.me",
+        "phone": "7890123456",
+        "name": "Vikram",
+        "organization": null,
+        "confidence": "medium",
+        "productInterests": [],
+        "bulkInquiry": false,
+        "quantity": null,
+        "handoffRequested": false,
+        "exitIntent": false,
+        "oosIntent": false
+      },
+      "regexIntel": {
+        "email": "vikram.k@proton.me",
+        "phone": "+917890123456",
+        "name": "Vikram",
+        "organization": null
+      }
+    }
+  ],
+  "expected": {
+    "name": "Vikram",
+    "email": "vikram.k@proton.me",
+    "phone": "+917890123456",
+    "organization": null,
+    "type": "contact",
+    "priority": "normal",
+    "tags": [],
+    "productInterests": [],
+    "scoreRange": [40, 40]
+  }
+}

@@ -206,9 +206,13 @@ model Lead {
   productInterests  String[] @default([]) @map("product_interests")
   visitorId         String?  @map("visitor_id")
   source            String   @default("chat")
-  webhookPushed     Boolean  @default(false) @map("webhook_pushed")
+  webhookStatus     String    @default("none") @map("webhook_status")
+  webhookRetryCount Int       @default(0) @map("webhook_retry_count")
+  webhookLastError  String?   @map("webhook_last_error")
+  webhookLastAttemptAt DateTime? @map("webhook_last_attempt_at")
   score             Int      @default(0)
   scoreBreakdown    Json?    @map("score_breakdown")
+  reviewed          Boolean  @default(false)
   metadata          Json     @default("{}")
   createdAt         DateTime @default(now()) @map("created_at")
 
@@ -302,6 +306,23 @@ model LeadSignal {
   @@index([conversationId, createdAt])
   @@index([tenantId])
   @@map("lead_signals")
+}
+
+model LeadSignalMismatch {
+  id             String   @id @default(uuid())
+  tenantId       String   @map("tenant_id")
+  conversationId String   @map("conversation_id")
+  turnIndex      Int      @map("turn_index")
+  field          String
+  llmValue       Json?    @map("llm_value")
+  regexValue     Json?    @map("regex_value")
+  resolvedTo     String   @map("resolved_to")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  @@index([createdAt])
+  @@index([tenantId, field])
+  @@index([conversationId])
+  @@map("lead_signal_mismatches")
 }
 
 model LeadAuditLog {

@@ -1,0 +1,42 @@
+{
+  "id": "contact-004",
+  "description": "Short reply: name + phone pattern, one product",
+  "customerData": null,
+  "turns": [
+    {
+      "turnIndex": 0,
+      "userMessage": "Ankit 9988776655, need oximeter",
+      "llmIntel": {
+        "email": null,
+        "phone": "9988776655",
+        "name": "Ankit",
+        "organization": null,
+        "confidence": "medium",
+        "productInterests": ["oximeter"],
+        "bulkInquiry": false,
+        "quantity": null,
+        "handoffRequested": false,
+        "exitIntent": false,
+        "oosIntent": false
+      },
+      "regexIntel": {
+        "email": null,
+        "phone": "+919988776655",
+        "name": "Ankit",
+        "organization": null,
+        "productInterests": ["oximeter"]
+      }
+    }
+  ],
+  "expected": {
+    "name": "Ankit",
+    "email": null,
+    "phone": "+919988776655",
+    "organization": null,
+    "type": "warm",
+    "priority": "normal",
+    "tags": [],
+    "productInterests": ["oximeter"],
+    "scoreRange": [30, 30]
+  }
+}

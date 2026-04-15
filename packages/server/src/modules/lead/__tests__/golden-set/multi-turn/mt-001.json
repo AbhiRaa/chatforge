@@ -1,0 +1,88 @@
+{
+  "id": "mt-001",
+  "description": "Progressive disclosure across 3 turns — product, then email, then phone + name",
+  "customerData": null,
+  "turns": [
+    {
+      "turnIndex": 0,
+      "userMessage": "hi, looking for a good pulse oximeter",
+      "llmIntel": {
+        "email": null,
+        "phone": null,
+        "name": null,
+        "organization": null,
+        "confidence": "high",
+        "productInterests": ["pulse oximeter"],
+        "bulkInquiry": false,
+        "quantity": null,
+        "handoffRequested": false,
+        "exitIntent": false,
+        "oosIntent": false
+      },
+      "regexIntel": {
+        "email": null,
+        "phone": null,
+        "name": null,
+        "organization": null,
+        "productInterests": ["pulse oximeter"]
+      }
+    },
+    {
+      "turnIndex": 1,
+      "userMessage": "send details to harsh.r@gmail.com",
+      "llmIntel": {
+        "email": "harsh.r@gmail.com",
+        "phone": null,
+        "name": null,
+        "organization": null,
+        "confidence": "high",
+        "productInterests": [],
+        "bulkInquiry": false,
+        "quantity": null,
+        "handoffRequested": false,
+        "exitIntent": false,
+        "oosIntent": false
+      },
+      "regexIntel": {
+        "email": "harsh.r@gmail.com",
+        "phone": null,
+        "name": null,
+        "organization": null
+      }
+    },
+    {
+      "turnIndex": 2,
+      "userMessage": "Harsh Raut, 9901122334",
+      "llmIntel": {
+        "email": null,
+        "phone": "9901122334",
+        "name": "Harsh Raut",
+        "organization": null,
+        "confidence": "high",
+        "productInterests": [],
+        "bulkInquiry": false,
+        "quantity": null,
+        "handoffRequested": false,
+        "exitIntent": false,
+        "oosIntent": false
+      },
+      "regexIntel": {
+        "email": null,
+        "phone": "+919901122334",
+        "name": "Harsh Raut",
+        "organization": null
+      }
+    }
+  ],
+  "expected": {
+    "name": "Harsh Raut",
+    "email": "harsh.r@gmail.com",
+    "phone": "+919901122334",
+    "organization": null,
+    "type": "contact",
+    "priority": "normal",
+    "tags": [],
+    "productInterests": ["pulse oximeter"],
+    "scoreRange": [45, 45]
+  }
+}

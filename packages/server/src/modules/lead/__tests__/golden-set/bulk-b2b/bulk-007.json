@@ -1,0 +1,42 @@
+{
+  "id": "bulk-007",
+  "description": "Reseller — org + email + 3 product interests, no explicit bulk flag",
+  "customerData": null,
+  "turns": [
+    {
+      "turnIndex": 0,
+      "userMessage": "We are MedStore Distributors, looking to add stethoscope, oximeter and glucometer to our catalog. Reach us at sales@medstoredist.in",
+      "llmIntel": {
+        "email": "sales@medstoredist.in",
+        "phone": null,
+        "name": null,
+        "organization": "MedStore Distributors",
+        "confidence": "high",
+        "productInterests": ["stethoscope", "oximeter", "glucometer"],
+        "bulkInquiry": false,
+        "quantity": null,
+        "handoffRequested": false,
+        "exitIntent": false,
+        "oosIntent": false
+      },
+      "regexIntel": {
+        "email": "sales@medstoredist.in",
+        "phone": null,
+        "name": null,
+        "organization": "MedStore Distributors",
+        "productInterests": ["stethoscope", "oximeter", "glucometer"]
+      }
+    }
+  ],
+  "expected": {
+    "name": null,
+    "email": "sales@medstoredist.in",
+    "phone": null,
+    "organization": "MedStore Distributors",
+    "type": "b2b",
+    "priority": "normal",
+    "tags": [],
+    "productInterests": ["glucometer", "oximeter", "stethoscope"],
+    "scoreRange": [50, 50]
+  }
+}

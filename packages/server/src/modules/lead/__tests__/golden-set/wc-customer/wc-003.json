@@ -1,0 +1,48 @@
+{
+  "id": "wc-003",
+  "description": "Existing customer now placing a bulk re-order",
+  "customerData": {
+    "wcCustomerId": 9012,
+    "email": "arjun.mehta@clinic.in",
+    "firstName": "Arjun",
+    "lastName": "Mehta",
+    "phone": "+919818811223"
+  },
+  "turns": [
+    {
+      "turnIndex": 0,
+      "userMessage": "Hi team, we need to re-order 40 oximeters for our clinic this quarter. Invoice name will be my clinic as before.",
+      "llmIntel": {
+        "email": null,
+        "phone": null,
+        "name": null,
+        "organization": null,
+        "confidence": "high",
+        "productInterests": ["oximeter"],
+        "bulkInquiry": true,
+        "quantity": 40,
+        "handoffRequested": false,
+        "exitIntent": false,
+        "oosIntent": false
+      },
+      "regexIntel": {
+        "email": null,
+        "phone": null,
+        "name": null,
+        "organization": null,
+        "productInterests": ["oximeter"]
+      }
+    }
+  ],
+  "expected": {
+    "name": "Arjun Mehta",
+    "email": "arjun.mehta@clinic.in",
+    "phone": "+919818811223",
+    "organization": null,
+    "type": "customer",
+    "priority": "urgent",
+    "tags": ["bulk_inquiry"],
+    "productInterests": ["oximeter"],
+    "scoreRange": [85, 85]
+  }
+}

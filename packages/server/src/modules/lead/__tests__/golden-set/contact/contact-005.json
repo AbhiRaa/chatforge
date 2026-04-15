@@ -1,0 +1,30 @@
+{
+  "id": "contact-005",
+  "description": "LLM unavailable; regex alone extracts email + phone + 2 products",
+  "customerData": null,
+  "turns": [
+    {
+      "turnIndex": 0,
+      "userMessage": "email kavita.iyer@rediffmail.com phone +91-8765432109, interested in glucometer strips and nebulizer",
+      "llmIntel": null,
+      "regexIntel": {
+        "email": "kavita.iyer@rediffmail.com",
+        "phone": "+918765432109",
+        "name": null,
+        "organization": null,
+        "productInterests": ["glucometer", "nebulizer"]
+      }
+    }
+  ],
+  "expected": {
+    "name": null,
+    "email": "kavita.iyer@rediffmail.com",
+    "phone": "+918765432109",
+    "organization": null,
+    "type": "contact",
+    "priority": "normal",
+    "tags": [],
+    "productInterests": ["glucometer", "nebulizer"],
+    "scoreRange": [45, 45]
+  }
+}

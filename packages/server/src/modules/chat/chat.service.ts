@@ -15,6 +15,7 @@ import type { SendMessageInput } from './chat.schema.js';
 import { UsageService } from '../usage/usage.service.js';
 import { LeadService } from '../lead/lead.service.js';
 import { LeadReducer } from '../lead/lead-reducer.js';
+import { recordMismatches } from '../lead/shadow-extractor.js';
 import {
   emitCatalogSignals,
   emitIdentitySignals,
@@ -1511,6 +1512,25 @@ export class ChatService {
 
         // Reducer itself swallows errors and returns null on failure.
         await this.leadReducer.rebuild(tenantId, conversationId, visitorId, webhookUrl);
+
+        // --- Shadow extraction: log LLM/regex disagreements for tuning. ---
+        // When the primary path used the LLM, `scannedData` is the LLM-mapped
+        // result — to compare, we rerun the cheap regex scan here. When the
+        // LLM failed and `scannedData` IS already the regex scan, reuse it.
+        const regexIntelForShadow = intel
+          ? scanConversationMessagesForLeadData(userMessages)
+          : scannedData;
+        await recordMismatches({
+          tenantId,
+          conversationId,
+          turnIndex: allMessages.length,
+          llmIntel: intel,
+          regexIntel: {
+            email: regexIntelForShadow.email,
+            phone: regexIntelForShadow.phone,
+            name: regexIntelForShadow.name,
+          },
+        });
       } else if (customerData?.email) {
         // --- Legacy direct-capture path (feature flag off). ---
         const normalizedCustomerPhone = validatePhone(customerData.phone) ?? undefined;

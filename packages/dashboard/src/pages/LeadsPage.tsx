@@ -30,11 +30,23 @@ interface Lead {
   productInterests: string[];
   visitorId?: string | null;
   source: string;
-  webhookPushed: boolean;
+  webhookStatus: 'none' | 'queued' | 'delivered' | 'failed_retrying' | 'dead';
+  webhookRetryCount: number;
+  webhookLastError?: string | null;
+  webhookLastAttemptAt?: string | null;
+  reviewed?: boolean;
   score?: number;
   scoreBreakdown?: Record<string, number | undefined> | null;
   createdAt: string;
 }
+
+const WEBHOOK_STATUS_BADGE: Record<Lead['webhookStatus'], string> = {
+  none: 'bg-gray-100 text-gray-600',
+  queued: 'bg-blue-100 text-blue-700',
+  delivered: 'bg-green-100 text-green-700',
+  failed_retrying: 'bg-yellow-100 text-yellow-700',
+  dead: 'bg-red-100 text-red-700',
+};
 
 const PAGE_SIZE = 20;
 
@@ -139,7 +151,8 @@ export function LeadsPage() {
       interestedProduct: lead.interestedProduct ?? '',
       productInterests: lead.productInterests.join(', '),
       tags: lead.tags.join(', '),
-      webhookPushed: lead.webhookPushed,
+      webhookStatus: lead.webhookStatus,
+      webhookRetryCount: lead.webhookRetryCount,
       createdAt: lead.createdAt,
     }));
     exportToCsv(rows, 'leads.csv');
@@ -252,6 +265,7 @@ export function LeadsPage() {
                   <Table.HeaderCell>Product Interests</Table.HeaderCell>
                   <Table.HeaderCell>Source</Table.HeaderCell>
                   <Table.HeaderCell>Captured</Table.HeaderCell>
+                  <Table.HeaderCell>Webhook</Table.HeaderCell>
                   <Table.HeaderCell>Actions</Table.HeaderCell>
                 </Table.Row>
               </Table.Head>
@@ -331,6 +345,15 @@ export function LeadsPage() {
                     </Table.Cell>
                     <Table.Cell className="whitespace-nowrap">
                       {formatRelativeTime(lead.createdAt)}
+                    </Table.Cell>
+                    <Table.Cell>
+                      <span
+                        title={lead.webhookLastError ?? undefined}
+                        className={`inline-block px-2 py-0.5 rounded-full text-xs font-medium ${WEBHOOK_STATUS_BADGE[lead.webhookStatus] ?? 'bg-gray-100 text-gray-600'}`}
+                      >
+                        {lead.webhookStatus}
+                        {lead.webhookRetryCount > 0 ? ` (${lead.webhookRetryCount})` : ''}
+                      </span>
                     </Table.Cell>
                     <Table.Cell>
                       {lead.conversationId ? (

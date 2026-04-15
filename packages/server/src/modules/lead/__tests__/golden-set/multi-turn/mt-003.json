@@ -1,0 +1,71 @@
+{
+  "id": "mt-003",
+  "description": "OOS across turns — ask on turn 0 (catalog confirms), contact on turn 1",
+  "customerData": null,
+  "turns": [
+    {
+      "turnIndex": 0,
+      "userMessage": "is the Omron thermometer available?",
+      "llmIntel": {
+        "email": null,
+        "phone": null,
+        "name": null,
+        "organization": null,
+        "confidence": "high",
+        "productInterests": ["thermometer"],
+        "bulkInquiry": false,
+        "quantity": null,
+        "handoffRequested": false,
+        "exitIntent": false,
+        "oosIntent": true
+      },
+      "regexIntel": {
+        "email": null,
+        "phone": null,
+        "name": null,
+        "organization": null,
+        "productInterests": ["thermometer"]
+      },
+      "catalogIntel": {
+        "hasOosProduct": true,
+        "productResults": [
+          { "id": "prod-th", "name": "Omron Thermometer MC-246", "stockStatus": "out_of_stock" }
+        ]
+      }
+    },
+    {
+      "turnIndex": 1,
+      "userMessage": "ok please email me at mohini.s@gmail.com when it's back",
+      "llmIntel": {
+        "email": "mohini.s@gmail.com",
+        "phone": null,
+        "name": null,
+        "organization": null,
+        "confidence": "high",
+        "productInterests": [],
+        "bulkInquiry": false,
+        "quantity": null,
+        "handoffRequested": false,
+        "exitIntent": false,
+        "oosIntent": false
+      },
+      "regexIntel": {
+        "email": "mohini.s@gmail.com",
+        "phone": null,
+        "name": null,
+        "organization": null
+      }
+    }
+  ],
+  "expected": {
+    "name": null,
+    "email": "mohini.s@gmail.com",
+    "phone": null,
+    "organization": null,
+    "type": "warm",
+    "priority": "normal",
+    "tags": ["out_of_stock"],
+    "productInterests": ["thermometer"],
+    "scoreRange": [35, 35]
+  }
+}

@@ -1,0 +1,42 @@
+{
+  "id": "bulk-001",
+  "description": "Hospital procurement: full contact + bulk quantity + named org",
+  "customerData": null,
+  "turns": [
+    {
+      "turnIndex": 0,
+      "userMessage": "Hello, I'm Dr Ravi Kumar from Apollo Hospital. We need 100 pulse oximeters for our ICU. Please quote at procurement@apollohospitals.com, +91 98450 12345.",
+      "llmIntel": {
+        "email": "procurement@apollohospitals.com",
+        "phone": "+919845012345",
+        "name": "Dr Ravi Kumar",
+        "organization": "Apollo Hospital",
+        "confidence": "high",
+        "productInterests": ["pulse oximeter"],
+        "bulkInquiry": true,
+        "quantity": 100,
+        "handoffRequested": false,
+        "exitIntent": false,
+        "oosIntent": false
+      },
+      "regexIntel": {
+        "email": "procurement@apollohospitals.com",
+        "phone": "+919845012345",
+        "name": "Dr Ravi Kumar",
+        "organization": "Apollo Hospital",
+        "productInterests": ["pulse oximeter"]
+      }
+    }
+  ],
+  "expected": {
+    "name": "Dr Ravi Kumar",
+    "email": "procurement@apollohospitals.com",
+    "phone": "+919845012345",
+    "organization": "Apollo Hospital",
+    "type": "b2b",
+    "priority": "urgent",
+    "tags": ["bulk_inquiry"],
+    "productInterests": ["pulse oximeter"],
+    "scoreRange": [80, 80]
+  }
+}

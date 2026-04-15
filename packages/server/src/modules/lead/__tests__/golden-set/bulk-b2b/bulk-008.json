@@ -1,0 +1,36 @@
+{
+  "id": "bulk-008",
+  "description": "LLM down — bulk intent detected via meta/regex, phone + product only",
+  "customerData": null,
+  "turns": [
+    {
+      "turnIndex": 0,
+      "userMessage": "need bulk pricing for wheelchair, 30 units, call 7012345678",
+      "llmIntel": null,
+      "regexIntel": {
+        "email": null,
+        "phone": "+917012345678",
+        "name": null,
+        "organization": null,
+        "productInterests": ["wheelchair"]
+      },
+      "metaIntel": {
+        "bulkInquiry": true,
+        "exitIntent": false,
+        "handoffRequested": false,
+        "oosAsk": false
+      }
+    }
+  ],
+  "expected": {
+    "name": null,
+    "email": null,
+    "phone": "+917012345678",
+    "organization": null,
+    "type": "b2b",
+    "priority": "normal",
+    "tags": ["bulk_inquiry"],
+    "productInterests": ["wheelchair"],
+    "scoreRange": [40, 40]
+  }
+}

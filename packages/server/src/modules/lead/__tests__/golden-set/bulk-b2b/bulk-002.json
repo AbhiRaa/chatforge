@@ -1,0 +1,42 @@
+{
+  "id": "bulk-002",
+  "description": "Clinic bulk inquiry, only phone + org (no email, no name)",
+  "customerData": null,
+  "turns": [
+    {
+      "turnIndex": 0,
+      "userMessage": "We are Max Clinic, need 20 nebulizers urgently. Our purchase officer can be reached at 8899776655.",
+      "llmIntel": {
+        "email": null,
+        "phone": "8899776655",
+        "name": null,
+        "organization": "Max Clinic",
+        "confidence": "high",
+        "productInterests": ["nebulizer"],
+        "bulkInquiry": true,
+        "quantity": 20,
+        "handoffRequested": false,
+        "exitIntent": false,
+        "oosIntent": false
+      },
+      "regexIntel": {
+        "email": null,
+        "phone": "+918899776655",
+        "name": null,
+        "organization": "Max Clinic",
+        "productInterests": ["nebulizer"]
+      }
+    }
+  ],
+  "expected": {
+    "name": null,
+    "email": null,
+    "phone": "+918899776655",
+    "organization": "Max Clinic",
+    "type": "b2b",
+    "priority": "high",
+    "tags": ["bulk_inquiry"],
+    "productInterests": ["nebulizer"],
+    "scoreRange": [60, 60]
+  }
+}

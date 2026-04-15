@@ -1,0 +1,41 @@
+{
+  "id": "ambig-002",
+  "description": "Low-confidence name only — barely registers",
+  "customerData": null,
+  "turns": [
+    {
+      "turnIndex": 0,
+      "userMessage": "call me Sam I guess",
+      "llmIntel": {
+        "email": null,
+        "phone": null,
+        "name": "Sam",
+        "organization": null,
+        "confidence": "low",
+        "productInterests": [],
+        "bulkInquiry": false,
+        "quantity": null,
+        "handoffRequested": false,
+        "exitIntent": false,
+        "oosIntent": false
+      },
+      "regexIntel": {
+        "email": null,
+        "phone": null,
+        "name": null,
+        "organization": null
+      }
+    }
+  ],
+  "expected": {
+    "name": "Sam",
+    "email": null,
+    "phone": null,
+    "organization": null,
+    "type": "warm",
+    "priority": "low",
+    "tags": [],
+    "productInterests": [],
+    "scoreRange": [4, 4]
+  }
+}

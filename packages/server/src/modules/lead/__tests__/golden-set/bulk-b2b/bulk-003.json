@@ -1,0 +1,41 @@
+{
+  "id": "bulk-003",
+  "description": "Bulk inquiry intent only, no contact shared yet — B2B but low priority",
+  "customerData": null,
+  "turns": [
+    {
+      "turnIndex": 0,
+      "userMessage": "Do you supply in bulk for a quotation? Need about 50 units.",
+      "llmIntel": {
+        "email": null,
+        "phone": null,
+        "name": null,
+        "organization": null,
+        "confidence": "high",
+        "productInterests": [],
+        "bulkInquiry": true,
+        "quantity": 50,
+        "handoffRequested": false,
+        "exitIntent": false,
+        "oosIntent": false
+      },
+      "regexIntel": {
+        "email": null,
+        "phone": null,
+        "name": null,
+        "organization": null
+      }
+    }
+  ],
+  "expected": {
+    "name": null,
+    "email": null,
+    "phone": null,
+    "organization": null,
+    "type": "b2b",
+    "priority": "low",
+    "tags": ["bulk_inquiry"],
+    "productInterests": [],
+    "scoreRange": [15, 15]
+  }
+}

@@ -1,8 +1,35 @@
 import type { Request, Response } from 'express';
+import { z } from 'zod';
 import { HTTP_STATUS } from '@chatforge/core';
 import { getAuthUser } from '../../lib/request-context.js';
 import { AdminService } from './admin.service.js';
 import { WidgetConfigSchema } from '../tenant/tenant.schema.js';
+
+const LeadMismatchesQuerySchema = z.object({
+  limit: z.coerce.number().int().min(1).max(200).default(50),
+  offset: z.coerce.number().int().min(0).default(0),
+  field: z.enum(['email', 'phone', 'name']).optional(),
+  since: z.coerce.date().optional(),
+});
+
+const LeadReviewQuerySchema = z.object({
+  limit: z.coerce.number().int().min(1).max(200).default(50),
+  offset: z.coerce.number().int().min(0).default(0),
+});
+
+const ReviewLeadSchema = z.object({
+  action: z.enum(['approve', 'edit', 'reject']),
+  corrections: z
+    .object({
+      name: z.string().nullable().optional(),
+      email: z.string().email().nullable().optional(),
+      phone: z.string().nullable().optional(),
+      organization: z.string().nullable().optional(),
+      tags: z.array(z.string()).optional(),
+      productInterests: z.array(z.string()).optional(),
+    })
+    .optional(),
+});
 
 export class AdminController {
   constructor(private readonly adminService: AdminService) {}
@@ -76,6 +103,45 @@ export class AdminController {
     const offset = typeof offsetParam === 'string' ? Number(offsetParam) : 0;
 
     const result = await this.adminService.getLeads(tenantId, limit, offset);
+    res.status(HTTP_STATUS.OK).json(result);
+  }
+
+  async listLeadsForReview(req: Request, res: Response): Promise<void> {
+    const tenantId = getAuthUser(req).tenantId;
+    const parsed = LeadReviewQuerySchema.parse(req.query);
+    const result = await this.adminService.listLeadsForReview(
+      tenantId,
+      parsed.limit,
+      parsed.offset,
+    );
+    res.status(HTTP_STATUS.OK).json(result);
+  }
+
+  async reviewLead(req: Request, res: Response): Promise<void> {
+    const user = getAuthUser(req);
+    const leadId = String(req.params['id']);
+    const parsed = ReviewLeadSchema.parse(req.body);
+    const updated = await this.adminService.reviewLead(
+      user.tenantId,
+      leadId,
+      parsed.action,
+      user.userId,
+      parsed.corrections,
+    );
+    res.status(HTTP_STATUS.OK).json(updated);
+  }
+
+  async getLeadMismatches(req: Request, res: Response): Promise<void> {
+    const tenantId = getAuthUser(req).tenantId;
+    const parsed = LeadMismatchesQuerySchema.parse(req.query);
+
+    const result = await this.adminService.listLeadMismatches({
+      tenantId,
+      limit: parsed.limit,
+      offset: parsed.offset,
+      ...(parsed.field ? { field: parsed.field } : {}),
+      ...(parsed.since ? { since: parsed.since } : {}),
+    });
     res.status(HTTP_STATUS.OK).json(result);
   }
 }

@@ -1,0 +1,42 @@
+{
+  "id": "bulk-006",
+  "description": "NGO rural health drive — org + phone + bulk, no email",
+  "customerData": null,
+  "turns": [
+    {
+      "turnIndex": 0,
+      "userMessage": "Calling from Smile Foundation for our rural health camp. Need 75 thermometers. Contact 9811223344.",
+      "llmIntel": {
+        "email": null,
+        "phone": "9811223344",
+        "name": null,
+        "organization": "Smile Foundation",
+        "confidence": "high",
+        "productInterests": ["thermometer"],
+        "bulkInquiry": true,
+        "quantity": 75,
+        "handoffRequested": false,
+        "exitIntent": false,
+        "oosIntent": false
+      },
+      "regexIntel": {
+        "email": null,
+        "phone": "+919811223344",
+        "name": null,
+        "organization": "Smile Foundation",
+        "productInterests": ["thermometer"]
+      }
+    }
+  ],
+  "expected": {
+    "name": null,
+    "email": null,
+    "phone": "+919811223344",
+    "organization": "Smile Foundation",
+    "type": "b2b",
+    "priority": "high",
+    "tags": ["bulk_inquiry"],
+    "productInterests": ["thermometer"],
+    "scoreRange": [60, 60]
+  }
+}

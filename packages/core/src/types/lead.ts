@@ -15,7 +15,13 @@ export const LeadSchema = z.object({
   productInterests: z.array(z.string()).default([]),
   visitorId: z.string().nullable(),
   source: z.string().default('chat'),
-  webhookPushed: z.boolean().default(false),
+  webhookStatus: z
+    .enum(['none', 'queued', 'delivered', 'failed_retrying', 'dead'])
+    .default('none'),
+  webhookRetryCount: z.number().int().default(0),
+  webhookLastError: z.string().nullable().default(null),
+  webhookLastAttemptAt: z.date().nullable().default(null),
+  reviewed: z.boolean().default(false),
   metadata: z.record(z.unknown()).default({}),
   createdAt: z.date(),
 });

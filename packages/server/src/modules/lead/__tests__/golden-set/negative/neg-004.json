@@ -1,0 +1,32 @@
+{
+  "id": "neg-004",
+  "description": "Product curiosity only — a lead row may exist but never with contact fields",
+  "customerData": null,
+  "turns": [
+    {
+      "turnIndex": 0,
+      "userMessage": "how much is the glucometer roughly",
+      "llmIntel": {
+        "email": null,
+        "phone": null,
+        "name": null,
+        "organization": null,
+        "confidence": "high",
+        "productInterests": ["glucometer"],
+        "bulkInquiry": false,
+        "quantity": null,
+        "handoffRequested": false,
+        "exitIntent": false,
+        "oosIntent": false
+      },
+      "regexIntel": {
+        "email": null,
+        "phone": null,
+        "name": null,
+        "organization": null,
+        "productInterests": ["glucometer"]
+      }
+    }
+  ],
+  "expected": null
+}

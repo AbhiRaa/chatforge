@@ -1,0 +1,41 @@
+{
+  "id": "hindi-005",
+  "description": "Hinglish handoff — asks to talk to a real person, shares phone",
+  "customerData": null,
+  "turns": [
+    {
+      "turnIndex": 0,
+      "userMessage": "bot se nahi, mujhe kisi insaan se baat karni hai, call 9876009988",
+      "llmIntel": {
+        "email": null,
+        "phone": "9876009988",
+        "name": null,
+        "organization": null,
+        "confidence": "high",
+        "productInterests": [],
+        "bulkInquiry": false,
+        "quantity": null,
+        "handoffRequested": true,
+        "exitIntent": false,
+        "oosIntent": false
+      },
+      "regexIntel": {
+        "email": null,
+        "phone": "+919876009988",
+        "name": null,
+        "organization": null
+      }
+    }
+  ],
+  "expected": {
+    "name": null,
+    "email": null,
+    "phone": "+919876009988",
+    "organization": null,
+    "type": "contact",
+    "priority": "normal",
+    "tags": [],
+    "productInterests": [],
+    "scoreRange": [40, 40]
+  }
+}

@@ -1,0 +1,31 @@
+{
+  "id": "neg-003",
+  "description": "LLM hallucinated malformed email + impossible phone — validators drop both",
+  "customerData": null,
+  "turns": [
+    {
+      "turnIndex": 0,
+      "userMessage": "yeah just looking around, no rush",
+      "llmIntel": {
+        "email": "not-an-email",
+        "phone": "12345",
+        "name": null,
+        "organization": null,
+        "confidence": "high",
+        "productInterests": [],
+        "bulkInquiry": false,
+        "quantity": null,
+        "handoffRequested": false,
+        "exitIntent": false,
+        "oosIntent": false
+      },
+      "regexIntel": {
+        "email": null,
+        "phone": null,
+        "name": null,
+        "organization": null
+      }
+    }
+  ],
+  "expected": null
+}

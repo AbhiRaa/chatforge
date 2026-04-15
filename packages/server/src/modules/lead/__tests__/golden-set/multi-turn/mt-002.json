@@ -1,0 +1,88 @@
+{
+  "id": "mt-002",
+  "description": "Bulk flow — intent first, org + email next, phone last",
+  "customerData": null,
+  "turns": [
+    {
+      "turnIndex": 0,
+      "userMessage": "need 60 wheelchairs for an institutional purchase",
+      "llmIntel": {
+        "email": null,
+        "phone": null,
+        "name": null,
+        "organization": null,
+        "confidence": "high",
+        "productInterests": ["wheelchair"],
+        "bulkInquiry": true,
+        "quantity": 60,
+        "handoffRequested": false,
+        "exitIntent": false,
+        "oosIntent": false
+      },
+      "regexIntel": {
+        "email": null,
+        "phone": null,
+        "name": null,
+        "organization": null,
+        "productInterests": ["wheelchair"]
+      }
+    },
+    {
+      "turnIndex": 1,
+      "userMessage": "We are Fortis Gurgaon, write to procurement@fortishealthcare.com",
+      "llmIntel": {
+        "email": "procurement@fortishealthcare.com",
+        "phone": null,
+        "name": null,
+        "organization": "Fortis Gurgaon",
+        "confidence": "high",
+        "productInterests": [],
+        "bulkInquiry": false,
+        "quantity": null,
+        "handoffRequested": false,
+        "exitIntent": false,
+        "oosIntent": false
+      },
+      "regexIntel": {
+        "email": "procurement@fortishealthcare.com",
+        "phone": null,
+        "name": null,
+        "organization": "Fortis Gurgaon"
+      }
+    },
+    {
+      "turnIndex": 2,
+      "userMessage": "Also reachable on 9810333444",
+      "llmIntel": {
+        "email": null,
+        "phone": "9810333444",
+        "name": null,
+        "organization": null,
+        "confidence": "high",
+        "productInterests": [],
+        "bulkInquiry": false,
+        "quantity": null,
+        "handoffRequested": false,
+        "exitIntent": false,
+        "oosIntent": false
+      },
+      "regexIntel": {
+        "email": null,
+        "phone": "+919810333444",
+        "name": null,
+        "organization": null
+      }
+    }
+  ],
+  "expected": {
+    "name": null,
+    "email": "procurement@fortishealthcare.com",
+    "phone": "+919810333444",
+    "organization": "Fortis Gurgaon",
+    "type": "b2b",
+    "priority": "high",
+    "tags": ["bulk_inquiry"],
+    "productInterests": ["wheelchair"],
+    "scoreRange": [75, 75]
+  }
+}

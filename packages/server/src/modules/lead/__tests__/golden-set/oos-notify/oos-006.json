@@ -1,0 +1,49 @@
+{
+  "id": "oos-006",
+  "description": "Catalog returns mixed results — only OOS items drive the oos signal",
+  "customerData": null,
+  "turns": [
+    {
+      "turnIndex": 0,
+      "userMessage": "checking thermometer and BP monitor stock, my email is deepak.s@rediff.com",
+      "llmIntel": {
+        "email": "deepak.s@rediff.com",
+        "phone": null,
+        "name": null,
+        "organization": null,
+        "confidence": "high",
+        "productInterests": ["thermometer", "bp monitor"],
+        "bulkInquiry": false,
+        "quantity": null,
+        "handoffRequested": false,
+        "exitIntent": false,
+        "oosIntent": true
+      },
+      "regexIntel": {
+        "email": "deepak.s@rediff.com",
+        "phone": null,
+        "name": null,
+        "organization": null,
+        "productInterests": ["thermometer", "bp monitor"]
+      },
+      "catalogIntel": {
+        "hasOosProduct": true,
+        "productResults": [
+          { "id": "prod-a", "name": "Digital Thermometer", "stockStatus": "out_of_stock" },
+          { "id": "prod-b", "name": "Omron BP Monitor", "stockStatus": "instock" }
+        ]
+      }
+    }
+  ],
+  "expected": {
+    "name": null,
+    "email": "deepak.s@rediff.com",
+    "phone": null,
+    "organization": null,
+    "type": "contact",
+    "priority": "normal",
+    "tags": ["out_of_stock"],
+    "productInterests": ["bp monitor", "thermometer"],
+    "scoreRange": [40, 40]
+  }
+}

@@ -10,6 +10,7 @@ import {
   Menu,
   X,
   Users,
+  ShieldAlert,
   Key,
   Activity,
   PanelLeftClose,
@@ -28,6 +29,7 @@ const navSections = [
       { to: '/', label: 'Dashboard', icon: LayoutDashboard },
       { to: '/conversations', label: 'Conversations', icon: MessageSquare },
       { to: '/leads', label: 'Leads', icon: Users },
+      { to: '/leads/review', label: 'Lead Review', icon: ShieldAlert },
     ],
   },
   {

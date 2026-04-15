@@ -1,0 +1,41 @@
+{
+  "id": "exit-004",
+  "description": "High-value exit — full contact plus leaving",
+  "customerData": null,
+  "turns": [
+    {
+      "turnIndex": 0,
+      "userMessage": "Dhanyavaad, have to run. I'm Neha Kapoor, neha.k@gmail.com, 8800112233 — please follow up tomorrow",
+      "llmIntel": {
+        "email": "neha.k@gmail.com",
+        "phone": "8800112233",
+        "name": "Neha Kapoor",
+        "organization": null,
+        "confidence": "high",
+        "productInterests": [],
+        "bulkInquiry": false,
+        "quantity": null,
+        "handoffRequested": false,
+        "exitIntent": true,
+        "oosIntent": false
+      },
+      "regexIntel": {
+        "email": "neha.k@gmail.com",
+        "phone": "+918800112233",
+        "name": "Neha Kapoor",
+        "organization": null
+      }
+    }
+  ],
+  "expected": {
+    "name": "Neha Kapoor",
+    "email": "neha.k@gmail.com",
+    "phone": "+918800112233",
+    "organization": null,
+    "type": "contact",
+    "priority": "normal",
+    "tags": ["exit_intent"],
+    "productInterests": [],
+    "scoreRange": [45, 45]
+  }
+}

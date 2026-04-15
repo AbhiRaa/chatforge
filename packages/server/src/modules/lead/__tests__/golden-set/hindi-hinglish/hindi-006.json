@@ -1,0 +1,41 @@
+{
+  "id": "hindi-006",
+  "description": "Hindi query with email, low LLM confidence — low-conf multiplier applies",
+  "customerData": null,
+  "turns": [
+    {
+      "turnIndex": 0,
+      "userMessage": "Kya COD available hai aur return policy kya hai? Email mera hai pooja.gupta@email.com",
+      "llmIntel": {
+        "email": "pooja.gupta@email.com",
+        "phone": null,
+        "name": null,
+        "organization": null,
+        "confidence": "low",
+        "productInterests": [],
+        "bulkInquiry": false,
+        "quantity": null,
+        "handoffRequested": false,
+        "exitIntent": false,
+        "oosIntent": false
+      },
+      "regexIntel": {
+        "email": "pooja.gupta@email.com",
+        "phone": null,
+        "name": null,
+        "organization": null
+      }
+    }
+  ],
+  "expected": {
+    "name": null,
+    "email": "pooja.gupta@email.com",
+    "phone": null,
+    "organization": null,
+    "type": "warm",
+    "priority": "low",
+    "tags": [],
+    "productInterests": [],
+    "scoreRange": [11, 11]
+  }
+}
