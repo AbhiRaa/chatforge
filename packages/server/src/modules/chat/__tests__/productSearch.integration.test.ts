@@ -1,3 +1,4 @@
+import type { PrismaClient } from '@prisma/client';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 import type { Product } from '@chatforge/core';
@@ -37,6 +38,49 @@ function createMockVectorStore(): VectorStore {
     batchUpsert: vi.fn(),
     search: vi.fn<() => Promise<VectorSearchResult[]>>().mockResolvedValue([]),
     deleteByDocument: vi.fn(),
+  };
+}
+
+type MockDb = {
+  product: {
+    findMany: ReturnType<typeof vi.fn>;
+  };
+};
+
+function createMockDb(): MockDb {
+  return {
+    product: {
+      findMany: vi.fn().mockResolvedValue([]),
+    },
+  };
+}
+
+/**
+ * Creates a mock products-table row from a core Product fixture. This mirrors
+ * what Teammate A's sync writer populates into the `products` table.
+ */
+function productToRow(
+  product: Product,
+  tenantId: string = 'tenant-1',
+): Record<string, unknown> {
+  return {
+    id: `internal-${product.sourceId}`,
+    tenantId,
+    externalId: product.sourceId,
+    name: product.name,
+    slug: product.slug ?? null,
+    sku: product.sku ?? null,
+    price: product.price ?? null,
+    salePrice: product.salePrice ?? null,
+    stockStatus: product.stockStatus ?? null,
+    stockQuantity: product.stockQuantity ?? null,
+    url: product.sourceUrl ?? null,
+    images: product.images ?? [],
+    categories: (product.categories ?? []).map((c) => c.name),
+    description: product.shortDescription ?? product.description ?? null,
+    raw: null,
+    createdAt: new Date(),
+    updatedAt: new Date(),
   };
 }
 
@@ -125,6 +169,26 @@ function productToChunk(
   };
 }
 
+/**
+ * Wires the mock DB to return rows for the given fixtures when searchProducts
+ * queries `product.findMany({ where: { tenantId, externalId: { in: [...] } } })`.
+ */
+function seedDb(
+  db: MockDb,
+  rowsByTenant: Record<string, Product[]>,
+): void {
+  db.product.findMany.mockImplementation(async (args: {
+    where: { tenantId: string; externalId: { in: string[] } };
+  }) => {
+    const { tenantId, externalId } = args.where;
+    const candidates = rowsByTenant[tenantId] ?? [];
+    const wantedIds = new Set(externalId.in);
+    return candidates
+      .filter((p) => wantedIds.has(p.sourceId))
+      .map((p) => productToRow(p, tenantId));
+  });
+}
+
 // ---------------------------------------------------------------------------
 // Integration tests
 // ---------------------------------------------------------------------------
@@ -132,13 +196,19 @@ function productToChunk(
 describe('ProductSearch integration — full pipeline', () => {
   let embeddingProvider: EmbeddingProvider;
   let vectorStore: VectorStore;
+  let db: MockDb;
   let service: ProductSearchService;
 
   beforeEach(() => {
     vi.clearAllMocks();
     embeddingProvider = createMockEmbeddingProvider();
     vectorStore = createMockVectorStore();
-    service = new ProductSearchService(embeddingProvider, vectorStore);
+    db = createMockDb();
+    service = new ProductSearchService(
+      embeddingProvider,
+      vectorStore,
+      db as unknown as PrismaClient,
+    );
   });
 
   // -----------------------------------------------------------------------
@@ -148,6 +218,7 @@ describe('ProductSearch integration — full pipeline', () => {
     it('returns structured ProductSearchResult from a realistic WooCommerce product chunk', async () => {
       const chunk = productToChunk(scissorsProduct, { score: 0.94 });
       vi.mocked(vectorStore.search).mockResolvedValue([chunk]);
+      seedDb(db, { 'tenant-1': [scissorsProduct] });
 
       const results = await service.searchProducts('tenant-1', 'surgical scissors');
 
@@ -180,6 +251,7 @@ describe('ProductSearch integration — full pipeline', () => {
       const scissorsChunk = productToChunk(scissorsProduct, { score: 0.92 });
       const glovesChunk = productToChunk(glovesProduct, { score: 0.88 });
       vi.mocked(vectorStore.search).mockResolvedValue([scissorsChunk, glovesChunk]);
+      seedDb(db, { 'tenant-1': [scissorsProduct, glovesProduct] });
 
       const results = await service.searchProducts('tenant-1', 'surgical supplies');
 
@@ -192,6 +264,7 @@ describe('ProductSearch integration — full pipeline', () => {
     it('correctly parses variable product with variants from productToDocument format', async () => {
       const chunk = productToChunk(glovesProduct, { score: 0.87 });
       vi.mocked(vectorStore.search).mockResolvedValue([chunk]);
+      seedDb(db, { 'tenant-1': [glovesProduct] });
 
       const results = await service.searchProducts('tenant-1', 'disposable gloves');
 
@@ -226,6 +299,11 @@ describe('ProductSearch integration — full pipeline', () => {
         return [];
       });
 
+      seedDb(db, {
+        'tenant-A': [scissorsProduct],
+        'tenant-B': [glovesProduct],
+      });
+
       const resultsA = await service.searchProducts('tenant-A', 'medical supplies');
       const resultsB = await service.searchProducts('tenant-B', 'medical supplies');
 
@@ -252,6 +330,7 @@ describe('ProductSearch integration — full pipeline', () => {
         }
         return []; // tenant-B has no products
       });
+      seedDb(db, { 'tenant-A': [scissorsProduct] });
 
       const resultsA = await service.searchProducts('tenant-A', 'scissors');
       const resultsB = await service.searchProducts('tenant-B', 'scissors');
@@ -288,6 +367,7 @@ describe('ProductSearch integration — full pipeline', () => {
         },
       };
       vi.mocked(vectorStore.search).mockResolvedValue([chunk]);
+      seedDb(db, { 'tenant-1': [scissorsProduct] });
 
       const results = await service.searchProducts('tenant-1', 'scissors');
 
@@ -320,6 +400,7 @@ describe('ProductSearch integration — full pipeline', () => {
         },
       };
       vi.mocked(vectorStore.search).mockResolvedValue([chunk]);
+      seedDb(db, { 'tenant-1': [glovesProduct] });
 
       const results = await service.searchProducts('tenant-1', 'gloves');
 
@@ -355,6 +436,7 @@ describe('ProductSearch integration — full pipeline', () => {
         },
       };
       vi.mocked(vectorStore.search).mockResolvedValue([chunk]);
+      seedDb(db, { 'tenant-1': [outOfStockProduct] });
 
       const results = await service.searchProducts('tenant-1', 'scalpel');
 
@@ -412,28 +494,30 @@ describe('ProductSearch integration — full pipeline', () => {
   describe('result limit enforcement', () => {
     it('caps results at the specified limit', async () => {
       // Create 8 unique product chunks
-      const products = Array.from({ length: 8 }, (_, i) => {
-        const product: Product = {
-          ...scissorsProduct,
-          id: `${300 + i}`,
-          sourceId: `${300 + i}`,
-          name: `Medical Product ${i + 1}`,
-          sourceUrl: `https://surgicalshoppe.co.in/product/product-${i}/`,
-        };
-        return productToChunk(product, {
-          id: `chunk-${300 + i}`,
-          documentId: `doc-${300 + i}`,
+      const products: Product[] = Array.from({ length: 8 }, (_, i) => ({
+        ...scissorsProduct,
+        id: `${300 + i}`,
+        sourceId: `${300 + i}`,
+        name: `Medical Product ${i + 1}`,
+        sourceUrl: `https://surgicalshoppe.co.in/product/product-${i}/`,
+      }));
+
+      const chunks = products.map((product, i) =>
+        productToChunk(product, {
+          id: `chunk-${product.sourceId}`,
+          documentId: `doc-${product.sourceId}`,
           score: 0.95 - i * 0.03,
           metadata: {
-            title: `Medical Product ${i + 1}`,
-            productId: `${300 + i}`,
-            contentHash: `hash-${300 + i}`,
+            title: product.name,
+            productId: product.sourceId,
+            contentHash: `hash-${product.sourceId}`,
             chunkIndex: 0,
           },
-        });
-      });
+        }),
+      );
 
-      vi.mocked(vectorStore.search).mockResolvedValue(products);
+      vi.mocked(vectorStore.search).mockResolvedValue(chunks);
+      seedDb(db, { 'tenant-1': products });
 
       const results = await service.searchProducts('tenant-1', 'medical equipment', 3);
 
@@ -447,6 +531,7 @@ describe('ProductSearch integration — full pipeline', () => {
     it('returns fewer than limit when fewer products exist', async () => {
       const chunk = productToChunk(scissorsProduct, { score: 0.9 });
       vi.mocked(vectorStore.search).mockResolvedValue([chunk]);
+      seedDb(db, { 'tenant-1': [scissorsProduct] });
 
       const results = await service.searchProducts('tenant-1', 'scissors', 10);
 
@@ -493,6 +578,7 @@ describe('ProductSearch integration — full pipeline', () => {
       });
 
       vi.mocked(vectorStore.search).mockResolvedValue([chunk1A, chunk1B, chunk2]);
+      seedDb(db, { 'tenant-1': [scissorsProduct, glovesProduct] });
 
       const results = await service.searchProducts('tenant-1', 'surgical', 5);
 

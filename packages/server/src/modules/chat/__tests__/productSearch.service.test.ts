@@ -1,3 +1,4 @@
+import type { PrismaClient } from '@prisma/client';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 import type { EmbeddingProvider } from '../../../lib/embedding/types.js';
@@ -15,6 +16,63 @@ vi.mock('pino', () => {
 });
 
 import { ProductSearchService, type ProductSearchResult } from '../productSearch.service.js';
+
+interface MockProductRow {
+  id: string;
+  tenantId: string;
+  externalId: string;
+  name: string;
+  slug: string | null;
+  sku: string | null;
+  price: number | string | null;
+  salePrice: number | string | null;
+  stockStatus: string | null;
+  stockQuantity: number | null;
+  url: string | null;
+  images: string[];
+  categories: string[];
+  description: string | null;
+  raw: unknown;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+type MockDb = {
+  product: {
+    findMany: ReturnType<typeof vi.fn>;
+  };
+};
+
+function createMockDb(): MockDb {
+  return {
+    product: {
+      findMany: vi.fn().mockResolvedValue([]),
+    },
+  };
+}
+
+function makeProductRow(overrides: Partial<MockProductRow> = {}): MockProductRow {
+  return {
+    id: 'internal-id',
+    tenantId: 'tenant-1',
+    externalId: 'prod-123',
+    name: 'Surgical Gloves',
+    slug: 'surgical-gloves',
+    sku: 'SG-001',
+    price: 450,
+    salePrice: null,
+    stockStatus: 'in_stock',
+    stockQuantity: 100,
+    url: 'https://surgicalshoppe.co.in/product/surgical-gloves',
+    images: [],
+    categories: ['Gloves', 'Medical Supplies'],
+    description: 'High-quality latex surgical gloves',
+    raw: null,
+    createdAt: new Date(),
+    updatedAt: new Date(),
+    ...overrides,
+  };
+}
 
 function createMockEmbeddingProvider(): EmbeddingProvider {
   return {
@@ -40,13 +98,9 @@ function makeProductChunk(overrides: Partial<VectorSearchResult> = {}): VectorSe
     content: [
       'Product: Surgical Gloves',
       'Summary: High-quality latex surgical gloves',
-      'Description: Premium latex surgical gloves suitable for medical procedures',
       'SKU: SG-001',
       'Price: ₹450',
       'Availability: In Stock',
-      'Stock Quantity: 100',
-      'Categories: Gloves, Medical Supplies',
-      'Product URL: https://surgicalshoppe.co.in/product/surgical-gloves',
     ].join('\n'),
     metadata: {
       title: 'Surgical Gloves',
@@ -62,18 +116,35 @@ describe('ProductSearchService', () => {
   let service: ProductSearchService;
   let mockEmbeddingProvider: EmbeddingProvider;
   let mockVectorStore: VectorStore;
+  let mockDb: MockDb;
 
   beforeEach(() => {
     vi.clearAllMocks();
     mockEmbeddingProvider = createMockEmbeddingProvider();
     mockVectorStore = createMockVectorStore();
-    service = new ProductSearchService(mockEmbeddingProvider, mockVectorStore);
+    mockDb = createMockDb();
+    service = new ProductSearchService(
+      mockEmbeddingProvider,
+      mockVectorStore,
+      mockDb as unknown as PrismaClient,
+    );
   });
 
   describe('searchProducts', () => {
-    it('returns structured product results from vector search', async () => {
+    it('returns structured product results sourced from the products table', async () => {
       const chunk = makeProductChunk();
       vi.mocked(mockVectorStore.search).mockResolvedValue([chunk]);
+      mockDb.product.findMany.mockResolvedValue([
+        makeProductRow({
+          externalId: 'prod-123',
+          name: 'Surgical Gloves',
+          price: 450,
+          description: 'High-quality latex surgical gloves',
+          url: 'https://surgicalshoppe.co.in/product/surgical-gloves',
+          stockStatus: 'in_stock',
+          images: ['https://cdn.example.com/g1.jpg'],
+        }),
+      ]);
 
       const results = await service.searchProducts('tenant-1', 'surgical gloves');
 
@@ -88,10 +159,10 @@ describe('ProductSearchService', () => {
       );
       expect(result.score).toBe(0.92);
       expect(result.stockStatus).toBe('in_stock');
-      expect(result.images).toEqual([]);
+      expect(result.images).toEqual(['https://cdn.example.com/g1.jpg']);
     });
 
-    it('respects tenantId isolation — passes tenantId to vector store', async () => {
+    it('respects tenantId isolation — passes tenantId to vector store and db query', async () => {
       vi.mocked(mockVectorStore.search).mockResolvedValue([]);
 
       await service.searchProducts('tenant-abc', 'stethoscope');
@@ -112,12 +183,13 @@ describe('ProductSearchService', () => {
       );
     });
 
-    it('handles empty results', async () => {
+    it('handles empty vector results', async () => {
       vi.mocked(mockVectorStore.search).mockResolvedValue([]);
 
       const results = await service.searchProducts('tenant-1', 'nonexistent product');
 
       expect(results).toEqual([]);
+      expect(mockDb.product.findMany).not.toHaveBeenCalled();
     });
 
     it('respects limit parameter', async () => {
@@ -135,6 +207,11 @@ describe('ProductSearchService', () => {
         }),
       );
       vi.mocked(mockVectorStore.search).mockResolvedValue(chunks);
+      mockDb.product.findMany.mockResolvedValue(
+        Array.from({ length: 10 }, (_, i) =>
+          makeProductRow({ externalId: `prod-${i}`, name: `Product ${i}` }),
+        ),
+      );
 
       const results = await service.searchProducts('tenant-1', 'medical equipment', 3);
 
@@ -143,16 +220,8 @@ describe('ProductSearchService', () => {
       expect(results[1]!.score).toBeGreaterThanOrEqual(results[2]!.score);
     });
 
-    it('parses metadata correctly into ProductSearchResult shape', async () => {
+    it('converts Decimal-like price values and handles nulls', async () => {
       const chunk = makeProductChunk({
-        content: [
-          'Product: Digital Thermometer',
-          'Summary: Infrared non-contact thermometer',
-          'SKU: DT-100',
-          'Price: ₹1,250.50',
-          'Availability: Out of Stock',
-          'Product URL: https://example.com/thermometer',
-        ].join('\n'),
         metadata: {
           title: 'Digital Thermometer',
           productId: 'prod-thermo',
@@ -162,6 +231,18 @@ describe('ProductSearchService', () => {
         score: 0.85,
       });
       vi.mocked(mockVectorStore.search).mockResolvedValue([chunk]);
+      mockDb.product.findMany.mockResolvedValue([
+        makeProductRow({
+          externalId: 'prod-thermo',
+          name: 'Digital Thermometer',
+          // simulate Prisma Decimal as string input — Number(...) works on both
+          price: '1250.50',
+          description: 'Infrared non-contact thermometer',
+          stockStatus: 'out_of_stock',
+          url: 'https://example.com/thermometer',
+          images: [],
+        }),
+      ]);
 
       const results = await service.searchProducts('tenant-1', 'thermometer');
 
@@ -169,7 +250,7 @@ describe('ProductSearchService', () => {
       const result = results[0] as ProductSearchResult;
       expect(result.id).toBe('prod-thermo');
       expect(result.name).toBe('Digital Thermometer');
-      expect(result.price).toBe(1250.50);
+      expect(result.price).toBe(1250.5);
       expect(result.description).toBe('Infrared non-contact thermometer');
       expect(result.stockStatus).toBe('out_of_stock');
       expect(result.sourceUrl).toBe('https://example.com/thermometer');
@@ -189,17 +270,23 @@ describe('ProductSearchService', () => {
         },
       };
       vi.mocked(mockVectorStore.search).mockResolvedValue([faqChunk, productChunk]);
+      mockDb.product.findMany.mockResolvedValue([
+        makeProductRow({ externalId: 'prod-123', name: 'Surgical Gloves' }),
+      ]);
 
       const results = await service.searchProducts('tenant-1', 'return policy');
 
       expect(results).toHaveLength(1);
       expect(results[0]!.name).toBe('Surgical Gloves');
+      // db query should not have included the FAQ chunk id
+      const dbArgs = mockDb.product.findMany.mock.calls[0]![0];
+      expect(dbArgs.where.externalId.in).toEqual(['prod-123']);
     });
 
-    it('deduplicates multiple chunks from the same product', async () => {
+    it('collapses multiple chunks of the same product into one result with the higher score', async () => {
       const chunk1 = makeProductChunk({
         id: 'chunk-1',
-        score: 0.90,
+        score: 0.9,
         metadata: {
           title: 'Surgical Gloves',
           productId: 'prod-123',
@@ -218,12 +305,18 @@ describe('ProductSearchService', () => {
         },
       });
       vi.mocked(mockVectorStore.search).mockResolvedValue([chunk1, chunk2]);
+      mockDb.product.findMany.mockResolvedValue([
+        makeProductRow({ externalId: 'prod-123', name: 'Surgical Gloves' }),
+      ]);
 
       const results = await service.searchProducts('tenant-1', 'gloves');
 
       expect(results).toHaveLength(1);
       expect(results[0]!.id).toBe('prod-123');
-      expect(results[0]!.score).toBe(0.90); // Keeps higher score
+      expect(results[0]!.score).toBe(0.9);
+      // db should be queried only once with a deduped externalId list
+      const dbArgs = mockDb.product.findMany.mock.calls[0]![0];
+      expect(dbArgs.where.externalId.in).toEqual(['prod-123']);
     });
 
     it('uses default limit of 5 when not specified', async () => {
@@ -231,7 +324,6 @@ describe('ProductSearchService', () => {
 
       await service.searchProducts('tenant-1', 'test query');
 
-      // topK should be limit * 3 = 15 (to account for deduplication)
       expect(mockVectorStore.search).toHaveBeenCalledWith(
         expect.objectContaining({ topK: 15 }),
       );
@@ -260,25 +352,91 @@ describe('ProductSearchService', () => {
     it('does NOT log catalog_miss when product chunks are present', async () => {
       warnMock.mockClear();
       vi.mocked(mockVectorStore.search).mockResolvedValue([makeProductChunk()]);
+      mockDb.product.findMany.mockResolvedValue([
+        makeProductRow({ externalId: 'prod-123', name: 'Surgical Gloves' }),
+      ]);
 
       await service.searchProducts('tenant-1', 'surgical gloves');
 
       expect(warnMock).not.toHaveBeenCalled();
     });
 
-    it('handles content with missing fields gracefully', async () => {
-      const minimalChunk: VectorSearchResult = {
-        id: 'chunk-minimal',
-        documentId: 'doc-minimal',
-        score: 0.7,
-        content: 'Product: Basic Item',
+    it('returns correct stockStatus even when the winning chunk has no Availability line', async () => {
+      // Reproduces the silent data-loss bug: chunk has no Availability field,
+      // but products table row has stockStatus = 'out_of_stock'. Previously
+      // this would parse to null; now it reads from the canonical source.
+      const chunkWithoutAvailability = makeProductChunk({
+        content: [
+          'Product: Surgical Gloves',
+          'Summary: High-quality latex surgical gloves',
+          'SKU: SG-001',
+          'Price: ₹450',
+          // No Availability line here on purpose.
+        ].join('\n'),
+        metadata: {
+          title: 'Surgical Gloves',
+          productId: 'p1',
+          contentHash: 'h1',
+          chunkIndex: 0,
+        },
+      });
+      vi.mocked(mockVectorStore.search).mockResolvedValue([chunkWithoutAvailability]);
+      mockDb.product.findMany.mockResolvedValue([
+        makeProductRow({
+          externalId: 'p1',
+          name: 'Surgical Gloves',
+          stockStatus: 'out_of_stock',
+        }),
+      ]);
+
+      const results = await service.searchProducts('tenant-1', 'gloves');
+
+      expect(results).toHaveLength(1);
+      expect(results[0]!.stockStatus).toBe('out_of_stock');
+    });
+
+    it('emits product.stale_chunk warn when chunk references a product missing from catalog', async () => {
+      warnMock.mockClear();
+      const orphanChunk = makeProductChunk({
+        metadata: {
+          title: 'Orphan',
+          productId: 'missing',
+          contentHash: 'h-missing',
+          chunkIndex: 0,
+        },
+      });
+      vi.mocked(mockVectorStore.search).mockResolvedValue([orphanChunk]);
+      mockDb.product.findMany.mockResolvedValue([]); // not in catalog yet
+
+      const results = await service.searchProducts('tenant-1', 'orphan');
+
+      expect(results).toEqual([]);
+      expect(warnMock).toHaveBeenCalledWith(
+        expect.objectContaining({ tenantId: 'tenant-1', externalId: 'missing' }),
+        expect.stringContaining('product.stale_chunk'),
+      );
+    });
+
+    it('handles products with missing optional fields gracefully', async () => {
+      const chunk = makeProductChunk({
         metadata: {
           title: 'Basic Item',
           productId: 'prod-basic',
           chunkIndex: 0,
         },
-      };
-      vi.mocked(mockVectorStore.search).mockResolvedValue([minimalChunk]);
+      });
+      vi.mocked(mockVectorStore.search).mockResolvedValue([chunk]);
+      mockDb.product.findMany.mockResolvedValue([
+        makeProductRow({
+          externalId: 'prod-basic',
+          name: 'Basic Item',
+          price: null,
+          description: null,
+          url: null,
+          stockStatus: null,
+          images: [],
+        }),
+      ]);
 
       const results = await service.searchProducts('tenant-1', 'basic');
 
@@ -289,6 +447,7 @@ describe('ProductSearchService', () => {
       expect(result.description).toBe('');
       expect(result.stockStatus).toBeNull();
       expect(result.sourceUrl).toBeNull();
+      expect(result.images).toEqual([]);
     });
   });
 });

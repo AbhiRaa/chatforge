@@ -898,6 +898,10 @@ export class ChatService {
       productContext = productResults
         .map(
           (p, i) =>
+            // Canonical header line: authoritative fields from the products
+            // table so the LLM sees correct stock/price regardless of chunk
+            // content. Detail line retained below for richer context.
+            `[${p.name} | ₹${p.price ?? 'N/A'} | ${p.stockStatus ?? 'unknown'} | ${p.sourceUrl ?? 'no-url'}]\n` +
             `${i + 1}. ${p.name} — ₹${p.price ?? 'N/A'} (${p.stockStatus ?? 'unknown'})` +
             (p.description ? `\n   ${p.description.slice(0, 150)}` : '') +
             (p.sourceUrl ? `\n   URL: ${p.sourceUrl}` : ''),

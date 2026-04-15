@@ -1,7 +1,9 @@
+import type { PrismaClient } from '@prisma/client';
 import pino from 'pino';
 
+import { getDatabase } from '../../config/database.js';
 import type { EmbeddingProvider } from '../../lib/embedding/types.js';
-import type { VectorStore, VectorSearchResult } from '../../lib/vector-store.js';
+import type { VectorStore } from '../../lib/vector-store.js';
 
 const logger = pino({ name: 'product-search' });
 
@@ -16,98 +18,16 @@ export interface ProductSearchResult {
   stockStatus: string | null;
 }
 
-/**
- * Parses a price string (e.g. "₹50", "₹1,200.50") into a number, or returns null.
- */
-function parsePrice(text: string): number | null {
-  const match = text.match(/[\d,]+\.?\d*/);
-  if (!match) return null;
-  const cleaned = match[0].replace(/,/g, '');
-  const num = Number(cleaned);
-  return Number.isNaN(num) ? null : num;
-}
-
-/**
- * Extracts structured product data from a vector search result.
- * The chunk content is a text blob from productToDocument() and metadata
- * contains { title, productId, contentHash, chunkIndex }.
- */
-function parseProductFromChunk(result: VectorSearchResult): ProductSearchResult {
-  const metadata = result.metadata;
-  const content = result.content;
-
-  // Name from metadata title, falling back to parsing from content
-  const name =
-    (metadata['title'] as string | undefined) ??
-    extractField(content, 'Product') ??
-    'Unknown Product';
-
-  // Price from content
-  const priceLine = extractField(content, 'Price');
-  const price = priceLine ? parsePrice(priceLine) : null;
-
-  // Description: prefer short description (Summary line), else Description line
-  const description =
-    extractField(content, 'Summary') ?? extractField(content, 'Description') ?? '';
-
-  // Stock status from content
-  const availabilityLine = extractField(content, 'Availability');
-  const stockStatus = availabilityLine ? normalizeStockStatus(availabilityLine) : null;
-
-  // Source URL from content
-  const sourceUrl = extractField(content, 'Product URL') ?? null;
-
-  // Product ID from metadata
-  const id = (metadata['productId'] as string | undefined) ?? result.documentId;
-
-  return {
-    id,
-    name,
-    price,
-    description,
-    images: [], // Images are not stored in the text blob; the widget/frontend resolves them
-    sourceUrl,
-    score: result.score,
-    stockStatus,
-  };
-}
-
-function extractField(content: string, fieldName: string): string | undefined {
-  const regex = new RegExp(`^${fieldName}:\\s*(.+)$`, 'm');
-  const match = content.match(regex);
-  return match?.[1]?.trim();
-}
-
-function normalizeStockStatus(status: string): string {
-  const lower = status.toLowerCase();
-  if (lower.includes('in stock')) return 'in_stock';
-  if (lower.includes('out of stock')) return 'out_of_stock';
-  if (lower.includes('backorder')) return 'on_backorder';
-  return status;
-}
-
-/**
- * Deduplicates product results by product ID, keeping the highest-scoring entry.
- * Multiple chunks from the same product may appear in vector search results.
- */
-function deduplicateByProductId(results: ProductSearchResult[]): ProductSearchResult[] {
-  const seen = new Map<string, ProductSearchResult>();
-
-  for (const result of results) {
-    const existing = seen.get(result.id);
-    if (!existing || result.score > existing.score) {
-      seen.set(result.id, result);
-    }
-  }
-
-  return Array.from(seen.values());
-}
-
 export class ProductSearchService {
+  private readonly db: PrismaClient;
+
   constructor(
     private readonly embeddingProvider: EmbeddingProvider,
     private readonly vectorStore: VectorStore,
-  ) {}
+    db?: PrismaClient,
+  ) {
+    this.db = db ?? getDatabase();
+  }
 
   async searchProducts(
     tenantId: string,
@@ -116,7 +36,8 @@ export class ProductSearchService {
   ): Promise<ProductSearchResult[]> {
     const embedding = await this.embeddingProvider.embed(query);
 
-    // Fetch more than the limit to account for deduplication of multi-chunk products
+    // Fetch more than the limit; multiple chunks per product collapse to one
+    // product row, so we need headroom in the vector search.
     const topK = Math.min(limit * 3, 60);
 
     const results = await this.vectorStore.search({
@@ -125,28 +46,59 @@ export class ProductSearchService {
       topK,
     });
 
-    // Filter to only PRODUCT-type chunks (metadata has productId from sync)
-    const productResults = results.filter(
-      (r) => r.metadata['productId'] != null,
-    );
+    // Filter to chunks that reference a product (metadata.productId set during sync).
+    const productChunks = results.filter((r) => r.metadata['productId'] != null);
 
-    // Telemetry: caller only invokes searchProducts when product intent is
-    // detected, so an empty result means either the catalog is unsynced for
-    // this query or the query text doesn't match any product embedding. Either
-    // way it's a lead-capture silent-loss signal worth alerting on.
-    if (productResults.length === 0) {
+    if (productChunks.length === 0) {
       logger.warn(
         { tenantId, query, retrievedChunks: results.length },
         'lead.catalog_miss: product intent detected but no product chunks matched',
       );
+      return [];
     }
 
-    const parsed = productResults.map(parseProductFromChunk);
-    const deduplicated = deduplicateByProductId(parsed);
+    // Build map externalId -> best score across all chunks for that product.
+    const bestScoreByExternalId = new Map<string, number>();
+    for (const chunk of productChunks) {
+      const externalId = chunk.metadata['productId'] as string;
+      const prev = bestScoreByExternalId.get(externalId);
+      if (prev === undefined || chunk.score > prev) {
+        bestScoreByExternalId.set(externalId, chunk.score);
+      }
+    }
 
-    // Sort by score descending (should already be, but ensure after dedup)
-    deduplicated.sort((a, b) => b.score - a.score);
+    const externalIds = [...bestScoreByExternalId.keys()];
 
-    return deduplicated.slice(0, limit);
+    // Authoritative source for structured fields: the `products` table.
+    const productRows = await this.db.product.findMany({
+      where: { tenantId, externalId: { in: externalIds } },
+    });
+    const productByExternalId = new Map(productRows.map((p) => [p.externalId, p]));
+
+    const merged: ProductSearchResult[] = [];
+    for (const externalId of externalIds) {
+      const product = productByExternalId.get(externalId);
+      if (!product) {
+        logger.warn(
+          { tenantId, externalId },
+          'product.stale_chunk: chunk references product not in catalog',
+        );
+        continue;
+      }
+      const score = bestScoreByExternalId.get(externalId) ?? 0;
+      merged.push({
+        id: product.externalId,
+        name: product.name,
+        price: product.price != null ? Number(product.price) : null,
+        description: product.description ?? '',
+        images: product.images,
+        sourceUrl: product.url ?? null,
+        score,
+        stockStatus: product.stockStatus ?? null,
+      });
+    }
+
+    merged.sort((a, b) => b.score - a.score);
+    return merged.slice(0, limit);
   }
 }
