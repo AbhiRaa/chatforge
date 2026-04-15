@@ -22,6 +22,8 @@ export interface WebhookJobData {
     tags?: string[];
     productInterests?: string[];
     visitorId?: string | null;
+    score?: number;
+    scoreBreakdown?: unknown;
   };
 }
 
@@ -50,6 +52,8 @@ export async function processWebhookDelivery(job: Job<WebhookJobData>): Promise<
         tags: lead.tags,
         productInterests: lead.productInterests,
         visitorId: lead.visitorId,
+        score: lead.score,
+        scoreBreakdown: lead.scoreBreakdown,
       },
     }),
     signal: AbortSignal.timeout(10000),

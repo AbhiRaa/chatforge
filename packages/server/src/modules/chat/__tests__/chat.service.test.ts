@@ -397,7 +397,6 @@ describe('ChatService', () => {
         expect.objectContaining({
           tenantId: 'tenant-1',
           email: 'user@test.com',
-          type: 'contact',
         }),
       );
     });
@@ -430,7 +429,6 @@ describe('ChatService', () => {
       expect(mockLeadCapture).toHaveBeenCalledWith(
         expect.objectContaining({
           tenantId: 'tenant-1',
-          type: 'warm',
           productInterests: expect.arrayContaining(['stethoscope']),
         }),
       );
@@ -472,9 +470,8 @@ describe('ChatService', () => {
           tenantId: 'tenant-1',
           email: 'customer@test.com',
           name: 'John Doe',
-          type: 'customer',
-          priority: 'high',
           source: 'auto_customer',
+          customerData: expect.objectContaining({ wcCustomerId: 123 }),
         }),
       );
     });
@@ -512,8 +509,7 @@ describe('ChatService', () => {
 
       expect(mockLeadCapture).toHaveBeenCalledWith(
         expect.objectContaining({
-          type: 'b2b',
-          priority: 'high',
+          bulkInquiry: true,
           organization: undefined,
           tags: expect.arrayContaining(['bulk_inquiry']),
           productInterests: ['pulse oximeter'],
@@ -564,7 +560,6 @@ describe('ChatService', () => {
           name: 'Abhinav',
           organization: 'Aim Hospital',
           phone: undefined, // invalid 12-digit rejected by validatePhone
-          type: 'b2b', // org alone is b2b signal
         }),
       );
     });

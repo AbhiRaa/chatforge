@@ -31,6 +31,8 @@ interface Lead {
   visitorId?: string | null;
   source: string;
   webhookPushed: boolean;
+  score?: number;
+  scoreBreakdown?: Record<string, number | undefined> | null;
   createdAt: string;
 }
 
@@ -61,16 +63,25 @@ function formatRelativeTime(dateStr: string): string {
 }
 
 function sortLeads(leads: Lead[]): Lead[] {
-  const typeOrder: Record<string, number> = { b2b: 0, customer: 1, contact: 2, warm: 3 };
-  const priorityOrder: Record<string, number> = { urgent: 0, high: 1, normal: 2, low: 3 };
-
   return [...leads].sort((a, b) => {
-    const priorityDiff = (priorityOrder[a.priority] ?? 2) - (priorityOrder[b.priority] ?? 2);
-    if (priorityDiff !== 0) return priorityDiff;
-    const typeDiff = (typeOrder[a.type] ?? 3) - (typeOrder[b.type] ?? 3);
-    if (typeDiff !== 0) return typeDiff;
+    const scoreDiff = (b.score ?? 0) - (a.score ?? 0);
+    if (scoreDiff !== 0) return scoreDiff;
     return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
   });
+}
+
+function scoreBadgeColor(score: number): string {
+  if (score >= 60) return 'bg-green-100 text-green-700';
+  if (score >= 40) return 'bg-yellow-100 text-yellow-700';
+  return 'bg-gray-100 text-gray-600';
+}
+
+function renderBreakdown(breakdown: Lead['scoreBreakdown']): string {
+  if (!breakdown) return '';
+  const parts = Object.entries(breakdown)
+    .filter(([, v]) => typeof v === 'number')
+    .map(([k, v]) => `${k}: ${v}`);
+  return parts.join(' | ');
 }
 
 export function LeadsPage() {
@@ -79,6 +90,7 @@ export function LeadsPage() {
   const [page, setPage] = useState(1);
   const [typeFilter, setTypeFilter] = useState<string>('');
   const [priorityFilter, setPriorityFilter] = useState<string>('');
+  const [actionableOnly, setActionableOnly] = useState(false);
 
   const { data, isLoading, isError, error, refetch } = useQuery<{
     leads: Lead[];
@@ -93,6 +105,7 @@ export function LeadsPage() {
 
   const filteredLeads = sortLeads(
     (data?.leads ?? []).filter((lead) => {
+      if (actionableOnly && (lead.score ?? 0) < 60) return false;
       if (typeFilter && lead.type !== typeFilter) return false;
       if (priorityFilter && lead.priority !== priorityFilter) return false;
       if (!search) return true;
@@ -121,6 +134,7 @@ export function LeadsPage() {
       phone: lead.phone ?? '',
       type: lead.type,
       priority: lead.priority,
+      score: lead.score ?? 0,
       source: lead.source,
       interestedProduct: lead.interestedProduct ?? '',
       productInterests: lead.productInterests.join(', '),
@@ -204,6 +218,16 @@ export function LeadsPage() {
           <option value="high">High</option>
           <option value="urgent">Urgent</option>
         </select>
+
+        <Button
+          variant={actionableOnly ? 'primary' : 'secondary'}
+          onClick={() => {
+            setActionableOnly((v) => !v);
+            setPage(1);
+          }}
+        >
+          {actionableOnly ? 'Showing actionable (≥60)' : 'Actionable only'}
+        </Button>
       </div>
 
       {filteredLeads.length === 0 ? (
@@ -220,6 +244,7 @@ export function LeadsPage() {
             <Table>
               <Table.Head>
                 <Table.Row>
+                  <Table.HeaderCell>Score</Table.HeaderCell>
                   <Table.HeaderCell>Name</Table.HeaderCell>
                   <Table.HeaderCell>Contact</Table.HeaderCell>
                   <Table.HeaderCell>Type</Table.HeaderCell>
@@ -233,6 +258,14 @@ export function LeadsPage() {
               <Table.Body>
                 {paginatedLeads.map((lead) => (
                   <Table.Row key={lead.id}>
+                    <Table.Cell>
+                      <span
+                        title={renderBreakdown(lead.scoreBreakdown)}
+                        className={`inline-block px-2 py-0.5 rounded-full text-xs font-semibold tabular-nums ${scoreBadgeColor(lead.score ?? 0)}`}
+                      >
+                        {lead.score ?? 0}
+                      </span>
+                    </Table.Cell>
                     <Table.Cell>
                       <div className="space-y-0.5">
                         <div>{lead.name ?? '-'}</div>

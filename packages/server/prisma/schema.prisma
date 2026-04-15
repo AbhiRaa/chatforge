@@ -205,6 +205,8 @@ model Lead {
   visitorId         String?  @map("visitor_id")
   source            String   @default("chat")
   webhookPushed     Boolean  @default(false) @map("webhook_pushed")
+  score             Int      @default(0)
+  scoreBreakdown    Json?    @map("score_breakdown")
   metadata          Json     @default("{}")
   createdAt         DateTime @default(now()) @map("created_at")
 

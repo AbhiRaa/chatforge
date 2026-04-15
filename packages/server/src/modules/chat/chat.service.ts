@@ -1418,6 +1418,23 @@ export class ChatService {
       // Normalize `customerData.phone` through the same validator the scanner
       // uses so the Lead.phone column is uniformly E.164 across ingestion paths
       // (guest via scanner/extractor, logged-in customer via WooCommerce).
+      // Scoring signals: per-turn facts fed to the deterministic lead-scorer.
+      // type/priority are derived from score; no ad-hoc ladder.
+      const hasContact = !!(scannedData.email || scannedData.phone || customerData?.email);
+      const scoringSignals = {
+        bulkInquiry: isBulk,
+        quantity: null as number | null,
+        oosWithContact: oosTagged && hasContact,
+        handoffRequested: retroHandoff,
+        exitIntentWithContact: isExitIntentNow && hasContact,
+        llmConfidence: intel?.confidence ?? 'high',
+      };
+
+      const leadTags: string[] = [];
+      if (isBulk) leadTags.push('bulk_inquiry');
+      if (oosTagged) leadTags.push('out_of_stock');
+      if (isExitIntentNow) leadTags.push('exit_intent');
+
       if (customerData?.email) {
         const normalizedCustomerPhone = validatePhone(customerData.phone) ?? undefined;
         await this.leadService.capture({
@@ -1429,12 +1446,11 @@ export class ChatService {
             ? `${customerData.firstName}${customerData.lastName ? ` ${customerData.lastName}` : ''}`
             : undefined,
           phone: normalizedCustomerPhone,
-          type: 'customer',
-          priority: 'high',
           source: 'auto_customer',
           productInterests: scannedData.productInterests,
-          tags: oosTagged ? ['out_of_stock'] : [],
+          tags: leadTags,
           webhookUrl,
+          ...scoringSignals,
           customerData: {
             wcCustomerId: customerData.id,
             firstName: customerData.firstName,
@@ -1444,24 +1460,13 @@ export class ChatService {
           },
         });
       } else {
-        let leadType: 'warm' | 'contact' | 'customer' | 'b2b' = 'warm';
-        let leadPriority: 'low' | 'normal' | 'high' | 'urgent' = 'normal';
-        const leadTags: string[] = [];
+        // Skip creating a totally-warm noise lead: no contact, no org, no products.
+        const hasAnySignal =
+          hasContact ||
+          !!scannedData.organization ||
+          scannedData.productInterests.length > 0;
 
-        if (isBulk || scannedData.organization) {
-          // Org name alone is a strong B2B signal even without explicit bulk language
-          leadType = 'b2b';
-          leadPriority = 'high';
-          if (isBulk) leadTags.push('bulk_inquiry');
-        } else if (scannedData.email || scannedData.phone) {
-          leadType = 'contact';
-        }
-
-        if (oosTagged) leadTags.push('out_of_stock');
-        if (isExitIntentNow) leadTags.push('exit_intent');
-
-        // Only create warm leads if there are product interests (to avoid noise)
-        if (!(leadType === 'warm' && scannedData.productInterests.length === 0)) {
+        if (hasAnySignal) {
           await this.leadService.capture({
             tenantId,
             conversationId,
@@ -1470,12 +1475,11 @@ export class ChatService {
             name: scannedData.name ?? undefined,
             organization: scannedData.organization ?? undefined,
             phone: scannedData.phone ?? undefined,
-            type: leadType,
-            priority: leadPriority,
             tags: leadTags,
             productInterests: scannedData.productInterests,
             interestedProduct: scannedData.productInterests[0],
             webhookUrl,
+            ...scoringSignals,
           });
         }
       }

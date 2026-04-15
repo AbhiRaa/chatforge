@@ -48,8 +48,8 @@ describe('LeadService', () => {
         name: null,
         phone: null,
         source: 'chat',
-        type: 'contact',
-        priority: 'normal',
+        type: 'warm',
+        priority: 'low',
         tags: [],
         productInterests: [],
       });
@@ -66,7 +66,10 @@ describe('LeadService', () => {
             tenantId: 'tenant-1',
             email: 'user@test.com',
             source: 'chat',
-            type: 'contact',
+            // email alone = 15pts → warm/low under scorer
+            type: 'warm',
+            priority: 'low',
+            score: 15,
           }),
         }),
       );
@@ -131,7 +134,7 @@ describe('LeadService', () => {
       );
     });
 
-    it('auto-detects b2b type from tags', async () => {
+    it('b2b type derives from bulkInquiry signal', async () => {
       mockLeadFindFirst.mockResolvedValue(null);
       mockLeadCreate.mockResolvedValue({
         id: 'test-uuid',
@@ -142,7 +145,7 @@ describe('LeadService', () => {
       await service.capture({
         tenantId: 'tenant-1',
         visitorId: 'v-1',
-        tags: ['bulk_inquiry'],
+        bulkInquiry: true,
       });
 
       expect(mockLeadCreate).toHaveBeenCalledWith(
@@ -188,36 +191,40 @@ describe('LeadService', () => {
       });
     });
 
-    it('promotes type upward on update (warm -> contact)', async () => {
+    it('recomputes type on update as signals accumulate (warm → contact)', async () => {
+      // Existing warm lead: 1 product interest (5pts). Add phone + oosWithContact
+      // + ×1 productInterest → 20+15+5 = 40pts → contact/normal.
       mockLeadFindFirst.mockResolvedValue({
         id: 'existing-lead',
         email: null,
         phone: null,
         name: null,
+        organization: null,
         type: 'warm',
-        priority: 'normal',
+        priority: 'low',
         tags: [],
         productInterests: ['stethoscope'],
         webhookPushed: false,
         visitorId: 'v-1',
         interestedProduct: null,
+        score: 5,
       });
-      mockLeadUpdate.mockResolvedValue({
-        id: 'existing-lead',
-        type: 'contact',
-      });
+      mockLeadUpdate.mockResolvedValue({ id: 'existing-lead', type: 'contact' });
 
       await service.capture({
         tenantId: 'tenant-1',
         visitorId: 'v-1',
-        email: 'user@test.com',
+        phone: '+919013788696',
+        oosWithContact: true,
       });
 
       expect(mockLeadUpdate).toHaveBeenCalledWith(
         expect.objectContaining({
           data: expect.objectContaining({
             type: 'contact',
-            email: 'user@test.com',
+            priority: 'normal',
+            score: 40,
+            phone: '+919013788696',
           }),
         }),
       );
@@ -254,12 +261,16 @@ describe('LeadService', () => {
       );
     });
 
-    it('short-circuits for existing contact/customer with email+phone', async () => {
+    it('always runs update for existing lead (no short-circuit — score may change)', async () => {
+      // Removed the old short-circuit: every capture recomputes the score, even
+      // for an "already-complete" lead, because new product interests or
+      // intent signals can push the score over a threshold.
       const existingLead = {
         id: 'existing-lead',
         email: 'user@test.com',
-        phone: '9876543210',
+        phone: '+919876543210',
         name: 'John',
+        organization: null,
         type: 'contact',
         priority: 'normal',
         tags: [],
@@ -267,17 +278,18 @@ describe('LeadService', () => {
         webhookPushed: true,
         visitorId: 'v-1',
         interestedProduct: null,
+        score: 40,
       };
       mockLeadFindFirst.mockResolvedValue(existingLead);
+      mockLeadUpdate.mockResolvedValue({ ...existingLead });
 
-      const result = await service.capture({
+      await service.capture({
         tenantId: 'tenant-1',
         email: 'user@test.com',
       });
 
-      expect(result).toBe(existingLead);
       expect(mockLeadCreate).not.toHaveBeenCalled();
-      expect(mockLeadUpdate).not.toHaveBeenCalled();
+      expect(mockLeadUpdate).toHaveBeenCalled();
     });
 
     it('enqueues webhook when URL configured', async () => {
