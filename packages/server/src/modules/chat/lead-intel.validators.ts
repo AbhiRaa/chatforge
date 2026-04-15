@@ -10,36 +10,85 @@ import { isValidNameOrOrg } from './chat.service.js';
 const EMAIL_REGEX = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
 
 /**
- * Default country code for phone normalization. India (+91) is the only tenant
- * market today; future multi-country tenants should override this per-tenant.
+ * Default country code for phone normalization when a tenant doesn't declare
+ * one. India (+91) is the first tenant market; `DEFAULT_COUNTRY_CODE_BY_TENANT`
+ * resolves per-tenant overrides.
  */
 export const DEFAULT_COUNTRY_CODE = '+91';
 
 /**
- * Normalize an Indian mobile number into E.164 form (`+91XXXXXXXXXX`).
- *
- * Accepts 10 digits starting [6-9], optionally prefixed by +91 / 91 / 0, with
- * whitespace, dashes, or parentheses stripped. Returns the canonical E.164
- * string (e.g. `+919876543210`) or null.
- *
- * E.164 is the ITU-T standard required by Twilio, WhatsApp Business API, most
- * CRMs, and SMS gateways. Storing in E.164 avoids format drift when the same
- * lead is synced to external systems. Exported separately from `validatePhone`
- * so the fallback regex scanner can reuse the same normalizer.
+ * Per-country validation patterns applied AFTER the country prefix is stripped.
+ * Each value matches only the national significant digits.
+ * - `+91`: 10-digit Indian mobile starting 6-9.
+ * - `+1`:  10-digit NANP, area code starts 2-9.
+ * - `+44`: 9-10 digit UK national number starting 1-9.
+ * Unknown prefixes fall back to a generic E.164 rule (7-15 national digits,
+ * first digit not 0).
  */
-export function toE164IndianMobile(raw: string | null | undefined): string | null {
-  if (!raw) return null;
-  const digits = raw.replace(/[^\d+]/g, '');
+const NATIONAL_PATTERNS: Record<string, RegExp> = {
+  '+91': /^[6-9]\d{9}$/,
+  '+1': /^[2-9]\d{9}$/,
+  '+44': /^[1-9]\d{8,9}$/,
+};
 
-  // Match: optional +, optional 91 or 0, then 10 digits starting 6-9
-  const match = digits.match(/^\+?(?:91|0)?([6-9]\d{9})$/);
+const FALLBACK_NATIONAL = /^[1-9]\d{6,14}$/;
+
+/**
+ * Normalize a raw phone string into E.164 form using the provided country code.
+ *
+ * Strips whitespace/dashes/parens and at most one leading `+`; optionally
+ * consumes the country-code digits (minus the `+`) or a leading `0` trunk
+ * prefix. The remaining national digits are validated against the per-country
+ * pattern (falling back to a generic E.164 rule for unknown prefixes) and
+ * reconcatenated with `countryCode`.
+ */
+export function toE164(
+  raw: string | null | undefined,
+  countryCode: string = DEFAULT_COUNTRY_CODE,
+): string | null {
+  if (!raw) return null;
+  if (!/^\+\d{1,3}$/.test(countryCode)) return null;
+
+  // Strip to digits + at-most-one leading +.
+  let digits = raw.replace(/[^\d+]/g, '');
+  // Collapse all but the first leading `+`.
+  digits = digits.replace(/(?!^)\+/g, '');
+
+  const ccDigits = countryCode.slice(1); // "91", "1", "44", ...
+  // Accept optional `+` or country prefix or leading `0`.
+  const prefixRegex = new RegExp(`^\\+?(?:${ccDigits}|0)?(\\d+)$`);
+  const match = digits.match(prefixRegex);
   if (!match?.[1]) return null;
 
-  return `${DEFAULT_COUNTRY_CODE}${match[1]}`;
+  const national = match[1];
+  const pattern = NATIONAL_PATTERNS[countryCode] ?? FALLBACK_NATIONAL;
+  if (!pattern.test(national)) return null;
+
+  return `${countryCode}${national}`;
 }
 
-export function validatePhone(raw: string | null | undefined): string | null {
-  return toE164IndianMobile(raw);
+/**
+ * Resolve the default country code for a tenant's lead capture pipeline.
+ *
+ * Reads `tenantConfig.defaultCountryCode` (stored in the tenant's untyped
+ * `config Json` column). Returns it iff it's a non-empty string matching
+ * `/^\+\d{1,3}$/`; otherwise falls back to the global default.
+ */
+export function DEFAULT_COUNTRY_CODE_BY_TENANT(tenantConfig: unknown): string {
+  if (tenantConfig && typeof tenantConfig === 'object') {
+    const cfg = tenantConfig as { defaultCountryCode?: unknown };
+    if (typeof cfg.defaultCountryCode === 'string' && /^\+\d{1,3}$/.test(cfg.defaultCountryCode)) {
+      return cfg.defaultCountryCode;
+    }
+  }
+  return DEFAULT_COUNTRY_CODE;
+}
+
+export function validatePhone(
+  raw: string | null | undefined,
+  countryCode: string = DEFAULT_COUNTRY_CODE,
+): string | null {
+  return toE164(raw, countryCode);
 }
 
 export function validateEmail(raw: string | null | undefined): string | null {

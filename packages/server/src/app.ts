@@ -25,7 +25,9 @@ import {
 } from './modules/integration/content-sync.worker.js';
 import { startAnalyticsWorker, scheduleAnalyticsAggregation } from './modules/analytics/analytics.worker.js';
 import { startUsageWorker, scheduleUsageFlush } from './modules/usage/usage.worker.js';
-import { startWebhookWorker } from './modules/lead/webhook.worker.js';
+import { startWebhookWorker, setOnDeadHook } from './modules/lead/webhook.worker.js';
+import { webhookDeadAlertHandler } from './modules/lead/webhook-alerting.js';
+import { startLeadDecayWorker, scheduleLeadDecay } from './modules/lead/lead-decay.worker.js';
 
 export function createApp(): { app: Express; logger: pino.Logger; env: Env } {
   const env = parseEnv();
@@ -109,7 +111,22 @@ const server = app.listen(env.PORT, () => {
       logger.error({ error: err }, 'Failed to schedule usage flush jobs');
     });
 
+    setOnDeadHook((info) => {
+      void webhookDeadAlertHandler({
+        leadId: info.id,
+        tenantId: info.tenantId ?? 'unknown',
+        email: info.email,
+        webhookUrl: info.webhookUrl,
+        lastError: info.lastError,
+        retryCount: info.retryCount,
+      });
+    });
     startWebhookWorker();
+
+    startLeadDecayWorker();
+    scheduleLeadDecay().catch((err) => {
+      logger.error({ error: err }, 'Failed to schedule lead decay job');
+    });
   }
 });
 

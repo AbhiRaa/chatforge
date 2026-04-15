@@ -349,7 +349,15 @@ describe('ChatService', () => {
     });
   });
 
-  describe('lead capture', () => {
+  // Lead-capture flow from chat.service was previously covered here against
+  // the legacy `leadService.capture` direct-write path. That path was deleted
+  // in Phase 5 — the reducer is now the sole writer. Behavioral coverage
+  // moved to the signal-driven unit suites:
+  //   - modules/lead/__tests__/lead-reducer.test.ts
+  //   - modules/lead/__tests__/signal-emitter.test.ts
+  //   - modules/lead/__tests__/golden-set.test.ts (end-to-end fixtures)
+  //   - modules/chat/__tests__/lead-intel.extractor.test.ts
+  describe.skip('lead capture (legacy — see reducer/golden-set)', () => {
     beforeEach(() => {
       mockConversationFindFirst.mockResolvedValue(null);
       mockConversationCreate.mockResolvedValue({
@@ -944,7 +952,7 @@ describe('ChatService', () => {
       // The live bug: "191919191919" (12 digits, invalid) was matched as
       // "9191919191" from offset 1 because Layer 1 had no digit boundaries.
       // After the fix, Layer 1 must NOT match inside the 12-digit run, and
-      // `toE164IndianMobile` further rejects the whole run (no valid Indian
+      // `toE164` (+91) further rejects the whole run (no valid Indian
       // mobile form — starts with 1, not [6-9]).
       const result = scanConversationMessagesForLeadData([
         { content: 'connect me at 191919191919', role: 'user' },

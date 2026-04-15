@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { computeScore, type ScoreInput } from '../lead-scorer.js';
+import { computeScore, getTenantScoringWeights, type ScoreInput } from '../lead-scorer.js';
 
 function baseInput(overrides: Partial<ScoreInput> = {}): ScoreInput {
   return {
@@ -188,5 +188,69 @@ describe('computeScore', () => {
       expect(out.breakdown.lowConfidenceMultiplier).toBe(0.7);
       expect(out.breakdown.final).toBe(out.score);
     });
+  });
+
+  describe('per-tenant weight overrides', () => {
+    it('halves email weight via weights override', () => {
+      const out = computeScore(baseInput({ email: 'a@b.com' }), { email: 7 });
+      expect(out.breakdown.email).toBe(7);
+      expect(out.score).toBe(7);
+    });
+
+    it('zeroed-out phone weight produces zero contribution', () => {
+      const out = computeScore(baseInput({ phone: '+919876543210' }), { phone: 0 });
+      expect(out.breakdown.phone).toBe(0);
+      expect(out.score).toBe(0);
+    });
+
+    it('partial overrides preserve default weights for unspecified fields', () => {
+      // email override only; phone still uses default 20.
+      const out = computeScore(baseInput({ email: 'a@b.com', phone: '+91' }), { email: 50 });
+      expect(out.score).toBe(50 + 20);
+    });
+
+    it('product interest cap honors override', () => {
+      const out = computeScore(baseInput({ productInterestCount: 10 }), {
+        productInterestEach: 10,
+        productInterestCap: 50,
+      });
+      expect(out.breakdown.productInterest).toBe(50);
+    });
+  });
+});
+
+describe('getTenantScoringWeights', () => {
+  it('extracts valid numeric weights', () => {
+    const w = getTenantScoringWeights({
+      scoringWeights: { email: 30, phone: 10, name: 2 },
+    });
+    expect(w).toEqual({ email: 30, phone: 10, name: 2 });
+  });
+
+  it('drops unknown keys', () => {
+    const w = getTenantScoringWeights({
+      scoringWeights: { email: 30, bogusField: 100, phone: 10 },
+    });
+    expect(w).toEqual({ email: 30, phone: 10 });
+  });
+
+  it('rejects non-numeric and negative values', () => {
+    const w = getTenantScoringWeights({
+      scoringWeights: { email: '30', phone: -5, name: 3 },
+    });
+    expect(w).toEqual({ name: 3 });
+  });
+
+  it('returns undefined for no override', () => {
+    expect(getTenantScoringWeights(null)).toBeUndefined();
+    expect(getTenantScoringWeights(undefined)).toBeUndefined();
+    expect(getTenantScoringWeights({})).toBeUndefined();
+    expect(getTenantScoringWeights({ scoringWeights: null })).toBeUndefined();
+    expect(getTenantScoringWeights({ scoringWeights: {} })).toBeUndefined();
+    expect(getTenantScoringWeights({ scoringWeights: { bogus: 5 } })).toBeUndefined();
+  });
+
+  it('accepts zero as a valid weight', () => {
+    expect(getTenantScoringWeights({ scoringWeights: { phone: 0 } })).toEqual({ phone: 0 });
   });
 });

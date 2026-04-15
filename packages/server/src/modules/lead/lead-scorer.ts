@@ -60,7 +60,7 @@ export interface ScoreOutput {
   priority: LeadPriority;
 }
 
-const WEIGHTS = {
+export const WEIGHTS = {
   email: 15,
   phone: 20,
   name: 5,
@@ -75,57 +75,80 @@ const WEIGHTS = {
   exitIntentWithContact: 5,
 } as const;
 
-export function computeScore(input: ScoreInput): ScoreOutput {
+export type ScoringWeights = Partial<Record<keyof typeof WEIGHTS, number>>;
+
+/**
+ * Parse and sanitize tenant-scoped scoring weights from the tenant's untyped
+ * `config Json` column. Unknown keys are dropped; each value must be a finite,
+ * non-negative number. Returns `undefined` when there's no override.
+ */
+export function getTenantScoringWeights(tenantConfig: unknown): ScoringWeights | undefined {
+  if (!tenantConfig || typeof tenantConfig !== 'object') return undefined;
+  const raw = (tenantConfig as { scoringWeights?: unknown }).scoringWeights;
+  if (!raw || typeof raw !== 'object') return undefined;
+
+  const out: ScoringWeights = {};
+  for (const key of Object.keys(WEIGHTS) as Array<keyof typeof WEIGHTS>) {
+    const v = (raw as Record<string, unknown>)[key];
+    if (typeof v === 'number' && Number.isFinite(v) && v >= 0) {
+      out[key] = v;
+    }
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+export function computeScore(input: ScoreInput, weights?: ScoringWeights): ScoreOutput {
+  const w = { ...WEIGHTS, ...(weights ?? {}) };
   const b: ScoreBreakdown = { subtotal: 0, final: 0 };
   let subtotal = 0;
 
   if (input.email) {
-    b.email = WEIGHTS.email;
-    subtotal += WEIGHTS.email;
+    b.email = w.email;
+    subtotal += w.email;
   }
   if (input.phone) {
-    b.phone = WEIGHTS.phone;
-    subtotal += WEIGHTS.phone;
+    b.phone = w.phone;
+    subtotal += w.phone;
   }
   if (input.name) {
-    b.name = WEIGHTS.name;
-    subtotal += WEIGHTS.name;
+    b.name = w.name;
+    subtotal += w.name;
   }
   if (input.organization) {
-    b.organization = WEIGHTS.organization;
-    subtotal += WEIGHTS.organization;
+    b.organization = w.organization;
+    subtotal += w.organization;
   }
   if (input.wcCustomer) {
-    b.wcCustomer = WEIGHTS.wcCustomer;
-    subtotal += WEIGHTS.wcCustomer;
+    b.wcCustomer = w.wcCustomer;
+    subtotal += w.wcCustomer;
   }
   if (input.bulkInquiry) {
-    b.bulkInquiry = WEIGHTS.bulkInquiry;
-    subtotal += WEIGHTS.bulkInquiry;
+    b.bulkInquiry = w.bulkInquiry;
+    subtotal += w.bulkInquiry;
   }
   if (input.quantity != null && input.quantity >= 10) {
-    b.quantityBulk = WEIGHTS.quantityBulk;
-    subtotal += WEIGHTS.quantityBulk;
+    b.quantityBulk = w.quantityBulk;
+    subtotal += w.quantityBulk;
   }
   if (input.oosWithContact) {
-    b.oosWithContact = WEIGHTS.oosWithContact;
-    subtotal += WEIGHTS.oosWithContact;
+    b.oosWithContact = w.oosWithContact;
+    subtotal += w.oosWithContact;
   }
   if (input.productInterestCount > 0) {
     const productPts = Math.min(
-      input.productInterestCount * WEIGHTS.productInterestEach,
-      WEIGHTS.productInterestCap,
+      input.productInterestCount * w.productInterestEach,
+      w.productInterestCap,
     );
     b.productInterest = productPts;
     subtotal += productPts;
   }
   if (input.handoffRequested) {
-    b.handoffRequested = WEIGHTS.handoffRequested;
-    subtotal += WEIGHTS.handoffRequested;
+    b.handoffRequested = w.handoffRequested;
+    subtotal += w.handoffRequested;
   }
   if (input.exitIntentWithContact) {
-    b.exitIntentWithContact = WEIGHTS.exitIntentWithContact;
-    subtotal += WEIGHTS.exitIntentWithContact;
+    b.exitIntentWithContact = w.exitIntentWithContact;
+    subtotal += w.exitIntentWithContact;
   }
 
   b.subtotal = subtotal;

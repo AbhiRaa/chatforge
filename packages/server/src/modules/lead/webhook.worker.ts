@@ -4,12 +4,15 @@ import pino from 'pino';
 import { getDatabase } from '../../config/database.js';
 import { validateOutboundUrl } from '../../lib/url-guard.js';
 import { getQueue, createWorker, QUEUE_NAMES } from '../../lib/queue/index.js';
+import { leadWebhookDeliveryDuration } from '../../middleware/metrics.js';
 
 const logger = pino({ name: 'webhook-worker' });
 
 export interface WebhookJobData {
   leadId: string;
   webhookUrl: string;
+  /** Stamped by `enqueueWebhook` — used to measure end-to-end delivery latency. */
+  enqueuedAt?: number;
   lead: {
     id: string;
     email: string | null;
@@ -33,6 +36,7 @@ export interface DeadLeadInfo {
   email: string | null;
   webhookUrl: string;
   lastError: string;
+  retryCount?: number;
 }
 
 type OnDeadHook = (lead: DeadLeadInfo) => void;
@@ -44,9 +48,22 @@ export function setOnDeadHook(fn: OnDeadHook): void {
 }
 
 export async function processWebhookDelivery(job: Job<WebhookJobData>): Promise<void> {
-  const { leadId, webhookUrl, lead } = job.data;
+  const { leadId, webhookUrl, lead, enqueuedAt } = job.data;
   const attempt = job.attemptsMade + 1;
   const db = getDatabase();
+  // Tenant id lives on the Lead row, not the job payload — looked up on
+  // terminal outcomes so we can label histograms/counters correctly.
+  const tenantIdForMetrics = async (): Promise<string> => {
+    try {
+      const row = await db.lead.findUnique({
+        where: { id: leadId },
+        select: { tenantId: true },
+      });
+      return row?.tenantId ?? 'unknown';
+    } catch {
+      return 'unknown';
+    }
+  };
 
   logger.info({ leadId, webhookUrl, attempt, jobId: job.id }, 'Processing webhook delivery');
 
@@ -106,7 +123,20 @@ export async function processWebhookDelivery(job: Job<WebhookJobData>): Promise<
       },
     });
 
-    logger.info({ leadId, jobId: job.id }, 'Webhook delivered successfully');
+    // Observe end-to-end delivery latency on the terminal `delivered` branch.
+    if (enqueuedAt) {
+      const durationSec = Math.max(0, (Date.now() - enqueuedAt) / 1000);
+      const tenantId = await tenantIdForMetrics();
+      leadWebhookDeliveryDuration.observe(
+        { tenant_id: tenantId, outcome: 'delivered' },
+        durationSec,
+      );
+    }
+
+    logger.info(
+      { leadId, jobId: job.id, webhookUrl },
+      'lead.webhook.delivered',
+    );
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     try {
@@ -158,23 +188,50 @@ export function startWebhookWorker(): ReturnType<typeof createWorker<WebhookJobD
       // Terminal failure — mark dead and invoke escalation hook.
       void (async () => {
         const db = getDatabase();
+        let tenantId: string | undefined;
         try {
-          await db.lead.update({
+          const updated = await db.lead.update({
             where: { id: leadId },
             data: {
               webhookStatus: 'dead',
               webhookLastError: errMessage,
             },
+            select: { tenantId: true },
           });
+          tenantId = updated.tenantId;
         } catch (updateErr) {
           logger.warn({ leadId, err: updateErr }, 'Failed to mark lead as dead');
+          // Fall back to a direct lookup so metric/hook still get a tenant_id.
+          try {
+            const row = await db.lead.findUnique({
+              where: { id: leadId },
+              select: { tenantId: true },
+            });
+            tenantId = row?.tenantId;
+          } catch {
+            // leave tenantId undefined
+          }
         }
+
+        // Observe end-to-end dead-state latency before firing the hook so the
+        // metric lands even if the hook throws.
+        const enq = job.data.enqueuedAt;
+        if (enq) {
+          const durationSec = Math.max(0, (Date.now() - enq) / 1000);
+          leadWebhookDeliveryDuration.observe(
+            { tenant_id: tenantId ?? 'unknown', outcome: 'dead' },
+            durationSec,
+          );
+        }
+
         try {
           onDeadHook({
             id: leadId,
+            tenantId,
             email: job.data.lead.email,
             webhookUrl: job.data.webhookUrl,
             lastError: errMessage,
+            retryCount: attempt,
           });
         } catch (hookErr) {
           logger.warn({ leadId, err: hookErr }, 'onDeadHook threw');
@@ -215,7 +272,12 @@ export async function enqueueWebhook(data: WebhookJobData): Promise<string> {
     logger.warn({ leadId: data.leadId, err }, 'Failed to mark lead as queued on enqueue');
   }
 
-  const job = await queue.add('webhook-delivery', data, {
+  const enrichedData: WebhookJobData = {
+    ...data,
+    enqueuedAt: data.enqueuedAt ?? Date.now(),
+  };
+
+  const job = await queue.add('webhook-delivery', enrichedData, {
     attempts: 3,
     backoff: { type: 'exponential', delay: 1000 },
     removeOnComplete: { count: 100 },

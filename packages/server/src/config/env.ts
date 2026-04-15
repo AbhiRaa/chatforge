@@ -30,13 +30,6 @@ export const EnvSchema = z.object({
   /** Conversation inactivity timeout in ms. Default: 30 minutes. */
   CONVERSATION_INACTIVITY_MS: z.coerce.number().default(30 * 60 * 1000),
 
-  /**
-   * Feature flag for Phase 3 signal-based lead reducer. When '1', signals are
-   * emitted and the reducer is the canonical lead writer. When '0', falls back
-   * to the direct leadService.capture path. Removed in Phase 5 after a cycle.
-   */
-  LEAD_REDUCER_ENABLED: z.enum(['0', '1']).default('1'),
-
   SMTP_HOST: z.string().optional(),
   SMTP_PORT: z.coerce.number().default(587),
   SMTP_USER: z.string().optional(),

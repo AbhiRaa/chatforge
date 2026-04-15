@@ -13,7 +13,6 @@ import {
 import type { ProductSearchResult } from './productSearch.service.js';
 import type { SendMessageInput } from './chat.schema.js';
 import { UsageService } from '../usage/usage.service.js';
-import { LeadService } from '../lead/lead.service.js';
 import { LeadReducer } from '../lead/lead-reducer.js';
 import { recordMismatches } from '../lead/shadow-extractor.js';
 import {
@@ -25,7 +24,7 @@ import {
 } from '../lead/signal-emitter.js';
 import { LeadIntelExtractor, type LeadIntel } from './lead-intel.extractor.js';
 import {
-  toE164IndianMobile,
+  toE164,
   validateEmail,
   validateName,
   validateOrganization,
@@ -522,31 +521,30 @@ function scanConversationMessagesForLeadData(
     }
 
     // --- Phone detection — layered ---
-    // All layers emit E.164 (`+91XXXXXXXXXX`) via `toE164IndianMobile`, which
-    // additionally enforces the 10-digit [6-9]-prefixed Indian mobile rule.
-    // Layer 3/4 previously accepted 8–12 raw digits as a permissive fallback;
-    // the helper now rejects anything that isn't a valid Indian mobile, so
-    // garbage runs (e.g. "191919191919") no longer leak into the lead row.
+    // All layers emit E.164 (`+91XXXXXXXXXX`) via `toE164` defaulted to `+91`
+    // (Indian mobile: 10 digits starting 6-9). This scanner runs at message
+    // layer — too low to thread tenant context; tenants targeting other
+    // countries should rely on the LLM extractor which is already tenant-aware.
     //
     // Layer 1: strict 10-digit Indian mobile, anchored with digit-boundary
     // lookarounds so we don't silently truncate longer garbage runs (e.g.
     // "191919191919" must NOT match as "9191919191" from offset 1).
     if (!phone) {
       const phoneMatch = content.match(/(?<!\d)(?:\+91[\s-]?)?([6-9]\d{9})(?!\d)/);
-      if (phoneMatch?.[1]) phone = toE164IndianMobile(phoneMatch[1]);
+      if (phoneMatch?.[1]) phone = toE164(phoneMatch[1], '+91');
     }
     // Layer 2: WhatsApp/country-code prefixed — same digit-boundary anchoring.
     if (!phone) {
       const waMatch = content.match(
         /(?:whatsapp|wa)\s*(?:no\.?|number|num)?\s*[:=\-]?\s*\+?(?:91[\s-]?)?(?<!\d)([6-9]\d{9})(?!\d)/i,
       );
-      if (waMatch?.[1]) phone = toE164IndianMobile(waMatch[1]);
+      if (waMatch?.[1]) phone = toE164(waMatch[1], '+91');
     }
     // Layer 3: phone-indicator fallback (captures 8-12 digits after phone-indicator word)
     if (!phone) {
       const ctxMatch = content.match(phoneContextualRegex);
       if (ctxMatch?.[1]) {
-        phone = toE164IndianMobile(ctxMatch[1].replace(/[^\d]/g, ''));
+        phone = toE164(ctxMatch[1].replace(/[^\d]/g, ''), '+91');
       }
     }
     // Layer 4: bare number fallback — short message with a 9-12 digit sequence
@@ -554,7 +552,7 @@ function scanConversationMessagesForLeadData(
     if (!phone && isShortReply) {
       const bareMatch = content.match(/\+?(?:91[\s\-]?)?(\d[\d\s\-]{7,14}\d)/);
       if (bareMatch?.[1]) {
-        phone = toE164IndianMobile(bareMatch[1].replace(/[^\d]/g, ''));
+        phone = toE164(bareMatch[1].replace(/[^\d]/g, ''), '+91');
       }
     }
 
@@ -695,7 +693,6 @@ export class ChatService {
   private readonly knowledgeService: KnowledgeService;
   private readonly orderTrackingService: OrderTrackingService;
   private readonly usageService: UsageService;
-  private readonly leadService: LeadService;
   private readonly leadReducer: LeadReducer;
   private readonly leadIntelExtractor: LeadIntelExtractor;
   private productSearchService: {
@@ -717,7 +714,6 @@ export class ChatService {
     this.knowledgeService = new KnowledgeService();
     this.orderTrackingService = new OrderTrackingService();
     this.usageService = new UsageService();
-    this.leadService = new LeadService();
     this.leadReducer = new LeadReducer();
     this.leadIntelExtractor = new LeadIntelExtractor(this.llmProvider);
   }
@@ -1412,174 +1408,105 @@ export class ChatService {
         : detectBulkInquiry(userMessages.map((m) => m.content)) || !!scannedData.organization;
       const isExitIntentNow = intel ? intel.intent.exitIntent : isExitIntent;
 
-      // OOS tagging: require BOTH a user question AND an actually-OOS product
-      // in this turn. Extractor drives intent; catalog stock status is authoritative.
+      // OOS tagging: extractor (or regex fallback) drives user-intent detection;
+      // the reducer AND's this with catalog stock status (authoritative) via the
+      // catalog-sourced intent_oos signal emitted below.
       const hasOosIntent = intel
         ? intel.intent.outOfStockAsk
         : detectOutOfStockContext(productResults, fullContent).length > 0;
-      const hasOosProduct = productResults.some((p) => p.stockStatus === 'out_of_stock');
-      const oosTagged = hasOosIntent && hasOosProduct;
 
       // Retroactive handoff flag — if the extractor says the user asked for a
       // human but the pre-stream regex didn't catch it, flag the conversation
       // so admin UI surfaces the needs-human badge on the next turn.
       const retroHandoff = intel?.intent.humanHandoff ?? false;
 
-      // --- Write the Lead row ---
+      // --- Write the Lead row via signal emission + reducer. ---
       // Normalize `customerData.phone` through the same validator the scanner
       // uses so the Lead.phone column is uniformly E.164 across ingestion paths
       // (guest via scanner/extractor, logged-in customer via WooCommerce).
-      // Scoring signals: per-turn facts fed to the deterministic lead-scorer.
-      // type/priority are derived from score; no ad-hoc ladder.
-      const hasContact = !!(scannedData.email || scannedData.phone || customerData?.email);
-      const scoringSignals = {
-        bulkInquiry: isBulk,
-        quantity: null as number | null,
-        oosWithContact: oosTagged && hasContact,
-        handoffRequested: retroHandoff,
-        exitIntentWithContact: isExitIntentNow && hasContact,
-        llmConfidence: intel?.confidence ?? 'high',
+
+      // --- Signal-driven path: emit per-source signals, let the reducer
+      // reconcile them into the Lead row. Emitters are individually wrapped —
+      // a DB hiccup on one source must not block the others or prevent the
+      // reducer run.
+      const emitCtx = {
+        tenantId,
+        conversationId,
+        turnIndex: allMessages.length,
       };
 
-      const leadTags: string[] = [];
-      if (isBulk) leadTags.push('bulk_inquiry');
-      if (oosTagged) leadTags.push('out_of_stock');
-      if (isExitIntentNow) leadTags.push('exit_intent');
+      const normalizedCustomerPhone = customerData?.phone
+        ? (validatePhone(customerData.phone) ?? undefined)
+        : undefined;
 
-      const reducerEnabled = parseEnv().LEAD_REDUCER_ENABLED === '1';
-
-      if (reducerEnabled) {
-        // --- Signal-driven path (Phase 3): emit per-source signals, let the
-        // reducer reconcile them into the Lead row. Emitters are individually
-        // wrapped — a DB hiccup on one source must not block the others or
-        // prevent the reducer run.
-        const emitCtx = {
-          tenantId,
-          conversationId,
-          turnIndex: allMessages.length,
-        };
-
-        const normalizedCustomerPhone = customerData?.phone
-          ? (validatePhone(customerData.phone) ?? undefined)
-          : undefined;
-
-        await Promise.all([
-          emitLlmSignals(emitCtx, intel).catch((err) =>
-            logger.warn({ err, conversationId }, 'emitLlmSignals failed'),
-          ),
-          emitRegexSignals(emitCtx, {
-            email: scannedData.email,
-            phone: scannedData.phone,
-            name: scannedData.name,
-            organization: scannedData.organization,
-            productInterests: scannedData.productInterests,
-          }).catch((err) =>
-            logger.warn({ err, conversationId }, 'emitRegexSignals failed'),
-          ),
-          emitCatalogSignals(emitCtx, {
-            productResults: productResults.map((p) => ({
-              id: p.id,
-              name: p.name,
-              stockStatus: p.stockStatus ?? null,
-            })),
-            oosIntent: hasOosIntent,
-          }).catch((err) =>
-            logger.warn({ err, conversationId }, 'emitCatalogSignals failed'),
-          ),
-          emitIdentitySignals(
-            emitCtx,
-            customerData?.email
-              ? {
-                  wcCustomerId: customerData.id,
-                  email: customerData.email,
-                  firstName: customerData.firstName,
-                  lastName: customerData.lastName,
-                  phone: normalizedCustomerPhone,
-                }
-              : undefined,
-          ).catch((err) =>
-            logger.warn({ err, conversationId }, 'emitIdentitySignals failed'),
-          ),
-          emitMetaSignals(emitCtx, {
-            bulkInquiry: isBulk,
-            exitIntent: isExitIntentNow,
-            handoffRequested: retroHandoff,
-            oosAsk: hasOosIntent,
-          }).catch((err) =>
-            logger.warn({ err, conversationId }, 'emitMetaSignals failed'),
-          ),
-        ]);
-
-        // Reducer itself swallows errors and returns null on failure.
-        await this.leadReducer.rebuild(tenantId, conversationId, visitorId, webhookUrl);
-
-        // --- Shadow extraction: log LLM/regex disagreements for tuning. ---
-        // When the primary path used the LLM, `scannedData` is the LLM-mapped
-        // result — to compare, we rerun the cheap regex scan here. When the
-        // LLM failed and `scannedData` IS already the regex scan, reuse it.
-        const regexIntelForShadow = intel
-          ? scanConversationMessagesForLeadData(userMessages)
-          : scannedData;
-        await recordMismatches({
-          tenantId,
-          conversationId,
-          turnIndex: allMessages.length,
-          llmIntel: intel,
-          regexIntel: {
-            email: regexIntelForShadow.email,
-            phone: regexIntelForShadow.phone,
-            name: regexIntelForShadow.name,
-          },
-        });
-      } else if (customerData?.email) {
-        // --- Legacy direct-capture path (feature flag off). ---
-        const normalizedCustomerPhone = validatePhone(customerData.phone) ?? undefined;
-        await this.leadService.capture({
-          tenantId,
-          conversationId,
-          visitorId,
-          email: customerData.email,
-          name: customerData.firstName
-            ? `${customerData.firstName}${customerData.lastName ? ` ${customerData.lastName}` : ''}`
-            : undefined,
-          phone: normalizedCustomerPhone,
-          source: 'auto_customer',
+      await Promise.all([
+        emitLlmSignals(emitCtx, intel).catch((err) =>
+          logger.warn({ err, conversationId }, 'emitLlmSignals failed'),
+        ),
+        emitRegexSignals(emitCtx, {
+          email: scannedData.email,
+          phone: scannedData.phone,
+          name: scannedData.name,
+          organization: scannedData.organization,
           productInterests: scannedData.productInterests,
-          tags: leadTags,
-          webhookUrl,
-          ...scoringSignals,
-          customerData: {
-            wcCustomerId: customerData.id,
-            firstName: customerData.firstName,
-            lastName: customerData.lastName,
-            email: customerData.email,
-            phone: normalizedCustomerPhone,
-          },
-        });
-      } else {
-        // Skip creating a totally-warm noise lead: no contact, no org, no products.
-        const hasAnySignal =
-          hasContact ||
-          !!scannedData.organization ||
-          scannedData.productInterests.length > 0;
+        }).catch((err) =>
+          logger.warn({ err, conversationId }, 'emitRegexSignals failed'),
+        ),
+        emitCatalogSignals(emitCtx, {
+          productResults: productResults.map((p) => ({
+            id: p.id,
+            name: p.name,
+            stockStatus: p.stockStatus ?? null,
+          })),
+          oosIntent: hasOosIntent,
+        }).catch((err) =>
+          logger.warn({ err, conversationId }, 'emitCatalogSignals failed'),
+        ),
+        emitIdentitySignals(
+          emitCtx,
+          customerData?.email
+            ? {
+                wcCustomerId: customerData.id,
+                email: customerData.email,
+                firstName: customerData.firstName,
+                lastName: customerData.lastName,
+                phone: normalizedCustomerPhone,
+              }
+            : undefined,
+        ).catch((err) =>
+          logger.warn({ err, conversationId }, 'emitIdentitySignals failed'),
+        ),
+        emitMetaSignals(emitCtx, {
+          bulkInquiry: isBulk,
+          exitIntent: isExitIntentNow,
+          handoffRequested: retroHandoff,
+          oosAsk: hasOosIntent,
+        }).catch((err) =>
+          logger.warn({ err, conversationId }, 'emitMetaSignals failed'),
+        ),
+      ]);
 
-        if (hasAnySignal) {
-          await this.leadService.capture({
-            tenantId,
-            conversationId,
-            visitorId,
-            email: scannedData.email ?? undefined,
-            name: scannedData.name ?? undefined,
-            organization: scannedData.organization ?? undefined,
-            phone: scannedData.phone ?? undefined,
-            tags: leadTags,
-            productInterests: scannedData.productInterests,
-            interestedProduct: scannedData.productInterests[0],
-            webhookUrl,
-            ...scoringSignals,
-          });
-        }
-      }
+      // Reducer itself swallows errors and returns null on failure.
+      await this.leadReducer.rebuild(tenantId, conversationId, visitorId, webhookUrl);
+
+      // --- Shadow extraction: log LLM/regex disagreements for tuning. ---
+      // When the primary path used the LLM, `scannedData` is the LLM-mapped
+      // result — to compare, we rerun the cheap regex scan here. When the
+      // LLM failed and `scannedData` IS already the regex scan, reuse it.
+      const regexIntelForShadow = intel
+        ? scanConversationMessagesForLeadData(userMessages)
+        : scannedData;
+      await recordMismatches({
+        tenantId,
+        conversationId,
+        turnIndex: allMessages.length,
+        llmIntel: intel,
+        regexIntel: {
+          email: regexIntelForShadow.email,
+          phone: regexIntelForShadow.phone,
+          name: regexIntelForShadow.name,
+        },
+      });
 
       // --- Mark conversation metadata flags ---
       // Fresh-read just before the write so we merge with any flags written

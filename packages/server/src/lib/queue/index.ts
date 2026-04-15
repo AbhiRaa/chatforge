@@ -7,6 +7,7 @@ export const QUEUE_NAMES = {
   ANALYTICS_AGGREGATION: 'analytics-aggregation',
   USAGE_FLUSH: 'usage-flush',
   WEBHOOK: 'webhook',
+  LEAD_DECAY: 'lead-decay',
 } as const;
 
 let connection: { host: string; port: number } | undefined;

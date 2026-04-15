@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { register } from 'prom-client';
 
 const mockCreateMany = vi.fn();
 
@@ -29,6 +30,7 @@ import {
   emitMetaSignals,
   emitRegexSignals,
 } from '../signal-emitter.js';
+import { leadSignalEmittedTotal } from '../../../middleware/metrics.js';
 
 const CTX = { tenantId: 'tenant-1', conversationId: 'conv-1', turnIndex: 3 };
 
@@ -59,6 +61,7 @@ function lastCallData(): Array<{
 
 beforeEach(() => {
   vi.clearAllMocks();
+  register.resetMetrics();
   mockCreateMany.mockImplementation(async ({ data }: { data: unknown[] }) => ({
     count: data.length,
   }));
@@ -330,5 +333,36 @@ describe('dedup', () => {
 
     expect(secondCount).toBe(0);
     expect(lastCallData()[0]?.dedupKey).toBe(firstKey);
+  });
+});
+
+describe('metrics', () => {
+  it('increments leadSignalEmittedTotal once per surviving signal, labelled by source/type', async () => {
+    await emitRegexSignals(CTX, {
+      email: 'a@b.com',
+      phone: '+919876543210',
+      name: null,
+      organization: null,
+      productInterests: ['stethoscope'],
+    });
+
+    const metric = await leadSignalEmittedTotal.get();
+    const regexEmail = metric.values.find(
+      (v) =>
+        v.labels['tenant_id'] === 'tenant-1' &&
+        v.labels['source'] === 'regex' &&
+        v.labels['signal_type'] === 'email',
+    );
+    const regexPhone = metric.values.find(
+      (v) =>
+        v.labels['source'] === 'regex' && v.labels['signal_type'] === 'phone',
+    );
+    const regexProduct = metric.values.find(
+      (v) =>
+        v.labels['source'] === 'regex' && v.labels['signal_type'] === 'product',
+    );
+    expect(regexEmail?.value).toBe(1);
+    expect(regexPhone?.value).toBe(1);
+    expect(regexProduct?.value).toBe(1);
   });
 });

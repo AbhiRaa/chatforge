@@ -1,10 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { register } from 'prom-client';
 
 vi.mock('../../../config/env.js', () => ({
   parseEnv: () => ({
     LLM_PROVIDER: 'openai' as const,
     OPENAI_API_KEY: 'test-key',
-    LEAD_REDUCER_ENABLED: '1',
     CONVERSATION_INACTIVITY_MS: 30 * 60 * 1000,
   }),
 }));
@@ -28,6 +28,7 @@ const mockLeadFindFirst = vi.fn();
 const mockLeadCreate = vi.fn();
 const mockLeadUpdate = vi.fn();
 const mockLeadAuditLogCreate = vi.fn();
+const mockTenantFindUnique = vi.fn();
 
 vi.mock('../../../config/database.js', () => ({
   getDatabase: () => ({
@@ -38,6 +39,7 @@ vi.mock('../../../config/database.js', () => ({
       update: mockLeadUpdate,
     },
     leadAuditLog: { create: mockLeadAuditLogCreate },
+    tenant: { findUnique: mockTenantFindUnique },
   }),
 }));
 
@@ -52,6 +54,10 @@ vi.mock('../webhook.worker.js', () => ({
 }));
 
 import { LeadReducer } from '../lead-reducer.js';
+import {
+  leadCapturedTotal,
+  leadReducerRebuildDuration,
+} from '../../../middleware/metrics.js';
 
 type Signal = {
   id: string;
@@ -80,10 +86,13 @@ describe('LeadReducer', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    register.resetMetrics();
     idCounter = 0;
     reducer = new LeadReducer();
     mockLeadFindFirst.mockResolvedValue(null);
     mockLeadAuditLogCreate.mockResolvedValue({});
+    mockTenantFindUnique.mockResolvedValue(null);
+    mockTenantFindUnique.mockResolvedValue({ config: null });
     mockLeadCreate.mockImplementation((args: { data: Record<string, unknown> }) =>
       Promise.resolve({
         id: args.data['id'],
@@ -491,6 +500,179 @@ describe('LeadReducer', () => {
     expect(mockLeadCreate).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({ type: 'customer' }),
+      }),
+    );
+  });
+
+  it('metrics: increments leadCapturedTotal and observes rebuild duration on success', async () => {
+    mockLeadSignalFindMany.mockResolvedValue([
+      sig({
+        source: 'regex',
+        signalType: 'email',
+        value: { email: 'a@b.com' },
+        confidence: 0.8,
+      }),
+    ]);
+
+    await reducer.rebuild('tenant-metric', 'conv-1', 'visitor-1');
+
+    const captured = await leadCapturedTotal.get();
+    const hit = captured.values.find((v) => v.labels['tenant_id'] === 'tenant-metric');
+    expect(hit?.value).toBe(1);
+
+    const durHist = await leadReducerRebuildDuration.get();
+    const count = durHist.values.find(
+      (v) =>
+        v.labels['tenant_id'] === 'tenant-metric' &&
+        v.metricName === 'lead_reducer_rebuild_duration_seconds_count',
+    );
+    expect(count?.value).toBe(1);
+  });
+
+  it('metrics: does NOT observe duration when signals is empty (early-exit path)', async () => {
+    mockLeadSignalFindMany.mockResolvedValue([]);
+
+    await reducer.rebuild('tenant-empty', 'conv-e', 'visitor-e');
+
+    const durHist = await leadReducerRebuildDuration.get();
+    const count = durHist.values.find(
+      (v) =>
+        v.labels['tenant_id'] === 'tenant-empty' &&
+        v.metricName === 'lead_reducer_rebuild_duration_seconds_count',
+    );
+    // undefined or 0 — no observation landed
+    expect(count?.value ?? 0).toBe(0);
+  });
+
+  it('sets lastActivityAt on lead create', async () => {
+    mockLeadSignalFindMany.mockResolvedValue([
+      sig({
+        source: 'regex',
+        signalType: 'email',
+        value: { email: 'a@b.com' },
+        confidence: 0.8,
+      }),
+    ]);
+
+    await reducer.rebuild('tenant-1', 'conv-1', 'visitor-1');
+
+    expect(mockLeadCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ lastActivityAt: expect.any(Date) }),
+      }),
+    );
+  });
+
+  it('sets lastActivityAt on lead update', async () => {
+    mockLeadSignalFindMany.mockResolvedValue([
+      sig({
+        source: 'regex',
+        signalType: 'email',
+        value: { email: 'a@b.com' },
+        confidence: 0.8,
+      }),
+    ]);
+    mockLeadFindFirst.mockResolvedValue({
+      id: 'existing-lead',
+      tenantId: 'tenant-1',
+      email: 'a@b.com',
+      phone: null,
+      name: null,
+      organization: null,
+      productInterests: [],
+      tags: [],
+      visitorId: 'visitor-1',
+      interestedProduct: null,
+      webhookStatus: 'none',
+      webhookRetryCount: 0,
+      lastActivityAt: new Date('2025-01-01T00:00:00Z'),
+    });
+    mockLeadUpdate.mockResolvedValue({
+      id: 'existing-lead',
+      tenantId: 'tenant-1',
+      email: 'a@b.com',
+      type: 'warm',
+      priority: 'low',
+      score: 15,
+      tags: [],
+      productInterests: [],
+    });
+
+    await reducer.rebuild('tenant-1', 'conv-1', 'visitor-1');
+
+    expect(mockLeadUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ lastActivityAt: expect.any(Date) }),
+      }),
+    );
+  });
+
+  it('applies tenant-scoped scoringWeights from tenant.config', async () => {
+    // Default email weight is 15; override to 30 → score for email-only lead doubles.
+    mockTenantFindUnique.mockResolvedValue({
+      config: { scoringWeights: { email: 30 } },
+    });
+    mockLeadSignalFindMany.mockResolvedValue([
+      sig({
+        source: 'regex',
+        signalType: 'email',
+        value: { email: 'a@b.com' },
+        confidence: 0.8,
+      }),
+    ]);
+
+    await reducer.rebuild('tenant-weighted', 'conv-1', 'visitor-1');
+
+    expect(mockLeadCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ score: 30 }),
+      }),
+    );
+  });
+
+  it('passes staleAgeDays from existing lead lastActivityAt into the scorer', async () => {
+    // Existing lead with lastActivityAt 45 days ago triggers the 0.5× multiplier.
+    // Fresh signals produce email (15pts) → 15 × 0.5 = 8 (rounded).
+    const fortyFiveDaysAgo = new Date(Date.now() - 45 * 24 * 60 * 60 * 1000);
+    mockLeadSignalFindMany.mockResolvedValue([
+      sig({
+        source: 'regex',
+        signalType: 'email',
+        value: { email: 'a@b.com' },
+        confidence: 0.8,
+      }),
+    ]);
+    mockLeadFindFirst.mockResolvedValue({
+      id: 'existing-decay',
+      tenantId: 'tenant-1',
+      email: null,
+      phone: null,
+      name: null,
+      organization: null,
+      productInterests: [],
+      tags: [],
+      visitorId: 'visitor-1',
+      interestedProduct: null,
+      webhookStatus: 'none',
+      webhookRetryCount: 0,
+      lastActivityAt: fortyFiveDaysAgo,
+    });
+    mockLeadUpdate.mockResolvedValue({
+      id: 'existing-decay',
+      tenantId: 'tenant-1',
+      email: 'a@b.com',
+      type: 'warm',
+      priority: 'low',
+      score: 8,
+      tags: [],
+      productInterests: [],
+    });
+
+    await reducer.rebuild('tenant-1', 'conv-1', 'visitor-1');
+
+    expect(mockLeadUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ score: Math.round(15 * 0.5) }),
       }),
     );
   });

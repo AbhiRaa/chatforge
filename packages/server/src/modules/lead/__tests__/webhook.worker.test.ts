@@ -1,12 +1,15 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { Job } from 'bullmq';
+import { register } from 'prom-client';
 
 const mockLeadUpdate = vi.fn();
+const mockLeadFindUnique = vi.fn();
 
 vi.mock('../../../config/database.js', () => ({
   getDatabase: () => ({
     lead: {
       update: mockLeadUpdate,
+      findUnique: mockLeadFindUnique,
     },
   }),
 }));
@@ -37,6 +40,7 @@ import {
   setOnDeadHook,
   type WebhookJobData,
 } from '../webhook.worker.js';
+import { leadWebhookDeliveryDuration } from '../../../middleware/metrics.js';
 
 function createMockJob(data: WebhookJobData, attemptsMade: number = 0): Job<WebhookJobData> {
   return {
@@ -63,7 +67,9 @@ const sampleData: WebhookJobData = {
 describe('webhook.worker', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    register.resetMetrics();
     for (const key of Object.keys(workerListeners)) delete workerListeners[key];
+    mockLeadFindUnique.mockResolvedValue({ tenantId: 'tenant-1' });
   });
 
   describe('processWebhookDelivery', () => {
@@ -72,8 +78,18 @@ describe('webhook.worker', () => {
       global.fetch = mockFetch;
       mockLeadUpdate.mockResolvedValue({});
 
-      const job = createMockJob(sampleData);
+      const job = createMockJob({ ...sampleData, enqueuedAt: Date.now() - 250 });
       await processWebhookDelivery(job);
+
+      // Metric: observation with outcome=delivered is present for tenant-1.
+      const histo = await leadWebhookDeliveryDuration.get();
+      const delivered = histo.values.find(
+        (v) =>
+          v.labels['outcome'] === 'delivered' &&
+          v.labels['tenant_id'] === 'tenant-1' &&
+          v.metricName === 'lead_webhook_delivery_duration_seconds_count',
+      );
+      expect(delivered?.value).toBe(1);
 
       // Fetch payload includes score + scoreBreakdown + Idempotency-Key header.
       expect(mockFetch).toHaveBeenCalledTimes(1);
@@ -186,7 +202,10 @@ describe('webhook.worker', () => {
       expect(jobId).toBe('job-1');
       expect(mockQueueAdd).toHaveBeenCalledWith(
         'webhook-delivery',
-        sampleData,
+        expect.objectContaining({
+          ...sampleData,
+          enqueuedAt: expect.any(Number),
+        }),
         {
           attempts: 3,
           backoff: { type: 'exponential', delay: 1000 },
@@ -203,7 +222,8 @@ describe('webhook.worker', () => {
 
   describe('terminal failure (dead)', () => {
     it('marks webhook_status=dead and invokes onDeadHook after max retries', async () => {
-      mockLeadUpdate.mockResolvedValue({});
+      // Update returns tenantId so the dead path can label metrics.
+      mockLeadUpdate.mockResolvedValue({ tenantId: 'tenant-1' });
       const deadSpy = vi.fn();
       setOnDeadHook(deadSpy);
 
@@ -211,7 +231,10 @@ describe('webhook.worker', () => {
       const failedHandler = workerListeners['failed'];
       expect(failedHandler).toBeDefined();
 
-      const terminalJob = createMockJob(sampleData, 3);
+      const terminalJob = createMockJob(
+        { ...sampleData, enqueuedAt: Date.now() - 1000 },
+        3,
+      );
       failedHandler!(terminalJob, new Error('Timed out after 3 tries'));
 
       // The handler schedules an async update — flush microtasks.
@@ -233,11 +256,23 @@ describe('webhook.worker', () => {
       expect(deadSpy).toHaveBeenCalledWith(
         expect.objectContaining({
           id: 'lead-1',
+          tenantId: 'tenant-1',
           email: 'user@test.com',
           webhookUrl: 'https://hooks.example.com/leads',
           lastError: 'Timed out after 3 tries',
+          retryCount: 3,
         }),
       );
+
+      // Metric: outcome=dead observation is present for tenant-1.
+      const histo = await leadWebhookDeliveryDuration.get();
+      const dead = histo.values.find(
+        (v) =>
+          v.labels['outcome'] === 'dead' &&
+          v.labels['tenant_id'] === 'tenant-1' &&
+          v.metricName === 'lead_webhook_delivery_duration_seconds_count',
+      );
+      expect(dead?.value).toBe(1);
 
       // Reset hook for other tests.
       setOnDeadHook(() => {});

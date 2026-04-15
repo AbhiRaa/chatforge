@@ -3,12 +3,16 @@ import pino from 'pino';
 
 import { getDatabase } from '../../config/database.js';
 import {
+  leadCapturedTotal,
+  leadReducerRebuildDuration,
+} from '../../middleware/metrics.js';
+import {
   validateEmail,
   validateName,
   validateOrganization,
   validatePhone,
 } from '../chat/lead-intel.validators.js';
-import { computeScore, type LlmConfidence } from './lead-scorer.js';
+import { computeScore, getTenantScoringWeights, type LlmConfidence } from './lead-scorer.js';
 import { enqueueWebhook } from './webhook.worker.js';
 
 const logger = pino({ name: 'lead-reducer' });
@@ -65,6 +69,9 @@ export class LeadReducer {
     visitorId?: string,
     webhookUrl?: string,
   ): Promise<import('@prisma/client').Lead | null> {
+    // Only observe duration on the successful, non-early-exit path — started
+    // here, ended once we have a lead to return.
+    const endTimer = leadReducerRebuildDuration.startTimer({ tenant_id: tenantId });
     try {
       const db = getDatabase();
 
@@ -95,22 +102,6 @@ export class LeadReducer {
         !!reconciled.email || !!reconciled.phone || !!reconciled.organization;
       const llmConfidence = modeLlmConfidence(signals);
 
-      const scoring = computeScore({
-        email: reconciled.email,
-        phone: reconciled.phone,
-        name: reconciled.name,
-        organization: reconciled.organization,
-        wcCustomer: reconciled.wcCustomer,
-        bulkInquiry: reconciled.bulkInquiry,
-        quantity: null,
-        oosWithContact: reconciled.oosIntent && hasAnyContact,
-        productInterestCount: reconciled.productInterests.length,
-        handoffRequested: reconciled.handoffRequested,
-        exitIntentWithContact: reconciled.exitIntent && hasAnyContact,
-        llmConfidence,
-        staleAgeDays: 0,
-      });
-
       // Dedup: visitorId first (same visitor across conversations), then email.
       let existing = null as Awaited<ReturnType<typeof db.lead.findFirst>> | null;
       if (visitorId) {
@@ -121,6 +112,51 @@ export class LeadReducer {
           where: { email: reconciled.email, tenantId },
         });
       }
+
+      // Resolve per-tenant scoring weight overrides from tenant.config JSON.
+      // Missing tenant or malformed config falls through to defaults.
+      let tenantWeights: ReturnType<typeof getTenantScoringWeights> = undefined;
+      try {
+        const tenant = await db.tenant.findUnique({
+          where: { id: tenantId },
+          select: { config: true },
+        });
+        tenantWeights = getTenantScoringWeights(tenant?.config);
+      } catch (err) {
+        logger.warn({ err, tenantId }, 'Failed to load tenant config for scoring weights');
+      }
+
+      // Stale-age: measured from the existing lead's lastActivityAt. This is
+      // the first path that actually surfaces a live decay signal — prior
+      // writes always passed 0.
+      const staleAgeDays = existing?.lastActivityAt
+        ? Math.max(
+            0,
+            Math.floor(
+              (Date.now() - new Date(existing.lastActivityAt).getTime()) /
+                (24 * 60 * 60 * 1000),
+            ),
+          )
+        : 0;
+
+      const scoring = computeScore(
+        {
+          email: reconciled.email,
+          phone: reconciled.phone,
+          name: reconciled.name,
+          organization: reconciled.organization,
+          wcCustomer: reconciled.wcCustomer,
+          bulkInquiry: reconciled.bulkInquiry,
+          quantity: null,
+          oosWithContact: reconciled.oosIntent && hasAnyContact,
+          productInterestCount: reconciled.productInterests.length,
+          handoffRequested: reconciled.handoffRequested,
+          exitIntentWithContact: reconciled.exitIntent && hasAnyContact,
+          llmConfidence,
+          staleAgeDays,
+        },
+        tenantWeights,
+      );
 
       let lead: import('@prisma/client').Lead;
       let created = false;
@@ -155,6 +191,7 @@ export class LeadReducer {
             priority: scoring.priority as string,
             score: scoring.score,
             scoreBreakdown: scoring.breakdown as unknown as object,
+            lastActivityAt: new Date(),
           },
         });
       } else {
@@ -176,6 +213,7 @@ export class LeadReducer {
             priority: scoring.priority as string,
             score: scoring.score,
             scoreBreakdown: scoring.breakdown as unknown as object,
+            lastActivityAt: new Date(),
           },
         });
         created = true;
@@ -203,6 +241,30 @@ export class LeadReducer {
       } catch (err) {
         logger.warn({ err, conversationId }, 'Failed to write lead audit log entry');
       }
+
+      // Metric + structured log for the reducer upsert. Fire before the webhook
+      // enqueue so the counter bumps even if the webhook call throws.
+      try {
+        leadCapturedTotal.inc({
+          tenant_id: tenantId,
+          type: scoring.type as string,
+          priority: scoring.priority as string,
+        });
+      } catch (metricErr) {
+        logger.warn({ err: metricErr, tenantId }, 'leadCapturedTotal inc failed');
+      }
+      logger.info(
+        {
+          tenantId,
+          conversationId,
+          leadId: lead.id,
+          created,
+          type: scoring.type,
+          priority: scoring.priority,
+          score: scoring.score,
+        },
+        'lead.captured',
+      );
 
       // Webhook: only enqueue on the create transition — webhook partners
       // expect one POST per lead. The worker advances the lifecycle column
@@ -237,10 +299,11 @@ export class LeadReducer {
         }
       }
 
+      endTimer();
       return lead;
     } catch (err) {
       // NEVER throw out to the caller — chat streaming must be unaffected.
-      logger.error({ err, conversationId, tenantId }, 'LeadReducer.rebuild failed');
+      logger.error({ err, conversationId, tenantId }, 'lead.reducer.failure');
       return null;
     }
   }

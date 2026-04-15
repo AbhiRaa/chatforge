@@ -32,7 +32,6 @@ vi.mock('../../../config/env.js', () => ({
     EMBEDDING_PROVIDER: 'openai' as const,
     EMBEDDING_MODEL: 'text-embedding-3-small',
     CONVERSATION_INACTIVITY_MS: 30 * 60 * 1000,
-    LEAD_REDUCER_ENABLED: '1',
   }),
 }));
 
@@ -134,6 +133,8 @@ const mockLeadUpdate = vi.fn(
 );
 const mockLeadAuditLogCreate = vi.fn().mockResolvedValue({});
 
+const mockTenantFindUnique = vi.fn().mockResolvedValue({ config: null });
+
 vi.mock('../../../config/database.js', () => ({
   getDatabase: () => ({
     leadSignal: {
@@ -146,6 +147,7 @@ vi.mock('../../../config/database.js', () => ({
       update: mockLeadUpdate,
     },
     leadAuditLog: { create: mockLeadAuditLogCreate },
+    tenant: { findUnique: mockTenantFindUnique },
   }),
 }));
 

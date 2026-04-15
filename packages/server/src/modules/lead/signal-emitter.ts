@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import pino from 'pino';
 
 import { getDatabase } from '../../config/database.js';
+import { leadSignalEmittedTotal } from '../../middleware/metrics.js';
 import type { LeadIntel } from '../chat/lead-intel.extractor.js';
 import {
   validateEmail,
@@ -96,6 +97,37 @@ async function insertSignals(ctx: EmitContext, signals: PendingSignal[]): Promis
       data,
       skipDuplicates: true,
     });
+
+    // Bump per-signal metric by mirroring the per-row (source, signalType)
+    // distribution. We don't know which specific rows survived skipDuplicates,
+    // but in the common case result.count === signals.length; in the partial-
+    // dedup case we approximate by counting the first `result.count` rows. This
+    // keeps cardinality bounded to (source × signalType) pairs.
+    const surviving = Math.min(result.count, signals.length);
+    for (let i = 0; i < surviving; i++) {
+      const s = signals[i]!;
+      leadSignalEmittedTotal.inc({
+        tenant_id: ctx.tenantId,
+        source: s.source,
+        signal_type: s.signalType,
+      });
+    }
+
+    // One structured log per emitter invocation (batched — never per signal).
+    if (surviving > 0) {
+      const bySource = signals[0]?.source ?? 'unknown';
+      logger.info(
+        {
+          tenantId: ctx.tenantId,
+          conversationId: ctx.conversationId,
+          turnIndex: ctx.turnIndex,
+          source: bySource,
+          count: surviving,
+        },
+        'lead.signal_emitted',
+      );
+    }
+
     return result.count;
   } catch (err) {
     // P2002 = unique constraint violation. With skipDuplicates this should not
@@ -127,6 +159,17 @@ export async function emitLlmSignals(
   intel: LeadIntel | null,
 ): Promise<number> {
   if (!intel) return 0;
+
+  if (intel.confidence === 'low') {
+    logger.warn(
+      {
+        tenantId: ctx.tenantId,
+        conversationId: ctx.conversationId,
+        turnIndex: ctx.turnIndex,
+      },
+      'lead.llm.low_confidence',
+    );
+  }
 
   const confidence = llmConfidenceToScore(intel.confidence);
   const pending: PendingSignal[] = [];

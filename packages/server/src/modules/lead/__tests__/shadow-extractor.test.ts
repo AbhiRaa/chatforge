@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { register } from 'prom-client';
 
 const { mockCreate } = vi.hoisted(() => ({
   mockCreate: vi.fn(),
@@ -30,6 +31,7 @@ vi.mock('@chatforge/core', async () => {
 
 import type { LeadIntel } from '../../chat/lead-intel.extractor.js';
 import { recordMismatches } from '../shadow-extractor.js';
+import { leadSignalMismatchTotal } from '../../../middleware/metrics.js';
 
 const CTX = { tenantId: 'tenant-1', conversationId: 'conv-1', turnIndex: 4 };
 
@@ -54,6 +56,7 @@ function makeIntel(partial: Partial<LeadIntel>): LeadIntel {
 beforeEach(() => {
   mockCreate.mockReset();
   mockCreate.mockResolvedValue({});
+  register.resetMetrics();
 });
 
 describe('recordMismatches', () => {
@@ -180,6 +183,28 @@ describe('recordMismatches', () => {
         regexIntel: { email: 'c@d.com' },
       }),
     ).resolves.toBeUndefined();
+  });
+
+  it('increments leadSignalMismatchTotal per field on each recorded mismatch', async () => {
+    await recordMismatches({
+      ...CTX,
+      llmIntel: makeIntel({
+        email: 'a@b.com',
+        phone: '9876543210',
+        confidence: 'high',
+      }),
+      regexIntel: { email: 'c@d.com', phone: '1111111111' },
+    });
+
+    const metric = await leadSignalMismatchTotal.get();
+    const email = metric.values.find(
+      (v) => v.labels['tenant_id'] === 'tenant-1' && v.labels['field'] === 'email',
+    );
+    const phone = metric.values.find(
+      (v) => v.labels['tenant_id'] === 'tenant-1' && v.labels['field'] === 'phone',
+    );
+    expect(email?.value).toBe(1);
+    expect(phone?.value).toBe(1);
   });
 
   it('handles null llmIntel (LLM extractor failed)', async () => {

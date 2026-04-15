@@ -1,5 +1,6 @@
 import type { PrismaClient } from '@prisma/client';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { register } from 'prom-client';
 
 import type { EmbeddingProvider } from '../../../lib/embedding/types.js';
 import type { VectorStore, VectorSearchResult } from '../../../lib/vector-store.js';
@@ -16,6 +17,7 @@ vi.mock('pino', () => {
 });
 
 import { ProductSearchService, type ProductSearchResult } from '../productSearch.service.js';
+import { leadCatalogMissTotal } from '../../../middleware/metrics.js';
 
 interface MockProductRow {
   id: string;
@@ -120,6 +122,7 @@ describe('ProductSearchService', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    register.resetMetrics();
     mockEmbeddingProvider = createMockEmbeddingProvider();
     mockVectorStore = createMockVectorStore();
     mockDb = createMockDb();
@@ -347,6 +350,11 @@ describe('ProductSearchService', () => {
         expect.objectContaining({ tenantId: 'tenant-miss', query: 'stethoscope 5870' }),
         expect.stringContaining('lead.catalog_miss'),
       );
+
+      // Metric: leadCatalogMissTotal incremented for this tenant.
+      const metric = await leadCatalogMissTotal.get();
+      const hit = metric.values.find((v) => v.labels['tenant_id'] === 'tenant-miss');
+      expect(hit?.value).toBe(1);
     });
 
     it('does NOT log catalog_miss when product chunks are present', async () => {

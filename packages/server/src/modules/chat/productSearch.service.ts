@@ -4,6 +4,7 @@ import pino from 'pino';
 import { getDatabase } from '../../config/database.js';
 import type { EmbeddingProvider } from '../../lib/embedding/types.js';
 import type { VectorStore } from '../../lib/vector-store.js';
+import { leadCatalogMissTotal } from '../../middleware/metrics.js';
 
 const logger = pino({ name: 'product-search' });
 
@@ -50,6 +51,11 @@ export class ProductSearchService {
     const productChunks = results.filter((r) => r.metadata['productId'] != null);
 
     if (productChunks.length === 0) {
+      try {
+        leadCatalogMissTotal.inc({ tenant_id: tenantId });
+      } catch {
+        // metrics should never crash the search path
+      }
       logger.warn(
         { tenantId, query, retrievedChunks: results.length },
         'lead.catalog_miss: product intent detected but no product chunks matched',

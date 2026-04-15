@@ -2,6 +2,7 @@ import { generateId } from '@chatforge/core';
 import pino from 'pino';
 
 import { getDatabase } from '../../config/database.js';
+import { leadSignalMismatchTotal } from '../../middleware/metrics.js';
 import type { LeadIntel } from '../chat/lead-intel.extractor.js';
 import { validateName } from '../chat/lead-intel.validators.js';
 
@@ -98,14 +99,20 @@ export async function recordMismatches(input: RecordMismatchesInput): Promise<vo
         },
       });
 
-      logger.info(
+      try {
+        leadSignalMismatchTotal.inc({ tenant_id: tenantId, field });
+      } catch {
+        // metric inc must never crash the shadow path
+      }
+
+      logger.warn(
         { tenantId, conversationId, turnIndex, field, resolvedTo },
-        'Lead signal mismatch recorded',
+        'lead.signal.mismatch',
       );
     } catch (err) {
-      logger.warn(
+      logger.error(
         { err, tenantId, conversationId, turnIndex, field },
-        'Failed to record lead signal mismatch',
+        'lead.extractor.failure',
       );
     }
   }
