@@ -2,6 +2,18 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 import type { EmbeddingProvider } from '../../../lib/embedding/types.js';
 import type { VectorStore, VectorSearchResult } from '../../../lib/vector-store.js';
+
+const { warnMock } = vi.hoisted(() => ({ warnMock: vi.fn() }));
+vi.mock('pino', () => {
+  const factory = () => ({
+    warn: warnMock,
+    info: vi.fn(),
+    error: vi.fn(),
+    debug: vi.fn(),
+  });
+  return { default: factory, pino: factory };
+});
+
 import { ProductSearchService, type ProductSearchResult } from '../productSearch.service.js';
 
 function createMockEmbeddingProvider(): EmbeddingProvider {
@@ -223,6 +235,35 @@ describe('ProductSearchService', () => {
       expect(mockVectorStore.search).toHaveBeenCalledWith(
         expect.objectContaining({ topK: 15 }),
       );
+    });
+
+    it('logs lead.catalog_miss when no product chunks match', async () => {
+      warnMock.mockClear();
+      const faqChunk: VectorSearchResult = {
+        id: 'chunk-faq',
+        documentId: 'doc-faq',
+        score: 0.9,
+        content: 'FAQ content',
+        metadata: { title: 'FAQ', chunkIndex: 0 }, // no productId
+      };
+      vi.mocked(mockVectorStore.search).mockResolvedValue([faqChunk]);
+
+      const results = await service.searchProducts('tenant-miss', 'stethoscope 5870');
+
+      expect(results).toEqual([]);
+      expect(warnMock).toHaveBeenCalledWith(
+        expect.objectContaining({ tenantId: 'tenant-miss', query: 'stethoscope 5870' }),
+        expect.stringContaining('lead.catalog_miss'),
+      );
+    });
+
+    it('does NOT log catalog_miss when product chunks are present', async () => {
+      warnMock.mockClear();
+      vi.mocked(mockVectorStore.search).mockResolvedValue([makeProductChunk()]);
+
+      await service.searchProducts('tenant-1', 'surgical gloves');
+
+      expect(warnMock).not.toHaveBeenCalled();
     });
 
     it('handles content with missing fields gracefully', async () => {

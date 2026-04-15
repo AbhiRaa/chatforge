@@ -1,5 +1,9 @@
+import pino from 'pino';
+
 import type { EmbeddingProvider } from '../../lib/embedding/types.js';
 import type { VectorStore, VectorSearchResult } from '../../lib/vector-store.js';
+
+const logger = pino({ name: 'product-search' });
 
 export interface ProductSearchResult {
   id: string;
@@ -125,6 +129,17 @@ export class ProductSearchService {
     const productResults = results.filter(
       (r) => r.metadata['productId'] != null,
     );
+
+    // Telemetry: caller only invokes searchProducts when product intent is
+    // detected, so an empty result means either the catalog is unsynced for
+    // this query or the query text doesn't match any product embedding. Either
+    // way it's a lead-capture silent-loss signal worth alerting on.
+    if (productResults.length === 0) {
+      logger.warn(
+        { tenantId, query, retrievedChunks: results.length },
+        'lead.catalog_miss: product intent detected but no product chunks matched',
+      );
+    }
 
     const parsed = productResults.map(parseProductFromChunk);
     const deduplicated = deduplicateByProductId(parsed);
