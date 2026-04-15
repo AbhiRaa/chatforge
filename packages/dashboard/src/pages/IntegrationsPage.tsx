@@ -12,6 +12,7 @@ import {
   Badge,
   LoadingSkeleton,
   useToast,
+  ConfirmModal,
 } from '../components/ui/index.js';
 
 interface IntegrationStatus {
@@ -39,6 +40,8 @@ export function IntegrationsPage() {
     consumerSecret: '',
   });
 
+  const [showDisconnect, setShowDisconnect] = useState(false);
+
   const connectMutation = useMutation({
     mutationFn: (data: typeof wooForm) =>
       api.patch(`/tenants/${user?.tenantId}`, {
@@ -52,10 +55,26 @@ export function IntegrationsPage() {
       }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['integrations'] });
+      setWooForm({ siteUrl: '', consumerKey: '', consumerSecret: '' });
       toast.success('WooCommerce connected successfully');
     },
     onError: () => {
       toast.error('Failed to connect WooCommerce');
+    },
+  });
+
+  const disconnectMutation = useMutation({
+    mutationFn: () =>
+      api.patch(`/tenants/${user?.tenantId}`, {
+        config: { woocommerce: null },
+      }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['integrations'] });
+      setShowDisconnect(false);
+      toast.success('WooCommerce disconnected');
+    },
+    onError: () => {
+      toast.error('Failed to disconnect WooCommerce');
     },
   });
 
@@ -134,10 +153,17 @@ export function IntegrationsPage() {
           )}
 
           {status?.woocommerce.connected && (
-            <div className="pt-3 border-t border-gray-100">
+            <div className="pt-3 border-t border-gray-100 flex items-center justify-between gap-3">
               <p className="text-sm text-gray-500">
                 Connected to: <strong>{status.siteUrl}</strong>
               </p>
+              <Button
+                variant="danger"
+                onClick={() => setShowDisconnect(true)}
+                disabled={disconnectMutation.isPending}
+              >
+                Disconnect
+              </Button>
             </div>
           )}
         </Card>
@@ -174,6 +200,16 @@ export function IntegrationsPage() {
           </div>
         </Card>
       </div>
+
+      <ConfirmModal
+        open={showDisconnect}
+        onClose={() => setShowDisconnect(false)}
+        onConfirm={() => disconnectMutation.mutate()}
+        title="Disconnect WooCommerce"
+        description="Stored API credentials will be cleared. Scheduled syncs will stop and Re-index will fail until you reconnect. Existing knowledge documents and products stay in place."
+        variant="danger"
+        confirmLabel="Disconnect"
+      />
     </div>
   );
 }

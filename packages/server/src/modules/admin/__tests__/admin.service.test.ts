@@ -168,13 +168,20 @@ describe('AdminService', () => {
         id: 'tenant-1',
         platform: 'WOOCOMMERCE',
         siteUrl: 'https://shop.example.com',
-        settings: { woocommerceConsumerKey: 'ck_test' },
+        config: {
+          woocommerce: {
+            url: 'https://shop.example.com',
+            consumerKey: 'ck_test',
+            consumerSecret: 'cs_test',
+          },
+        },
       });
 
       const result = await service.getIntegrationStatus('tenant-1');
 
       expect(result.platform).toBe('WOOCOMMERCE');
       expect(result.woocommerce.connected).toBe(true);
+      expect(result.woocommerce.siteUrl).toBe('https://shop.example.com');
     });
 
     it('should show disconnected when no keys', async () => {
@@ -182,7 +189,7 @@ describe('AdminService', () => {
         id: 'tenant-1',
         platform: 'CUSTOM',
         siteUrl: null,
-        settings: {},
+        config: {},
       });
 
       const result = await service.getIntegrationStatus('tenant-1');

@@ -12,6 +12,7 @@ export function createMessageList(): {
   hideTyping: () => void;
   showWelcome: (title: string, message: string) => void;
   clearWelcome: () => void;
+  attachAfterWelcome: (el: HTMLElement) => void;
   showError: (message: string) => void;
   hideError: () => void;
   scrollToBottom: () => void;
@@ -115,6 +116,16 @@ export function createMessageList(): {
     }
   }
 
+  function attachAfterWelcome(el: HTMLElement) {
+    if (welcomeEl && welcomeEl.nextSibling) {
+      container.insertBefore(el, welcomeEl.nextSibling);
+    } else if (welcomeEl) {
+      container.insertBefore(el, typing.element);
+    } else {
+      container.insertBefore(el, typing.element);
+    }
+  }
+
   function showError(message: string) {
     hideError();
     errorBanner = document.createElement('div');
@@ -139,6 +150,7 @@ export function createMessageList(): {
     hideTyping: typing.hide,
     showWelcome,
     clearWelcome,
+    attachAfterWelcome,
     showError,
     hideError,
     scrollToBottom,

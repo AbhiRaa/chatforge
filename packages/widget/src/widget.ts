@@ -153,6 +153,25 @@ export class ChatForgeWidget {
     this.chatWindow?.hide();
   }
 
+  async refreshConfig(): Promise<void> {
+    let next: TenantWidgetConfig;
+    try {
+      next = await this.api.fetchConfig();
+    } catch {
+      return;
+    }
+
+    if (this.state.customerData?.firstName) {
+      const name = this.state.customerData.firstName;
+      next.welcomeMessage = `Hi ${name}! Welcome back to ${next.tenantName}. How can I help you today?`;
+    }
+
+    this.tenantConfig = next;
+    this.applyTheme(next.theme);
+    this.applyDarkMode();
+    this.chatWindow?.updateConfig(next);
+  }
+
   destroy(): void {
     this.abortController?.abort();
     if (this.proactiveTimer) clearTimeout(this.proactiveTimer);
@@ -174,6 +193,7 @@ export class ChatForgeWidget {
       if (history.messages.length > 0 && history.conversationId) {
         // Remove welcome message since we have prior conversation
         this.chatWindow?.clearWelcome();
+        this.chatWindow?.clearQuickActions();
 
         // Restore conversation state
         this.state.conversationId = history.conversationId;
@@ -211,6 +231,7 @@ export class ChatForgeWidget {
       timestamp: Date.now(),
     };
     this.state.messages.push(userMsg);
+    this.chatWindow?.clearQuickActions();
     this.chatWindow?.addMessage(userMsg);
 
     // start streaming
@@ -294,15 +315,23 @@ export class ChatForgeWidget {
   }
 
   private applyDarkMode(): void {
-    const dark = this.config.darkMode;
-    if (dark === true) {
+    if (this.darkModeMq && this.darkModeHandler) {
+      this.darkModeMq.removeEventListener('change', this.darkModeHandler);
+      this.darkModeMq = null;
+      this.darkModeHandler = null;
+    }
+
+    const dark = this.tenantConfig?.darkMode ?? this.config.darkMode;
+    if (dark === true || dark === 'dark') {
       this.host.classList.add('cf-dark');
     } else if (dark === 'auto') {
       const mq = window.matchMedia('(prefers-color-scheme: dark)');
-      if (mq.matches) this.host.classList.add('cf-dark');
+      this.host.classList.toggle('cf-dark', mq.matches);
       this.darkModeMq = mq;
       this.darkModeHandler = (e) => this.host.classList.toggle('cf-dark', e.matches);
       mq.addEventListener('change', this.darkModeHandler);
+    } else {
+      this.host.classList.remove('cf-dark');
     }
   }
 

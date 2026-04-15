@@ -27,6 +27,7 @@ function createMockRes(): Response {
   const res = {
     status: vi.fn().mockReturnThis(),
     json: vi.fn().mockReturnThis(),
+    locals: {} as Record<string, unknown>,
   } as unknown as Response;
   return res;
 }

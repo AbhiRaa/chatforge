@@ -50,7 +50,7 @@ describe('WidgetController', () => {
       await controller.getConfig(req as Request, res as Response);
 
       expect(mockGetConfigByApiKey).toHaveBeenCalledWith('pk_test_key');
-      expect(res.setHeader).toHaveBeenCalledWith('Cache-Control', 'public, max-age=300');
+      expect(res.setHeader).toHaveBeenCalledWith('Cache-Control', 'public, max-age=10, must-revalidate');
       expect(res.setHeader).toHaveBeenCalledWith('Access-Control-Allow-Origin', '*');
       expect(res.status).toHaveBeenCalledWith(200);
       expect(res.json).toHaveBeenCalledWith(config);
@@ -75,6 +75,25 @@ describe('WidgetController', () => {
 
       expect(res.status).toHaveBeenCalledWith(400);
       expect(mockGetConfigByApiKey).not.toHaveBeenCalled();
+    });
+
+    it('should pass through darkMode when present in service response', async () => {
+      const config = {
+        tenantName: 'Test Store',
+        botName: 'Test Bot',
+        theme: { primaryColor: '#009688', secondaryColor: '#f5f7fa', fontFamily: 'inherit', borderRadius: '14px' },
+        welcomeMessage: 'Hi!',
+        quickActions: [],
+        darkMode: 'dark' as const,
+      };
+      mockGetConfigByApiKey.mockResolvedValue(config);
+
+      const req = createMockReq({ key: 'pk_test_key' });
+      const res = createMockRes();
+
+      await controller.getConfig(req as Request, res as Response);
+
+      expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ darkMode: 'dark' }));
     });
 
     it('should propagate service errors', async () => {

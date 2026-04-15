@@ -14,6 +14,7 @@ export function createChatWindow(
   hide: () => void;
   addMessage: (msg: ChatMessage) => void;
   clearWelcome: () => void;
+  clearQuickActions: () => void;
   updateStreamingMessage: (content: string) => void;
   finishStreaming: () => void;
   showTyping: () => void;
@@ -23,30 +24,39 @@ export function createChatWindow(
   showError: (message: string) => void;
   hideError: () => void;
   focusInput: () => void;
+  updateConfig: (cfg: TenantWidgetConfig) => void;
 } {
   const container = document.createElement('div');
   container.className = 'cf-window';
   container.setAttribute('role', 'dialog');
   container.setAttribute('aria-label', `Chat with ${tenantConfig.tenantName}`);
 
-  const header = createHeader(tenantConfig.botName ?? tenantConfig.tenantName, tenantConfig.avatar, onClose);
+  let header = createHeader(tenantConfig.botName ?? tenantConfig.tenantName, tenantConfig.avatar, onClose);
   const messageList = createMessageList();
   const inputArea = createInputArea(onSend);
 
   container.appendChild(header);
   container.appendChild(messageList.element);
-
-  if (tenantConfig.quickActions.length > 0) {
-    const quickActions = createQuickActions(tenantConfig.quickActions, onSend);
-    container.appendChild(quickActions);
-  }
-
   container.appendChild(inputArea.element);
 
-  // show welcome message
   if (tenantConfig.welcomeMessage) {
     messageList.showWelcome(tenantConfig.tenantName, tenantConfig.welcomeMessage);
   }
+
+  let quickActionsEl: HTMLElement | null = null;
+  let quickActionsCleared = false;
+
+  function renderQuickActions(actions: string[]) {
+    if (quickActionsEl) {
+      quickActionsEl.remove();
+      quickActionsEl = null;
+    }
+    if (quickActionsCleared || actions.length === 0) return;
+    quickActionsEl = createQuickActions(actions, onSend);
+    messageList.attachAfterWelcome(quickActionsEl);
+  }
+
+  renderQuickActions(tenantConfig.quickActions);
 
   return {
     element: container,
@@ -59,6 +69,13 @@ export function createChatWindow(
     },
     addMessage: messageList.addMessage,
     clearWelcome: messageList.clearWelcome,
+    clearQuickActions() {
+      quickActionsCleared = true;
+      if (quickActionsEl) {
+        quickActionsEl.remove();
+        quickActionsEl = null;
+      }
+    },
     updateStreamingMessage: messageList.updateStreamingMessage,
     finishStreaming: messageList.finishStreaming,
     showTyping: messageList.showTyping,
@@ -68,5 +85,14 @@ export function createChatWindow(
     showError: messageList.showError,
     hideError: messageList.hideError,
     focusInput: inputArea.focus,
+    updateConfig(cfg: TenantWidgetConfig) {
+      container.setAttribute('aria-label', `Chat with ${cfg.tenantName}`);
+
+      const newHeader = createHeader(cfg.botName ?? cfg.tenantName, cfg.avatar, onClose);
+      container.replaceChild(newHeader, header);
+      header = newHeader;
+
+      renderQuickActions(cfg.quickActions);
+    },
   };
 }

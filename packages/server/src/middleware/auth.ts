@@ -26,6 +26,9 @@ export const requireAuth: RequestHandler = (req, res, next) => {
     const env = parseEnv();
     const payload = jwt.verify(token, env.JWT_SECRET) as JwtPayload;
     req.user = payload;
+    if (!res.locals.tenantId && payload.tenantId) {
+      res.locals.tenantId = payload.tenantId;
+    }
     next();
   } catch {
     res.status(HTTP_STATUS.UNAUTHORIZED).json({ error: 'Invalid or expired token' });

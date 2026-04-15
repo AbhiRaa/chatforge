@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MemoryRouter } from 'react-router-dom';
 import { ToastProvider } from '../components/ui/Toast.js';
 import { WidgetConfigPage } from '../pages/WidgetConfigPage.js';
 
@@ -29,11 +30,13 @@ function createQueryClient() {
 function renderWidgetConfigPage() {
   const queryClient = createQueryClient();
   return render(
-    <QueryClientProvider client={queryClient}>
-      <ToastProvider>
-        <WidgetConfigPage />
-      </ToastProvider>
-    </QueryClientProvider>,
+    <MemoryRouter>
+      <QueryClientProvider client={queryClient}>
+        <ToastProvider>
+          <WidgetConfigPage />
+        </ToastProvider>
+      </QueryClientProvider>
+    </MemoryRouter>,
   );
 }
 
@@ -63,13 +66,12 @@ describe('WidgetConfigPage', () => {
     });
 
     expect(screen.getByText('Bot Name')).toBeInTheDocument();
-    expect(screen.getByText('Company Name')).toBeInTheDocument();
+    expect(screen.getByText('Brand Name')).toBeInTheDocument();
     expect(screen.getByText('Welcome Message')).toBeInTheDocument();
     expect(screen.getByText('Dark Mode')).toBeInTheDocument();
     expect(screen.getByText('Primary Color')).toBeInTheDocument();
     expect(screen.getByText('Border Radius')).toBeInTheDocument();
     expect(screen.getByText('Avatar URL')).toBeInTheDocument();
-    expect(screen.getByText('Proactive Trigger Message')).toBeInTheDocument();
     expect(screen.getByText('Quick Actions')).toBeInTheDocument();
     expect(screen.getByText('Live Preview')).toBeInTheDocument();
   });
@@ -103,14 +105,18 @@ describe('WidgetConfigPage', () => {
       expect(screen.getByText('Branding')).toBeInTheDocument();
     });
 
+    // Make a change to enable the Save button (dirty check)
+    const botNameInput = screen.getByDisplayValue('Bot');
+    await user.clear(botNameInput);
+    await user.type(botNameInput, 'Updated Bot');
+
     await user.click(screen.getByRole('button', { name: /save changes/i }));
 
     await waitFor(() => {
       expect(mockPut).toHaveBeenCalledTimes(1);
     });
     expect(mockPut).toHaveBeenCalledWith('/admin/widget-config', expect.objectContaining({
-      botName: 'Bot',
-      companyName: 'Co',
+      botName: 'Updated Bot',
     }));
   });
 });

@@ -75,7 +75,7 @@ export function createApp(): { app: Express; logger: pino.Logger; env: Env } {
   app.use('/api/tenants', createTenantRouter());
   app.use('/api/analytics', createAnalyticsRouter());
   app.use('/api/knowledge', resolveTenant, createKnowledgeRouter());
-  app.use('/api/integration', resolveTenant, createIntegrationRouter());
+  app.use('/api/integration', createIntegrationRouter());
   app.use('/api/widget', createWidgetRouter());
   app.use('/api/admin', createAdminRouter());
   app.use('/api/admin', createOnboardingRouter());

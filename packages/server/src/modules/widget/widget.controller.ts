@@ -15,8 +15,8 @@ export class WidgetController {
 
     const config = await this.widgetService.getConfigByApiKey(apiKey);
 
-    // cache for 5 minutes — config rarely changes
-    res.setHeader('Cache-Control', 'public, max-age=300');
+    // short cache + revalidation so dashboard saves are picked up on next page load
+    res.setHeader('Cache-Control', 'public, max-age=10, must-revalidate');
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.status(HTTP_STATUS.OK).json(config);
   }

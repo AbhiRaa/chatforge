@@ -3,7 +3,7 @@ export interface WidgetConfig {
   apiUrl: string;
   position?: 'bottom-right' | 'bottom-left';
   persistSession?: boolean;
-  darkMode?: boolean | 'auto';
+  darkMode?: boolean | 'auto' | 'light' | 'dark';
   locale?: string;
   dir?: 'ltr' | 'rtl';
 }
@@ -16,6 +16,7 @@ export interface TenantWidgetConfig {
   welcomeMessage: string;
   quickActions: string[];
   proactiveTrigger?: ProactiveTriggerConfig;
+  darkMode?: 'auto' | 'light' | 'dark';
 }
 
 export interface WidgetTheme {

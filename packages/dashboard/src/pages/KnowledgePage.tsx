@@ -1,6 +1,6 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
-import { FileText, Trash2, Plus, RefreshCw, X } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { FileText, Trash2, Plus, RefreshCw, X, CheckCircle2, AlertCircle, Clock } from 'lucide-react';
 import { api } from '../api/client.js';
 import { ErrorBanner } from '../components/ErrorBanner.js';
 import {
@@ -25,6 +25,32 @@ interface KnowledgeDocument {
   sourceUrl: string | null;
   createdAt: string;
   updatedAt: string;
+}
+
+interface SyncJob {
+  id: string;
+  name: string;
+  timestamp: number;
+  finishedOn?: number;
+  failedReason?: string;
+}
+
+interface SyncJobs {
+  waiting: SyncJob[];
+  active: SyncJob[];
+  completed: SyncJob[];
+  failed: SyncJob[];
+}
+
+function formatRelative(ms: number): string {
+  const diff = Date.now() - ms;
+  const s = Math.floor(diff / 1000);
+  if (s < 60) return `${s}s ago`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m}m ago`;
+  const h = Math.floor(m / 60);
+  if (h < 24) return `${h}h ago`;
+  return `${Math.floor(h / 24)}d ago`;
 }
 
 const statusVariant: Record<string, 'success' | 'warning' | 'info' | 'error' | 'neutral'> = {
@@ -71,8 +97,47 @@ export function KnowledgePage() {
     },
   });
 
+  const { data: jobs } = useQuery<SyncJobs>({
+    queryKey: ['integration-jobs'],
+    queryFn: () => api.get('/integration/jobs').then((r) => r.data),
+    refetchInterval: (query) => {
+      const d = query.state.data as SyncJobs | undefined;
+      const busy = (d?.active.length ?? 0) + (d?.waiting.length ?? 0);
+      return busy > 0 ? 2000 : 15000;
+    },
+  });
+
+  const activeCount = jobs?.active.length ?? 0;
+  const waitingCount = jobs?.waiting.length ?? 0;
+  const busy = activeCount + waitingCount > 0;
+  const lastCompleted = jobs?.completed[0];
+  const lastFailed = jobs?.failed[0];
+
+  const prevBusyRef = useRef(false);
+  useEffect(() => {
+    if (prevBusyRef.current && !busy) {
+      queryClient.invalidateQueries({ queryKey: ['knowledge-documents'] });
+      if (lastFailed && lastFailed.failedReason) {
+        toast.error(`Sync failed: ${lastFailed.failedReason}`);
+      } else {
+        toast.success('Sync complete');
+      }
+    }
+    prevBusyRef.current = busy;
+  }, [busy, lastFailed, queryClient, toast]);
+
   const syncMutation = useMutation({
     mutationFn: () => api.post('/integration/sync'),
+    onSuccess: () => {
+      toast.success('Sync queued');
+      queryClient.invalidateQueries({ queryKey: ['integration-jobs'] });
+    },
+    onError: (err: unknown) => {
+      const msg =
+        (err as { response?: { data?: { error?: string } } })?.response?.data?.error ??
+        'Failed to trigger sync';
+      toast.error(msg);
+    },
   });
 
   return (
@@ -81,13 +146,26 @@ export function KnowledgePage() {
         title="Knowledge Base"
         actions={
           <>
+            <SyncStatusPill
+              busy={busy}
+              activeCount={activeCount}
+              waitingCount={waitingCount}
+              lastCompletedAt={lastCompleted?.finishedOn ?? lastCompleted?.timestamp}
+              lastFailed={lastFailed}
+            />
             <Button
               variant="secondary"
               onClick={() => syncMutation.mutate()}
-              loading={syncMutation.isPending}
-              icon={<RefreshCw size={14} className={syncMutation.isPending ? 'animate-spin' : ''} />}
+              loading={syncMutation.isPending || busy}
+              disabled={busy}
+              icon={
+                <RefreshCw
+                  size={14}
+                  className={syncMutation.isPending || busy ? 'animate-spin' : ''}
+                />
+              }
             >
-              Re-index
+              {busy ? 'Syncing…' : 'Re-index'}
             </Button>
             <Button
               onClick={() => setShowAdd(true)}
@@ -211,5 +289,62 @@ export function KnowledgePage() {
         confirmLabel="Delete"
       />
     </div>
+  );
+}
+
+interface SyncStatusPillProps {
+  busy: boolean;
+  activeCount: number;
+  waitingCount: number;
+  lastCompletedAt?: number;
+  lastFailed?: SyncJob;
+}
+
+function SyncStatusPill({
+  busy,
+  activeCount,
+  waitingCount,
+  lastCompletedAt,
+  lastFailed,
+}: SyncStatusPillProps) {
+  if (busy) {
+    const label =
+      activeCount > 0
+        ? `Syncing${waitingCount > 0 ? ` (+${waitingCount} queued)` : ''}`
+        : `Queued (${waitingCount})`;
+    return (
+      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-full bg-blue-50 text-blue-700 border border-blue-200">
+        <RefreshCw size={12} className="animate-spin" />
+        {label}
+      </span>
+    );
+  }
+
+  if (lastFailed && (!lastCompletedAt || (lastFailed.timestamp ?? 0) > lastCompletedAt)) {
+    return (
+      <span
+        className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-full bg-red-50 text-red-700 border border-red-200"
+        title={lastFailed.failedReason}
+      >
+        <AlertCircle size={12} />
+        Last sync failed
+      </span>
+    );
+  }
+
+  if (lastCompletedAt) {
+    return (
+      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-full bg-green-50 text-green-700 border border-green-200">
+        <CheckCircle2 size={12} />
+        Synced {formatRelative(lastCompletedAt)}
+      </span>
+    );
+  }
+
+  return (
+    <span className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-full bg-gray-50 text-gray-600 border border-gray-200">
+      <Clock size={12} />
+      No syncs yet
+    </span>
   );
 }

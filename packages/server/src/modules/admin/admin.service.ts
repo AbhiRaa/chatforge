@@ -347,14 +347,20 @@ export class AdminService {
       throw new AppError('Tenant not found', 404, 'TENANT_NOT_FOUND');
     }
 
-    const settings = tenant.settings as Record<string, unknown>;
+    const config = (tenant.config ?? {}) as Record<string, unknown>;
+    const wooConfig = (config['woocommerce'] ?? {}) as {
+      url?: string;
+      consumerKey?: string;
+      consumerSecret?: string;
+    };
+    const wooSiteUrl = wooConfig.url ?? tenant.siteUrl ?? null;
 
     return {
       platform: tenant.platform,
-      siteUrl: tenant.siteUrl,
+      siteUrl: wooSiteUrl,
       woocommerce: {
-        connected: !!settings['woocommerceConsumerKey'],
-        siteUrl: tenant.siteUrl,
+        connected: !!(wooConfig.consumerKey && wooConfig.consumerSecret),
+        siteUrl: wooSiteUrl,
       },
     };
   }

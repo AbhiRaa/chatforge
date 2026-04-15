@@ -11,7 +11,7 @@ export function getStyles(): string {
   --cf-text-inverse: #ffffff;
   --cf-border: #e8ecf1;
   --cf-bubble-user: var(--cf-primary);
-  --cf-bubble-bot: #f0f4f8;
+  --cf-bubble-bot: var(--cf-bg-secondary);
   --cf-radius: 14px;
   --cf-font: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   --cf-shadow: 0 10px 40px rgba(0, 0, 0, 0.10);
@@ -32,7 +32,6 @@ export function getStyles(): string {
   --cf-text-secondary: #8899aa;
   --cf-text-inverse: #ffffff;
   --cf-border: #2d3f56;
-  --cf-bubble-bot: #243044;
   --cf-shadow: 0 10px 40px rgba(0, 0, 0, 0.35);
   --cf-shadow-sm: 0 2px 12px rgba(0, 0, 0, 0.25);
   --cf-primary-light: #0d2b2a;
@@ -54,14 +53,14 @@ export function getStyles(): string {
   width: 60px;
   height: 60px;
   border-radius: 50%;
-  background: linear-gradient(135deg, #00bfa5, #009688);
+  background: linear-gradient(135deg, var(--cf-primary), var(--cf-primary-hover));
   color: var(--cf-text-inverse);
   border: none;
   cursor: pointer;
   display: flex;
   align-items: center;
   justify-content: center;
-  box-shadow: 0 4px 20px rgba(0, 150, 136, 0.35);
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.18);
   transition: transform var(--cf-transition), box-shadow var(--cf-transition);
   z-index: 2147483646;
   outline: none;
@@ -74,7 +73,7 @@ export function getStyles(): string {
 
 .cf-bubble:hover {
   transform: scale(1.08);
-  box-shadow: 0 6px 28px rgba(0, 150, 136, 0.45);
+  box-shadow: 0 6px 28px rgba(0, 0, 0, 0.25);
 }
 
 .cf-bubble:focus-visible {
@@ -128,7 +127,7 @@ export function getStyles(): string {
   position: absolute;
   inset: -4px;
   border-radius: 50%;
-  background: #00bfa5;
+  background: var(--cf-primary);
   opacity: 0;
   animation: cf-pulse 2.5s ease-in-out infinite;
   pointer-events: none;
@@ -187,7 +186,7 @@ export function getStyles(): string {
   align-items: center;
   gap: 12px;
   padding: 16px 18px;
-  background: linear-gradient(135deg, #00bfa5, #009688);
+  background: linear-gradient(135deg, var(--cf-primary), var(--cf-primary-hover));
   color: var(--cf-text-inverse);
   flex-shrink: 0;
 }
@@ -561,26 +560,25 @@ export function getStyles(): string {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  padding: 8px 16px;
-  border-top: 1px solid var(--cf-border);
+  padding: 4px 16px 8px;
+  justify-content: center;
 }
 
 .cf-quick-action {
-  padding: 6px 14px;
-  border-radius: 16px;
-  border: 1px solid var(--cf-border);
+  padding: 4px 10px;
+  border-radius: var(--cf-radius);
+  border: 1px solid var(--cf-primary);
   background: var(--cf-bg);
-  color: var(--cf-text);
-  font-size: 13px;
+  color: var(--cf-primary);
+  font-size: 12px;
   cursor: pointer;
-  transition: background var(--cf-transition), border-color var(--cf-transition);
+  transition: background var(--cf-transition), color var(--cf-transition);
   white-space: nowrap;
 }
 
 .cf-quick-action:hover {
-  background: var(--cf-primary-light);
-  border-color: var(--cf-primary);
-  color: var(--cf-primary);
+  background: var(--cf-primary);
+  color: #fff;
 }
 
 /* ===== Typing Indicator ===== */
@@ -656,7 +654,7 @@ export function getStyles(): string {
   width: 40px;
   height: 40px;
   border-radius: 50%;
-  background: linear-gradient(135deg, #00bfa5, #009688);
+  background: linear-gradient(135deg, var(--cf-primary), var(--cf-primary-hover));
   color: var(--cf-text-inverse);
   border: none;
   cursor: pointer;
@@ -668,9 +666,9 @@ export function getStyles(): string {
 }
 
 .cf-send-btn:hover:not(:disabled) {
-  background: linear-gradient(135deg, #009688, #00796b);
+  background: linear-gradient(135deg, var(--cf-primary-hover), var(--cf-primary));
   transform: scale(1.05);
-  box-shadow: 0 2px 8px rgba(0, 150, 136, 0.3);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18);
 }
 
 .cf-send-btn:disabled {

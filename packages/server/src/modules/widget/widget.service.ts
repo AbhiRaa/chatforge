@@ -18,6 +18,7 @@ export interface WidgetConfigResponse {
     message: string;
     delayMs: number;
   };
+  darkMode?: 'auto' | 'light' | 'dark';
 }
 
 export class WidgetService {
@@ -45,29 +46,32 @@ export class WidgetService {
     }
 
     const config = (tenant['config'] ?? {}) as Record<string, unknown>;
-    const settings = (tenant['settings'] ?? {}) as Record<string, unknown>;
-    const colors = (config['colors'] ?? {}) as Record<string, string>;
-    const widget = (settings['widget'] ?? {}) as Record<string, unknown>;
+    const theme = (config['theme'] ?? {}) as Record<string, string | undefined>;
 
     const response: WidgetConfigResponse = {
       tenantName: (config['companyName'] as string) ?? (tenant['name'] as string),
       botName: (config['botName'] as string) ?? (tenant['name'] as string),
       theme: {
-        primaryColor: colors['primary'] ?? '#009688',
-        secondaryColor: colors['secondary'] ?? '#f5f7fa',
-        fontFamily: (widget['fontFamily'] as string) ?? 'inherit',
-        borderRadius: (widget['borderRadius'] as string) ?? '14px',
+        primaryColor: theme['primaryColor'] ?? '#009688',
+        secondaryColor: theme['secondaryColor'] ?? '#f5f7fa',
+        fontFamily: theme['fontFamily'] ?? 'inherit',
+        borderRadius: theme['borderRadius'] ?? '14px',
       },
       avatar: config['avatar'] as string | undefined,
       welcomeMessage: (config['welcomeMessage'] as string) ?? 'Hi! How can I help you today?',
-      quickActions: (widget['quickActions'] as string[]) ?? [],
+      quickActions: (config['quickActions'] as string[]) ?? [],
     };
 
-    const proactive = widget['proactiveTrigger'] as
+    const proactive = config['proactiveTrigger'] as
       | { message: string; delayMs: number }
       | undefined;
     if (proactive?.message) {
       response.proactiveTrigger = proactive;
+    }
+
+    const dm = config['darkMode'];
+    if (dm === 'auto' || dm === 'light' || dm === 'dark') {
+      response.darkMode = dm;
     }
 
     return response;
