@@ -560,14 +560,15 @@ export function WidgetConfigPage() {
 
                 <div className="p-4 space-y-3 min-h-[220px]">
                   {form.welcomeMessage && (
-                    <div
-                      className={`px-3 py-2 text-sm max-w-[80%] ${isDark ? 'text-gray-100' : 'text-gray-700'}`}
-                      style={{
-                        backgroundColor: isDark ? '#374151' : secondaryColor,
-                        borderRadius,
-                      }}
-                    >
-                      {form.welcomeMessage}
+                    <div className="text-center py-4 px-2">
+                      <div
+                        className={`text-base font-semibold mb-2 ${isDark ? 'text-gray-100' : 'text-gray-900'}`}
+                      >
+                        {form.companyName || form.botName || 'Assistant'}
+                      </div>
+                      <div className={`text-sm ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>
+                        {form.welcomeMessage}
+                      </div>
                     </div>
                   )}
 
