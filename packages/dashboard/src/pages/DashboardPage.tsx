@@ -36,6 +36,7 @@ import {
   StatTileGrid,
 } from '../components/ui/index.js';
 import { formatDate, formatDuration, formatNumber } from '../lib/format.js';
+import { useChartColors } from '../lib/chart-colors.js';
 
 interface DashboardMetrics {
   totalChatsToday: number;
@@ -115,6 +116,7 @@ function leadScoreVariant(score: number): 'success' | 'info' | 'warning' | 'neut
 export function DashboardPage() {
   const navigate = useNavigate();
   const [showHelp, setShowHelp] = useState(false);
+  const chartColors = useChartColors();
 
   const { data: metrics, isLoading, isError, error, refetch } = useQuery<DashboardMetrics>({
     queryKey: ['dashboard-metrics'],
@@ -252,9 +254,14 @@ export function DashboardPage() {
             ) : (
               <ResponsiveContainer width="100%" height="100%">
                 <LineChart data={chartData}>
-                  <XAxis dataKey="date" tick={{ fontSize: 12 }} tickLine={false} axisLine={false} />
+                  <XAxis
+                    dataKey="date"
+                    tick={{ fontSize: 12, fill: chartColors.axisText }}
+                    tickLine={false}
+                    axisLine={false}
+                  />
                   <YAxis
-                    tick={{ fontSize: 12 }}
+                    tick={{ fontSize: 12, fill: chartColors.axisText }}
                     tickLine={false}
                     axisLine={false}
                     allowDecimals={false}
@@ -262,14 +269,18 @@ export function DashboardPage() {
                   <Tooltip
                     contentStyle={{
                       borderRadius: '8px',
-                      border: '1px solid #e5e7eb',
+                      border: `1px solid ${chartColors.tooltipBorder}`,
+                      background: chartColors.tooltipBg,
+                      color: chartColors.tooltipText,
                       fontSize: '13px',
                     }}
+                    labelStyle={{ color: chartColors.tooltipText }}
+                    itemStyle={{ color: chartColors.tooltipText }}
                   />
                   <Line
                     type="monotone"
                     dataKey="chats"
-                    stroke="#4f46e5"
+                    stroke={chartColors.primary}
                     strokeWidth={2}
                     dot={false}
                     activeDot={{ r: 4 }}

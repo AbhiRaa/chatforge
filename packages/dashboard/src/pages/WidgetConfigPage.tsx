@@ -510,8 +510,9 @@ export function WidgetConfigPage() {
           </SectionCard>
         </div>
 
-        {/* Live Preview */}
-        <div className="lg:sticky lg:top-6 self-start">
+        {/* Live Preview — force-light scope so the widget renders its own brand
+            colors and configured dark/light mode regardless of dashboard theme. */}
+        <div className="lg:sticky lg:top-6 self-start theme-light-scope">
           <div className={`rounded-xl border p-5 transition-colors ${isDark ? 'bg-gray-900 border-gray-700' : 'bg-white border-gray-200'}`}>
             <div className="flex items-center justify-between mb-4">
               <h3 className={`font-medium ${isDark ? 'text-gray-100' : 'text-gray-900'}`}>Live Preview</h3>

@@ -17,3 +17,4 @@ export { Breadcrumbs } from './Breadcrumbs.js';
 export { UserMenu } from './UserMenu.js';
 export { ImpactRow } from './ImpactRow.js';
 export { StatTile, StatTileGrid } from './StatTile.js';
+export { ThemeToggle } from './ThemeToggle.js';

@@ -19,7 +19,7 @@ import {
 } from 'lucide-react';
 import { useState, useEffect } from 'react';
 import { useAuth } from '../hooks/use-auth.js';
-import { Breadcrumbs, UserMenu } from './ui/index.js';
+import { Breadcrumbs, ThemeToggle, UserMenu } from './ui/index.js';
 
 function BrandMark({ showWordmark = true }: { showWordmark?: boolean }) {
   return (
@@ -213,16 +213,22 @@ export function Layout() {
           <div className="ml-4">
             <BrandMark />
           </div>
+          <div className="ml-auto">
+            <ThemeToggle />
+          </div>
         </header>
 
         {/* Desktop header */}
         <header className="hidden lg:flex items-center justify-between h-16 px-6 bg-white border-b border-gray-200">
           <Breadcrumbs />
-          <UserMenu
-            name={user?.name ?? ''}
-            email={user?.email ?? ''}
-            onLogout={handleLogout}
-          />
+          <div className="flex items-center gap-6">
+            <ThemeToggle />
+            <UserMenu
+              name={user?.name ?? ''}
+              email={user?.email ?? ''}
+              onLogout={handleLogout}
+            />
+          </div>
         </header>
 
         <div className="flex-1 overflow-auto p-6">

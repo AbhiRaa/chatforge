@@ -40,6 +40,7 @@ import {
 } from '../lib/format.js';
 import { estimateTokenCostUsd, TOKEN_COST_PER_M_USD } from '../lib/pricing.js';
 import { downloadReport } from '../lib/csv.js';
+import { useChartColors } from '../lib/chart-colors.js';
 
 interface UsageRecord {
   id: string;
@@ -66,6 +67,7 @@ function formatChartDate(dateStr: string): string {
 
 export function UsagePage() {
   const [days, setDays] = useState(30);
+  const chartColors = useChartColors();
 
   const { data, isLoading, isError, error, refetch, dataUpdatedAt } = useQuery<UsageData>({
     queryKey: ['usage', days],
@@ -259,10 +261,13 @@ export function UsagePage() {
             <div className="h-80">
               <ResponsiveContainer width="100%" height="100%">
                 <LineChart data={chartData}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" />
-                  <XAxis dataKey="date" tick={{ fontSize: 11 }} />
+                  <CartesianGrid strokeDasharray="3 3" stroke={chartColors.grid} />
+                  <XAxis
+                    dataKey="date"
+                    tick={{ fontSize: 11, fill: chartColors.axisText }}
+                  />
                   <YAxis
-                    tick={{ fontSize: 11 }}
+                    tick={{ fontSize: 11, fill: chartColors.axisText }}
                     allowDecimals={false}
                     tickFormatter={(v: number) => formatCompactNumber(v)}
                   />
@@ -270,16 +275,20 @@ export function UsagePage() {
                     contentStyle={{
                       fontSize: 12,
                       borderRadius: 8,
-                      border: '1px solid #e5e7eb',
+                      border: `1px solid ${chartColors.tooltipBorder}`,
+                      background: chartColors.tooltipBg,
+                      color: chartColors.tooltipText,
                     }}
+                    labelStyle={{ color: chartColors.tooltipText }}
+                    itemStyle={{ color: chartColors.tooltipText }}
                     formatter={(value) => formatNumber(Number(value))}
                   />
-                  <Legend />
+                  <Legend wrapperStyle={{ color: chartColors.axisText }} />
                   <Line
                     type="monotone"
                     dataKey="totalMessages"
                     name="Messages"
-                    stroke="#4F46E5"
+                    stroke={chartColors.primary}
                     strokeWidth={2}
                     dot={false}
                   />
@@ -287,7 +296,7 @@ export function UsagePage() {
                     type="monotone"
                     dataKey="totalTokens"
                     name="Tokens"
-                    stroke="#10B981"
+                    stroke={chartColors.success}
                     strokeWidth={2}
                     dot={false}
                   />

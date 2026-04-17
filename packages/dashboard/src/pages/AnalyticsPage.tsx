@@ -24,6 +24,7 @@ import {
 } from '../components/ui/index.js';
 import { formatNumber, formatCompactNumber } from '../lib/format.js';
 import { downloadReport } from '../lib/csv.js';
+import { useChartColors } from '../lib/chart-colors.js';
 
 interface AnalyticsData {
   chatsOverTime: Array<{ date: string; count: number }>;
@@ -33,6 +34,7 @@ interface AnalyticsData {
 
 export function AnalyticsPage() {
   const [days, setDays] = useState(30);
+  const chartColors = useChartColors();
 
   const { data, isLoading, isError, error, refetch } = useQuery<AnalyticsData>({
     queryKey: ['analytics', days],
@@ -185,14 +187,14 @@ export function AnalyticsPage() {
                 <div className="h-64">
                   <ResponsiveContainer width="100%" height="100%">
                     <LineChart data={chatsOverTime}>
-                      <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" />
+                      <CartesianGrid strokeDasharray="3 3" stroke={chartColors.grid} />
                       <XAxis
                         dataKey="date"
-                        tick={{ fontSize: 11 }}
+                        tick={{ fontSize: 11, fill: chartColors.axisText }}
                         tickFormatter={(v: string) => v.slice(5)}
                       />
                       <YAxis
-                        tick={{ fontSize: 11 }}
+                        tick={{ fontSize: 11, fill: chartColors.axisText }}
                         allowDecimals={false}
                         tickFormatter={(v: number) => formatCompactNumber(v)}
                       />
@@ -200,14 +202,18 @@ export function AnalyticsPage() {
                         contentStyle={{
                           fontSize: 12,
                           borderRadius: 8,
-                          border: '1px solid #e5e7eb',
+                          border: `1px solid ${chartColors.tooltipBorder}`,
+                          background: chartColors.tooltipBg,
+                          color: chartColors.tooltipText,
                         }}
+                        labelStyle={{ color: chartColors.tooltipText }}
+                        itemStyle={{ color: chartColors.tooltipText }}
                         formatter={(value) => [formatNumber(Number(value)), 'Chats']}
                       />
                       <Line
                         type="monotone"
                         dataKey="count"
-                        stroke="#4F46E5"
+                        stroke={chartColors.primary}
                         strokeWidth={2}
                         dot={false}
                       />
@@ -241,10 +247,14 @@ export function AnalyticsPage() {
               <div className="h-64">
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart data={hourLabels}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" />
-                    <XAxis dataKey="label" tick={{ fontSize: 10 }} interval={2} />
+                    <CartesianGrid strokeDasharray="3 3" stroke={chartColors.grid} />
+                    <XAxis
+                      dataKey="label"
+                      tick={{ fontSize: 10, fill: chartColors.axisText }}
+                      interval={2}
+                    />
                     <YAxis
-                      tick={{ fontSize: 11 }}
+                      tick={{ fontSize: 11, fill: chartColors.axisText }}
                       allowDecimals={false}
                       tickFormatter={(v: number) => formatCompactNumber(v)}
                     />
@@ -252,11 +262,15 @@ export function AnalyticsPage() {
                       contentStyle={{
                         fontSize: 12,
                         borderRadius: 8,
-                        border: '1px solid #e5e7eb',
+                        border: `1px solid ${chartColors.tooltipBorder}`,
+                        background: chartColors.tooltipBg,
+                        color: chartColors.tooltipText,
                       }}
+                      labelStyle={{ color: chartColors.tooltipText }}
+                      itemStyle={{ color: chartColors.tooltipText }}
                       formatter={(value) => [formatNumber(Number(value)), 'Chats']}
                     />
-                    <Bar dataKey="count" fill="#818CF8" radius={[4, 4, 0, 0]} />
+                    <Bar dataKey="count" fill={chartColors.bar} radius={[4, 4, 0, 0]} />
                   </BarChart>
                 </ResponsiveContainer>
               </div>

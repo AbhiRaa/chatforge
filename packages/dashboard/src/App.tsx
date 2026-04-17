@@ -21,6 +21,7 @@ import { UsagePage } from './pages/UsagePage.js';
 import { ForgotPasswordPage } from './pages/ForgotPasswordPage.js';
 import { ResetPasswordPage } from './pages/ResetPasswordPage.js';
 import { ToastProvider } from './components/ui/Toast.js';
+import { ThemeProvider } from './hooks/use-theme.js';
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -34,6 +35,7 @@ const queryClient = new QueryClient({
 export function App() {
   return (
     <ErrorBoundary>
+    <ThemeProvider>
     <QueryClientProvider client={queryClient}>
       <ToastProvider>
       <AuthProvider>
@@ -68,6 +70,7 @@ export function App() {
       </AuthProvider>
       </ToastProvider>
     </QueryClientProvider>
+    </ThemeProvider>
     </ErrorBoundary>
   );
 }

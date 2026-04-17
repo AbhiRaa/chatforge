@@ -1,5 +1,62 @@
 @import "tailwindcss";
 
+/* Enable the dark: utility under Tailwind v4's class strategy. */
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* Dark-mode palette flip: redefine Tailwind's neutral-gray tokens inside .dark
+   so every hardcoded bg-gray-* / text-gray-* / border-gray-* inverts. Note we
+   intentionally do NOT flip --color-white — it is used by `text-white` on
+   colored buttons/badges/toasts where it must stay true white for contrast.
+   `bg-white` is flipped below via a targeted selector so cards/sidebars/
+   headers still turn dark. Accent colors (indigo, amber, green, red, etc.)
+   are left alone so pastel chips stay vibrant on dark surfaces. */
+:root.dark {
+  color-scheme: dark;
+
+  --color-gray-50:  #0f172a;     /* body background */
+  --color-gray-100: #1e293b;     /* hover surfaces, pill chips */
+  --color-gray-200: #334155;     /* borders */
+  --color-gray-300: #475569;     /* muted borders, dividers */
+  --color-gray-400: #94a3b8;     /* placeholders, muted icons */
+  --color-gray-500: #94a3b8;     /* secondary text */
+  --color-gray-600: #cbd5e1;     /* primary-muted text */
+  --color-gray-700: #e2e8f0;     /* body text */
+  --color-gray-800: #f1f5f9;     /* strong text */
+  --color-gray-900: #f8fafc;     /* strongest text / headings */
+}
+
+/* Flip bg-white / border-white for card-like surfaces without touching
+   text-white (which should remain true white on colored fills). */
+:root.dark .bg-white {
+  background-color: #1e293b;
+}
+:root.dark .border-white {
+  border-color: #1e293b;
+}
+
+/* Force a subtree to stay in light mode regardless of document theme.
+   Used for the widget live preview so the customer's brand colors render
+   against a neutral light canvas even when the dashboard is dark. */
+.theme-light-scope {
+  color-scheme: light;
+  --color-gray-50:  #f9fafb;
+  --color-gray-100: #f3f4f6;
+  --color-gray-200: #e5e7eb;
+  --color-gray-300: #d1d5db;
+  --color-gray-400: #9ca3af;
+  --color-gray-500: #6b7280;
+  --color-gray-600: #4b5563;
+  --color-gray-700: #374151;
+  --color-gray-800: #1f2937;
+  --color-gray-900: #111827;
+}
+:root.dark .theme-light-scope .bg-white {
+  background-color: #ffffff;
+}
+:root.dark .theme-light-scope .border-white {
+  border-color: #ffffff;
+}
+
 /* Toast slide-in animation */
 @keyframes slide-in-right {
   from {
