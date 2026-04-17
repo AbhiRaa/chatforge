@@ -16,6 +16,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Flame,
+  Timer,
 } from 'lucide-react';
 import { useState, useEffect } from 'react';
 import { useAuth } from '../hooks/use-auth.js';
@@ -77,6 +78,7 @@ const navSections = [
       { to: '/settings', label: 'Settings', icon: Settings },
       { to: '/api-keys', label: 'API Keys', icon: Key },
       { to: '/integrations', label: 'Integrations', icon: Plug },
+      { to: '/schedulers', label: 'Schedulers', icon: Timer },
     ],
   },
 ];

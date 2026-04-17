@@ -33,7 +33,7 @@ import {
   KnowledgeChunkVisualizer,
   type VisualizerChunk,
 } from '../components/KnowledgeChunkVisualizer.js';
-import { chunkColorSolid } from '../lib/chunk-color.js';
+import { chunkColor, chunkColorSolid } from '../lib/chunk-color.js';
 import { formatDate } from '../lib/format.js';
 
 const DOC_TYPES = ['CUSTOM', 'FAQ', 'POLICY', 'PRODUCT'] as const;
@@ -155,10 +155,12 @@ export function KnowledgeDetailPage() {
 
   const onChunkHoverFromViz = (chunkId: string | null) => {
     setHighlightedChunkId(chunkId);
-    if (chunkId) {
-      const el = chunkRowRefs.current.get(chunkId);
-      el?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-    }
+  };
+
+  const onChunkClickFromViz = (chunkId: string) => {
+    setHighlightedChunkId(chunkId);
+    const el = chunkRowRefs.current.get(chunkId);
+    el?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   };
 
   const onChunkHoverFromRow = (chunkId: string | null) => {
@@ -307,7 +309,7 @@ export function KnowledgeDetailPage() {
             subtitle={
               mode === 'edit'
                 ? 'Saving will re-chunk and re-embed the content'
-                : `${document.content.length.toLocaleString()} characters · hover to trace chunk boundaries`
+                : `${document.content.length.toLocaleString()} characters · hover to preview, click to jump to chunk`
             }
           />
 
@@ -325,6 +327,7 @@ export function KnowledgeDetailPage() {
                   content={document.content}
                   chunks={sortedChunks}
                   onChunkHover={onChunkHoverFromViz}
+                  onChunkClick={onChunkClickFromViz}
                   highlightedChunkId={highlightedChunkId}
                 />
               )}
@@ -518,16 +521,24 @@ function ChunkRow({
       setTimeout(() => setCopied(false), 1500);
     });
   };
+  const solid = chunkColorSolid(chunk.chunkIndex);
   return (
     <div
       ref={registerRef}
       onMouseEnter={() => onHover(chunk.id)}
       onMouseLeave={() => onHover(null)}
       className={`rounded-lg border p-3 transition-all ${
-        isHighlighted
-          ? 'border-indigo-400 shadow-md bg-indigo-50/30'
-          : 'border-gray-200 bg-white'
+        isHighlighted ? 'shadow-md' : 'border-gray-200 bg-white'
       }`}
+      style={
+        isHighlighted
+          ? {
+              borderColor: solid,
+              backgroundColor: chunkColor(chunk.chunkIndex, 0.15),
+              boxShadow: `0 0 0 1px ${solid}`,
+            }
+          : undefined
+      }
     >
       <div className="flex items-center justify-between mb-2">
         <div className="flex items-center gap-2">

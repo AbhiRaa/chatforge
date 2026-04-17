@@ -20,6 +20,7 @@ interface Props {
   content: string;
   chunks: VisualizerChunk[];
   onChunkHover?: (chunkId: string | null) => void;
+  onChunkClick?: (chunkId: string) => void;
   highlightedChunkId?: string | null;
   animate?: boolean;
 }
@@ -85,6 +86,7 @@ export function KnowledgeChunkVisualizer({
   content,
   chunks,
   onChunkHover,
+  onChunkClick,
   highlightedChunkId,
   animate = true,
 }: Props) {
@@ -143,12 +145,13 @@ export function KnowledgeChunkVisualizer({
           const text = content.slice(segment.start, segment.end);
           const delayMs =
             animate && primaryArrayIdx !== undefined ? primaryArrayIdx * 120 : 0;
+          const ringColor = chunk ? chunkColorSolid(chunk.chunkIndex) : undefined;
           return (
             <span
               key={`${segment.start}-${segment.end}`}
               data-chunk-id={chunk?.id ?? ''}
               className={`chunk-seg transition-shadow ${
-                isHighlighted ? 'ring-2 ring-indigo-500 rounded-sm' : ''
+                isHighlighted ? 'rounded-sm' : ''
               }`}
               style={{
                 ...segmentStyle(segment, chunks),
@@ -158,10 +161,14 @@ export function KnowledgeChunkVisualizer({
                       animationDelay: `${delayMs}ms`,
                     }
                   : {}),
+                ...(isHighlighted && ringColor
+                  ? { boxShadow: `0 0 0 2px ${ringColor}` }
+                  : {}),
                 cursor: chunk ? 'pointer' : 'default',
               }}
               onMouseEnter={() => chunk && onChunkHover?.(chunk.id)}
               onMouseLeave={() => onChunkHover?.(null)}
+              onClick={() => chunk && onChunkClick?.(chunk.id)}
             >
               {text}
             </span>
@@ -188,6 +195,7 @@ export function KnowledgeChunkVisualizer({
             type="button"
             onMouseEnter={() => onChunkHover?.(chunk.id)}
             onMouseLeave={() => onChunkHover?.(null)}
+            onClick={() => onChunkClick?.(chunk.id)}
             className="inline-flex items-center gap-1.5 rounded px-1.5 py-0.5 hover:bg-gray-100"
           >
             <span

@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { requireAuth, requireAdminOrAbove, requireOwnerOrAbove } from '../../middleware/index.js';
 import { AdminController } from './admin.controller.js';
 import { AdminService } from './admin.service.js';
+import { createSchedulersRouter } from '../schedulers/schedulers.router.js';
 
 export function createAdminRouter(): Router {
   const router = Router();
@@ -9,6 +10,8 @@ export function createAdminRouter(): Router {
   const controller = new AdminController(service);
 
   router.use(requireAuth, requireAdminOrAbove);
+
+  router.use('/schedulers', createSchedulersRouter());
 
   router.get('/dashboard', (req, res, next) => {
     controller.getDashboardMetrics(req, res).catch(next);

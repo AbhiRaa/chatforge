@@ -53,3 +53,13 @@ export async function scheduleUsageFlush(): Promise<void> {
 
   logger.info('Scheduled hourly usage flush');
 }
+
+export async function triggerUsageFlush(): Promise<string> {
+  const queue = getQueue(QUEUE_NAMES.USAGE_FLUSH);
+  const job = await queue.add(
+    'usage-flush-manual',
+    {},
+    { ...defaultJobOptions(), jobId: `manual-usage-flush-${Date.now()}` },
+  );
+  return job.id ?? '';
+}

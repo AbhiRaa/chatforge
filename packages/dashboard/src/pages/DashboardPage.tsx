@@ -5,7 +5,6 @@ import {
   MessageSquare,
   Clock,
   Users,
-  FileText,
   ArrowRight,
   HelpCircle,
   BarChart3,
@@ -183,7 +182,7 @@ export function DashboardPage() {
     <div>
       <PageHeader title="Dashboard" subtitle="Today at a glance" titleAddon={helpIcon} />
 
-      <StatTileGrid count={6}>
+      <StatTileGrid count={5}>
         <StatTile
           icon={<MessageSquare size={18} className="text-indigo-600" />}
           iconBg="bg-indigo-100"
@@ -221,13 +220,6 @@ export function DashboardPage() {
           value={formatNumber(m.handoffsActive)}
           sub="Needs human"
           accent="amber"
-        />
-        <StatTile
-          icon={<FileText size={18} className="text-purple-600" />}
-          iconBg="bg-purple-100"
-          label="Knowledge Docs"
-          value={formatNumber(m.totalDocuments)}
-          sub={`${formatNumber(m.totalConversations)} total chats`}
         />
       </StatTileGrid>
 
