@@ -7,6 +7,10 @@ export function createIntegrationRouter(): Router {
   const router = Router();
   const controller = new IntegrationController();
 
+  router.post('/test-connection', requireAuth, requireAdminOrAbove, (req, res, next) => {
+    controller.testConnection(req, res).catch(next);
+  });
+
   router.post('/sync', requireAuth, requireAdminOrAbove, (req, res, next) => {
     controller.triggerSync(req, res).catch(next);
   });

@@ -11,6 +11,9 @@ export interface DashboardMetrics {
   activeVisitors: number;
   totalDocuments: number;
   totalConversations: number;
+  leadsToday: number;
+  leadsYesterday: number;
+  handoffsActive: number;
 }
 
 export interface ChartDataPoint {
@@ -75,6 +78,7 @@ export class AnalyticsService {
     yesterdayStart.setDate(yesterdayStart.getDate() - 1);
 
     const oneHourAgo = new Date(now.getTime() - 60 * 60 * 1000);
+    const handoffStaleCutoff = new Date(now.getTime() - 24 * 60 * 60 * 1000);
 
     const [
       totalChatsToday,
@@ -82,7 +86,10 @@ export class AnalyticsService {
       activeVisitors,
       totalDocuments,
       totalConversations,
-      recentMessages,
+      todaysMessages,
+      leadsToday,
+      leadsYesterday,
+      handoffsActive,
     ] = await Promise.all([
       db.conversation.count({
         where: { tenantId, startedAt: { gte: todayStart } },
@@ -102,22 +109,46 @@ export class AnalyticsService {
       db.chatMessage.findMany({
         where: {
           conversation: { tenantId },
-          role: 'assistant',
           createdAt: { gte: todayStart },
         },
-        select: { createdAt: true, conversation: { select: { startedAt: true } } },
-        take: 100,
-        orderBy: { createdAt: 'desc' },
+        select: { conversationId: true, role: true, createdAt: true },
+        orderBy: [{ conversationId: 'asc' }, { createdAt: 'asc' }],
+        take: 1000,
+      }),
+      db.lead.count({
+        where: { tenantId, createdAt: { gte: todayStart } },
+      }),
+      db.lead.count({
+        where: {
+          tenantId,
+          createdAt: { gte: yesterdayStart, lt: todayStart },
+        },
+      }),
+      db.conversation.count({
+        where: {
+          tenantId,
+          endedAt: null,
+          startedAt: { gte: handoffStaleCutoff },
+          metadata: { path: ['needsHuman'], equals: true },
+        },
       }),
     ]);
 
-    let avgResponseTimeMs = 0;
-    if (recentMessages.length > 0) {
-      const totalMs = recentMessages.reduce((sum: number, msg: typeof recentMessages[number]) => {
-        return sum + (msg.createdAt.getTime() - msg.conversation.startedAt.getTime());
-      }, 0);
-      avgResponseTimeMs = Math.round(totalMs / recentMessages.length);
+    const deltas: number[] = [];
+    for (let i = 1; i < todaysMessages.length; i += 1) {
+      const curr = todaysMessages[i]!;
+      const prev = todaysMessages[i - 1]!;
+      if (
+        curr.role === 'assistant' &&
+        prev.role === 'user' &&
+        curr.conversationId === prev.conversationId
+      ) {
+        deltas.push(curr.createdAt.getTime() - prev.createdAt.getTime());
+      }
     }
+    const avgResponseTimeMs = deltas.length
+      ? Math.round(deltas.reduce((sum, d) => sum + d, 0) / deltas.length)
+      : 0;
 
     return {
       totalChatsToday,
@@ -126,6 +157,9 @@ export class AnalyticsService {
       activeVisitors,
       totalDocuments,
       totalConversations,
+      leadsToday,
+      leadsYesterday,
+      handoffsActive,
     };
   }
 
@@ -182,15 +216,15 @@ export class AnalyticsService {
       .map(([word, count]) => ({ word, count }));
   }
 
-  async getBusiestHours(tenantId: string) {
+  async getBusiestHours(tenantId: string, days: number = 30) {
     const db = getDatabase();
-    const thirtyDaysAgo = new Date();
-    thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
+    const startDate = new Date();
+    startDate.setDate(startDate.getDate() - days);
 
     const conversations = await db.conversation.findMany({
       where: {
         tenantId,
-        startedAt: { gte: thirtyDaysAgo },
+        startedAt: { gte: startDate },
       },
       select: { startedAt: true },
     });

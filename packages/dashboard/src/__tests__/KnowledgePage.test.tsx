@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MemoryRouter } from 'react-router-dom';
 import { ToastProvider } from '../components/ui/Toast.js';
 import { KnowledgePage } from '../pages/KnowledgePage.js';
 
@@ -29,11 +30,13 @@ function createQueryClient() {
 function renderKnowledgePage() {
   const queryClient = createQueryClient();
   return render(
-    <QueryClientProvider client={queryClient}>
-      <ToastProvider>
-        <KnowledgePage />
-      </ToastProvider>
-    </QueryClientProvider>,
+    <MemoryRouter>
+      <QueryClientProvider client={queryClient}>
+        <ToastProvider>
+          <KnowledgePage />
+        </ToastProvider>
+      </QueryClientProvider>
+    </MemoryRouter>,
   );
 }
 
@@ -74,7 +77,7 @@ describe('KnowledgePage', () => {
       expect(screen.getByText('Shipping Policy')).toBeInTheDocument();
     });
     expect(screen.getByText('Return Policy')).toBeInTheDocument();
-    expect(screen.getByText('FAQ')).toBeInTheDocument();
+    expect(screen.getAllByText('FAQ').length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText('indexed')).toBeInTheDocument();
   });
 

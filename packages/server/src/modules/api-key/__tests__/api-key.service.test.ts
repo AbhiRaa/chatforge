@@ -215,6 +215,75 @@ describe('ApiKeyService', () => {
     });
   });
 
+  describe('updateLabel', () => {
+    it('should rename a key without rotating', async () => {
+      mockDb.apiKey.findFirst.mockResolvedValue({
+        id: 'key-1',
+        tenantId: 'tenant-1',
+        type: 'publishable',
+        keyPrefix: 'pk_abc',
+        keyHash: 'hash-stays',
+        label: 'Old',
+        lastUsedAt: null,
+        revokedAt: null,
+        createdAt: new Date(),
+      });
+      mockDb.apiKey.update.mockResolvedValue({
+        id: 'key-1',
+        tenantId: 'tenant-1',
+        type: 'publishable',
+        keyPrefix: 'pk_abc',
+        label: 'New',
+        lastUsedAt: null,
+        createdAt: new Date(),
+      });
+
+      const result = await service.updateLabel('tenant-1', 'key-1', 'New');
+
+      expect(result.label).toBe('New');
+      expect(mockDb.apiKey.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: 'key-1' },
+          data: { label: 'New' },
+        }),
+      );
+      const updateCall = mockDb.apiKey.update.mock.calls[0]![0] as { data: Record<string, unknown> };
+      expect(updateCall.data).not.toHaveProperty('keyHash');
+    });
+
+    it('should normalize empty string label to null', async () => {
+      mockDb.apiKey.findFirst.mockResolvedValue({
+        id: 'key-1',
+        tenantId: 'tenant-1',
+        revokedAt: null,
+      });
+      mockDb.apiKey.update.mockResolvedValue({
+        id: 'key-1',
+        tenantId: 'tenant-1',
+        type: 'publishable',
+        keyPrefix: 'pk_abc',
+        label: null,
+        lastUsedAt: null,
+        createdAt: new Date(),
+      });
+
+      await service.updateLabel('tenant-1', 'key-1', '');
+
+      expect(mockDb.apiKey.update).toHaveBeenCalledWith(
+        expect.objectContaining({ data: { label: null } }),
+      );
+    });
+
+    it('should throw 404 when key not found or cross-tenant', async () => {
+      mockDb.apiKey.findFirst.mockResolvedValue(null);
+
+      await expect(
+        service.updateLabel('tenant-1', 'key-999', 'Anything'),
+      ).rejects.toThrow('API key not found');
+      expect(mockDb.apiKey.update).not.toHaveBeenCalled();
+    });
+  });
+
   describe('resolveByHash', () => {
     it('should return tenant info for active key', async () => {
       mockDb.apiKey.findUnique.mockResolvedValue({

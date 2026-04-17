@@ -2,8 +2,14 @@ import { getDatabase } from '../../config/database.js';
 import { AppError } from '../../lib/errors.js';
 import { AnalyticsService } from '../analytics/analytics.service.js';
 import { TenantService } from '../tenant/tenant.service.js';
-import { LeadService } from '../lead/lead.service.js';
+import { buildWebhookPayload } from '../lead/lead.service.js';
 import { computeScore, type LlmConfidence } from '../lead/lead-scorer.js';
+import { enqueueWebhook } from '../lead/webhook.worker.js';
+import { KnowledgeService } from '../knowledge/knowledge.service.js';
+import type {
+  IngestDocumentInput,
+  UpdateDocumentInput,
+} from '../knowledge/knowledge.schema.js';
 
 export interface LeadReviewCorrections {
   name?: string | null;
@@ -21,8 +27,65 @@ export interface ConversationListItem {
   visitorId: string;
   startedAt: Date;
   endedAt: Date | null;
+  durationMs: number | null;
   messageCount: number;
   lastMessage: string | null;
+  needsHuman: boolean;
+  hasLead: boolean;
+  leadId: string | null;
+}
+
+export interface ConversationListCounts {
+  total: number;
+  active: number;
+  ended: number;
+  handoff: number;
+  withLead: number;
+}
+
+export interface ConversationListResult {
+  conversations: ConversationListItem[];
+  total: number;
+  counts: ConversationListCounts;
+}
+
+export interface ConversationDetailLead {
+  id: string;
+  name: string | null;
+  email: string | null;
+  phone: string | null;
+  organization: string | null;
+  score: number;
+  priority: string;
+  type: string;
+  productInterests: string[];
+  reviewed: boolean;
+  createdAt: Date;
+}
+
+export interface LeadListCounts {
+  total: number;
+  actionable: number;
+  reviewPending: number;
+  deadWebhooks: number;
+  byType: {
+    warm: number;
+    contact: number;
+    customer: number;
+    b2b: number;
+    rejected: number;
+  };
+}
+
+export interface ListLeadsOptions {
+  page?: number;
+  limit?: number;
+  type?: 'warm' | 'contact' | 'customer' | 'b2b' | 'rejected';
+  priority?: 'low' | 'normal' | 'high' | 'urgent';
+  minScore?: number;
+  reviewed?: boolean;
+  webhookStatus?: 'none' | 'queued' | 'delivered' | 'failed_retrying' | 'dead';
+  search?: string;
 }
 
 export interface ConversationDetail {
@@ -30,6 +93,10 @@ export interface ConversationDetail {
   visitorId: string;
   startedAt: Date;
   endedAt: Date | null;
+  durationMs: number | null;
+  handoff: boolean;
+  uncertainCount: number;
+  lead: ConversationDetailLead | null;
   metadata: unknown;
   messages: Array<{
     id: string;
@@ -43,7 +110,12 @@ export interface ConversationDetail {
 export class AdminService {
   private readonly analyticsService = new AnalyticsService();
   private readonly tenantService = new TenantService();
-  private readonly leadService = new LeadService();
+  private knowledgeServiceInstance: KnowledgeService | null = null;
+
+  private get knowledgeService(): KnowledgeService {
+    this.knowledgeServiceInstance ??= new KnowledgeService();
+    return this.knowledgeServiceInstance;
+  }
 
   async getDashboardMetrics(tenantId: string) {
     return this.analyticsService.getDashboardMetrics(tenantId);
@@ -51,45 +123,106 @@ export class AdminService {
 
   async listConversations(
     tenantId: string,
-    options: { page?: number; limit?: number; search?: string },
-  ): Promise<{ conversations: ConversationListItem[]; total: number }> {
+    options: {
+      page?: number;
+      limit?: number;
+      search?: string;
+      status?: 'active' | 'ended';
+      handoff?: boolean;
+      hasLead?: boolean;
+    },
+  ): Promise<ConversationListResult> {
     const db = getDatabase();
     const page = options.page ?? 1;
     const limit = options.limit ?? 20;
     const skip = (page - 1) * limit;
 
-    const where = options.search
-      ? { tenantId, visitorId: { contains: options.search } }
-      : { tenantId };
+    const where: Record<string, unknown> = { tenantId };
 
-    const [conversations, total] = await Promise.all([
-      db.conversation.findMany({
-        where,
-        orderBy: { startedAt: 'desc' as const },
-        skip,
-        take: limit,
-        include: {
-          messages: {
-            orderBy: { createdAt: 'desc' as const },
-            take: 1,
-            select: { content: true },
+    if (options.search) {
+      where['OR'] = [
+        { visitorId: { contains: options.search, mode: 'insensitive' } },
+        { messages: { some: { content: { contains: options.search, mode: 'insensitive' } } } },
+      ];
+    }
+
+    if (options.status === 'active') {
+      where['endedAt'] = null;
+    } else if (options.status === 'ended') {
+      where['endedAt'] = { not: null };
+    }
+
+    if (options.handoff === true) {
+      where['metadata'] = { path: ['needsHuman'], equals: true };
+    }
+
+    if (options.hasLead === true) {
+      where['leads'] = { some: {} };
+    }
+
+    const baseCountsWhere = { tenantId };
+
+    const [conversations, total, activeCount, endedCount, handoffCount, withLeadCount] =
+      await Promise.all([
+        db.conversation.findMany({
+          where,
+          orderBy: { startedAt: 'desc' as const },
+          skip,
+          take: limit,
+          include: {
+            messages: {
+              orderBy: { createdAt: 'desc' as const },
+              take: 1,
+              select: { content: true },
+            },
+            leads: {
+              orderBy: { createdAt: 'desc' as const },
+              take: 1,
+              select: { id: true, score: true },
+            },
+            _count: { select: { messages: true } },
           },
-          _count: { select: { messages: true } },
-        },
-      }),
-      db.conversation.count({ where }),
-    ]);
+        }),
+        db.conversation.count({ where }),
+        db.conversation.count({ where: { ...baseCountsWhere, endedAt: null } }),
+        db.conversation.count({ where: { ...baseCountsWhere, endedAt: { not: null } } }),
+        db.conversation.count({
+          where: {
+            ...baseCountsWhere,
+            metadata: { path: ['needsHuman'], equals: true },
+          },
+        }),
+        db.conversation.count({
+          where: { ...baseCountsWhere, leads: { some: {} } },
+        }),
+      ]);
 
     return {
-      conversations: conversations.map((c: typeof conversations[number]) => ({
-        id: c.id,
-        visitorId: c.visitorId,
-        startedAt: c.startedAt,
-        endedAt: c.endedAt,
-        messageCount: c._count.messages,
-        lastMessage: c.messages[0]?.content ?? null,
-      })),
+      conversations: conversations.map((c: typeof conversations[number]) => {
+        const metadata = (c.metadata ?? {}) as Record<string, unknown>;
+        const lastMessage = c.messages[0]?.content ?? null;
+        const firstLead = c.leads[0] ?? null;
+        return {
+          id: c.id,
+          visitorId: c.visitorId,
+          startedAt: c.startedAt,
+          endedAt: c.endedAt,
+          durationMs: c.endedAt ? c.endedAt.getTime() - c.startedAt.getTime() : null,
+          messageCount: c._count.messages,
+          lastMessage: lastMessage ? lastMessage.slice(0, 200) : null,
+          needsHuman: metadata['needsHuman'] === true,
+          hasLead: !!firstLead,
+          leadId: firstLead?.id ?? null,
+        };
+      }),
       total,
+      counts: {
+        total: activeCount + endedCount,
+        active: activeCount,
+        ended: endedCount,
+        handoff: handoffCount,
+        withLead: withLeadCount,
+      },
     };
   }
 
@@ -100,6 +233,7 @@ export class AdminService {
       where: { id: conversationId, tenantId },
       include: {
         messages: { orderBy: { createdAt: 'asc' } },
+        leads: { orderBy: { createdAt: 'desc' as const }, take: 1 },
       },
     });
 
@@ -107,11 +241,44 @@ export class AdminService {
       throw new AppError('Conversation not found', 404, 'CONVERSATION_NOT_FOUND');
     }
 
+    const metadata = (conversation.metadata ?? {}) as Record<string, unknown>;
+    const handoff = metadata['needsHuman'] === true;
+    const uncertainCount = conversation.messages.reduce(
+      (count: number, m: typeof conversation.messages[number]) => {
+        const meta = (m.metadata ?? {}) as Record<string, unknown>;
+        return meta['uncertain'] === true ? count + 1 : count;
+      },
+      0,
+    );
+
+    const leadRow = conversation.leads[0] ?? null;
+    const lead: ConversationDetailLead | null = leadRow
+      ? {
+          id: leadRow.id,
+          name: leadRow.name,
+          email: leadRow.email,
+          phone: leadRow.phone,
+          organization: leadRow.organization,
+          score: leadRow.score,
+          priority: leadRow.priority,
+          type: leadRow.type,
+          productInterests: leadRow.productInterests,
+          reviewed: leadRow.reviewed,
+          createdAt: leadRow.createdAt,
+        }
+      : null;
+
     return {
       id: conversation.id,
       visitorId: conversation.visitorId,
       startedAt: conversation.startedAt,
       endedAt: conversation.endedAt,
+      durationMs: conversation.endedAt
+        ? conversation.endedAt.getTime() - conversation.startedAt.getTime()
+        : null,
+      handoff,
+      uncertainCount,
+      lead,
       metadata: conversation.metadata,
       messages: conversation.messages.map((m: typeof conversation.messages[number]) => ({
         id: m.id,
@@ -127,15 +294,150 @@ export class AdminService {
     const [chatsOverTime, popularQuestions, busiestHours, dailyAggregates] = await Promise.all([
       this.analyticsService.getChatsOverTime(tenantId, days),
       this.analyticsService.getPopularQuestions(tenantId),
-      this.analyticsService.getBusiestHours(tenantId),
+      this.analyticsService.getBusiestHours(tenantId, days),
       this.analyticsService.getDailyAggregates(tenantId, days),
     ]);
 
     return { chatsOverTime, popularQuestions, busiestHours, dailyAggregates };
   }
 
-  async getLeads(tenantId: string, limit: number = 50, offset: number = 0) {
-    return this.leadService.list(tenantId, limit, offset);
+  async getLeads(tenantId: string, options: ListLeadsOptions = {}) {
+    const db = getDatabase();
+    const page = options.page ?? 1;
+    const limit = options.limit ?? 20;
+    const skip = (page - 1) * limit;
+
+    const where: Record<string, unknown> = { tenantId };
+
+    if (options.type) where['type'] = options.type;
+    if (options.priority) where['priority'] = options.priority;
+    if (options.minScore !== undefined) where['score'] = { gte: options.minScore };
+    if (options.reviewed !== undefined) where['reviewed'] = options.reviewed;
+    if (options.webhookStatus) where['webhookStatus'] = options.webhookStatus;
+    if (options.search) {
+      const q = options.search;
+      where['OR'] = [
+        { email: { contains: q, mode: 'insensitive' } },
+        { name: { contains: q, mode: 'insensitive' } },
+        { organization: { contains: q, mode: 'insensitive' } },
+        { phone: { contains: q } },
+      ];
+    }
+
+    const baseWhere = { tenantId };
+
+    const [
+      leads,
+      total,
+      totalAll,
+      actionable,
+      reviewPending,
+      deadWebhooks,
+      warmCount,
+      contactCount,
+      customerCount,
+      b2bCount,
+      rejectedCount,
+    ] = await Promise.all([
+      db.lead.findMany({
+        where,
+        orderBy: [{ score: 'desc' as const }, { createdAt: 'desc' as const }],
+        skip,
+        take: limit,
+      }),
+      db.lead.count({ where }),
+      db.lead.count({ where: baseWhere }),
+      db.lead.count({ where: { ...baseWhere, score: { gte: 60 } } }),
+      db.lead.count({ where: { ...baseWhere, reviewed: false, score: { lt: 40 } } }),
+      db.lead.count({ where: { ...baseWhere, webhookStatus: 'dead' } }),
+      db.lead.count({ where: { ...baseWhere, type: 'warm' } }),
+      db.lead.count({ where: { ...baseWhere, type: 'contact' } }),
+      db.lead.count({ where: { ...baseWhere, type: 'customer' } }),
+      db.lead.count({ where: { ...baseWhere, type: 'b2b' } }),
+      db.lead.count({ where: { ...baseWhere, type: 'rejected' } }),
+    ]);
+
+    const counts: LeadListCounts = {
+      total: totalAll,
+      actionable,
+      reviewPending,
+      deadWebhooks,
+      byType: {
+        warm: warmCount,
+        contact: contactCount,
+        customer: customerCount,
+        b2b: b2bCount,
+        rejected: rejectedCount,
+      },
+    };
+
+    return { leads, total, counts };
+  }
+
+  async retryLeadWebhook(tenantId: string, leadId: string, userId: string) {
+    const db = getDatabase();
+    const lead = await db.lead.findFirst({ where: { id: leadId, tenantId } });
+    if (!lead) {
+      throw new AppError('Lead not found', 404, 'LEAD_NOT_FOUND');
+    }
+
+    const tenant = await db.tenant.findUnique({ where: { id: tenantId } });
+    const config = (tenant?.config ?? {}) as Record<string, unknown>;
+    const webhookUrl = typeof config['webhookUrl'] === 'string' ? (config['webhookUrl'] as string) : null;
+    if (!webhookUrl) {
+      throw new AppError(
+        'Webhook URL is not configured for this tenant',
+        400,
+        'WEBHOOK_NOT_CONFIGURED',
+      );
+    }
+
+    const previousStatus = lead.webhookStatus;
+    const previousRetryCount = lead.webhookRetryCount;
+
+    await enqueueWebhook({
+      leadId: lead.id,
+      webhookUrl,
+      lead: buildWebhookPayload(
+        {
+          id: lead.id,
+          email: lead.email,
+          name: lead.name,
+          organization: lead.organization,
+          phone: lead.phone,
+          interestedProduct: lead.interestedProduct,
+          type: lead.type,
+          priority: lead.priority,
+          tags: lead.tags,
+          productInterests: lead.productInterests,
+          visitorId: lead.visitorId,
+        },
+        { score: lead.score, breakdown: lead.scoreBreakdown },
+      ),
+    });
+
+    if (lead.conversationId) {
+      try {
+        await db.leadAuditLog.create({
+          data: {
+            tenantId,
+            conversationId: lead.conversationId,
+            action: 'webhook_retry',
+            payload: {
+              userId,
+              previousStatus,
+              previousRetryCount,
+            } as unknown as object,
+          },
+        });
+      } catch {
+        // Audit log failure must not break the retry.
+      }
+    }
+
+    // Refetch so caller gets the post-enqueue status ('queued').
+    const refreshed = await db.lead.findUnique({ where: { id: leadId } });
+    return refreshed ?? lead;
   }
 
   async listLeadsForReview(
@@ -339,9 +641,172 @@ export class AdminService {
     });
   }
 
+  async addKnowledgeDocument(tenantId: string, input: IngestDocumentInput) {
+    return this.knowledgeService.ingest(tenantId, input);
+  }
+
+  async deleteKnowledgeDocument(tenantId: string, documentId: string): Promise<void> {
+    const db = getDatabase();
+    const existing = await db.knowledgeDocument.findFirst({
+      where: { id: documentId, tenantId },
+      select: { id: true },
+    });
+    if (!existing) {
+      throw new AppError('Document not found', 404, 'DOCUMENT_NOT_FOUND');
+    }
+    await this.knowledgeService.deleteDocument(tenantId, documentId);
+  }
+
+  async getKnowledgeDocumentWithChunks(tenantId: string, documentId: string) {
+    const db = getDatabase();
+
+    const document = await db.knowledgeDocument.findFirst({
+      where: { id: documentId, tenantId },
+      select: {
+        id: true,
+        type: true,
+        title: true,
+        content: true,
+        sourceId: true,
+        sourceUrl: true,
+        status: true,
+        chunkCount: true,
+        metadata: true,
+        createdAt: true,
+        updatedAt: true,
+      },
+    });
+
+    if (!document) {
+      throw new AppError('Document not found', 404, 'DOCUMENT_NOT_FOUND');
+    }
+
+    const rawChunks = await db.knowledgeChunk.findMany({
+      where: { documentId, tenantId },
+      select: {
+        id: true,
+        content: true,
+        metadata: true,
+        createdAt: true,
+      },
+    });
+
+    const sorted = [...rawChunks].sort((a, b) => {
+      const aIdx = Number((a.metadata as Record<string, unknown>)?.['chunkIndex'] ?? 0);
+      const bIdx = Number((b.metadata as Record<string, unknown>)?.['chunkIndex'] ?? 0);
+      return aIdx - bIdx;
+    });
+
+    // Compute char offsets by aligning whitespace-normalized chunk words
+    // against the document's non-whitespace tokens. The chunker collapses
+    // runs of whitespace into single spaces (see chunker.ts), so chunks are
+    // not exact substrings of document.content for multi-chunk docs —
+    // indexOf fails and we'd lose the visualizer. Token alignment handles
+    // that by walking `\S+` runs and their original positions.
+    const docTokens: Array<{ start: number; end: number; word: string }> = [];
+    const tokenRegex = /\S+/g;
+    let tokenMatch: RegExpExecArray | null;
+    while ((tokenMatch = tokenRegex.exec(document.content)) !== null) {
+      docTokens.push({
+        start: tokenMatch.index,
+        end: tokenMatch.index + tokenMatch[0].length,
+        word: tokenMatch[0],
+      });
+    }
+
+    let tokenCursor = 0;
+    const chunks = sorted.map((chunk) => {
+      const metadata = chunk.metadata as Record<string, unknown>;
+      const chunkIndex = Number(metadata?.['chunkIndex'] ?? 0);
+      const chunkWords = chunk.content.split(/\s+/).filter((w) => w.length > 0);
+
+      let startOffset: number | null = null;
+      let endOffset: number | null = null;
+
+      if (chunkWords.length > 0) {
+        const firstWord = chunkWords[0]!;
+        outer: for (
+          let i = tokenCursor;
+          i <= docTokens.length - chunkWords.length;
+          i += 1
+        ) {
+          if (docTokens[i]!.word !== firstWord) continue;
+          for (let j = 1; j < chunkWords.length; j += 1) {
+            if (docTokens[i + j]!.word !== chunkWords[j]) continue outer;
+          }
+          startOffset = docTokens[i]!.start;
+          endOffset = docTokens[i + chunkWords.length - 1]!.end;
+          tokenCursor = i + 1;
+          break;
+        }
+      }
+
+      return {
+        id: chunk.id,
+        chunkIndex,
+        content: chunk.content,
+        metadata,
+        createdAt: chunk.createdAt,
+        startOffset,
+        endOffset,
+      };
+    });
+
+    return { document, chunks };
+  }
+
+  async updateKnowledgeDocument(
+    tenantId: string,
+    documentId: string,
+    input: UpdateDocumentInput,
+  ) {
+    const db = getDatabase();
+
+    const existing = await db.knowledgeDocument.findFirst({
+      where: { id: documentId, tenantId },
+    });
+
+    if (!existing) {
+      throw new AppError('Document not found', 404, 'DOCUMENT_NOT_FOUND');
+    }
+
+    const contentChanged =
+      input.content !== undefined && input.content !== existing.content;
+
+    if (contentChanged) {
+      const existingMeta =
+        (existing.metadata as Record<string, unknown> | null) ?? {};
+      const mergedMetadata = input.metadata
+        ? { ...existingMeta, ...input.metadata }
+        : existingMeta;
+
+      return this.knowledgeService.reingest(tenantId, documentId, {
+        title: input.title ?? existing.title,
+        content: input.content as string,
+        type: (input.type ?? existing.type) as IngestDocumentInput['type'],
+        ...(input.sourceUrl !== undefined
+          ? { sourceUrl: input.sourceUrl }
+          : existing.sourceUrl != null
+            ? { sourceUrl: existing.sourceUrl }
+            : {}),
+        metadata: mergedMetadata,
+      });
+    }
+
+    return this.knowledgeService.updateDocumentMetadata(tenantId, documentId, {
+      ...(input.title !== undefined ? { title: input.title } : {}),
+      ...(input.type !== undefined ? { type: input.type } : {}),
+      ...(input.sourceUrl !== undefined ? { sourceUrl: input.sourceUrl } : {}),
+      ...(input.metadata !== undefined ? { metadata: input.metadata } : {}),
+    });
+  }
+
   async getIntegrationStatus(tenantId: string) {
     const db = getDatabase();
-    const tenant = await db.tenant.findUnique({ where: { id: tenantId } });
+    const [tenant, productCount] = await Promise.all([
+      db.tenant.findUnique({ where: { id: tenantId } }),
+      db.product.count({ where: { tenantId } }),
+    ]);
 
     if (!tenant) {
       throw new AppError('Tenant not found', 404, 'TENANT_NOT_FOUND');
@@ -358,6 +823,7 @@ export class AdminService {
     return {
       platform: tenant.platform,
       siteUrl: wooSiteUrl,
+      productCount,
       woocommerce: {
         connected: !!(wooConfig.consumerKey && wooConfig.consumerSecret),
         siteUrl: wooSiteUrl,

@@ -1,5 +1,6 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { BarChart3, Clock, Hash, Download } from 'lucide-react';
 import { ErrorBanner } from '../components/ErrorBanner.js';
 import {
   LineChart,
@@ -13,7 +14,16 @@ import {
   ResponsiveContainer,
 } from 'recharts';
 import { api } from '../api/client.js';
-import { PageHeader, Card, Select, LoadingSkeleton } from '../components/ui/index.js';
+import {
+  PageHeader,
+  Card,
+  Select,
+  Button,
+  EmptyState,
+  LoadingSkeleton,
+} from '../components/ui/index.js';
+import { formatNumber, formatCompactNumber } from '../lib/format.js';
+import { downloadReport } from '../lib/csv.js';
 
 interface AnalyticsData {
   chatsOverTime: Array<{ date: string; count: number }>;
@@ -27,6 +37,7 @@ export function AnalyticsPage() {
   const { data, isLoading, isError, error, refetch } = useQuery<AnalyticsData>({
     queryKey: ['analytics', days],
     queryFn: () => api.get('/admin/analytics', { params: { days } }).then((r) => r.data),
+    refetchOnWindowFocus: true,
   });
 
   if (isLoading) {
@@ -42,16 +53,90 @@ export function AnalyticsPage() {
     );
   }
 
-  const hourLabels = data?.busiestHours.map((h) => ({
+  const chatsOverTime = data?.chatsOverTime ?? [];
+  const popularQuestions = data?.popularQuestions ?? [];
+  const busiestHours = data?.busiestHours ?? [];
+
+  const hourLabels = busiestHours.map((h) => ({
     ...h,
     label: `${h.hour.toString().padStart(2, '0')}:00`,
   }));
 
+  const totalChats = chatsOverTime.reduce((sum, d) => sum + d.count, 0);
+  const hasAnyData =
+    chatsOverTime.length > 0 || popularQuestions.length > 0 || busiestHours.some((h) => h.count > 0);
+
+  const exportCsv = () => {
+    const today = new Date().toISOString().slice(0, 10);
+    const rangeStart = new Date(Date.now() - (days - 1) * 86_400_000)
+      .toISOString()
+      .slice(0, 10);
+    const activeDays = chatsOverTime.filter((d) => d.count > 0).length;
+    const avgPerDay = activeDays > 0 ? totalChats / activeDays : 0;
+    const peakHour = busiestHours.reduce<{ hour: number; count: number } | null>(
+      (best, h) => (best === null || h.count > best.count ? h : best),
+      null,
+    );
+    const totalKeywordMentions = popularQuestions.reduce((s, q) => s + q.count, 0);
+
+    downloadReport(`chatforge-analytics-${days}d-${today}.csv`, {
+      title: 'ChatForge Analytics Report',
+      meta: [
+        ['Generated', new Date().toISOString()],
+        ['Range', `Last ${days} days`],
+        ['From', rangeStart],
+        ['To', today],
+      ],
+      sections: [
+        {
+          title: 'Summary',
+          columns: ['Metric', 'Value'],
+          rows: [
+            ['Total chats', totalChats],
+            ['Active days', activeDays],
+            ['Avg chats per active day', Number(avgPerDay.toFixed(2))],
+            [
+              'Peak hour',
+              peakHour && peakHour.count > 0
+                ? `${peakHour.hour.toString().padStart(2, '0')}:00 (${peakHour.count} chats)`
+                : '—',
+            ],
+            ['Tracked keywords (last 7 days)', popularQuestions.length],
+            ['Total keyword mentions', totalKeywordMentions],
+          ],
+        },
+        {
+          title: 'Daily Chats',
+          description: `Conversations started per day (${days}-day window)`,
+          columns: ['Date', 'Chats'],
+          rows: chatsOverTime.map((d) => [d.date, d.count]),
+          totals: ['Total', totalChats],
+        },
+        {
+          title: 'Hourly Distribution',
+          description: `Chats aggregated by hour of day (UTC) across the ${days}-day window`,
+          columns: ['Hour', 'Chats'],
+          rows: busiestHours.map((h) => [
+            `${h.hour.toString().padStart(2, '0')}:00`,
+            h.count,
+          ]),
+        },
+        {
+          title: 'Popular Keywords',
+          description: 'Top topics from the last 7 days',
+          columns: ['Keyword', 'Mentions'],
+          rows: popularQuestions.map((q) => [q.word, q.count]),
+          totals:
+            popularQuestions.length > 0
+              ? ['Total', totalKeywordMentions]
+              : undefined,
+        },
+      ],
+    });
+  };
+
   const daysSelect = (
-    <Select
-      value={days}
-      onChange={(e) => setDays(Number(e.target.value))}
-    >
+    <Select value={days} onChange={(e) => setDays(Number(e.target.value))}>
       <option value={7}>Last 7 days</option>
       <option value={14}>Last 14 days</option>
       <option value={30}>Last 30 days</option>
@@ -61,85 +146,180 @@ export function AnalyticsPage() {
 
   return (
     <div>
-      <PageHeader title="Analytics" actions={daysSelect} />
+      <PageHeader
+        title="Analytics"
+        subtitle="Traffic, popular topics, and busiest hours"
+        actions={
+          <div className="flex items-center gap-2">
+            <Button
+              variant="secondary"
+              icon={<Download size={14} />}
+              disabled={!hasAnyData}
+              onClick={exportCsv}
+            >
+              Export CSV
+            </Button>
+            {daysSelect}
+          </div>
+        }
+      />
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Chats Over Time */}
-        <Card title="Chats Over Time">
-          <div className="h-64">
-            <ResponsiveContainer width="100%" height="100%">
-              <LineChart data={data?.chatsOverTime}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" />
-                <XAxis
-                  dataKey="date"
-                  tick={{ fontSize: 11 }}
-                  tickFormatter={(v: string) => v.slice(5)}
-                />
-                <YAxis tick={{ fontSize: 11 }} allowDecimals={false} />
-                <Tooltip
-                  contentStyle={{
-                    fontSize: 12,
-                    borderRadius: 8,
-                    border: '1px solid #e5e7eb',
-                  }}
-                />
-                <Line
-                  type="monotone"
-                  dataKey="count"
-                  stroke="#4F46E5"
-                  strokeWidth={2}
-                  dot={false}
-                />
-              </LineChart>
-            </ResponsiveContainer>
+        <Card>
+          <CardHeader
+            icon={<BarChart3 size={20} className="text-indigo-600" />}
+            iconBg="bg-indigo-100"
+            title="Chats Over Time"
+            subtitle="Conversations started per day"
+          />
+          <div className="mt-4">
+            {chatsOverTime.length === 0 ? (
+              <EmptyState
+                icon={BarChart3}
+                title="No conversations in this period"
+                description="Widen the date range or check your widget embed."
+              />
+            ) : (
+              <>
+                <div className="h-64">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <LineChart data={chatsOverTime}>
+                      <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" />
+                      <XAxis
+                        dataKey="date"
+                        tick={{ fontSize: 11 }}
+                        tickFormatter={(v: string) => v.slice(5)}
+                      />
+                      <YAxis
+                        tick={{ fontSize: 11 }}
+                        allowDecimals={false}
+                        tickFormatter={(v: number) => formatCompactNumber(v)}
+                      />
+                      <Tooltip
+                        contentStyle={{
+                          fontSize: 12,
+                          borderRadius: 8,
+                          border: '1px solid #e5e7eb',
+                        }}
+                        formatter={(value) => [formatNumber(Number(value)), 'Chats']}
+                      />
+                      <Line
+                        type="monotone"
+                        dataKey="count"
+                        stroke="#4F46E5"
+                        strokeWidth={2}
+                        dot={false}
+                      />
+                    </LineChart>
+                  </ResponsiveContainer>
+                </div>
+                <p className="text-xs text-gray-500 mt-2">
+                  Total: <span className="font-medium text-gray-700">{formatNumber(totalChats)}</span>
+                </p>
+              </>
+            )}
           </div>
         </Card>
 
         {/* Busiest Hours */}
-        <Card title="Busiest Hours">
-          <div className="h-64">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={hourLabels}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" />
-                <XAxis dataKey="label" tick={{ fontSize: 10 }} interval={2} />
-                <YAxis tick={{ fontSize: 11 }} allowDecimals={false} />
-                <Tooltip
-                  contentStyle={{
-                    fontSize: 12,
-                    borderRadius: 8,
-                    border: '1px solid #e5e7eb',
-                  }}
-                />
-                <Bar dataKey="count" fill="#818CF8" radius={[4, 4, 0, 0]} />
-              </BarChart>
-            </ResponsiveContainer>
+        <Card>
+          <CardHeader
+            icon={<Clock size={20} className="text-amber-600" />}
+            iconBg="bg-amber-100"
+            title="Busiest Hours"
+            subtitle="When your visitors chat (across the selected period)"
+          />
+          <div className="mt-4">
+            {busiestHours.every((h) => h.count === 0) ? (
+              <EmptyState
+                icon={Clock}
+                title="No conversations in this period"
+                description="Widen the date range to see hourly activity."
+              />
+            ) : (
+              <div className="h-64">
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={hourLabels}>
+                    <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" />
+                    <XAxis dataKey="label" tick={{ fontSize: 10 }} interval={2} />
+                    <YAxis
+                      tick={{ fontSize: 11 }}
+                      allowDecimals={false}
+                      tickFormatter={(v: number) => formatCompactNumber(v)}
+                    />
+                    <Tooltip
+                      contentStyle={{
+                        fontSize: 12,
+                        borderRadius: 8,
+                        border: '1px solid #e5e7eb',
+                      }}
+                      formatter={(value) => [formatNumber(Number(value)), 'Chats']}
+                    />
+                    <Bar dataKey="count" fill="#818CF8" radius={[4, 4, 0, 0]} />
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+            )}
           </div>
         </Card>
 
-        {/* Popular Words */}
-        <Card title="Popular Keywords" className="lg:col-span-2">
-          {data?.popularQuestions.length === 0 ? (
-            <p className="text-gray-500 text-sm">No data yet</p>
-          ) : (
-            <div className="flex flex-wrap gap-2">
-              {data?.popularQuestions.map((item) => {
-                const maxCount = data.popularQuestions[0]?.count ?? 1;
-                const opacity = 0.4 + (item.count / maxCount) * 0.6;
-                const size = 0.75 + (item.count / maxCount) * 0.75;
-                return (
+        {/* Popular Keywords */}
+        <Card className="lg:col-span-2">
+          <CardHeader
+            icon={<Hash size={20} className="text-purple-600" />}
+            iconBg="bg-purple-100"
+            title="Popular Keywords"
+            subtitle="Top topics from the last 7 days"
+          />
+          <div className="mt-4">
+            {popularQuestions.length === 0 ? (
+              <EmptyState
+                icon={Hash}
+                title="No keywords yet"
+                description="Keywords appear after the analytics aggregation job runs."
+              />
+            ) : (
+              <div className="flex flex-wrap gap-2">
+                {popularQuestions.map((item) => (
                   <span
                     key={item.word}
-                    className="inline-block px-3 py-1 rounded-full bg-indigo-100 text-indigo-800 font-medium"
-                    style={{ opacity, fontSize: `${size}rem` }}
+                    className="inline-flex items-center gap-1.5 rounded-full bg-purple-50 border border-purple-100 px-3 py-1 text-sm text-purple-900"
                   >
-                    {item.word}
-                    <span className="ml-1 text-indigo-400 text-xs">({item.count})</span>
+                    <span className="font-medium">{item.word}</span>
+                    <span className="text-xs text-purple-500">{formatNumber(item.count)}</span>
                   </span>
-                );
-              })}
-            </div>
-          )}
+                ))}
+              </div>
+            )}
+          </div>
         </Card>
+      </div>
+    </div>
+  );
+}
+
+function CardHeader({
+  icon,
+  iconBg,
+  title,
+  subtitle,
+}: {
+  icon: ReactNode;
+  iconBg: string;
+  title: string;
+  subtitle: string;
+}) {
+  return (
+    <div className="flex items-center gap-3">
+      <div
+        className={`w-10 h-10 rounded-lg ${iconBg} flex items-center justify-center shrink-0`}
+      >
+        {icon}
+      </div>
+      <div className="min-w-0">
+        <h3 className="font-medium text-gray-900">{title}</h3>
+        <p className="text-sm text-gray-500">{subtitle}</p>
       </div>
     </div>
   );

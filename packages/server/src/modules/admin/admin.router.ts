@@ -38,6 +38,22 @@ export function createAdminRouter(): Router {
     controller.getKnowledgeDocuments(req, res).catch(next);
   });
 
+  router.post('/knowledge', (req, res, next) => {
+    controller.addKnowledgeDocument(req, res).catch(next);
+  });
+
+  router.get('/knowledge/:id', (req, res, next) => {
+    controller.getKnowledgeDocument(req, res).catch(next);
+  });
+
+  router.put('/knowledge/:id', (req, res, next) => {
+    controller.updateKnowledgeDocument(req, res).catch(next);
+  });
+
+  router.delete('/knowledge/:id', (req, res, next) => {
+    controller.deleteKnowledgeDocument(req, res).catch(next);
+  });
+
   router.get('/integrations', (req, res, next) => {
     controller.getIntegrationStatus(req, res).catch(next);
   });
@@ -52,6 +68,10 @@ export function createAdminRouter(): Router {
 
   router.patch('/leads/:id/review', (req, res, next) => {
     controller.reviewLead(req, res).catch(next);
+  });
+
+  router.post('/leads/:id/webhook/retry', (req, res, next) => {
+    controller.retryLeadWebhook(req, res).catch(next);
   });
 
   router.get('/lead-mismatches', (req, res, next) => {

@@ -143,6 +143,63 @@ describe('TenantService', () => {
 
       await expect(service.update('nonexistent', { name: 'Test' })).rejects.toThrow('Tenant not found');
     });
+
+    it('should reject garbage config.woocommerce with 400', async () => {
+      mockTenantFindUnique.mockResolvedValue({ id: 'tenant-1', config: {}, settings: {} });
+
+      await expect(
+        service.update('tenant-1', { config: { woocommerce: 'garbage' as unknown as Record<string, unknown> } }),
+      ).rejects.toThrow('Invalid WooCommerce config');
+      expect(mockTenantUpdate).not.toHaveBeenCalled();
+    });
+
+    it('should reject config.woocommerce with missing fields', async () => {
+      mockTenantFindUnique.mockResolvedValue({ id: 'tenant-1', config: {}, settings: {} });
+
+      await expect(
+        service.update('tenant-1', {
+          config: { woocommerce: { url: 'not-a-url', consumerKey: 'x', consumerSecret: 'y' } },
+        }),
+      ).rejects.toThrow('Invalid WooCommerce config');
+      expect(mockTenantUpdate).not.toHaveBeenCalled();
+    });
+
+    it('should accept a valid WooCommerce config', async () => {
+      mockTenantFindUnique.mockResolvedValue({ id: 'tenant-1', config: {}, settings: {} });
+      mockTenantUpdate.mockResolvedValue({ id: 'tenant-1' });
+
+      await service.update('tenant-1', {
+        config: {
+          woocommerce: {
+            url: 'https://store.example.com',
+            consumerKey: 'ck_1234567890abcdef',
+            consumerSecret: 'cs_1234567890abcdef',
+          },
+        },
+      });
+
+      expect(mockTenantUpdate).toHaveBeenCalled();
+      const call = mockTenantUpdate.mock.calls[0]![0];
+      expect((call.data.config as Record<string, unknown>)['woocommerce']).toMatchObject({
+        url: 'https://store.example.com',
+        consumerKey: 'ck_1234567890abcdef',
+      });
+    });
+
+    it('should accept config.woocommerce = null (disconnect)', async () => {
+      mockTenantFindUnique.mockResolvedValue({
+        id: 'tenant-1',
+        config: { woocommerce: { url: 'https://old.example.com', consumerKey: 'ck_x', consumerSecret: 'cs_x' } },
+        settings: {},
+      });
+      mockTenantUpdate.mockResolvedValue({ id: 'tenant-1' });
+
+      await service.update('tenant-1', { config: { woocommerce: null } });
+
+      expect(mockTenantUpdate).toHaveBeenCalled();
+      const call = mockTenantUpdate.mock.calls[0]![0];
+      expect((call.data.config as Record<string, unknown>)['woocommerce']).toBeNull();
+    });
   });
 
   describe('delete', () => {

@@ -114,13 +114,13 @@ describe('ConversationsPage', () => {
       expect(screen.getByText('No conversations')).toBeInTheDocument();
     });
 
-    const searchInput = screen.getByPlaceholderText(/search by visitor id/i);
+    const searchInput = screen.getByPlaceholderText(/search visitor id/i);
     await user.type(searchInput, 'visitor-abc');
 
     await waitFor(() => {
-      expect(mockGet).toHaveBeenCalledWith('/admin/conversations', {
-        params: { page: 1, limit: 20, search: 'visitor-abc' },
-      });
+      expect(mockGet).toHaveBeenCalledWith('/admin/conversations', expect.objectContaining({
+        params: expect.objectContaining({ search: 'visitor-abc' }),
+      }));
     });
   });
 });

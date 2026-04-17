@@ -40,6 +40,46 @@ function mergeArrays(existing: string[], incoming: string[]): string[] {
   return [...new Set([...existing, ...incoming])];
 }
 
+export interface WebhookPayloadLead {
+  id: string;
+  email: string | null;
+  name: string | null;
+  organization?: string | null;
+  phone: string | null;
+  interestedProduct: string | null;
+  type?: string;
+  priority?: string;
+  tags?: string[];
+  productInterests?: string[];
+  visitorId?: string | null;
+}
+
+/**
+ * Build the canonical webhook payload for a lead delivery. Kept as a top-level
+ * helper so the admin service (manual retries) and lead service (create path)
+ * share a single source of truth for the outgoing shape.
+ */
+export function buildWebhookPayload(
+  lead: WebhookPayloadLead,
+  scoring?: { score: number; breakdown: unknown },
+) {
+  return {
+    id: lead.id,
+    email: lead.email,
+    name: lead.name,
+    organization: lead.organization,
+    phone: lead.phone,
+    interestedProduct: lead.interestedProduct,
+    type: lead.type,
+    priority: lead.priority,
+    tags: lead.tags,
+    productInterests: lead.productInterests,
+    visitorId: lead.visitorId,
+    score: scoring?.score,
+    scoreBreakdown: scoring?.breakdown,
+  };
+}
+
 export class LeadService {
   async capture(input: CaptureLeadInput) {
     const db = getDatabase();
@@ -172,40 +212,14 @@ export class LeadService {
 
   private async enqueueWebhookDelivery(
     webhookUrl: string,
-    lead: {
-      id: string;
-      email: string | null;
-      name: string | null;
-      organization?: string | null;
-      phone: string | null;
-      interestedProduct: string | null;
-      type?: string;
-      priority?: string;
-      tags?: string[];
-      productInterests?: string[];
-      visitorId?: string | null;
-    },
+    lead: WebhookPayloadLead,
     scoring?: { score: number; breakdown: unknown },
   ): Promise<void> {
     try {
       await enqueueWebhook({
         leadId: lead.id,
         webhookUrl,
-        lead: {
-          id: lead.id,
-          email: lead.email,
-          name: lead.name,
-          organization: lead.organization,
-          phone: lead.phone,
-          interestedProduct: lead.interestedProduct,
-          type: lead.type,
-          priority: lead.priority,
-          tags: lead.tags,
-          productInterests: lead.productInterests,
-          visitorId: lead.visitorId,
-          score: scoring?.score,
-          scoreBreakdown: scoring?.breakdown,
-        },
+        lead: buildWebhookPayload(lead, scoring),
       });
       logger.info({ leadId: lead.id, webhookUrl }, 'Webhook delivery enqueued');
     } catch (error) {

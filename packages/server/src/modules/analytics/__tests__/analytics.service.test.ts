@@ -10,6 +10,7 @@ const mockConversationFindMany = vi.fn();
 const mockKnowledgeDocumentCount = vi.fn();
 const mockChatMessageFindMany = vi.fn();
 const mockAnalyticsDailyFindMany = vi.fn();
+const mockLeadCount = vi.fn();
 
 vi.mock('../../../config/database.js', () => ({
   getDatabase: () => ({
@@ -31,6 +32,9 @@ vi.mock('../../../config/database.js', () => ({
     },
     analyticsDaily: {
       findMany: mockAnalyticsDailyFindMany,
+    },
+    lead: {
+      count: mockLeadCount,
     },
   }),
 }));
@@ -156,33 +160,36 @@ describe('AnalyticsService', () => {
 
   describe('getDashboardMetrics', () => {
     it('returns correct metrics from database queries', async () => {
-      // Setup mock return values in the same order as Promise.all in the service
+      // conversation.count is called 4x: totalChatsToday, totalChatsYesterday,
+      // totalConversations, handoffsActive.
       mockConversationCount
         .mockResolvedValueOnce(15)   // totalChatsToday
         .mockResolvedValueOnce(10)   // totalChatsYesterday
-        .mockResolvedValueOnce(100); // totalConversations (5th call)
+        .mockResolvedValueOnce(100)  // totalConversations
+        .mockResolvedValueOnce(2);   // handoffsActive
 
       mockConversationGroupBy.mockResolvedValue([
         { visitorId: 'v1' },
         { visitorId: 'v2' },
         { visitorId: 'v3' },
-      ]); // 3 active visitors
-
-      mockKnowledgeDocumentCount.mockResolvedValue(50); // totalDocuments
-
-      // Mock assistant messages for response time calculation
-      const now = new Date();
-      const conversationStart = new Date(now.getTime() - 5000); // 5s ago
-      mockChatMessageFindMany.mockResolvedValue([
-        {
-          createdAt: new Date(conversationStart.getTime() + 2000), // 2s after conv start
-          conversation: { startedAt: conversationStart },
-        },
-        {
-          createdAt: new Date(conversationStart.getTime() + 4000), // 4s after conv start
-          conversation: { startedAt: conversationStart },
-        },
       ]);
+
+      mockKnowledgeDocumentCount.mockResolvedValue(50);
+
+      // Two conversations, three user→assistant pairs. Deltas: 2s, 4s, 3s → mean 3000.
+      const base = new Date();
+      const convA = 'conv-a';
+      const convB = 'conv-b';
+      mockChatMessageFindMany.mockResolvedValue([
+        { conversationId: convA, role: 'user', createdAt: new Date(base.getTime() + 0) },
+        { conversationId: convA, role: 'assistant', createdAt: new Date(base.getTime() + 2000) },
+        { conversationId: convA, role: 'user', createdAt: new Date(base.getTime() + 5000) },
+        { conversationId: convA, role: 'assistant', createdAt: new Date(base.getTime() + 9000) },
+        { conversationId: convB, role: 'user', createdAt: new Date(base.getTime() + 1000) },
+        { conversationId: convB, role: 'assistant', createdAt: new Date(base.getTime() + 4000) },
+      ]);
+
+      mockLeadCount.mockResolvedValueOnce(4).mockResolvedValueOnce(1);
 
       const metrics = await service.getDashboardMetrics(TENANT_ID);
 
@@ -191,18 +198,43 @@ describe('AnalyticsService', () => {
       expect(metrics.activeVisitors).toBe(3);
       expect(metrics.totalDocuments).toBe(50);
       expect(metrics.totalConversations).toBe(100);
-      expect(metrics.avgResponseTimeMs).toBe(3000); // (2000 + 4000) / 2
+      expect(metrics.avgResponseTimeMs).toBe(3000);
+      expect(metrics.leadsToday).toBe(4);
+      expect(metrics.leadsYesterday).toBe(1);
+      expect(metrics.handoffsActive).toBe(2);
+    });
+
+    it('ignores assistant messages not immediately preceded by a user message in the same conversation', async () => {
+      mockConversationCount.mockResolvedValue(0);
+      mockConversationGroupBy.mockResolvedValue([]);
+      mockKnowledgeDocumentCount.mockResolvedValue(0);
+      mockLeadCount.mockResolvedValue(0);
+
+      const base = new Date();
+      mockChatMessageFindMany.mockResolvedValue([
+        // First message is assistant (no preceding user) — skipped.
+        { conversationId: 'c1', role: 'assistant', createdAt: new Date(base.getTime() + 0) },
+        // assistant→assistant — skipped.
+        { conversationId: 'c1', role: 'assistant', createdAt: new Date(base.getTime() + 1000) },
+        // user, then assistant in same conv → 2000 delta.
+        { conversationId: 'c1', role: 'user', createdAt: new Date(base.getTime() + 2000) },
+        { conversationId: 'c1', role: 'assistant', createdAt: new Date(base.getTime() + 4000) },
+        // Different conversation boundary — user in c1 followed by assistant in c2, should skip.
+        { conversationId: 'c1', role: 'user', createdAt: new Date(base.getTime() + 5000) },
+        { conversationId: 'c2', role: 'assistant', createdAt: new Date(base.getTime() + 6000) },
+      ]);
+
+      const metrics = await service.getDashboardMetrics(TENANT_ID);
+
+      expect(metrics.avgResponseTimeMs).toBe(2000);
     });
 
     it('returns zero avg response time when no recent messages exist', async () => {
-      mockConversationCount
-        .mockResolvedValueOnce(0)  // totalChatsToday
-        .mockResolvedValueOnce(0)  // totalChatsYesterday
-        .mockResolvedValueOnce(0); // totalConversations
-
-      mockConversationGroupBy.mockResolvedValue([]); // no active visitors
+      mockConversationCount.mockResolvedValue(0);
+      mockConversationGroupBy.mockResolvedValue([]);
       mockKnowledgeDocumentCount.mockResolvedValue(0);
-      mockChatMessageFindMany.mockResolvedValue([]); // no messages
+      mockChatMessageFindMany.mockResolvedValue([]);
+      mockLeadCount.mockResolvedValue(0);
 
       const metrics = await service.getDashboardMetrics(TENANT_ID);
 
@@ -212,25 +244,26 @@ describe('AnalyticsService', () => {
       expect(metrics.activeVisitors).toBe(0);
       expect(metrics.totalDocuments).toBe(0);
       expect(metrics.totalConversations).toBe(0);
+      expect(metrics.leadsToday).toBe(0);
+      expect(metrics.leadsYesterday).toBe(0);
+      expect(metrics.handoffsActive).toBe(0);
     });
 
-    it('queries with correct time boundaries', async () => {
+    it('queries with correct time boundaries and scopes', async () => {
       mockConversationCount.mockResolvedValue(0);
       mockConversationGroupBy.mockResolvedValue([]);
       mockKnowledgeDocumentCount.mockResolvedValue(0);
       mockChatMessageFindMany.mockResolvedValue([]);
+      mockLeadCount.mockResolvedValue(0);
 
       await service.getDashboardMetrics(TENANT_ID);
 
-      // totalChatsToday: conversation.count with startedAt >= todayStart
+      // totalChatsToday
       expect(mockConversationCount).toHaveBeenCalledWith({
-        where: {
-          tenantId: TENANT_ID,
-          startedAt: { gte: expect.any(Date) },
-        },
+        where: { tenantId: TENANT_ID, startedAt: { gte: expect.any(Date) } },
       });
 
-      // totalChatsYesterday: conversation.count with range
+      // totalChatsYesterday
       expect(mockConversationCount).toHaveBeenCalledWith({
         where: {
           tenantId: TENANT_ID,
@@ -238,12 +271,35 @@ describe('AnalyticsService', () => {
         },
       });
 
-      // activeVisitors: groupBy visitorId, last hour
-      expect(mockConversationGroupBy).toHaveBeenCalledWith({
-        by: ['visitorId'],
+      // handoffsActive — metadata JSON filter + open + < 24h old
+      expect(mockConversationCount).toHaveBeenCalledWith({
+        where: expect.objectContaining({
+          tenantId: TENANT_ID,
+          endedAt: null,
+          metadata: { path: ['needsHuman'], equals: true },
+        }),
+      });
+
+      // chat messages fetched scoped today, ordered by conversationId/createdAt
+      expect(mockChatMessageFindMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({
+            conversation: { tenantId: TENANT_ID },
+            createdAt: { gte: expect.any(Date) },
+          }),
+          orderBy: [{ conversationId: 'asc' }, { createdAt: 'asc' }],
+          take: 1000,
+        }),
+      );
+
+      // leadsToday + leadsYesterday both tenant-scoped
+      expect(mockLeadCount).toHaveBeenCalledWith({
+        where: { tenantId: TENANT_ID, createdAt: { gte: expect.any(Date) } },
+      });
+      expect(mockLeadCount).toHaveBeenCalledWith({
         where: {
           tenantId: TENANT_ID,
-          startedAt: { gte: expect.any(Date) },
+          createdAt: { gte: expect.any(Date), lt: expect.any(Date) },
         },
       });
     });
@@ -437,6 +493,23 @@ describe('AnalyticsService', () => {
       for (let i = 0; i < 24; i++) {
         expect(result[i]!.hour).toBe(i);
       }
+    });
+
+    it('respects the days parameter when computing the start date', async () => {
+      mockConversationFindMany.mockResolvedValue([]);
+
+      const before = Date.now();
+      await service.getBusiestHours(TENANT_ID, 7);
+      const after = Date.now();
+
+      expect(mockConversationFindMany).toHaveBeenCalledOnce();
+      const call = mockConversationFindMany.mock.calls[0]![0] as {
+        where: { startedAt: { gte: Date } };
+      };
+      const startDate = call.where.startedAt.gte;
+      const sevenDaysMs = 7 * 24 * 60 * 60 * 1000;
+      expect(startDate.getTime()).toBeGreaterThanOrEqual(before - sevenDaysMs - 1000);
+      expect(startDate.getTime()).toBeLessThanOrEqual(after - sevenDaysMs + 1000);
     });
   });
 

@@ -20,6 +20,16 @@ export const UpdateTenantSchema = z.object({
 
 export type UpdateTenantInput = z.infer<typeof UpdateTenantSchema>;
 
+export const WooCommerceConfigSchema = z
+  .object({
+    url: z.string().url(),
+    consumerKey: z.string().min(10),
+    consumerSecret: z.string().min(10),
+  })
+  .nullable();
+
+export type WooCommerceConfigInput = z.infer<typeof WooCommerceConfigSchema>;
+
 export const WidgetConfigSchema = z.object({
   tenantName: z.string().optional(),
   botName: z.string().optional(),

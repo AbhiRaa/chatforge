@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import {
@@ -9,23 +9,33 @@ import {
   Edit2,
   ExternalLink,
   Filter,
+  Flame,
+  Gauge,
+  HelpCircle,
   ShieldAlert,
   Sparkles,
   TrendingDown,
+  Users,
   XCircle,
 } from 'lucide-react';
 import { api } from '../api/client.js';
 import { ErrorBanner } from '../components/ErrorBanner.js';
 import {
   Button,
+  Card,
   ConfirmModal,
   EmptyState,
   Input,
   LoadingSkeleton,
+  Modal,
   PageHeader,
   Pagination,
   Select,
+  StatTile,
+  StatTileGrid,
 } from '../components/ui/index.js';
+import { formatNumber } from '../lib/format.js';
+import { TagPill } from '../lib/lead-tags.js';
 
 interface ReviewLead {
   id: string;
@@ -133,8 +143,14 @@ function LeadReviewCard({
   const primaryLabel = lead.name ?? lead.email ?? lead.phone ?? 'Anonymous visitor';
   const secondaryLabel = lead.organization ?? lead.interestedProduct ?? null;
 
+  const isUrgent = lead.priority === 'urgent';
+
   return (
-    <div className="bg-white rounded-xl border border-gray-200 hover:border-gray-300 transition-colors shadow-sm overflow-hidden">
+    <div
+      className={`bg-white rounded-xl border hover:border-gray-300 transition-colors shadow-sm overflow-hidden ${
+        isUrgent ? 'border-amber-200 border-l-4 border-l-amber-400 bg-amber-50/40' : 'border-gray-200'
+      }`}
+    >
       {/* Header */}
       <div className="p-5 pb-3">
         <div className="flex flex-wrap items-start justify-between gap-3">
@@ -230,12 +246,7 @@ function LeadReviewCard({
             </span>
           ))}
           {lead.tags.map((t) => (
-            <span
-              key={`t-${t}`}
-              className="inline-block px-2 py-0.5 rounded bg-white border border-gray-200 text-gray-600 text-[11px]"
-            >
-              {t}
-            </span>
+            <TagPill key={`t-${t}`} tag={t} size="sm" />
           ))}
         </div>
       )}
@@ -366,30 +377,26 @@ function Field({ label, value, mono }: { label: string; value?: string | null; m
   );
 }
 
-function StatCard({
-  label,
-  value,
-  hint,
-  accent,
+function CardHeader({
+  icon,
+  iconBg,
+  title,
+  subtitle,
 }: {
-  label: string;
-  value: string | number;
-  hint?: string;
-  accent?: 'green' | 'yellow' | 'red' | 'gray';
+  icon: ReactNode;
+  iconBg: string;
+  title: string;
+  subtitle: string;
 }) {
-  const accentCls =
-    accent === 'green'
-      ? 'text-green-700'
-      : accent === 'yellow'
-      ? 'text-yellow-700'
-      : accent === 'red'
-      ? 'text-red-700'
-      : 'text-gray-900';
   return (
-    <div className="bg-white rounded-xl border border-gray-200 px-4 py-3">
-      <div className="text-xs text-gray-500 uppercase tracking-wide">{label}</div>
-      <div className={`text-2xl font-semibold tabular-nums mt-0.5 ${accentCls}`}>{value}</div>
-      {hint ? <div className="text-xs text-gray-500 mt-0.5">{hint}</div> : null}
+    <div className="flex items-center gap-3">
+      <div className={`w-10 h-10 rounded-lg ${iconBg} flex items-center justify-center shrink-0`}>
+        {icon}
+      </div>
+      <div className="min-w-0">
+        <h3 className="font-medium text-gray-900">{title}</h3>
+        <p className="text-sm text-gray-500">{subtitle}</p>
+      </div>
     </div>
   );
 }
@@ -400,6 +407,7 @@ export function LeadReviewPage() {
   const [typeFilter, setTypeFilter] = useState<string>('all');
   const [sortKey, setSortKey] = useState<SortKey>('newest');
   const [page, setPage] = useState(1);
+  const [showHelp, setShowHelp] = useState(false);
 
   const { data, isLoading, isError, error, refetch } = useQuery<{
     leads: ReviewLead[];
@@ -483,14 +491,35 @@ export function LeadReviewPage() {
     return `${Math.floor(h / 24)}d`;
   })();
 
+  const helpAddon = (
+    <button
+      type="button"
+      onClick={() => setShowHelp(true)}
+      className="inline-flex items-center justify-center w-6 h-6 rounded-full text-gray-400 hover:text-gray-600 hover:bg-gray-100 transition-colors"
+      aria-label="About the review queue"
+    >
+      <HelpCircle size={18} />
+    </button>
+  );
+
   if (isLoading) {
     return (
       <div>
         <PageHeader
           title="Lead Review"
           subtitle="Triage low-confidence captures before they go out"
+          titleAddon={helpAddon}
         />
-        <LoadingSkeleton variant="card" />
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-6">
+          {Array.from({ length: 4 }).map((_, i) => (
+            <LoadingSkeleton key={i} variant="card" />
+          ))}
+        </div>
+        <div className="space-y-3">
+          {Array.from({ length: 3 }).map((_, i) => (
+            <LoadingSkeleton key={i} variant="card" />
+          ))}
+        </div>
       </div>
     );
   }
@@ -498,45 +527,71 @@ export function LeadReviewPage() {
   if (isError) {
     return (
       <div>
-        <PageHeader title="Lead Review" />
+        <PageHeader title="Lead Review" titleAddon={helpAddon} />
         <ErrorBanner message={(error as Error)?.message} onRetry={() => refetch()} />
       </div>
     );
   }
 
+  const subtitle =
+    leads.length === 0
+      ? 'No leads awaiting review'
+      : `${leads.length} lead${leads.length === 1 ? '' : 's'} awaiting review`;
+
   return (
     <div>
-      <PageHeader
-        title="Lead Review"
-        subtitle={
-          leads.length === 0
-            ? 'No leads awaiting review'
-            : `${leads.length} lead${leads.length === 1 ? '' : 's'} awaiting review`
-        }
-      />
+      <PageHeader title="Lead Review" subtitle={subtitle} titleAddon={helpAddon} />
 
       {leads.length > 0 && (
-        <>
-          {/* Summary strip */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-4">
-            <StatCard label="Queued" value={stats.total} />
-            <StatCard
-              label="High / Urgent"
-              value={stats.urgent}
-              accent={stats.urgent > 0 ? 'red' : 'gray'}
-            />
-            <StatCard
-              label="Avg score"
-              value={stats.avgScore}
-              accent={
-                stats.avgScore >= 60 ? 'green' : stats.avgScore >= 40 ? 'yellow' : 'gray'
-              }
-            />
-            <StatCard label="Oldest" value={oldestAgeLabel} hint="time since capture" />
-          </div>
+        <StatTileGrid count={4}>
+          <StatTile
+            icon={<Users size={18} className="text-gray-600" />}
+            iconBg="bg-gray-100"
+            label="Queued"
+            value={formatNumber(stats.total)}
+          />
+          <StatTile
+            icon={<Flame size={18} className="text-red-600" />}
+            iconBg="bg-red-100"
+            label="High / Urgent"
+            value={formatNumber(stats.urgent)}
+            emphasis={stats.urgent > 0 ? 'red' : undefined}
+          />
+          <StatTile
+            icon={<Gauge size={18} className="text-indigo-600" />}
+            iconBg="bg-indigo-100"
+            label="Avg score"
+            value={stats.avgScore}
+            emphasis={
+              stats.avgScore >= 60 ? 'green' : stats.avgScore >= 40 ? 'amber' : undefined
+            }
+          />
+          <StatTile
+            icon={<Clock size={18} className="text-amber-600" />}
+            iconBg="bg-amber-100"
+            label="Oldest"
+            value={oldestAgeLabel}
+            sub="since capture"
+          />
+        </StatTileGrid>
+      )}
 
-          {/* Toolbar */}
-          <div className="bg-white rounded-xl border border-gray-200 px-4 py-3 mb-4 flex flex-wrap items-center gap-3">
+      <Card className="!p-0 overflow-hidden">
+        <div className="px-5 py-4 border-b border-gray-100 flex items-center justify-between gap-4">
+          <CardHeader
+            icon={<ShieldAlert size={18} className="text-amber-600" />}
+            iconBg="bg-amber-100"
+            title="Review queue"
+            subtitle={
+              leads.length === 0
+                ? 'Nothing queued — low-confidence captures will appear here.'
+                : `${filtered.length} shown · ${leads.length} queued`
+            }
+          />
+        </div>
+
+        {leads.length > 0 && (
+          <div className="px-5 py-3 border-b border-gray-100 flex flex-wrap items-center gap-3 bg-gray-50/60">
             <div className="inline-flex items-center gap-1.5 text-sm text-gray-500 mr-1">
               <Filter size={14} />
               Filter
@@ -555,14 +610,12 @@ export function LeadReviewPage() {
                     className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium transition-colors ${
                       active
                         ? 'bg-indigo-600 text-white'
-                        : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
+                        : 'bg-white border border-gray-200 text-gray-700 hover:bg-gray-100'
                     }`}
                   >
                     {f.label}
                     <span
-                      className={`tabular-nums ${
-                        active ? 'text-white/80' : 'text-gray-500'
-                      }`}
+                      className={`tabular-nums ${active ? 'text-white/80' : 'text-gray-500'}`}
                     >
                       {count}
                     </span>
@@ -584,46 +637,141 @@ export function LeadReviewPage() {
               </Select>
             </div>
           </div>
-        </>
-      )}
+        )}
 
-      {filtered.length === 0 ? (
-        <div className="bg-white rounded-xl border border-gray-200 py-4">
-          <EmptyState
-            icon={ShieldAlert}
-            title={leads.length === 0 ? 'No leads to review' : 'No leads match this filter'}
-            description={
-              leads.length === 0
-                ? 'Low-confidence or ambiguous captures appear here. Everything is clean for now.'
-                : 'Try clearing the filter or switching to a different type.'
-            }
-          />
-        </div>
-      ) : (
-        <>
-          <div className="space-y-3">
-            {pageLeads.map((lead) => (
-              <LeadReviewCard
-                key={lead.id}
-                lead={lead}
-                mutatingId={mutatingId}
-                onMutate={(leadId, action, corrections) =>
-                  reviewMutation.mutate({
-                    leadId,
-                    action,
-                    ...(corrections ? { corrections } : {}),
-                  })
-                }
-              />
-            ))}
-          </div>
-          {totalPages > 1 && (
-            <div className="mt-6">
-              <Pagination page={currentPage} totalPages={totalPages} onPageChange={setPage} />
-            </div>
+        <div className="p-5">
+          {filtered.length === 0 ? (
+            <EmptyState
+              icon={ShieldAlert}
+              title={leads.length === 0 ? 'No leads to review' : 'No leads match this filter'}
+              description={
+                leads.length === 0
+                  ? 'Low-confidence or ambiguous captures appear here. Everything is clean for now.'
+                  : 'Try clearing the filter or switching to a different type.'
+              }
+            />
+          ) : (
+            <>
+              <div className="space-y-3">
+                {pageLeads.map((lead) => (
+                  <LeadReviewCard
+                    key={lead.id}
+                    lead={lead}
+                    mutatingId={mutatingId}
+                    onMutate={(leadId, action, corrections) =>
+                      reviewMutation.mutate({
+                        leadId,
+                        action,
+                        ...(corrections ? { corrections } : {}),
+                      })
+                    }
+                  />
+                ))}
+              </div>
+              {totalPages > 1 && (
+                <div className="mt-6">
+                  <Pagination
+                    page={currentPage}
+                    totalPages={totalPages}
+                    onPageChange={setPage}
+                  />
+                </div>
+              )}
+            </>
           )}
-        </>
-      )}
+        </div>
+      </Card>
+
+      <Modal
+        open={showHelp}
+        onClose={() => setShowHelp(false)}
+        size="lg"
+        title="About the review queue"
+      >
+        <p className="text-sm text-gray-500 mb-4">
+          How low-confidence captures get triaged before they ship.
+        </p>
+        <dl className="space-y-4 text-sm">
+            <div>
+              <dt className="font-medium text-gray-900">What lands here</dt>
+              <dd className="text-gray-600 mt-0.5">
+                Leads with <code className="text-xs bg-gray-100 px-1.5 py-0.5 rounded">reviewed=false</code>{' '}
+                AND <code className="text-xs bg-gray-100 px-1.5 py-0.5 rounded">score&lt;40</code>{' '}
+                — low-confidence extractions where a human should confirm, correct, or reject
+                before the lead is counted.
+              </dd>
+            </div>
+
+            <div>
+              <dt className="font-medium text-gray-900">Actions</dt>
+              <dd className="text-gray-600 mt-0.5 space-y-1">
+                <p>
+                  <strong className="text-gray-800">Approve</strong> — marks{' '}
+                  <code className="text-xs bg-gray-100 px-1.5 py-0.5 rounded">reviewed=true</code>{' '}
+                  as-is. Use when the captured identity fields look correct.
+                </p>
+                <p>
+                  <strong className="text-gray-800">Edit</strong> — correct name / email / phone
+                  / organization inline, then save &amp; approve. The correction is recorded in
+                  the audit log.
+                </p>
+                <p>
+                  <strong className="text-gray-800">Reject</strong> — marks the lead as{' '}
+                  <code className="text-xs bg-gray-100 px-1.5 py-0.5 rounded">type=rejected</code>
+                  . Soft-delete convention; the lead stays in the DB for audit.
+                </p>
+              </dd>
+            </div>
+
+            <div>
+              <dt className="font-medium text-gray-900 mb-2">Tags glossary</dt>
+              <dd className="text-gray-600 space-y-2">
+                <div className="flex items-center gap-3">
+                  <TagPill tag="bulk_inquiry" />
+                  <span>asked about wholesale / multi-unit pricing.</span>
+                </div>
+                <div className="flex items-center gap-3">
+                  <TagPill tag="exit_intent" />
+                  <span>was about to leave when they shared contact info.</span>
+                </div>
+                <div className="flex items-center gap-3">
+                  <TagPill tag="handoff_requested" />
+                  <span>explicitly asked to talk to a human.</span>
+                </div>
+                <div className="flex items-center gap-3">
+                  <TagPill tag="out_of_stock" />
+                  <span>inquired about a product that's currently OOS.</span>
+                </div>
+              </dd>
+            </div>
+
+            <div>
+              <dt className="font-medium text-gray-900">Score breakdown glyphs</dt>
+              <dd className="text-gray-600 mt-0.5">
+                <ul className="list-disc ml-5 space-y-0.5">
+                  <li>
+                    <span className="inline-block px-1.5 py-0.5 rounded border bg-green-50 text-green-700 border-green-200 text-[11px]">
+                      +N
+                    </span>{' '}
+                    — positive signal that added to the score.
+                  </li>
+                  <li>
+                    <span className="inline-block px-1.5 py-0.5 rounded border bg-red-50 text-red-700 border-red-200 text-[11px]">
+                      0
+                    </span>{' '}
+                    — missing signal (no contribution).
+                  </li>
+                  <li>
+                    <span className="inline-block px-1.5 py-0.5 rounded border bg-purple-50 text-purple-700 border-purple-200 text-[11px]">
+                      ×0.7
+                    </span>{' '}
+                    — multiplier (low LLM confidence or stale lead).
+                  </li>
+                </ul>
+              </dd>
+            </div>
+        </dl>
+      </Modal>
     </div>
   );
 }

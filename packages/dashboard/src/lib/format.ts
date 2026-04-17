@@ -30,3 +30,33 @@ export function formatDuration(ms: number): string {
 export function formatNumber(n: number): string {
   return n.toLocaleString();
 }
+
+export function formatCompactNumber(n: number): string {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
+  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
+  return n.toLocaleString();
+}
+
+export function formatUsd(n: number, digits = 2): string {
+  return `$${n.toFixed(digits)}`;
+}
+
+export function formatRelative(input: string | number | Date | null | undefined): string {
+  if (input === null || input === undefined) return '—';
+  const ms =
+    input instanceof Date
+      ? input.getTime()
+      : typeof input === 'number'
+        ? input
+        : new Date(input).getTime();
+  if (Number.isNaN(ms)) return '—';
+
+  const sec = Math.floor((Date.now() - ms) / 1000);
+  if (sec < 60) return `${Math.max(sec, 0)}s ago`;
+  const min = Math.floor(sec / 60);
+  if (min < 60) return `${min} min ago`;
+  const hr = Math.floor(min / 60);
+  if (hr < 24) return `${hr}h ago`;
+  const d = Math.floor(hr / 24);
+  return `${d}d ago`;
+}

@@ -34,5 +34,9 @@ export function createOnboardingRouter(): Router {
     controller.rotateApiKey(req, res).catch(next);
   });
 
+  router.patch('/api-keys/:id', requireOwnerOrAbove, (req, res, next) => {
+    controller.renameApiKey(req, res).catch(next);
+  });
+
   return router;
 }

@@ -4,12 +4,48 @@ import { HTTP_STATUS } from '@chatforge/core';
 import { getAuthUser } from '../../lib/request-context.js';
 import { AdminService } from './admin.service.js';
 import { WidgetConfigSchema } from '../tenant/tenant.schema.js';
+import {
+  IngestDocumentSchema,
+  UpdateDocumentSchema,
+} from '../knowledge/knowledge.schema.js';
+
+const ListConversationsQuerySchema = z.object({
+  page: z.coerce.number().int().min(1).default(1),
+  limit: z.coerce.number().int().min(1).max(100).default(20),
+  search: z.string().trim().min(1).optional(),
+  status: z.enum(['active', 'ended']).optional(),
+  handoff: z
+    .union([z.literal('true'), z.literal('false'), z.boolean()])
+    .transform((v) => v === true || v === 'true')
+    .optional(),
+  hasLead: z
+    .union([z.literal('true'), z.literal('false'), z.boolean()])
+    .transform((v) => v === true || v === 'true')
+    .optional(),
+});
 
 const LeadMismatchesQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(200).default(50),
   offset: z.coerce.number().int().min(0).default(0),
   field: z.enum(['email', 'phone', 'name']).optional(),
   since: z.coerce.date().optional(),
+});
+
+const BooleanFromQuery = z
+  .union([z.literal('true'), z.literal('false'), z.boolean()])
+  .transform((v) => v === true || v === 'true');
+
+const ListLeadsQuerySchema = z.object({
+  page: z.coerce.number().int().min(1).default(1),
+  limit: z.coerce.number().int().min(1).max(100).default(20),
+  type: z.enum(['warm', 'contact', 'customer', 'b2b', 'rejected']).optional(),
+  priority: z.enum(['low', 'normal', 'high', 'urgent']).optional(),
+  minScore: z.coerce.number().int().min(0).max(100).optional(),
+  reviewed: BooleanFromQuery.optional(),
+  webhookStatus: z
+    .enum(['none', 'queued', 'delivered', 'failed_retrying', 'dead'])
+    .optional(),
+  search: z.string().trim().min(1).optional(),
 });
 
 const LeadReviewQuerySchema = z.object({
@@ -42,14 +78,15 @@ export class AdminController {
 
   async listConversations(req: Request, res: Response): Promise<void> {
     const tenantId = getAuthUser(req).tenantId;
-    const pageParam = req.query['page'];
-    const limitParam = req.query['limit'];
-    const searchParam = req.query['search'];
-    const page = typeof pageParam === 'string' ? Number(pageParam) : 1;
-    const limit = typeof limitParam === 'string' ? Number(limitParam) : 20;
-    const search = typeof searchParam === 'string' ? searchParam : undefined;
-
-    const result = await this.adminService.listConversations(tenantId, { page, limit, search });
+    const parsed = ListConversationsQuerySchema.parse(req.query);
+    const result = await this.adminService.listConversations(tenantId, {
+      page: parsed.page,
+      limit: parsed.limit,
+      ...(parsed.search ? { search: parsed.search } : {}),
+      ...(parsed.status ? { status: parsed.status } : {}),
+      ...(parsed.handoff !== undefined ? { handoff: parsed.handoff } : {}),
+      ...(parsed.hasLead !== undefined ? { hasLead: parsed.hasLead } : {}),
+    });
     res.status(HTTP_STATUS.OK).json(result);
   }
 
@@ -89,6 +126,42 @@ export class AdminController {
     res.status(HTTP_STATUS.OK).json(documents);
   }
 
+  async addKnowledgeDocument(req: Request, res: Response): Promise<void> {
+    const tenantId = getAuthUser(req).tenantId;
+    const input = IngestDocumentSchema.parse(req.body);
+    const document = await this.adminService.addKnowledgeDocument(tenantId, input);
+    res.status(HTTP_STATUS.CREATED).json(document);
+  }
+
+  async deleteKnowledgeDocument(req: Request, res: Response): Promise<void> {
+    const tenantId = getAuthUser(req).tenantId;
+    const documentId = String(req.params['id']);
+    await this.adminService.deleteKnowledgeDocument(tenantId, documentId);
+    res.status(HTTP_STATUS.NO_CONTENT).send();
+  }
+
+  async getKnowledgeDocument(req: Request, res: Response): Promise<void> {
+    const tenantId = getAuthUser(req).tenantId;
+    const documentId = String(req.params['id']);
+    const result = await this.adminService.getKnowledgeDocumentWithChunks(
+      tenantId,
+      documentId,
+    );
+    res.status(HTTP_STATUS.OK).json(result);
+  }
+
+  async updateKnowledgeDocument(req: Request, res: Response): Promise<void> {
+    const tenantId = getAuthUser(req).tenantId;
+    const documentId = String(req.params['id']);
+    const input = UpdateDocumentSchema.parse(req.body);
+    const document = await this.adminService.updateKnowledgeDocument(
+      tenantId,
+      documentId,
+      input,
+    );
+    res.status(HTTP_STATUS.OK).json(document);
+  }
+
   async getIntegrationStatus(req: Request, res: Response): Promise<void> {
     const tenantId = getAuthUser(req).tenantId;
     const status = await this.adminService.getIntegrationStatus(tenantId);
@@ -97,13 +170,29 @@ export class AdminController {
 
   async getLeads(req: Request, res: Response): Promise<void> {
     const tenantId = getAuthUser(req).tenantId;
-    const limitParam = req.query['limit'];
-    const offsetParam = req.query['offset'];
-    const limit = typeof limitParam === 'string' ? Number(limitParam) : 50;
-    const offset = typeof offsetParam === 'string' ? Number(offsetParam) : 0;
-
-    const result = await this.adminService.getLeads(tenantId, limit, offset);
+    const parsed = ListLeadsQuerySchema.parse(req.query);
+    const result = await this.adminService.getLeads(tenantId, {
+      page: parsed.page,
+      limit: parsed.limit,
+      ...(parsed.type ? { type: parsed.type } : {}),
+      ...(parsed.priority ? { priority: parsed.priority } : {}),
+      ...(parsed.minScore !== undefined ? { minScore: parsed.minScore } : {}),
+      ...(parsed.reviewed !== undefined ? { reviewed: parsed.reviewed } : {}),
+      ...(parsed.webhookStatus ? { webhookStatus: parsed.webhookStatus } : {}),
+      ...(parsed.search ? { search: parsed.search } : {}),
+    });
     res.status(HTTP_STATUS.OK).json(result);
+  }
+
+  async retryLeadWebhook(req: Request, res: Response): Promise<void> {
+    const user = getAuthUser(req);
+    const leadId = String(req.params['id']);
+    const updated = await this.adminService.retryLeadWebhook(
+      user.tenantId,
+      leadId,
+      user.userId,
+    );
+    res.status(HTTP_STATUS.OK).json(updated);
   }
 
   async listLeadsForReview(req: Request, res: Response): Promise<void> {

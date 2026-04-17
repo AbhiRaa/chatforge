@@ -9,6 +9,7 @@ import { DashboardPage } from './pages/DashboardPage.js';
 import { ConversationsPage } from './pages/ConversationsPage.js';
 import { ConversationDetailPage } from './pages/ConversationDetailPage.js';
 import { KnowledgePage } from './pages/KnowledgePage.js';
+import { KnowledgeDetailPage } from './pages/KnowledgeDetailPage.js';
 import { WidgetConfigPage } from './pages/WidgetConfigPage.js';
 import { AnalyticsPage } from './pages/AnalyticsPage.js';
 import { SettingsPage } from './pages/SettingsPage.js';
@@ -52,6 +53,7 @@ export function App() {
               <Route path="/conversations" element={<ConversationsPage />} />
               <Route path="/conversations/:id" element={<ConversationDetailPage />} />
               <Route path="/knowledge" element={<KnowledgePage />} />
+              <Route path="/knowledge/:id" element={<KnowledgeDetailPage />} />
               <Route path="/widget" element={<WidgetConfigPage />} />
               <Route path="/analytics" element={<AnalyticsPage />} />
               <Route path="/settings" element={<SettingsPage />} />

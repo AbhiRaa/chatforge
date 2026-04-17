@@ -19,3 +19,9 @@ export const RotateApiKeySchema = z.object({
 });
 
 export type RotateApiKeyInput = z.infer<typeof RotateApiKeySchema>;
+
+export const RenameApiKeySchema = z.object({
+  label: z.string().trim().max(64).nullable(),
+});
+
+export type RenameApiKeyInput = z.infer<typeof RenameApiKeySchema>;

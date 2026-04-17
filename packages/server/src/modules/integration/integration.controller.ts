@@ -7,6 +7,8 @@ import { getQueue, QUEUE_NAMES } from '../../lib/queue/index.js';
 import { triggerProductSync } from './sync.worker.js';
 import { triggerContentSync, type ContentSyncCadence } from './content-sync.worker.js';
 import type { WooCommerceConfig } from './woocommerce.adapter.js';
+import { testWooCommerceConnection } from './integration.test-connection.js';
+import { WooCommerceConfigSchema } from '../tenant/tenant.schema.js';
 
 export class IntegrationController {
   async triggerSync(_req: Request, res: Response): Promise<void> {
@@ -83,6 +85,22 @@ export class IntegrationController {
       tenantId,
       cadence,
     });
+  }
+
+  async testConnection(req: Request, res: Response): Promise<void> {
+    const parsed = WooCommerceConfigSchema.safeParse(req.body);
+    if (!parsed.success) {
+      const message = parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ');
+      res.status(HTTP_STATUS.BAD_REQUEST).json({ error: `Invalid WooCommerce config: ${message}` });
+      return;
+    }
+    if (parsed.data === null) {
+      res.status(HTTP_STATUS.BAD_REQUEST).json({ error: 'WooCommerce config required' });
+      return;
+    }
+
+    const result = await testWooCommerceConnection(parsed.data);
+    res.status(HTTP_STATUS.OK).json(result);
   }
 
   async getJobs(_req: Request, res: Response): Promise<void> {

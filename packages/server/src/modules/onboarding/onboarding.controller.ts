@@ -4,7 +4,12 @@ import { getAuthUser } from '../../lib/request-context.js';
 import { OnboardingService } from './onboarding.service.js';
 import { OnboardTenantSchema } from './onboarding.schema.js';
 import { ApiKeyService } from '../api-key/api-key.service.js';
-import { CreateApiKeySchema, RevokeApiKeySchema, RotateApiKeySchema } from '../api-key/api-key.schema.js';
+import {
+  CreateApiKeySchema,
+  RevokeApiKeySchema,
+  RotateApiKeySchema,
+  RenameApiKeySchema,
+} from '../api-key/api-key.schema.js';
 
 export class OnboardingController {
   constructor(
@@ -50,6 +55,15 @@ export class OnboardingController {
 
     await this.apiKeyService.revoke(tenantId, keyId);
     res.status(HTTP_STATUS.OK).json({ message: 'API key revoked' });
+  }
+
+  async renameApiKey(req: Request, res: Response): Promise<void> {
+    const tenantId = getAuthUser(req).tenantId;
+    const { keyId } = RotateApiKeySchema.parse({ keyId: req.params['id'] });
+    const { label } = RenameApiKeySchema.parse(req.body);
+
+    const updated = await this.apiKeyService.updateLabel(tenantId, keyId, label);
+    res.status(HTTP_STATUS.OK).json(updated);
   }
 
   async rotateApiKey(req: Request, res: Response): Promise<void> {

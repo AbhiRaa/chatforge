@@ -10,7 +10,11 @@ import {
   type VectorStore,
   type VectorSearchResult,
 } from '../../lib/index.js';
-import type { IngestDocumentInput, SearchKnowledgeInput } from './knowledge.schema.js';
+import type {
+  IngestDocumentInput,
+  SearchKnowledgeInput,
+  UpdateDocumentInput,
+} from './knowledge.schema.js';
 
 export interface SearchResult {
   score: number;
@@ -199,6 +203,99 @@ export class KnowledgeService {
       .join('\n');
 
     return { context, sources };
+  }
+
+  async reingest(
+    tenantId: string,
+    documentId: string,
+    input: { title: string; content: string; type: IngestDocumentInput['type']; sourceUrl?: string; metadata: Record<string, unknown> },
+  ) {
+    const db = getDatabase();
+
+    const existing = await db.knowledgeDocument.findFirst({
+      where: { id: documentId, tenantId },
+    });
+
+    if (!existing) {
+      throw new Error(`Document ${documentId} not found for tenant ${tenantId}`);
+    }
+
+    await db.knowledgeDocument.update({
+      where: { id: documentId },
+      data: { status: 'processing' },
+    });
+
+    try {
+      await this.vectorStore.deleteByDocument(documentId, tenantId);
+      await db.knowledgeChunk.deleteMany({ where: { documentId, tenantId } });
+
+      const chunks = chunkText(input.content);
+      const embeddings = await this.embeddingProvider.embedBatch(chunks);
+
+      const upsertParams = chunks.map((chunkContent, i) => ({
+        id: generateId(),
+        documentId,
+        tenantId,
+        content: chunkContent as string,
+        metadata: {
+          ...input.metadata,
+          title: input.title,
+          chunkIndex: i,
+        },
+        embedding: embeddings[i] as number[],
+      }));
+
+      await this.vectorStore.batchUpsert(upsertParams);
+
+      const updated = await db.knowledgeDocument.update({
+        where: { id: documentId },
+        data: {
+          title: input.title,
+          content: input.content,
+          type: input.type,
+          ...(input.sourceUrl !== undefined ? { sourceUrl: input.sourceUrl } : {}),
+          metadata: input.metadata as import('@prisma/client').Prisma.InputJsonValue,
+          status: 'indexed',
+          chunkCount: chunks.length,
+        },
+      });
+
+      return updated;
+    } catch (error) {
+      await db.knowledgeDocument.update({
+        where: { id: documentId },
+        data: { status: 'failed' },
+      });
+      throw error;
+    }
+  }
+
+  async updateDocumentMetadata(
+    tenantId: string,
+    documentId: string,
+    input: Pick<UpdateDocumentInput, 'title' | 'type' | 'sourceUrl' | 'metadata'>,
+  ) {
+    const db = getDatabase();
+
+    const existing = await db.knowledgeDocument.findFirst({
+      where: { id: documentId, tenantId },
+    });
+
+    if (!existing) {
+      throw new Error(`Document ${documentId} not found for tenant ${tenantId}`);
+    }
+
+    return db.knowledgeDocument.update({
+      where: { id: documentId },
+      data: {
+        ...(input.title !== undefined ? { title: input.title } : {}),
+        ...(input.type !== undefined ? { type: input.type } : {}),
+        ...(input.sourceUrl !== undefined ? { sourceUrl: input.sourceUrl } : {}),
+        ...(input.metadata !== undefined
+          ? { metadata: input.metadata as import('@prisma/client').Prisma.InputJsonValue }
+          : {}),
+      },
+    });
   }
 
   async deleteDocument(tenantId: string, documentId: string): Promise<void> {

@@ -15,10 +15,35 @@ import {
   Activity,
   PanelLeftClose,
   PanelLeftOpen,
+  Flame,
 } from 'lucide-react';
 import { useState, useEffect } from 'react';
 import { useAuth } from '../hooks/use-auth.js';
 import { Breadcrumbs, UserMenu } from './ui/index.js';
+
+function BrandMark({ showWordmark = true }: { showWordmark?: boolean }) {
+  return (
+    <div className="flex items-center gap-2.5">
+      <div className="relative w-9 h-9 rounded-xl bg-gradient-to-br from-indigo-500 via-purple-500 to-pink-500 flex items-center justify-center animate-logo-glow shrink-0">
+        <Flame
+          size={18}
+          className="text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.25)] animate-flame-flicker"
+          strokeWidth={2.5}
+          aria-hidden="true"
+        />
+        <span className="sr-only">ChatForge</span>
+      </div>
+      {showWordmark && (
+        <div className="flex items-baseline tracking-tight leading-none">
+          <span className="text-xl font-extrabold text-gray-900">Chat</span>
+          <span className="text-xl font-extrabold bg-gradient-to-r from-indigo-600 via-purple-600 to-pink-600 bg-clip-text text-transparent animate-gradient-shift">
+            Forge
+          </span>
+        </div>
+      )}
+    </div>
+  );
+}
 
 const SIDEBAR_KEY = 'chatforge-sidebar-collapsed';
 
@@ -90,14 +115,12 @@ export function Layout() {
         } ${sidebarOpen ? 'translate-x-0 w-64' : '-translate-x-full lg:translate-x-0'}`}
       >
         {/* Logo area */}
-        <div className={`flex items-center h-16 border-b border-gray-200 ${collapsed ? 'justify-center px-2' : 'justify-between px-6'}`}>
-          {!collapsed && <h1 className="text-xl font-bold text-gray-900">ChatForge</h1>}
-          {collapsed && (
-            <span className="text-xl font-bold text-indigo-600">C</span>
-          )}
+        <div className={`flex items-center h-16 border-b border-gray-200 ${collapsed ? 'justify-center px-2' : 'justify-between px-5'}`}>
+          <BrandMark showWordmark={!collapsed} />
           <button
             onClick={() => setSidebarOpen(false)}
             className="lg:hidden text-gray-500 hover:text-gray-700"
+            aria-label="Close sidebar"
           >
             <X size={20} />
           </button>
@@ -179,18 +202,21 @@ export function Layout() {
       {/* Main content */}
       <main className="flex-1 flex flex-col min-w-0">
         {/* Mobile header */}
-        <header className="flex items-center h-14 px-4 bg-white border-b border-gray-200 lg:hidden">
+        <header className="flex items-center h-16 px-4 bg-white border-b border-gray-200 lg:hidden">
           <button
             onClick={() => setSidebarOpen(true)}
             className="text-gray-500 hover:text-gray-700"
+            aria-label="Open sidebar"
           >
             <Menu size={24} />
           </button>
-          <h1 className="ml-4 text-lg font-bold text-gray-900">ChatForge</h1>
+          <div className="ml-4">
+            <BrandMark />
+          </div>
         </header>
 
         {/* Desktop header */}
-        <header className="hidden lg:flex items-center justify-between h-14 px-6 bg-white border-b border-gray-200">
+        <header className="hidden lg:flex items-center justify-between h-16 px-6 bg-white border-b border-gray-200">
           <Breadcrumbs />
           <UserMenu
             name={user?.name ?? ''}

@@ -9,6 +9,7 @@ const mockConversations = [
     endedAt: null,
     metadata: {},
     messages: [{ content: 'Hello, I need help' }],
+    leads: [],
     _count: { messages: 5 },
   },
   {
@@ -16,8 +17,9 @@ const mockConversations = [
     visitorId: 'visitor-def-456',
     startedAt: new Date('2026-04-09T15:00:00Z'),
     endedAt: new Date('2026-04-09T15:30:00Z'),
-    metadata: {},
+    metadata: { needsHuman: true },
     messages: [{ content: 'Thank you for your help' }],
+    leads: [{ id: 'lead-42', score: 70 }],
     _count: { messages: 12 },
   },
 ];
@@ -33,6 +35,7 @@ const mockConversationDetail = {
     { id: 'msg-1', role: 'user', content: 'Hello', createdAt: new Date(), metadata: {} },
     { id: 'msg-2', role: 'assistant', content: 'Hi! How can I help?', createdAt: new Date(), metadata: {} },
   ],
+  leads: [],
 };
 
 const mockDb = {
@@ -47,7 +50,12 @@ const mockDb = {
   },
   knowledgeDocument: {
     findMany: vi.fn(),
+    findFirst: vi.fn(),
     count: vi.fn(),
+  },
+  knowledgeChunk: {
+    findMany: vi.fn(),
+    deleteMany: vi.fn(),
   },
   tenant: {
     findUnique: vi.fn(),
@@ -61,10 +69,14 @@ const mockDb = {
     findMany: vi.fn(),
     count: vi.fn(),
     findFirst: vi.fn(),
+    findUnique: vi.fn(),
     update: vi.fn(),
   },
   leadAuditLog: {
     create: vi.fn().mockResolvedValue({}),
+  },
+  product: {
+    count: vi.fn(),
   },
 };
 
@@ -86,6 +98,26 @@ vi.mock('../../../lib/index.js', () => ({
   chunkText: vi.fn(),
 }));
 
+const mockIngest = vi.fn();
+const mockDeleteDocument = vi.fn();
+const mockReingest = vi.fn();
+const mockUpdateDocumentMetadata = vi.fn();
+
+vi.mock('../../knowledge/knowledge.service.js', () => ({
+  KnowledgeService: vi.fn().mockImplementation(() => ({
+    ingest: mockIngest,
+    deleteDocument: mockDeleteDocument,
+    reingest: mockReingest,
+    updateDocumentMetadata: mockUpdateDocumentMetadata,
+  })),
+}));
+
+const mockEnqueueWebhook = vi.fn().mockResolvedValue('job-id-1');
+
+vi.mock('../../lead/webhook.worker.js', () => ({
+  enqueueWebhook: (...args: unknown[]) => mockEnqueueWebhook(...args),
+}));
+
 describe('AdminService', () => {
   let service: AdminService;
 
@@ -95,42 +127,211 @@ describe('AdminService', () => {
   });
 
   describe('listConversations', () => {
-    it('should return paginated conversations', async () => {
+    beforeEach(() => {
+      // count is called 5x per listConversations: total, active, ended, handoff, withLead
+      mockDb.conversation.count.mockReset();
+      mockDb.conversation.count
+        .mockResolvedValueOnce(2)
+        .mockResolvedValueOnce(1)
+        .mockResolvedValueOnce(1)
+        .mockResolvedValueOnce(1)
+        .mockResolvedValueOnce(1);
+    });
+
+    it('returns paginated conversations with per-row annotations', async () => {
       mockDb.conversation.findMany.mockResolvedValue(mockConversations);
-      mockDb.conversation.count.mockResolvedValue(2);
 
       const result = await service.listConversations('tenant-1', { page: 1, limit: 20 });
 
       expect(result.total).toBe(2);
       expect(result.conversations).toHaveLength(2);
-      expect(result.conversations[0]!.id).toBe('conv-1');
-      expect(result.conversations[0]!.messageCount).toBe(5);
-      expect(result.conversations[0]!.lastMessage).toBe('Hello, I need help');
+
+      const [first, second] = result.conversations;
+      expect(first!.id).toBe('conv-1');
+      expect(first!.messageCount).toBe(5);
+      expect(first!.lastMessage).toBe('Hello, I need help');
+      expect(first!.needsHuman).toBe(false);
+      expect(first!.hasLead).toBe(false);
+      expect(first!.leadId).toBeNull();
+      expect(first!.durationMs).toBeNull(); // still active
+
+      expect(second!.needsHuman).toBe(true);
+      expect(second!.hasLead).toBe(true);
+      expect(second!.leadId).toBe('lead-42');
+      expect(second!.durationMs).toBe(30 * 60 * 1000);
+
+      expect(result.counts).toEqual({
+        total: 2,
+        active: 1,
+        ended: 1,
+        handoff: 1,
+        withLead: 1,
+      });
     });
 
-    it('should handle empty results', async () => {
-      mockDb.conversation.findMany.mockResolvedValue([]);
+    it('handles empty results', async () => {
+      mockDb.conversation.count.mockReset();
       mockDb.conversation.count.mockResolvedValue(0);
+      mockDb.conversation.findMany.mockResolvedValue([]);
 
       const result = await service.listConversations('tenant-1', {});
 
       expect(result.total).toBe(0);
       expect(result.conversations).toHaveLength(0);
+      expect(result.counts.total).toBe(0);
+    });
+
+    it('applies status=active filter', async () => {
+      mockDb.conversation.findMany.mockResolvedValue([]);
+
+      await service.listConversations('tenant-1', { status: 'active' });
+
+      const call = mockDb.conversation.findMany.mock.calls[0]![0] as {
+        where: Record<string, unknown>;
+      };
+      expect(call.where['endedAt']).toBeNull();
+    });
+
+    it('applies status=ended filter', async () => {
+      mockDb.conversation.findMany.mockResolvedValue([]);
+
+      await service.listConversations('tenant-1', { status: 'ended' });
+
+      const call = mockDb.conversation.findMany.mock.calls[0]![0] as {
+        where: Record<string, unknown>;
+      };
+      expect(call.where['endedAt']).toEqual({ not: null });
+    });
+
+    it('applies handoff=true filter via JSON path', async () => {
+      mockDb.conversation.findMany.mockResolvedValue([]);
+
+      await service.listConversations('tenant-1', { handoff: true });
+
+      const call = mockDb.conversation.findMany.mock.calls[0]![0] as {
+        where: Record<string, unknown>;
+      };
+      expect(call.where['metadata']).toEqual({ path: ['needsHuman'], equals: true });
+    });
+
+    it('applies hasLead=true filter via relation', async () => {
+      mockDb.conversation.findMany.mockResolvedValue([]);
+
+      await service.listConversations('tenant-1', { hasLead: true });
+
+      const call = mockDb.conversation.findMany.mock.calls[0]![0] as {
+        where: Record<string, unknown>;
+      };
+      expect(call.where['leads']).toEqual({ some: {} });
+    });
+
+    it('widens search to visitorId OR message content, case-insensitive', async () => {
+      mockDb.conversation.findMany.mockResolvedValue([]);
+
+      await service.listConversations('tenant-1', { search: 'stethoscope' });
+
+      const call = mockDb.conversation.findMany.mock.calls[0]![0] as {
+        where: { OR?: unknown[] };
+      };
+      expect(call.where.OR).toEqual([
+        { visitorId: { contains: 'stethoscope', mode: 'insensitive' } },
+        {
+          messages: {
+            some: { content: { contains: 'stethoscope', mode: 'insensitive' } },
+          },
+        },
+      ]);
+    });
+
+    it('truncates lastMessage to 200 chars', async () => {
+      const longText = 'x'.repeat(400);
+      mockDb.conversation.findMany.mockResolvedValue([
+        {
+          id: 'conv-long',
+          visitorId: 'v',
+          startedAt: new Date(),
+          endedAt: null,
+          metadata: {},
+          messages: [{ content: longText }],
+          leads: [],
+          _count: { messages: 1 },
+        },
+      ]);
+
+      const result = await service.listConversations('tenant-1', {});
+      expect(result.conversations[0]!.lastMessage).toHaveLength(200);
     });
   });
 
   describe('getConversation', () => {
-    it('should return conversation with messages', async () => {
-      mockDb.conversation.findFirst.mockResolvedValue(mockConversationDetail);
+    it('returns conversation with lead, handoff, uncertainCount, duration computed', async () => {
+      const started = new Date('2026-04-10T10:00:00Z');
+      const ended = new Date('2026-04-10T10:20:00Z');
+      mockDb.conversation.findFirst.mockResolvedValue({
+        id: 'conv-1',
+        visitorId: 'visitor-abc-123',
+        tenantId: 'tenant-1',
+        startedAt: started,
+        endedAt: ended,
+        metadata: { needsHuman: true },
+        messages: [
+          { id: 'm1', role: 'user', content: 'Hi', createdAt: started, metadata: {} },
+          {
+            id: 'm2',
+            role: 'assistant',
+            content: 'Not sure',
+            createdAt: new Date(started.getTime() + 2000),
+            metadata: { uncertain: true },
+          },
+          {
+            id: 'm3',
+            role: 'assistant',
+            content: 'Still not sure',
+            createdAt: new Date(started.getTime() + 4000),
+            metadata: { uncertain: true },
+          },
+        ],
+        leads: [
+          {
+            id: 'lead-42',
+            name: 'Jane',
+            email: 'jane@example.com',
+            phone: null,
+            organization: null,
+            score: 72,
+            priority: 'high',
+            type: 'contact',
+            productInterests: ['stethoscope'],
+            reviewed: false,
+            createdAt: new Date(),
+          },
+        ],
+      });
 
       const result = await service.getConversation('tenant-1', 'conv-1');
 
       expect(result.id).toBe('conv-1');
-      expect(result.messages).toHaveLength(2);
-      expect(result.messages[0]!.role).toBe('user');
+      expect(result.messages).toHaveLength(3);
+      expect(result.handoff).toBe(true);
+      expect(result.uncertainCount).toBe(2);
+      expect(result.durationMs).toBe(20 * 60 * 1000);
+      expect(result.lead).not.toBeNull();
+      expect(result.lead!.id).toBe('lead-42');
+      expect(result.lead!.score).toBe(72);
     });
 
-    it('should throw when not found', async () => {
+    it('returns null lead and 0 uncertainCount when none', async () => {
+      mockDb.conversation.findFirst.mockResolvedValue(mockConversationDetail);
+
+      const result = await service.getConversation('tenant-1', 'conv-1');
+
+      expect(result.lead).toBeNull();
+      expect(result.handoff).toBe(false);
+      expect(result.uncertainCount).toBe(0);
+      expect(result.durationMs).toBeNull();
+    });
+
+    it('throws when not found', async () => {
       mockDb.conversation.findFirst.mockResolvedValue(null);
 
       await expect(service.getConversation('tenant-1', 'nonexistent')).rejects.toThrow(
@@ -162,8 +363,65 @@ describe('AdminService', () => {
     });
   });
 
+  describe('addKnowledgeDocument', () => {
+    it('forwards to KnowledgeService.ingest with tenant and input', async () => {
+      const created = {
+        id: 'doc-new',
+        tenantId: 'tenant-1',
+        title: 'FAQ entry',
+        content: 'Question and answer',
+        type: 'FAQ',
+        status: 'indexed',
+      };
+      mockIngest.mockResolvedValue(created);
+
+      const input = {
+        title: 'FAQ entry',
+        content: 'Question and answer',
+        type: 'FAQ' as const,
+        metadata: {},
+      };
+      const result = await service.addKnowledgeDocument('tenant-1', input);
+
+      expect(mockIngest).toHaveBeenCalledWith('tenant-1', input);
+      expect(result).toEqual(created);
+    });
+  });
+
+  describe('deleteKnowledgeDocument', () => {
+    it('deletes when document exists for tenant', async () => {
+      mockDb.knowledgeDocument.findFirst.mockResolvedValue({ id: 'doc-1' });
+      mockDeleteDocument.mockResolvedValue(undefined);
+
+      await service.deleteKnowledgeDocument('tenant-1', 'doc-1');
+
+      expect(mockDb.knowledgeDocument.findFirst).toHaveBeenCalledWith({
+        where: { id: 'doc-1', tenantId: 'tenant-1' },
+        select: { id: true },
+      });
+      expect(mockDeleteDocument).toHaveBeenCalledWith('tenant-1', 'doc-1');
+    });
+
+    it('throws 404 AppError when document is missing', async () => {
+      mockDb.knowledgeDocument.findFirst.mockResolvedValue(null);
+
+      await expect(
+        service.deleteKnowledgeDocument('tenant-1', 'missing'),
+      ).rejects.toMatchObject({ statusCode: 404, code: 'DOCUMENT_NOT_FOUND' });
+      expect(mockDeleteDocument).not.toHaveBeenCalled();
+    });
+
+    it('scopes findFirst to tenant (cross-tenant delete blocked)', async () => {
+      mockDb.knowledgeDocument.findFirst.mockResolvedValue(null);
+
+      await expect(
+        service.deleteKnowledgeDocument('tenant-2', 'doc-belongs-to-tenant-1'),
+      ).rejects.toMatchObject({ statusCode: 404 });
+    });
+  });
+
   describe('getIntegrationStatus', () => {
-    it('should return integration status', async () => {
+    it('should return integration status with productCount', async () => {
       mockDb.tenant.findUnique.mockResolvedValue({
         id: 'tenant-1',
         platform: 'WOOCOMMERCE',
@@ -176,12 +434,15 @@ describe('AdminService', () => {
           },
         },
       });
+      mockDb.product.count.mockResolvedValue(137);
 
       const result = await service.getIntegrationStatus('tenant-1');
 
       expect(result.platform).toBe('WOOCOMMERCE');
       expect(result.woocommerce.connected).toBe(true);
       expect(result.woocommerce.siteUrl).toBe('https://shop.example.com');
+      expect(result.productCount).toBe(137);
+      expect(mockDb.product.count).toHaveBeenCalledWith({ where: { tenantId: 'tenant-1' } });
     });
 
     it('should show disconnected when no keys', async () => {
@@ -191,10 +452,12 @@ describe('AdminService', () => {
         siteUrl: null,
         config: {},
       });
+      mockDb.product.count.mockResolvedValue(0);
 
       const result = await service.getIntegrationStatus('tenant-1');
 
       expect(result.woocommerce.connected).toBe(false);
+      expect(result.productCount).toBe(0);
     });
   });
 
@@ -308,6 +571,446 @@ describe('AdminService', () => {
       await expect(
         service.reviewLead('tenant-1', 'missing', 'approve', 'user-1'),
       ).rejects.toThrow('Lead not found');
+    });
+  });
+
+  describe('getKnowledgeDocumentWithChunks', () => {
+    const baseDoc = {
+      id: 'doc-1',
+      type: 'POLICY',
+      title: 'Shipping Policy',
+      content: 'Chunk one content. Chunk two content. Chunk three content.',
+      sourceId: null,
+      sourceUrl: null,
+      status: 'indexed',
+      chunkCount: 3,
+      metadata: {},
+      createdAt: new Date('2026-04-10T10:00:00Z'),
+      updatedAt: new Date('2026-04-10T10:00:00Z'),
+    };
+
+    it('returns doc + chunks sorted by chunkIndex asc with offsets, no embedding', async () => {
+      mockDb.knowledgeDocument.findFirst.mockResolvedValue(baseDoc);
+      mockDb.knowledgeChunk.findMany.mockResolvedValue([
+        {
+          id: 'c-2',
+          content: 'Chunk two content.',
+          metadata: { chunkIndex: 1 },
+          createdAt: new Date(),
+        },
+        {
+          id: 'c-0',
+          content: 'Chunk one content.',
+          metadata: { chunkIndex: 0 },
+          createdAt: new Date(),
+        },
+        {
+          id: 'c-1',
+          content: 'Chunk three content.',
+          metadata: { chunkIndex: 2 },
+          createdAt: new Date(),
+        },
+      ]);
+
+      const result = await service.getKnowledgeDocumentWithChunks('tenant-1', 'doc-1');
+
+      expect(result.document.id).toBe('doc-1');
+      expect(result.chunks).toHaveLength(3);
+      expect(result.chunks.map((c) => c.chunkIndex)).toEqual([0, 1, 2]);
+      expect(result.chunks[0]!.startOffset).toBe(0);
+      expect(result.chunks[0]!.endOffset).toBe('Chunk one content.'.length);
+      expect(typeof result.chunks[1]!.startOffset).toBe('number');
+      expect(typeof result.chunks[2]!.endOffset).toBe('number');
+      for (const chunk of result.chunks) {
+        expect(chunk).not.toHaveProperty('embedding');
+      }
+      expect(mockDb.knowledgeChunk.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { documentId: 'doc-1', tenantId: 'tenant-1' },
+          select: expect.objectContaining({
+            id: true,
+            content: true,
+            metadata: true,
+            createdAt: true,
+          }),
+        }),
+      );
+      const selectArg = (mockDb.knowledgeChunk.findMany.mock.calls[0]![0] as {
+        select: Record<string, unknown>;
+      }).select;
+      expect(selectArg).not.toHaveProperty('embedding');
+    });
+
+    it('maps chunks to correct offsets even when chunker whitespace-normalizes (multi-chunk)', async () => {
+      // Simulates the real chunker behavior: it splits on /\s+/ and rejoins with
+      // single spaces, so chunks are NOT exact substrings of docs that contain
+      // newlines, tabs, or multiple spaces. Token-alignment must still recover
+      // the original character offsets.
+      const rawContent = 'Alpha   beta\n\ngamma\tdelta epsilon zeta.';
+      mockDb.knowledgeDocument.findFirst.mockResolvedValue({
+        ...baseDoc,
+        content: rawContent,
+      });
+      mockDb.knowledgeChunk.findMany.mockResolvedValue([
+        {
+          id: 'c-0',
+          content: 'Alpha beta gamma',
+          metadata: { chunkIndex: 0 },
+          createdAt: new Date(),
+        },
+        {
+          id: 'c-1',
+          content: 'gamma delta epsilon zeta.',
+          metadata: { chunkIndex: 1 },
+          createdAt: new Date(),
+        },
+      ]);
+
+      const result = await service.getKnowledgeDocumentWithChunks('tenant-1', 'doc-1');
+
+      expect(result.chunks[0]!.startOffset).toBe(0);
+      expect(result.chunks[0]!.endOffset).toBe(rawContent.indexOf('gamma') + 'gamma'.length);
+      expect(result.chunks[1]!.startOffset).toBe(rawContent.indexOf('gamma'));
+      expect(result.chunks[1]!.endOffset).toBe(rawContent.length);
+    });
+
+    it('falls back to null offsets when chunk content is not a substring of document.content', async () => {
+      mockDb.knowledgeDocument.findFirst.mockResolvedValue(baseDoc);
+      mockDb.knowledgeChunk.findMany.mockResolvedValue([
+        {
+          id: 'c-0',
+          content: 'Chunk one content.',
+          metadata: { chunkIndex: 0 },
+          createdAt: new Date(),
+        },
+        {
+          id: 'c-ghost',
+          content: 'TEXT THAT IS NOT IN THE DOCUMENT AT ALL',
+          metadata: { chunkIndex: 1 },
+          createdAt: new Date(),
+        },
+      ]);
+
+      const result = await service.getKnowledgeDocumentWithChunks('tenant-1', 'doc-1');
+
+      expect(result.chunks[0]!.startOffset).toBe(0);
+      expect(result.chunks[1]!.startOffset).toBeNull();
+      expect(result.chunks[1]!.endOffset).toBeNull();
+    });
+
+    it('throws 404 AppError when document is missing', async () => {
+      mockDb.knowledgeDocument.findFirst.mockResolvedValue(null);
+
+      await expect(
+        service.getKnowledgeDocumentWithChunks('tenant-1', 'missing'),
+      ).rejects.toMatchObject({ statusCode: 404, code: 'DOCUMENT_NOT_FOUND' });
+    });
+
+    it('does not leak cross-tenant documents (findFirst is tenant-scoped)', async () => {
+      mockDb.knowledgeDocument.findFirst.mockResolvedValue(null);
+
+      await expect(
+        service.getKnowledgeDocumentWithChunks('tenant-a', 'doc-belongs-to-tenant-b'),
+      ).rejects.toMatchObject({ statusCode: 404 });
+      expect(mockDb.knowledgeDocument.findFirst).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: 'doc-belongs-to-tenant-b', tenantId: 'tenant-a' },
+        }),
+      );
+    });
+  });
+
+  describe('getLeads', () => {
+    beforeEach(() => {
+      // 11 counts per call: total(filtered), totalAll, actionable, reviewPending,
+      // deadWebhooks, warm, contact, customer, b2b, rejected + the main findMany total
+      // (the findMany+count sequence starts with findMany, then count returns total).
+      // Our service issues: findMany + 10 counts, all via Promise.all.
+      mockDb.lead.count.mockReset();
+      mockDb.lead.findMany.mockReset();
+    });
+
+    it('returns paginated leads with counts object', async () => {
+      mockDb.lead.findMany.mockResolvedValue([
+        { id: 'lead-1', type: 'contact', score: 55, reviewed: false },
+      ]);
+      // order matches the Promise.all in admin.service.getLeads:
+      // total, totalAll, actionable, reviewPending, deadWebhooks,
+      // warm, contact, customer, b2b, rejected
+      mockDb.lead.count
+        .mockResolvedValueOnce(1)   // total (filtered)
+        .mockResolvedValueOnce(42)  // totalAll
+        .mockResolvedValueOnce(18)  // actionable
+        .mockResolvedValueOnce(7)   // reviewPending
+        .mockResolvedValueOnce(2)   // deadWebhooks
+        .mockResolvedValueOnce(20)  // warm
+        .mockResolvedValueOnce(15)  // contact
+        .mockResolvedValueOnce(5)   // customer
+        .mockResolvedValueOnce(2)   // b2b
+        .mockResolvedValueOnce(0);  // rejected
+
+      const result = await service.getLeads('tenant-1', { page: 1, limit: 20 });
+
+      expect(result.total).toBe(1);
+      expect(result.leads).toHaveLength(1);
+      expect(result.counts).toEqual({
+        total: 42,
+        actionable: 18,
+        reviewPending: 7,
+        deadWebhooks: 2,
+        byType: { warm: 20, contact: 15, customer: 5, b2b: 2, rejected: 0 },
+      });
+    });
+
+    it('applies type, minScore, and reviewed filters to the where clause', async () => {
+      mockDb.lead.findMany.mockResolvedValue([]);
+      mockDb.lead.count.mockResolvedValue(0);
+
+      await service.getLeads('tenant-1', {
+        type: 'contact',
+        minScore: 40,
+        reviewed: false,
+      });
+
+      const call = mockDb.lead.findMany.mock.calls[0]![0] as {
+        where: Record<string, unknown>;
+      };
+      expect(call.where['tenantId']).toBe('tenant-1');
+      expect(call.where['type']).toBe('contact');
+      expect(call.where['score']).toEqual({ gte: 40 });
+      expect(call.where['reviewed']).toBe(false);
+    });
+
+    it('applies webhookStatus filter', async () => {
+      mockDb.lead.findMany.mockResolvedValue([]);
+      mockDb.lead.count.mockResolvedValue(0);
+
+      await service.getLeads('tenant-1', { webhookStatus: 'dead' });
+
+      const call = mockDb.lead.findMany.mock.calls[0]![0] as {
+        where: Record<string, unknown>;
+      };
+      expect(call.where['webhookStatus']).toBe('dead');
+    });
+
+    it('widens search to email/name/organization/phone', async () => {
+      mockDb.lead.findMany.mockResolvedValue([]);
+      mockDb.lead.count.mockResolvedValue(0);
+
+      await service.getLeads('tenant-1', { search: 'acme' });
+
+      const call = mockDb.lead.findMany.mock.calls[0]![0] as {
+        where: { OR?: unknown[] };
+      };
+      expect(call.where.OR).toEqual([
+        { email: { contains: 'acme', mode: 'insensitive' } },
+        { name: { contains: 'acme', mode: 'insensitive' } },
+        { organization: { contains: 'acme', mode: 'insensitive' } },
+        { phone: { contains: 'acme' } },
+      ]);
+    });
+
+    it('uses pagination offset = (page-1)*limit', async () => {
+      mockDb.lead.findMany.mockResolvedValue([]);
+      mockDb.lead.count.mockResolvedValue(0);
+
+      await service.getLeads('tenant-1', { page: 3, limit: 10 });
+
+      const call = mockDb.lead.findMany.mock.calls[0]![0] as {
+        skip: number;
+        take: number;
+      };
+      expect(call.skip).toBe(20);
+      expect(call.take).toBe(10);
+    });
+  });
+
+  describe('retryLeadWebhook', () => {
+    const leadRow = {
+      id: 'lead-1',
+      tenantId: 'tenant-1',
+      conversationId: 'conv-9',
+      name: 'Jane',
+      email: 'jane@example.com',
+      phone: null,
+      organization: null,
+      interestedProduct: null,
+      type: 'contact',
+      priority: 'normal',
+      tags: [],
+      productInterests: [],
+      visitorId: 'v-1',
+      score: 45,
+      scoreBreakdown: { email: 15 },
+      webhookStatus: 'dead',
+      webhookRetryCount: 3,
+    };
+
+    beforeEach(() => {
+      mockEnqueueWebhook.mockClear();
+      mockDb.lead.findUnique.mockReset();
+      mockDb.lead.findFirst.mockReset();
+      mockDb.tenant.findUnique.mockReset();
+      mockDb.leadAuditLog.create.mockReset().mockResolvedValue({});
+    });
+
+    it('enqueues webhook with canonical payload and writes audit log', async () => {
+      mockDb.lead.findFirst.mockResolvedValue(leadRow);
+      mockDb.tenant.findUnique.mockResolvedValue({
+        id: 'tenant-1',
+        config: { webhookUrl: 'https://hooks.example.com/leads' },
+      });
+      mockDb.lead.findUnique.mockResolvedValue({ ...leadRow, webhookStatus: 'queued' });
+
+      const result = await service.retryLeadWebhook('tenant-1', 'lead-1', 'user-7');
+
+      expect(mockEnqueueWebhook).toHaveBeenCalledWith(
+        expect.objectContaining({
+          leadId: 'lead-1',
+          webhookUrl: 'https://hooks.example.com/leads',
+          lead: expect.objectContaining({
+            id: 'lead-1',
+            email: 'jane@example.com',
+            score: 45,
+          }),
+        }),
+      );
+      expect(mockDb.leadAuditLog.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            action: 'webhook_retry',
+            payload: expect.objectContaining({
+              userId: 'user-7',
+              previousStatus: 'dead',
+              previousRetryCount: 3,
+            }),
+          }),
+        }),
+      );
+      expect(result.webhookStatus).toBe('queued');
+    });
+
+    it('returns 404 when lead is not found', async () => {
+      mockDb.lead.findFirst.mockResolvedValue(null);
+
+      await expect(
+        service.retryLeadWebhook('tenant-1', 'missing', 'user-7'),
+      ).rejects.toMatchObject({ statusCode: 404, code: 'LEAD_NOT_FOUND' });
+      expect(mockEnqueueWebhook).not.toHaveBeenCalled();
+    });
+
+    it('blocks cross-tenant retries', async () => {
+      mockDb.lead.findFirst.mockResolvedValue(null);
+
+      await expect(
+        service.retryLeadWebhook('tenant-2', 'lead-belongs-to-tenant-1', 'user-7'),
+      ).rejects.toMatchObject({ statusCode: 404 });
+      expect(mockDb.lead.findFirst).toHaveBeenCalledWith({
+        where: { id: 'lead-belongs-to-tenant-1', tenantId: 'tenant-2' },
+      });
+    });
+
+    it('returns 400 when tenant has no webhookUrl configured', async () => {
+      mockDb.lead.findFirst.mockResolvedValue(leadRow);
+      mockDb.tenant.findUnique.mockResolvedValue({ id: 'tenant-1', config: {} });
+
+      await expect(
+        service.retryLeadWebhook('tenant-1', 'lead-1', 'user-7'),
+      ).rejects.toMatchObject({ statusCode: 400, code: 'WEBHOOK_NOT_CONFIGURED' });
+      expect(mockEnqueueWebhook).not.toHaveBeenCalled();
+    });
+
+    it('still succeeds even if audit log write throws', async () => {
+      mockDb.lead.findFirst.mockResolvedValue(leadRow);
+      mockDb.tenant.findUnique.mockResolvedValue({
+        id: 'tenant-1',
+        config: { webhookUrl: 'https://hooks.example.com/leads' },
+      });
+      mockDb.lead.findUnique.mockResolvedValue({ ...leadRow, webhookStatus: 'queued' });
+      mockDb.leadAuditLog.create.mockRejectedValueOnce(new Error('audit fail'));
+
+      await expect(
+        service.retryLeadWebhook('tenant-1', 'lead-1', 'user-7'),
+      ).resolves.toBeTruthy();
+      expect(mockEnqueueWebhook).toHaveBeenCalled();
+    });
+  });
+
+  describe('updateKnowledgeDocument', () => {
+    const existingDoc = {
+      id: 'doc-1',
+      tenantId: 'tenant-1',
+      type: 'POLICY',
+      title: 'Old Title',
+      content: 'Old content body.',
+      sourceId: null,
+      sourceUrl: null,
+      status: 'indexed',
+      chunkCount: 2,
+      metadata: { source: 'manual' },
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    };
+
+    it('calls reingest when content changes (keeps doc id stable)', async () => {
+      mockDb.knowledgeDocument.findFirst.mockResolvedValue(existingDoc);
+      mockReingest.mockResolvedValue({
+        ...existingDoc,
+        content: 'Brand new content.',
+        chunkCount: 1,
+      });
+
+      const result = await service.updateKnowledgeDocument('tenant-1', 'doc-1', {
+        content: 'Brand new content.',
+      });
+
+      expect(mockReingest).toHaveBeenCalledWith(
+        'tenant-1',
+        'doc-1',
+        expect.objectContaining({
+          title: 'Old Title',
+          content: 'Brand new content.',
+          type: 'POLICY',
+          metadata: expect.objectContaining({ source: 'manual' }),
+        }),
+      );
+      expect(mockUpdateDocumentMetadata).not.toHaveBeenCalled();
+      expect(result.id).toBe('doc-1');
+    });
+
+    it('calls updateDocumentMetadata (no re-chunk) when only title changes', async () => {
+      mockDb.knowledgeDocument.findFirst.mockResolvedValue(existingDoc);
+      mockUpdateDocumentMetadata.mockResolvedValue({ ...existingDoc, title: 'New Title' });
+
+      await service.updateKnowledgeDocument('tenant-1', 'doc-1', { title: 'New Title' });
+
+      expect(mockUpdateDocumentMetadata).toHaveBeenCalledWith('tenant-1', 'doc-1', {
+        title: 'New Title',
+      });
+      expect(mockReingest).not.toHaveBeenCalled();
+    });
+
+    it('skips re-chunk when content is provided but unchanged', async () => {
+      mockDb.knowledgeDocument.findFirst.mockResolvedValue(existingDoc);
+      mockUpdateDocumentMetadata.mockResolvedValue(existingDoc);
+
+      await service.updateKnowledgeDocument('tenant-1', 'doc-1', {
+        content: existingDoc.content,
+        title: 'Tiny title edit',
+      });
+
+      expect(mockReingest).not.toHaveBeenCalled();
+      expect(mockUpdateDocumentMetadata).toHaveBeenCalled();
+    });
+
+    it('throws 404 when document is missing or cross-tenant', async () => {
+      mockDb.knowledgeDocument.findFirst.mockResolvedValue(null);
+
+      await expect(
+        service.updateKnowledgeDocument('tenant-1', 'missing', { title: 'x' }),
+      ).rejects.toMatchObject({ statusCode: 404, code: 'DOCUMENT_NOT_FOUND' });
+      expect(mockReingest).not.toHaveBeenCalled();
+      expect(mockUpdateDocumentMetadata).not.toHaveBeenCalled();
     });
   });
 });

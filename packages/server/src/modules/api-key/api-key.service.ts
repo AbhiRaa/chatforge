@@ -94,6 +94,38 @@ export class ApiKeyService {
     });
   }
 
+  async updateLabel(
+    tenantId: string,
+    keyId: string,
+    label: string | null,
+  ): Promise<ApiKeyRecord> {
+    const db = getDatabase();
+
+    const key = await db.apiKey.findFirst({
+      where: { id: keyId, tenantId, revokedAt: null },
+    });
+
+    if (!key) {
+      throw new AppError('API key not found', 404, 'API_KEY_NOT_FOUND');
+    }
+
+    const updated = await db.apiKey.update({
+      where: { id: keyId },
+      data: { label: label && label.length > 0 ? label : null },
+      select: {
+        id: true,
+        tenantId: true,
+        type: true,
+        keyPrefix: true,
+        label: true,
+        lastUsedAt: true,
+        createdAt: true,
+      },
+    });
+
+    return updated as ApiKeyRecord;
+  }
+
   async rotate(tenantId: string, keyId: string): Promise<CreateApiKeyResult> {
     const db = getDatabase();
 
