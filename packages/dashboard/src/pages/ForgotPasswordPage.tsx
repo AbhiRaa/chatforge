@@ -1,8 +1,9 @@
 import { useState, type FormEvent } from 'react';
+import { Link } from 'react-router-dom';
 import { useMutation } from '@tanstack/react-query';
-import { MessageSquare } from 'lucide-react';
-import { Input, Button } from '../components/ui/index.js';
 import { api } from '../api/client.js';
+import { AuthLayout } from '../components/AuthLayout.js';
+import { Alert, Button, Input } from '../components/ui/index.js';
 
 export function ForgotPasswordPage() {
   const [tenantSlug, setTenantSlug] = useState('');
@@ -14,9 +15,7 @@ export function ForgotPasswordPage() {
       const { data } = await api.post('/auth/forgot-password', payload);
       return data as { message: string };
     },
-    onSuccess: () => {
-      setSent(true);
-    },
+    onSuccess: () => setSent(true),
   });
 
   const handleSubmit = (e: FormEvent) => {
@@ -25,81 +24,63 @@ export function ForgotPasswordPage() {
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-gray-50 px-4">
-      <div className="w-full max-w-md">
-        <div className="text-center mb-8">
-          <div className="inline-flex items-center justify-center w-12 h-12 rounded-xl bg-indigo-600 text-white mb-4">
-            <MessageSquare size={24} />
-          </div>
-          <h1 className="text-2xl font-bold text-gray-900">ChatForge</h1>
-          <p className="text-gray-500 mt-1">Admin Dashboard</p>
-        </div>
-
-        <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-8">
-          <h2 className="text-lg font-semibold text-gray-900 mb-2">
-            Reset your password
-          </h2>
-          <p className="text-sm text-gray-500 mb-6">
-            Enter your email and tenant slug. If an account exists, we'll send a
-            reset link.
-          </p>
-
-          {sent ? (
-            <div className="p-3 rounded-lg bg-green-50 border border-green-200 text-green-700 text-sm">
-              If the email is registered, a reset link has been sent. Check your
-              inbox.
+    <AuthLayout
+      title="Reset your password"
+      subtitle="Enter your email and tenant. If an account exists, we'll send a reset link."
+      footer={
+        <Link to="/login" className="text-indigo-600 hover:text-indigo-500 font-medium">
+          Back to sign in
+        </Link>
+      }
+    >
+      {sent ? (
+        <Alert variant="success" title="Check your inbox">
+          If the email is registered, a reset link has been sent. The link expires in 1 hour.
+        </Alert>
+      ) : (
+        <>
+          {mutation.isError && (
+            <div className="mb-4">
+              <Alert variant="error">
+                {mutation.error instanceof Error
+                  ? mutation.error.message
+                  : 'Something went wrong. Please try again.'}
+              </Alert>
             </div>
-          ) : (
-            <>
-              {mutation.isError && (
-                <div className="mb-4 p-3 rounded-lg bg-red-50 border border-red-200 text-red-700 text-sm">
-                  {mutation.error instanceof Error
-                    ? mutation.error.message
-                    : 'Something went wrong. Please try again.'}
-                </div>
-              )}
-
-              <form onSubmit={handleSubmit} className="space-y-4">
-                <Input
-                  label="Tenant"
-                  type="text"
-                  value={tenantSlug}
-                  onChange={(e) => setTenantSlug(e.target.value)}
-                  placeholder="e.g. surgical-shoppe"
-                  required
-                />
-
-                <Input
-                  label="Email"
-                  type="email"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="you@example.com"
-                  required
-                />
-
-                <Button
-                  type="submit"
-                  loading={mutation.isPending}
-                  className="w-full"
-                  size="lg"
-                >
-                  Send Reset Link
-                </Button>
-              </form>
-            </>
           )}
 
-          <div className="mt-6 text-center">
-            <a
-              href="/login"
-              className="text-sm text-indigo-600 hover:text-indigo-500"
+          <form onSubmit={handleSubmit} className="space-y-4">
+            <Input
+              label="Tenant"
+              type="text"
+              value={tenantSlug}
+              onChange={(e) => setTenantSlug(e.target.value)}
+              placeholder="e.g. surgical-shoppe"
+              autoComplete="organization"
+              required
+            />
+
+            <Input
+              label="Email"
+              type="email"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder="you@example.com"
+              autoComplete="email"
+              required
+            />
+
+            <Button
+              type="submit"
+              loading={mutation.isPending}
+              className="w-full"
+              size="lg"
             >
-              Back to login
-            </a>
-          </div>
-        </div>
-      </div>
-    </div>
+              Send reset link
+            </Button>
+          </form>
+        </>
+      )}
+    </AuthLayout>
   );
 }

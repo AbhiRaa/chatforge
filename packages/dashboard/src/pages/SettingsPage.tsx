@@ -4,6 +4,7 @@ import {
   Save,
   Settings as SettingsIcon,
   Key,
+  KeyRound,
   Building2,
   UserCircle,
   Copy,
@@ -17,6 +18,7 @@ import { Link } from 'react-router-dom';
 import { api } from '../api/client.js';
 import { useAuth } from '../hooks/use-auth.js';
 import { ErrorBanner } from '../components/ErrorBanner.js';
+import { ChangePasswordModal } from '../components/ChangePasswordModal.js';
 import {
   PageHeader,
   Card,
@@ -68,6 +70,7 @@ export function SettingsPage() {
 
   const [form, setForm] = useState({ name: '', domain: '' });
   const [isDirty, setIsDirty] = useState(false);
+  const [changePasswordOpen, setChangePasswordOpen] = useState(false);
 
   useEffect(() => {
     if (tenant && !isDirty) {
@@ -249,15 +252,31 @@ export function SettingsPage() {
               }
             />
           </div>
-          <p className="text-xs text-gray-500 mt-4">
-            Need to change your password? Use{' '}
-            <Link to="/forgot-password" className="text-indigo-600 hover:text-indigo-500">
-              Forgot password
-            </Link>
-            .
-          </p>
+          <div className="mt-4 pt-4 border-t border-gray-200">
+            <div className="flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-sm font-medium text-gray-900">Password</p>
+                <p className="text-xs text-gray-500">
+                  Changing it signs you out on other devices.
+                </p>
+              </div>
+              <Button
+                size="sm"
+                variant="secondary"
+                icon={<KeyRound size={14} />}
+                onClick={() => setChangePasswordOpen(true)}
+              >
+                Change password
+              </Button>
+            </div>
+          </div>
         </Card>
       </div>
+
+      <ChangePasswordModal
+        open={changePasswordOpen}
+        onClose={() => setChangePasswordOpen(false)}
+      />
     </div>
   );
 }

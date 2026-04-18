@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
+import { ThemeProvider } from '../hooks/use-theme.js';
 import { LoginPage } from '../pages/LoginPage.js';
 
 const mockLogin = vi.fn();
@@ -28,9 +29,11 @@ vi.mock('../hooks/use-auth.js', () => ({
 
 function renderLoginPage() {
   return render(
-    <MemoryRouter>
-      <LoginPage />
-    </MemoryRouter>,
+    <ThemeProvider>
+      <MemoryRouter>
+        <LoginPage />
+      </MemoryRouter>
+    </ThemeProvider>,
   );
 }
 
@@ -85,14 +88,13 @@ describe('LoginPage', () => {
 
     renderLoginPage();
 
-    expect(screen.getByRole('heading', { name: /sign in/i })).toBeInTheDocument();
+    expect(screen.getByText(/sign in to chatforge/i)).toBeInTheDocument();
     expect(screen.queryByPlaceholderText('Your name')).not.toBeInTheDocument();
 
-    // In login mode, the toggle button says "Create Account"
-    // The submit button says "Sign In", so only one button matches "Create Account"
-    await user.click(screen.getByRole('button', { name: 'Create Account' }));
+    // In login mode, the toggle button says "Create account"
+    await user.click(screen.getByRole('button', { name: /create account/i }));
 
     expect(screen.getByPlaceholderText('Your name')).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: /create account/i })).toBeInTheDocument();
+    expect(screen.getByText(/create your account/i)).toBeInTheDocument();
   });
 });

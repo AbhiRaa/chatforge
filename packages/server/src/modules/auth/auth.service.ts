@@ -7,7 +7,14 @@ import { getDatabase } from '../../config/database.js';
 import { parseEnv } from '../../config/env.js';
 import { AppError } from '../../lib/errors.js';
 import { sendEmail } from '../../lib/email.js';
-import type { LoginInput, RegisterInput, RefreshTokenInput, ForgotPasswordInput, ResetPasswordInput } from './auth.schema.js';
+import type {
+  LoginInput,
+  RegisterInput,
+  RefreshTokenInput,
+  ForgotPasswordInput,
+  ResetPasswordInput,
+  ChangePasswordInput,
+} from './auth.schema.js';
 
 export interface AuthTokens {
   accessToken: string;
@@ -207,6 +214,36 @@ export class AuthService {
         '<p>If you did not request this, please ignore this email.</p>',
       ].join('\n'),
     });
+  }
+
+  async changePassword(userId: string, input: ChangePasswordInput): Promise<void> {
+    const db = getDatabase();
+
+    const user = await db.user.findUnique({
+      where: { id: userId },
+      select: { id: true, password: true },
+    });
+
+    if (!user) {
+      throw new AppError('User not found', 404, 'USER_NOT_FOUND');
+    }
+
+    const valid = await bcrypt.compare(input.currentPassword, user.password);
+    if (!valid) {
+      throw new AppError('Current password is incorrect', 401, 'INVALID_PASSWORD');
+    }
+
+    const hashedPassword = await bcrypt.hash(input.newPassword, SALT_ROUNDS);
+
+    await db.$transaction([
+      db.user.update({
+        where: { id: userId },
+        data: { password: hashedPassword },
+      }),
+      // Revoke every refresh token for this user so other devices must re-auth.
+      // The current session's JWT keeps working until its short-lived expiry.
+      db.refreshToken.deleteMany({ where: { userId } }),
+    ]);
   }
 
   async resetPassword(input: ResetPasswordInput): Promise<void> {

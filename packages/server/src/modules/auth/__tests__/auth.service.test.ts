@@ -38,13 +38,16 @@ const mockDb = {
     findUnique: vi.fn(),
     create: vi.fn(),
     count: vi.fn(),
+    update: vi.fn(),
   },
   refreshToken: {
     findUnique: vi.fn(),
     findFirst: vi.fn(),
     create: vi.fn(),
     delete: vi.fn(),
+    deleteMany: vi.fn(),
   },
+  $transaction: vi.fn((ops: unknown[]) => Promise.all(ops)),
 };
 
 vi.mock('../../../config/database.js', () => ({
@@ -286,6 +289,59 @@ describe('AuthService', () => {
       expect(createCall.data.tokenHash).toBe(expectedHash);
       // token field should be a placeholder (not the actual refresh token)
       expect(createCall.data.token).not.toBe(result.refreshToken);
+    });
+  });
+
+  describe('changePassword', () => {
+    it('updates the hash and revokes all refresh tokens on success', async () => {
+      const hashedCurrent = await bcrypt.hash('current-pw', 10);
+      mockDb.user.findUnique.mockResolvedValue({ id: 'user-1', password: hashedCurrent });
+      mockDb.user.update.mockResolvedValue({});
+      mockDb.refreshToken.deleteMany.mockResolvedValue({ count: 2 });
+
+      await service.changePassword('user-1', {
+        currentPassword: 'current-pw',
+        newPassword: 'new-strong-pw',
+      });
+
+      expect(mockDb.user.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: 'user-1' },
+          data: expect.objectContaining({ password: expect.any(String) }),
+        }),
+      );
+      const updatedHash = (mockDb.user.update.mock.calls[0]![0] as { data: { password: string } })
+        .data.password;
+      expect(await bcrypt.compare('new-strong-pw', updatedHash)).toBe(true);
+      expect(mockDb.refreshToken.deleteMany).toHaveBeenCalledWith({
+        where: { userId: 'user-1' },
+      });
+    });
+
+    it('rejects when the current password is wrong', async () => {
+      const hashedCurrent = await bcrypt.hash('actual-pw', 10);
+      mockDb.user.findUnique.mockResolvedValue({ id: 'user-1', password: hashedCurrent });
+
+      await expect(
+        service.changePassword('user-1', {
+          currentPassword: 'guess-pw',
+          newPassword: 'new-strong-pw',
+        }),
+      ).rejects.toMatchObject({ statusCode: 401, code: 'INVALID_PASSWORD' });
+
+      expect(mockDb.user.update).not.toHaveBeenCalled();
+      expect(mockDb.refreshToken.deleteMany).not.toHaveBeenCalled();
+    });
+
+    it('rejects when the user no longer exists', async () => {
+      mockDb.user.findUnique.mockResolvedValue(null);
+
+      await expect(
+        service.changePassword('missing-user', {
+          currentPassword: 'x',
+          newPassword: 'new-strong-pw',
+        }),
+      ).rejects.toMatchObject({ statusCode: 404, code: 'USER_NOT_FOUND' });
     });
   });
 });

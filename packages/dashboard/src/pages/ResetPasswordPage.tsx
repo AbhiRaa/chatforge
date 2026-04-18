@@ -1,11 +1,13 @@
 import { useState, type FormEvent } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 import { useMutation } from '@tanstack/react-query';
-import { MessageSquare } from 'lucide-react';
-import { Input, Button } from '../components/ui/index.js';
 import { api } from '../api/client.js';
+import { AuthLayout } from '../components/AuthLayout.js';
+import { Alert, Button, Input } from '../components/ui/index.js';
 
 export function ResetPasswordPage() {
-  const token = new URLSearchParams(window.location.search).get('token');
+  const [searchParams] = useSearchParams();
+  const token = searchParams.get('token');
 
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -17,9 +19,7 @@ export function ResetPasswordPage() {
       const { data } = await api.post('/auth/reset-password', payload);
       return data as { message: string };
     },
-    onSuccess: () => {
-      setSuccess(true);
-    },
+    onSuccess: () => setSuccess(true),
   });
 
   const handleSubmit = (e: FormEvent) => {
@@ -31,103 +31,104 @@ export function ResetPasswordPage() {
       return;
     }
 
-    mutation.mutate({ token: token!, newPassword });
+    if (!token) return;
+    mutation.mutate({ token, newPassword });
   };
 
+  if (!token) {
+    return (
+      <AuthLayout
+        title="Reset link is invalid"
+        footer={
+          <Link to="/login" className="text-indigo-600 hover:text-indigo-500 font-medium">
+            Back to sign in
+          </Link>
+        }
+      >
+        <Alert variant="error" title="Invalid or missing reset token">
+          The link may have expired or been used already.{' '}
+          <Link
+            to="/forgot-password"
+            className="font-medium underline underline-offset-2"
+          >
+            Request a new reset link
+          </Link>
+          .
+        </Alert>
+      </AuthLayout>
+    );
+  }
+
+  if (success) {
+    return (
+      <AuthLayout
+        title="Password reset"
+        footer={
+          <Link to="/login" className="text-indigo-600 hover:text-indigo-500 font-medium">
+            Go to sign in
+          </Link>
+        }
+      >
+        <Alert variant="success" title="Password updated">
+          Your password has been reset successfully. You can now sign in with the new password.
+        </Alert>
+      </AuthLayout>
+    );
+  }
+
   return (
-    <div className="min-h-screen flex items-center justify-center bg-gray-50 px-4">
-      <div className="w-full max-w-md">
-        <div className="text-center mb-8">
-          <div className="inline-flex items-center justify-center w-12 h-12 rounded-xl bg-indigo-600 text-white mb-4">
-            <MessageSquare size={24} />
-          </div>
-          <h1 className="text-2xl font-bold text-gray-900">ChatForge</h1>
-          <p className="text-gray-500 mt-1">Admin Dashboard</p>
+    <AuthLayout
+      title="Set a new password"
+      subtitle="Pick something you haven't used before."
+      footer={
+        <Link to="/login" className="text-indigo-600 hover:text-indigo-500 font-medium">
+          Back to sign in
+        </Link>
+      }
+    >
+      {validationError && (
+        <div className="mb-4">
+          <Alert variant="error">{validationError}</Alert>
         </div>
+      )}
 
-        <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-8">
-          {!token ? (
-            <>
-              <div className="mb-4 p-3 rounded-lg bg-red-50 border border-red-200 text-red-700 text-sm">
-                Invalid or missing reset token.
-              </div>
-              <div className="text-center">
-                <a
-                  href="/forgot-password"
-                  className="text-sm text-indigo-600 hover:text-indigo-500"
-                >
-                  Request a new reset link
-                </a>
-              </div>
-            </>
-          ) : success ? (
-            <>
-              <div className="p-3 rounded-lg bg-green-50 border border-green-200 text-green-700 text-sm">
-                Password has been reset successfully.
-              </div>
-              <div className="mt-6 text-center">
-                <a
-                  href="/login"
-                  className="text-sm text-indigo-600 hover:text-indigo-500"
-                >
-                  Go to login
-                </a>
-              </div>
-            </>
-          ) : (
-            <>
-              <h2 className="text-lg font-semibold text-gray-900 mb-6">
-                Set new password
-              </h2>
-
-              {validationError && (
-                <div className="mb-4 p-3 rounded-lg bg-red-50 border border-red-200 text-red-700 text-sm">
-                  {validationError}
-                </div>
-              )}
-
-              {mutation.isError && (
-                <div className="mb-4 p-3 rounded-lg bg-red-50 border border-red-200 text-red-700 text-sm">
-                  {mutation.error instanceof Error
-                    ? mutation.error.message
-                    : 'Token expired or invalid.'}
-                </div>
-              )}
-
-              <form onSubmit={handleSubmit} className="space-y-4">
-                <Input
-                  label="New Password"
-                  type="password"
-                  value={newPassword}
-                  onChange={(e) => setNewPassword(e.target.value)}
-                  placeholder="Min. 8 characters"
-                  required
-                  minLength={8}
-                />
-
-                <Input
-                  label="Confirm Password"
-                  type="password"
-                  value={confirmPassword}
-                  onChange={(e) => setConfirmPassword(e.target.value)}
-                  placeholder="Re-enter your password"
-                  required
-                  minLength={8}
-                />
-
-                <Button
-                  type="submit"
-                  loading={mutation.isPending}
-                  className="w-full"
-                  size="lg"
-                >
-                  Reset Password
-                </Button>
-              </form>
-            </>
-          )}
+      {mutation.isError && (
+        <div className="mb-4">
+          <Alert variant="error">
+            {mutation.error instanceof Error
+              ? mutation.error.message
+              : 'Token expired or invalid.'}
+          </Alert>
         </div>
-      </div>
-    </div>
+      )}
+
+      <form onSubmit={handleSubmit} className="space-y-4">
+        <Input
+          label="New password"
+          type="password"
+          value={newPassword}
+          onChange={(e) => setNewPassword(e.target.value)}
+          placeholder="Min. 8 characters"
+          autoComplete="new-password"
+          required
+          minLength={8}
+        />
+
+        <Input
+          label="Confirm new password"
+          type="password"
+          value={confirmPassword}
+          onChange={(e) => setConfirmPassword(e.target.value)}
+          placeholder="Re-enter the new password"
+          autoComplete="new-password"
+          required
+          minLength={8}
+        />
+
+        <Button type="submit" loading={mutation.isPending} className="w-full" size="lg">
+          Reset password
+        </Button>
+      </form>
+    </AuthLayout>
   );
 }

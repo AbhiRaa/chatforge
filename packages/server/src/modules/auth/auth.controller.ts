@@ -1,5 +1,6 @@
 import type { Request, Response } from 'express';
 import { HTTP_STATUS } from '@chatforge/core';
+import { getAuthUser } from '../../lib/request-context.js';
 import { AuthService } from './auth.service.js';
 import {
   LoginSchema,
@@ -7,6 +8,7 @@ import {
   RefreshTokenSchema,
   ForgotPasswordSchema,
   ResetPasswordSchema,
+  ChangePasswordSchema,
 } from './auth.schema.js';
 
 export class AuthController {
@@ -41,5 +43,12 @@ export class AuthController {
     const input = ResetPasswordSchema.parse(req.body);
     await this.authService.resetPassword(input);
     res.status(HTTP_STATUS.OK).json({ message: 'Password has been reset successfully.' });
+  }
+
+  async changePassword(req: Request, res: Response): Promise<void> {
+    const user = getAuthUser(req);
+    const input = ChangePasswordSchema.parse(req.body);
+    await this.authService.changePassword(user.userId, input);
+    res.status(HTTP_STATUS.OK).json({ message: 'Password updated.' });
   }
 }
