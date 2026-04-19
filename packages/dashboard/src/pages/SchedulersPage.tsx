@@ -8,6 +8,7 @@ import {
   Clock,
   Loader2,
   Plug,
+  Settings2,
 } from 'lucide-react';
 import { api } from '../api/client.js';
 import { ErrorBanner } from '../components/ErrorBanner.js';
@@ -18,6 +19,7 @@ import {
   KpiCell,
   useToast,
 } from '../components/ui/index.js';
+import { EditSchedulerModal } from '../components/modals/EditSchedulerModal.js';
 import { formatNumber, formatRelative } from '../lib/format.js';
 
 type Scope = 'tenant' | 'global' | 'none';
@@ -132,6 +134,7 @@ export function SchedulersPage() {
   const qc = useQueryClient();
   const navigate = useNavigate();
   const [pending, setPending] = useState<ConfirmAction | null>(null);
+  const [configureTarget, setConfigureTarget] = useState<Scheduler | null>(null);
 
   const schedulersQuery = useQuery<SchedulersResponse>({
     queryKey: ['schedulers'],
@@ -351,6 +354,7 @@ export function SchedulersPage() {
                             onRun={() => setPending({ kind: 'run', scheduler: s })}
                             onRetry={() => setPending({ kind: 'retry', scheduler: s })}
                             onConnect={() => navigate('/integrations')}
+                            onConfigure={() => setConfigureTarget(s)}
                           />
                         </div>
                       </td>
@@ -462,6 +466,37 @@ export function SchedulersPage() {
         confirmLabel="Replay"
         loading={replayMutation.isPending}
       />
+
+      <EditSchedulerModal
+        open={!!configureTarget}
+        onClose={() => setConfigureTarget(null)}
+        jobName={configureTarget?.label ?? ''}
+        initial={
+          configureTarget
+            ? {
+                queue: configureTarget.queue,
+                cadence:
+                  configureTarget.cadence.toLowerCase().includes('5m')
+                    ? 'every_5m'
+                    : configureTarget.cadence.toLowerCase().includes('hour')
+                      ? 'every_hour'
+                      : configureTarget.cadence.toLowerCase().includes('6h')
+                        ? 'every_6h'
+                        : configureTarget.cadence.toLowerCase().includes('daily')
+                          ? 'daily'
+                          : configureTarget.cadence.toLowerCase().includes('week')
+                            ? 'weekly'
+                            : 'custom',
+                customCron: configureTarget.cadence,
+                paused: configureTarget.paused,
+              }
+            : undefined
+        }
+        onSubmit={() => {
+          toast.info('Scheduler configuration is read-only until the admin endpoint ships.');
+          setConfigureTarget(null);
+        }}
+      />
     </div>
   );
 }
@@ -473,6 +508,7 @@ interface ActionProps {
   onRun: () => void;
   onRetry: () => void;
   onConnect: () => void;
+  onConfigure: () => void;
 }
 
 function ActionButtons({
@@ -482,6 +518,7 @@ function ActionButtons({
   onRun,
   onRetry,
   onConnect,
+  onConfigure,
 }: ActionProps) {
   if (
     scheduler.requiresIntegration &&
@@ -559,6 +596,15 @@ function ActionButtons({
           <RotateCw size={12} className={retrying ? 'animate-spin' : ''} /> Retry
         </button>
       )}
+      <button
+        type="button"
+        className="btn btn-ghost"
+        onClick={onConfigure}
+        title="Configure"
+        aria-label="Configure"
+      >
+        <Settings2 size={12} />
+      </button>
     </>
   );
 }

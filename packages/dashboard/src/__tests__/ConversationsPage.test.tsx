@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import { ConversationsPage } from '../pages/ConversationsPage.js';
+import { ToastProvider } from '../components/ui/Toast.js';
 
 const mockGet = vi.fn();
 
@@ -37,9 +38,11 @@ function renderConversationsPage() {
   const queryClient = createQueryClient();
   return render(
     <QueryClientProvider client={queryClient}>
-      <MemoryRouter>
-        <ConversationsPage />
-      </MemoryRouter>
+      <ToastProvider>
+        <MemoryRouter>
+          <ConversationsPage />
+        </MemoryRouter>
+      </ToastProvider>
     </QueryClientProvider>,
   );
 }

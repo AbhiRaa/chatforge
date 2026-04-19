@@ -19,6 +19,7 @@ import {
   SegmentedControl,
   ProgressBar,
 } from '../components/ui/index.js';
+import { ExportConversationsModal } from '../components/modals/ExportConversationsModal.js';
 import { formatNumber, formatCompactNumber } from '../lib/format.js';
 import { downloadReport } from '../lib/csv.js';
 import { useChartColors } from '../lib/chart-colors.js';
@@ -38,6 +39,7 @@ const RANGES: ReadonlyArray<{ id: RangeId; label: string; days: number }> = [
 
 export function AnalyticsPage() {
   const [range, setRange] = useState<RangeId>('30d');
+  const [exportOpen, setExportOpen] = useState(false);
   const days = RANGES.find((r) => r.id === range)?.days ?? 30;
   const chartColors = useChartColors();
 
@@ -172,7 +174,7 @@ export function AnalyticsPage() {
               type="button"
               className="btn btn-ghost"
               disabled={!hasAnyData}
-              onClick={exportCsv}
+              onClick={() => setExportOpen(true)}
             >
               <Download size={14} /> Export CSV
             </button>
@@ -345,6 +347,16 @@ export function AnalyticsPage() {
           </div>
         </section>
       </div>
+
+      <ExportConversationsModal
+        open={exportOpen}
+        onClose={() => setExportOpen(false)}
+        estimatedCount={totalChats}
+        onSubmit={() => {
+          exportCsv();
+          setExportOpen(false);
+        }}
+      />
     </div>
   );
 }

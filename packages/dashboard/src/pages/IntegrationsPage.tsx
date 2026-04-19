@@ -2,14 +2,9 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useMemo, useState, type ReactNode } from 'react';
 import {
   RefreshCw,
-  ExternalLink,
   KeyRound,
   AlertCircle,
-  AlertTriangle,
   CheckCircle2,
-  PauseCircle,
-  Database,
-  Settings as SettingsIcon,
 } from 'lucide-react';
 import { api } from '../api/client.js';
 import { useAuth } from '../hooks/use-auth.js';
@@ -19,11 +14,11 @@ import {
   Input,
   LoadingSkeleton,
   useToast,
-  Modal,
   Button,
-  ImpactRow,
   SectionHeader,
 } from '../components/ui/index.js';
+import { ConnectIntegrationModal } from '../components/modals/ConnectIntegrationModal.js';
+import { DisconnectIntegrationModal } from '../components/modals/DisconnectIntegrationModal.js';
 
 interface IntegrationStatus {
   platform: string;
@@ -635,40 +630,32 @@ export function IntegrationsPage() {
         </section>
       </div>
 
-      <Modal
+      <ConnectIntegrationModal
         open={!!connectContext}
         onClose={() => setConnectContext(null)}
-        title={`Connect ${connectContext ?? ''}`}
-        footer={
-          <div className="flex items-center justify-end gap-3">
-            <Button variant="secondary" onClick={() => setConnectContext(null)}>
-              Close
-            </Button>
-          </div>
-        }
-      >
-        <div className="space-y-3 text-[13px] text-fg-muted">
-          <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 flex items-start gap-2">
-            <SettingsIcon size={16} className="text-amber-700 shrink-0 mt-0.5" />
-            <p className="text-sm text-amber-900">
-              <strong>Coming soon.</strong> The {connectContext} integration is tracked for a
-              future release. Drop a note in your tenant's Slack channel and we'll prioritise.
-            </p>
-          </div>
-          <p>
-            Today, the WooCommerce integration is live. Add your Shopify or HubSpot integration via
-            the Webhook endpoint in the meantime.
-          </p>
-        </div>
-      </Modal>
+        integration={connectContext}
+        onSubmit={(_payload) => {
+          toast.warning(
+            `${connectContext} integration is planned — credentials captured but not yet persisted.`,
+          );
+          setConnectContext(null);
+        }}
+        onTest={() => {
+          toast.info(`Test mode for ${connectContext} is not implemented yet.`);
+        }}
+      />
 
-      <DisconnectWooModal
+      <DisconnectIntegrationModal
         open={showDisconnect}
         onClose={() => setShowDisconnect(false)}
         onConfirm={() => disconnectMutation.mutate()}
-        siteUrl={status?.siteUrl ?? null}
-        productCount={status?.productCount ?? 0}
+        integration="WooCommerce"
         loading={disconnectMutation.isPending}
+        impact={[
+          `Scheduled 6-hour product sync will stop`,
+          `${(status?.productCount ?? 0).toLocaleString()} products stay in place`,
+          'Re-indexing will fail until you reconnect',
+        ]}
       />
     </div>
   );
@@ -741,9 +728,12 @@ function TestResultBanner({ result }: { result: TestResult | null }) {
   if (!result) return null;
   if (result.ok) {
     return (
-      <div className="flex items-start gap-2 rounded-lg border border-green-200 bg-green-50 px-3 py-2 text-sm">
-        <CheckCircle2 size={16} className="text-green-600 shrink-0 mt-0.5" />
-        <div className="text-green-800">
+      <div
+        className="flex items-start gap-2 rounded-lg px-3 py-2 text-sm"
+        style={{ background: 'var(--success-weak)', color: 'var(--success)' }}
+      >
+        <CheckCircle2 size={16} className="shrink-0 mt-0.5" />
+        <div>
           Connected to <strong>{result.storeName}</strong> —{' '}
           {result.productCount.toLocaleString()} products found.
         </div>
@@ -751,9 +741,12 @@ function TestResultBanner({ result }: { result: TestResult | null }) {
     );
   }
   return (
-    <div className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm">
-      <AlertCircle size={16} className="text-red-600 shrink-0 mt-0.5" />
-      <div className="text-red-800">
+    <div
+      className="flex items-start gap-2 rounded-lg px-3 py-2 text-sm"
+      style={{ background: 'var(--danger-weak)', color: 'var(--danger)' }}
+    >
+      <AlertCircle size={16} className="shrink-0 mt-0.5" />
+      <div>
         <strong>{reasonLabel(result.reason)}.</strong> {result.message}
       </div>
     </div>
@@ -781,86 +774,5 @@ function cleanHostname(url: string): string {
   } catch {
     return url;
   }
-}
-
-interface DisconnectWooModalProps {
-  open: boolean;
-  onClose: () => void;
-  onConfirm: () => void;
-  siteUrl: string | null;
-  productCount: number;
-  loading: boolean;
-}
-
-function DisconnectWooModal({
-  open,
-  onClose,
-  onConfirm,
-  siteUrl,
-  productCount,
-  loading,
-}: DisconnectWooModalProps) {
-  return (
-    <Modal
-      open={open}
-      onClose={onClose}
-      title="Disconnect WooCommerce"
-      footer={
-        <div className="flex items-center justify-end gap-3">
-          <Button variant="secondary" onClick={onClose} disabled={loading}>
-            Cancel
-          </Button>
-          <Button variant="danger" onClick={onConfirm} loading={loading}>
-            Disconnect
-          </Button>
-        </div>
-      }
-    >
-      <div className="space-y-4">
-        <div className="flex items-start gap-3">
-          <div className="w-10 h-10 rounded-full bg-red-100 flex items-center justify-center shrink-0">
-            <AlertTriangle size={20} className="text-red-600" />
-          </div>
-          <div className="min-w-0">
-            <p className="text-sm text-gray-700">
-              You're about to clear the stored API credentials for this store.
-            </p>
-            {siteUrl && (
-              <a
-                href={siteUrl}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex items-center gap-1.5 text-sm text-indigo-600 hover:text-indigo-700 mt-1 break-all"
-              >
-                {siteUrl}
-                <ExternalLink size={12} />
-              </a>
-            )}
-          </div>
-        </div>
-
-        <div className="rounded-lg border border-gray-200 divide-y divide-gray-100">
-          <ImpactRow
-            icon={<PauseCircle size={16} className="text-amber-600" />}
-            iconBg="bg-amber-50"
-            title="Scheduled syncs will stop"
-            detail="The 6-hour product sync job will be cancelled."
-          />
-          <ImpactRow
-            icon={<AlertCircle size={16} className="text-red-600" />}
-            iconBg="bg-red-50"
-            title="Re-index will fail until you reconnect"
-            detail="The chatbot won't pick up new products, stock changes, or price updates."
-          />
-          <ImpactRow
-            icon={<Database size={16} className="text-green-600" />}
-            iconBg="bg-green-50"
-            title={`${productCount.toLocaleString()} products stay in place`}
-            detail="Existing knowledge documents and indexed products are kept — the chatbot will keep answering from them."
-          />
-        </div>
-      </div>
-    </Modal>
-  );
 }
 

@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
-import { Search, SlidersHorizontal } from 'lucide-react';
+import { Download, Search, SlidersHorizontal } from 'lucide-react';
 import { api } from '../api/client.js';
 import { ErrorBanner } from '../components/ErrorBanner.js';
-import { LoadingSkeleton, SectionHeader } from '../components/ui/index.js';
+import { LoadingSkeleton, SectionHeader, useToast } from '../components/ui/index.js';
+import { ExportConversationsModal } from '../components/modals/ExportConversationsModal.js';
 import { formatDuration, formatNumber } from '../lib/format.js';
 
 interface ConversationListItem {
@@ -58,9 +59,11 @@ function relativeTime(iso: string): string {
 
 export function ConversationsPage() {
   const navigate = useNavigate();
+  const { toast } = useToast();
   const [tab, setTab] = useState<TabId>('all');
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
+  const [exportOpen, setExportOpen] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -132,6 +135,13 @@ export function ConversationsPage() {
             </div>
             <button type="button" className="btn btn-ghost">
               <SlidersHorizontal size={14} /> Filter
+            </button>
+            <button
+              type="button"
+              className="btn btn-ghost"
+              onClick={() => setExportOpen(true)}
+            >
+              <Download size={14} /> Export CSV
             </button>
           </>
         }
@@ -259,6 +269,18 @@ export function ConversationsPage() {
           )}
         </div>
       </div>
+
+      <ExportConversationsModal
+        open={exportOpen}
+        onClose={() => setExportOpen(false)}
+        estimatedCount={data?.total ?? 0}
+        onSubmit={(payload) => {
+          toast.success(
+            `Export queued · ${payload.format.toUpperCase()} · range ${payload.range}. You'll receive an email when it's ready.`,
+          );
+          setExportOpen(false);
+        }}
+      />
     </div>
   );
 }

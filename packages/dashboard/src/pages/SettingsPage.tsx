@@ -1,10 +1,12 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState, useEffect } from 'react';
-import { AlertCircle } from 'lucide-react';
+import { AlertCircle, UserPlus } from 'lucide-react';
 import { api } from '../api/client.js';
 import { useAuth } from '../hooks/use-auth.js';
 import { ErrorBanner } from '../components/ErrorBanner.js';
 import { ChangePasswordModal } from '../components/modals/ChangePasswordModal.js';
+import { DeleteWorkspaceModal } from '../components/modals/DeleteWorkspaceModal.js';
+import { InviteTeammateModal } from '../components/modals/InviteTeammateModal.js';
 import {
   LoadingSkeleton,
   useToast,
@@ -27,6 +29,7 @@ interface TenantData {
 const NAV_ITEMS = [
   { id: 'workspace', label: 'Workspace' },
   { id: 'account', label: 'Account' },
+  { id: 'members', label: 'Members' },
   { id: 'password', label: 'Password' },
   { id: 'danger', label: 'Danger zone' },
 ] as const;
@@ -63,6 +66,7 @@ export function SettingsPage() {
   const [changePasswordOpen, setChangePasswordOpen] = useState(false);
   const [resetConvsOpen, setResetConvsOpen] = useState(false);
   const [deleteWorkspaceOpen, setDeleteWorkspaceOpen] = useState(false);
+  const [inviteOpen, setInviteOpen] = useState(false);
 
   useEffect(() => {
     if (tenant && !isDirty) {
@@ -307,6 +311,25 @@ export function SettingsPage() {
             </div>
           </section>
 
+          {/* Members */}
+          <section id="settings-members" className="cf-card p-6">
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <div className="lbl">Members</div>
+                <div className="text-[13.5px] mt-1 text-fg-muted">
+                  Invite teammates to collaborate on this workspace.
+                </div>
+              </div>
+              <button
+                type="button"
+                className="btn btn-ghost"
+                onClick={() => setInviteOpen(true)}
+              >
+                <UserPlus size={14} /> Invite teammates
+              </button>
+            </div>
+          </section>
+
           {/* Password */}
           <section id="settings-password" className="cf-card p-6">
             <div className="flex items-start justify-between gap-4">
@@ -400,18 +423,28 @@ export function SettingsPage() {
         confirmLabel="Reset"
       />
 
-      <ConfirmModal
+      <DeleteWorkspaceModal
         open={deleteWorkspaceOpen}
         onClose={() => setDeleteWorkspaceOpen(false)}
         onConfirm={() => {
           setDeleteWorkspaceOpen(false);
-          toast.warning(
-            'Workspace delete is wired in Session 4 — uses a typed-slug confirmation modal.',
-          );
+          toast.warning('Workspace deletion requires an owner-only backend endpoint.');
         }}
-        title="Delete workspace?"
-        description="Deletes this tenant, all data, and API keys. The DeleteWorkspaceModal with typed-slug confirmation ships in Session 4."
-        confirmLabel="Delete"
+        workspaceSlug={tenant?.slug ?? 'workspace'}
+        conversationCount={0}
+        leadCount={0}
+        documentCount={0}
+      />
+
+      <InviteTeammateModal
+        open={inviteOpen}
+        onClose={() => setInviteOpen(false)}
+        onSubmit={(payload) => {
+          toast.success(
+            `Queued ${payload.emails.length} invite${payload.emails.length === 1 ? '' : 's'} · feature coming soon.`,
+          );
+          setInviteOpen(false);
+        }}
       />
     </div>
   );
@@ -424,9 +457,12 @@ function SaveErrorBanner({ error }: { error: unknown }) {
     (error as Error).message ??
     'Failed to save settings';
   return (
-    <div className="mt-4 flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm">
-      <AlertCircle size={16} className="text-red-600 shrink-0 mt-0.5" />
-      <div className="text-red-800">{msg}</div>
+    <div
+      className="mt-4 flex items-start gap-2 rounded-lg px-3 py-2 text-sm"
+      style={{ background: 'var(--danger-weak)', color: 'var(--danger)' }}
+    >
+      <AlertCircle size={16} className="shrink-0 mt-0.5" />
+      <div>{msg}</div>
     </div>
   );
 }

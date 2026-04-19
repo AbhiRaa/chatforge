@@ -6,14 +6,11 @@ import {
   Trash2,
   Copy,
   Check,
-  Eye,
-  EyeOff,
   Pencil,
   AlertTriangle,
   AlertCircle,
   PauseCircle,
   KeyRound,
-  X,
 } from 'lucide-react';
 import { api } from '../api/client.js';
 import {
@@ -26,6 +23,9 @@ import {
   SectionHeader,
 } from '../components/ui/index.js';
 import { ErrorBanner } from '../components/ErrorBanner.js';
+import { CreateApiKeyModal } from '../components/modals/CreateApiKeyModal.js';
+import { RevealKeyModal } from '../components/modals/RevealKeyModal.js';
+import { RevokeKeyModal } from '../components/modals/RevokeKeyModal.js';
 import { formatDate, formatRelative } from '../lib/format.js';
 
 interface ApiKeyRecord {
@@ -50,10 +50,7 @@ type KeyType = 'publishable' | 'secret';
 
 interface RevealContext {
   plaintext: string;
-  title: string;
   label: string | null;
-  type: KeyType;
-  keyPrefix: string;
 }
 
 const STALE_DAYS = 90;
@@ -94,9 +91,6 @@ export function ApiKeysPage() {
   const [revokeTarget, setRevokeTarget] = useState<ApiKeyRecord | null>(null);
   const [renameTarget, setRenameTarget] = useState<ApiKeyRecord | null>(null);
 
-  const [createType, setCreateType] = useState<KeyType>('publishable');
-  const [createLabel, setCreateLabel] = useState('');
-
   const {
     data: apiKeys,
     isLoading,
@@ -114,14 +108,9 @@ export function ApiKeysPage() {
       onSuccess: (data) => {
         queryClient.invalidateQueries({ queryKey: ['api-keys'] });
         setShowCreateModal(false);
-        setCreateType('publishable');
-        setCreateLabel('');
         setReveal({
           plaintext: data.key,
-          title: 'Key Created',
           label: data.label,
-          type: data.type,
-          keyPrefix: data.keyPrefix,
         });
       },
     },
@@ -134,10 +123,7 @@ export function ApiKeysPage() {
       setRotateTarget(null);
       setReveal({
         plaintext: data.key,
-        title: 'Key Rotated',
         label: data.label,
-        type: data.type,
-        keyPrefix: data.keyPrefix,
       });
     },
   });
@@ -164,13 +150,6 @@ export function ApiKeysPage() {
       toast.success('Label updated');
     },
   });
-
-  const handleCreateSubmit = () => {
-    createMutation.mutate({
-      type: createType,
-      ...(createLabel.trim() ? { label: createLabel.trim() } : {}),
-    });
-  };
 
   return (
     <div className="cf-page">
@@ -308,26 +287,24 @@ export function ApiKeysPage() {
         )}
       </div>
 
-      <CreateKeyModal
+      <CreateApiKeyModal
         open={showCreateModal}
         onClose={() => {
           setShowCreateModal(false);
-          setCreateType('publishable');
-          setCreateLabel('');
           createMutation.reset();
         }}
-        type={createType}
-        setType={setCreateType}
-        label={createLabel}
-        setLabel={setCreateLabel}
-        onSubmit={handleCreateSubmit}
-        submitting={createMutation.isPending}
-        error={createMutation.error as Error | null}
+        onSubmit={(payload) => {
+          createMutation.mutate({ type: payload.type, label: payload.label });
+        }}
+        loading={createMutation.isPending}
+        error={extractErrorMessage(createMutation.error)}
       />
 
       <RevealKeyModal
-        context={reveal}
+        open={!!reveal}
         onClose={() => setReveal(null)}
+        plaintextKey={reveal?.plaintext ?? ''}
+        keyLabel={reveal?.label ?? null}
       />
 
       <RenameKeyModal
@@ -340,7 +317,7 @@ export function ApiKeysPage() {
           renameTarget && renameMutation.mutate({ id: renameTarget.id, label })
         }
         submitting={renameMutation.isPending}
-        error={renameMutation.error as Error | null}
+        error={renameMutation.error}
       />
 
       <RotateKeyModal
@@ -351,21 +328,28 @@ export function ApiKeysPage() {
         }}
         onConfirm={() => rotateTarget && rotateMutation.mutate(rotateTarget.id)}
         submitting={rotateMutation.isPending}
-        error={rotateMutation.error as Error | null}
+        error={rotateMutation.error}
       />
 
       <RevokeKeyModal
-        target={revokeTarget}
+        open={!!revokeTarget}
         onClose={() => {
           setRevokeTarget(null);
           revokeMutation.reset();
         }}
         onConfirm={() => revokeTarget && revokeMutation.mutate(revokeTarget.id)}
-        submitting={revokeMutation.isPending}
-        error={revokeMutation.error as Error | null}
+        keyLabel={revokeTarget?.label ?? 'Untitled'}
+        keyPrefix={revokeTarget?.keyPrefix ?? ''}
+        loading={revokeMutation.isPending}
       />
     </div>
   );
+}
+
+function extractErrorMessage(err: Error | null | undefined): string | null {
+  if (!err) return null;
+  const resp = (err as unknown as { response?: { data?: { error?: string } } }).response;
+  return resp?.data?.error ?? err.message ?? 'Something went wrong';
 }
 
 function KeyCell({ value }: { value: string }) {
@@ -418,224 +402,6 @@ function IconButton({
     >
       {children}
     </button>
-  );
-}
-
-interface CreateKeyModalProps {
-  open: boolean;
-  onClose: () => void;
-  type: KeyType;
-  setType: (t: KeyType) => void;
-  label: string;
-  setLabel: (v: string) => void;
-  onSubmit: () => void;
-  submitting: boolean;
-  error: Error | null;
-}
-
-function CreateKeyModal({
-  open,
-  onClose,
-  type,
-  setType,
-  label,
-  setLabel,
-  onSubmit,
-  submitting,
-  error,
-}: CreateKeyModalProps) {
-  return (
-    <Modal
-      open={open}
-      onClose={onClose}
-      title="Create API Key"
-      footer={
-        <div className="flex items-center justify-end gap-3">
-          <Button variant="secondary" onClick={onClose} disabled={submitting}>
-            Cancel
-          </Button>
-          <Button onClick={onSubmit} loading={submitting}>
-            Create
-          </Button>
-        </div>
-      }
-    >
-      <div className="space-y-4">
-        <div>
-          <label className="block text-sm font-medium text-gray-700 mb-2">Key Type</label>
-          <div className="grid grid-cols-2 gap-2">
-            <TypeCard
-              selected={type === 'publishable'}
-              onClick={() => setType('publishable')}
-              title="Publishable"
-              prefix="pk_"
-              tagline="Widget embed, client-side use."
-            />
-            <TypeCard
-              selected={type === 'secret'}
-              onClick={() => setType('secret')}
-              title="Secret"
-              prefix="sk_"
-              tagline="Server-side API calls."
-            />
-          </div>
-        </div>
-
-        <div>
-          <Input
-            label="Label (optional)"
-            placeholder="e.g. Production Widget"
-            value={label}
-            onChange={(e) => setLabel(e.target.value.slice(0, LABEL_MAX))}
-            maxLength={LABEL_MAX}
-          />
-          <div className="text-xs text-gray-400 mt-1 text-right">
-            {label.length}/{LABEL_MAX}
-          </div>
-        </div>
-
-        <InlineError error={error} fallback="Failed to create key" />
-      </div>
-    </Modal>
-  );
-}
-
-function TypeCard({
-  selected,
-  onClick,
-  title,
-  prefix,
-  tagline,
-}: {
-  selected: boolean;
-  onClick: () => void;
-  title: string;
-  prefix: string;
-  tagline: string;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      className={`text-left rounded-lg border p-3 transition-colors ${
-        selected
-          ? 'border-accent bg-accent-weak'
-          : 'border-line bg-bg-elev hover:border-line-strong'
-      }`}
-    >
-      <div className="flex items-center gap-2">
-        <span className="text-[13.5px] font-medium text-fg">{title}</span>
-        <code className="text-[10px] bg-bg-sunken border border-line px-1 py-0.5 rounded text-fg-muted">
-          {prefix}
-        </code>
-      </div>
-      <p className="text-xs text-fg-muted mt-1">{tagline}</p>
-    </button>
-  );
-}
-
-interface RevealKeyModalProps {
-  context: RevealContext | null;
-  onClose: () => void;
-}
-
-function RevealKeyModal({ context, onClose }: RevealKeyModalProps) {
-  const [hidden, setHidden] = useState(true);
-  const [copied, setCopied] = useState(false);
-  const { toast } = useToast();
-
-  useEffect(() => {
-    if (context) {
-      setHidden(true);
-      setCopied(false);
-    }
-  }, [context]);
-
-  const handleCopy = async () => {
-    if (!context) return;
-    await navigator.clipboard.writeText(context.plaintext);
-    setCopied(true);
-    toast.success('Key copied to clipboard');
-    setTimeout(() => setCopied(false), 2000);
-  };
-
-  const maskedValue = context
-    ? `${context.keyPrefix}${'•'.repeat(Math.max(context.plaintext.length - context.keyPrefix.length, 0))}`
-    : '';
-
-  return (
-    <Modal
-      open={!!context}
-      onClose={onClose}
-      title={context?.title ?? 'API Key'}
-      footer={
-        <div className="flex items-center justify-between gap-3">
-          {!copied ? (
-            <span className="text-xs text-amber-700 inline-flex items-center gap-1.5">
-              <AlertTriangle size={12} />
-              You haven't copied this key yet
-            </span>
-          ) : (
-            <span className="text-xs text-green-700 inline-flex items-center gap-1.5">
-              <Check size={12} />
-              Copied — save it to your secret manager
-            </span>
-          )}
-          <Button onClick={onClose}>I've saved this key</Button>
-        </div>
-      }
-    >
-      {context && (
-        <div className="space-y-4">
-          <div className="flex items-start gap-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2">
-            <AlertTriangle size={16} className="text-amber-600 shrink-0 mt-0.5" />
-            <div className="text-sm text-amber-900">
-              <strong>This is the only time you'll see this key.</strong> Copy it now — we only
-              store a hash.
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2 text-xs">
-            {context.label && (
-              <span className="inline-flex items-center gap-1 rounded-full bg-bg-sunken px-2 py-0.5 text-fg-muted">
-                <span className="text-fg-subtle">Label</span>
-                <span className="font-medium text-fg">{context.label}</span>
-              </span>
-            )}
-            <span className={typeChip(context.type).cls}>{typeChip(context.type).label}</span>
-            <code className="text-xs bg-bg-sunken px-1.5 py-0.5 rounded text-fg-muted mono">
-              {context.keyPrefix}…
-            </code>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <div className="flex-1 px-3 py-2 bg-bg-sunken border border-line rounded-lg text-sm font-mono text-fg break-all">
-              {hidden ? maskedValue : context.plaintext}
-            </div>
-            <button
-              type="button"
-              onClick={() => setHidden((v) => !v)}
-              className="p-2 text-fg-muted hover:text-fg border border-line rounded-lg"
-              title={hidden ? 'Show' : 'Hide'}
-            >
-              {hidden ? <Eye size={16} /> : <EyeOff size={16} />}
-            </button>
-            <button
-              type="button"
-              onClick={handleCopy}
-              className="p-2 text-fg-muted hover:text-fg border border-line rounded-lg"
-              title="Copy"
-            >
-              {copied ? (
-                <Check size={16} className="text-[color:var(--success)]" />
-              ) : (
-                <Copy size={16} />
-              )}
-            </button>
-          </div>
-        </div>
-      )}
-    </Modal>
   );
 }
 
@@ -733,11 +499,14 @@ function RotateKeyModal({ target, onClose, onConfirm, submitting, error }: Rotat
       {target && (
         <div className="space-y-4">
           <div className="flex items-start gap-3">
-            <div className="w-10 h-10 rounded-full bg-amber-100 flex items-center justify-center shrink-0">
-              <AlertTriangle size={20} className="text-amber-600" />
+            <div
+              className="w-10 h-10 rounded-full flex items-center justify-center shrink-0"
+              style={{ background: 'var(--warning-weak)' }}
+            >
+              <AlertTriangle size={20} style={{ color: 'var(--warning)' }} />
             </div>
             <div className="min-w-0">
-              <p className="text-sm text-gray-700">
+              <p className="text-sm text-fg">
                 Rotate <strong>{target.label || 'Untitled'}</strong>{' '}
                 <code className="text-xs bg-bg-sunken px-1 py-0.5 rounded text-fg-muted mono">
                   {target.keyPrefix}…
@@ -747,98 +516,28 @@ function RotateKeyModal({ target, onClose, onConfirm, submitting, error }: Rotat
             </div>
           </div>
 
-          <div className="rounded-lg border border-gray-200 divide-y divide-gray-100">
+          <div className="rounded-lg border border-line divide-y divide-line">
             <ImpactRow
-              icon={<PauseCircle size={16} className="text-amber-600" />}
-              iconBg="bg-amber-50"
+              icon={<PauseCircle size={16} style={{ color: 'var(--warning)' }} />}
+              iconBg="bg-bg-sunken"
               title="The current key stops working immediately"
               detail="All existing requests using this key will start failing."
             />
             <ImpactRow
-              icon={<KeyRound size={16} className="text-indigo-600" />}
-              iconBg="bg-indigo-50"
+              icon={<KeyRound size={16} style={{ color: 'var(--accent)' }} />}
+              iconBg="bg-bg-sunken"
               title="A new key is generated with the same type and label"
               detail="You'll see the new plaintext once — copy it before closing."
             />
             <ImpactRow
-              icon={<AlertCircle size={16} className="text-red-600" />}
-              iconBg="bg-red-50"
+              icon={<AlertCircle size={16} style={{ color: 'var(--danger)' }} />}
+              iconBg="bg-bg-sunken"
               title="Update anywhere you've pasted this key"
               detail="Embeds and server calls will fail until you swap them."
             />
           </div>
 
           <InlineError error={error} fallback="Failed to rotate key" />
-        </div>
-      )}
-    </Modal>
-  );
-}
-
-interface RevokeKeyModalProps {
-  target: ApiKeyRecord | null;
-  onClose: () => void;
-  onConfirm: () => void;
-  submitting: boolean;
-  error: Error | null;
-}
-
-function RevokeKeyModal({ target, onClose, onConfirm, submitting, error }: RevokeKeyModalProps) {
-  return (
-    <Modal
-      open={!!target}
-      onClose={onClose}
-      title="Revoke API Key"
-      footer={
-        <div className="flex items-center justify-end gap-3">
-          <Button variant="secondary" onClick={onClose} disabled={submitting}>
-            Cancel
-          </Button>
-          <Button variant="danger" onClick={onConfirm} loading={submitting}>
-            Revoke
-          </Button>
-        </div>
-      }
-    >
-      {target && (
-        <div className="space-y-4">
-          <div className="flex items-start gap-3">
-            <div className="w-10 h-10 rounded-full bg-red-100 flex items-center justify-center shrink-0">
-              <AlertTriangle size={20} className="text-red-600" />
-            </div>
-            <div className="min-w-0">
-              <p className="text-sm text-gray-700">
-                Revoke <strong>{target.label || 'Untitled'}</strong>{' '}
-                <code className="text-xs bg-bg-sunken px-1 py-0.5 rounded text-fg-muted mono">
-                  {target.keyPrefix}…
-                </code>
-                ?
-              </p>
-            </div>
-          </div>
-
-          <div className="rounded-lg border border-gray-200 divide-y divide-gray-100">
-            <ImpactRow
-              icon={<AlertCircle size={16} className="text-red-600" />}
-              iconBg="bg-red-50"
-              title="This key stops working immediately"
-              detail="Any request made with this key will fail with 401."
-            />
-            <ImpactRow
-              icon={<X size={16} className="text-red-600" />}
-              iconBg="bg-red-50"
-              title="Revocation cannot be undone"
-              detail="If you need this key back, you'll have to create a new one."
-            />
-            <ImpactRow
-              icon={<AlertTriangle size={16} className="text-amber-600" />}
-              iconBg="bg-amber-50"
-              title="Any widget embed or server call using this key will fail"
-              detail="Rotate instead if you just want a fresh secret with the same label."
-            />
-          </div>
-
-          <InlineError error={error} fallback="Failed to revoke key" />
         </div>
       )}
     </Modal>
@@ -852,9 +551,13 @@ function InlineError({ error, fallback }: { error: Error | null; fallback: strin
     error.message ??
     fallback;
   return (
-    <div className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm">
-      <AlertCircle size={16} className="text-red-600 shrink-0 mt-0.5" />
-      <div className="text-red-800">{msg}</div>
+    <div
+      className="flex items-start gap-2 rounded-lg px-3 py-2 text-sm"
+      style={{ background: 'var(--danger-weak)', color: 'var(--danger)' }}
+    >
+      <AlertCircle size={16} className="shrink-0 mt-0.5" />
+      <div>{msg}</div>
     </div>
   );
 }
+

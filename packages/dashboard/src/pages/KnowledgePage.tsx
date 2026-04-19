@@ -14,9 +14,6 @@ import { ErrorBanner } from '../components/ErrorBanner.js';
 import {
   Modal,
   Button,
-  Input,
-  Select,
-  Textarea,
   useToast,
   LoadingSkeleton,
   ImpactRow,
@@ -25,6 +22,8 @@ import {
   SegmentedControl,
   ProgressBar,
 } from '../components/ui/index.js';
+import { AddDocumentModal } from '../components/modals/AddDocumentModal.js';
+import { ReindexKnowledgeModal } from '../components/modals/ReindexKnowledgeModal.js';
 import { formatDate, formatNumber } from '../lib/format.js';
 
 interface KnowledgeDocument {
@@ -53,8 +52,7 @@ interface SyncJobs {
   failed: SyncJob[];
 }
 
-const DOC_TYPES = ['CUSTOM', 'FAQ', 'POLICY', 'PRODUCT'] as const;
-type DocType = (typeof DOC_TYPES)[number];
+type DocType = 'CUSTOM' | 'FAQ' | 'POLICY' | 'PRODUCT';
 type TypeFilter = 'all' | DocType;
 
 const TYPE_TABS: ReadonlyArray<{ id: TypeFilter; label: string }> = [
@@ -95,16 +93,32 @@ export function KnowledgePage() {
   const queryClient = useQueryClient();
   const { toast } = useToast();
   const [showAdd, setShowAdd] = useState(false);
-  const [newDoc, setNewDoc] = useState<{ title: string; content: string; type: DocType }>({
-    title: '',
-    content: '',
-    type: 'CUSTOM',
-  });
+  const [prefillTitle, setPrefillTitle] = useState<string | undefined>(undefined);
+  const [showReindex, setShowReindex] = useState(false);
   const [addError, setAddError] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<string | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const [typeFilter, setTypeFilter] = useState<TypeFilter>('all');
+  const searchRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      if (e.key !== '/') return;
+      const t = e.target as HTMLElement | null;
+      if (
+        t &&
+        (t.tagName === 'INPUT' ||
+          t.tagName === 'TEXTAREA' ||
+          t.isContentEditable)
+      )
+        return;
+      e.preventDefault();
+      searchRef.current?.focus();
+    }
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
 
   const { data: documents, isLoading, isError, error, refetch } = useQuery<KnowledgeDocument[]>({
     queryKey: ['knowledge-documents'],
@@ -132,7 +146,7 @@ export function KnowledgePage() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['knowledge-documents'] });
       setShowAdd(false);
-      setNewDoc({ title: '', content: '', type: 'CUSTOM' });
+      setPrefillTitle(undefined);
       setAddError(null);
       toast.success('Document added successfully');
     },
@@ -203,17 +217,14 @@ export function KnowledgePage() {
     });
   }, [docs, query, typeFilter]);
 
-  const addDisabled =
-    !newDoc.title.trim() || !newDoc.content.trim() || addMutation.isPending;
-
   const resetAddForm = () => {
     setShowAdd(false);
     setAddError(null);
-    setNewDoc({ title: '', content: '', type: 'CUSTOM' });
+    setPrefillTitle(undefined);
   };
 
   const prefillFromGap = (question: string) => {
-    setNewDoc({ title: question, content: '', type: 'FAQ' });
+    setPrefillTitle(question);
     setShowAdd(true);
   };
 
@@ -230,7 +241,7 @@ export function KnowledgePage() {
             <button
               type="button"
               className="btn btn-ghost"
-              onClick={() => syncMutation.mutate()}
+              onClick={() => setShowReindex(true)}
               disabled={busy || syncMutation.isPending}
             >
               <RefreshCw
@@ -286,11 +297,13 @@ export function KnowledgePage() {
           <div className="ml-auto flex items-center gap-2 h-9 px-3 rounded-md border border-line bg-bg-elev w-[300px] max-w-full">
             <Search size={14} className="text-fg-subtle" />
             <input
+              ref={searchRef}
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Search docs…"
               className="flex-1 bg-transparent text-[13px] outline-none placeholder:text-fg-subtle text-fg"
             />
+            <span className="kbd">/</span>
           </div>
         </div>
 
@@ -444,69 +457,32 @@ export function KnowledgePage() {
         </div>
       </div>
 
-      {/* Add document modal */}
-      <Modal
+      <AddDocumentModal
         open={showAdd}
         onClose={resetAddForm}
-        title="Add Document"
-        footer={
-          <div className="flex items-center justify-end gap-3">
-            <Button
-              variant="secondary"
-              onClick={resetAddForm}
-              disabled={addMutation.isPending}
-            >
-              Cancel
-            </Button>
-            <Button
-              onClick={() => addMutation.mutate(newDoc)}
-              disabled={addDisabled}
-              loading={addMutation.isPending}
-            >
-              Add Document
-            </Button>
-          </div>
-        }
-      >
-        <div className="space-y-3">
-          {addError && (
-            <div className="rounded-lg border border-red-200 bg-red-50 p-3 flex items-start gap-2">
-              <AlertCircle size={16} className="text-red-600 shrink-0 mt-0.5" />
-              <p className="text-sm text-red-800">{addError}</p>
-            </div>
-          )}
-          <Input
-            label="Title"
-            value={newDoc.title}
-            onChange={(e) => {
-              setAddError(null);
-              setNewDoc({ ...newDoc, title: e.target.value });
-            }}
-            placeholder="e.g. Shipping policy"
-          />
-          <Select
-            label="Type"
-            value={newDoc.type}
-            onChange={(e) => setNewDoc({ ...newDoc, type: e.target.value as DocType })}
-          >
-            {DOC_TYPES.map((t) => (
-              <option key={t} value={t}>
-                {t}
-              </option>
-            ))}
-          </Select>
-          <Textarea
-            label="Content"
-            value={newDoc.content}
-            onChange={(e) => {
-              setAddError(null);
-              setNewDoc({ ...newDoc, content: e.target.value });
-            }}
-            rows={8}
-            placeholder="Paste the full text. It will be chunked and embedded automatically."
-          />
-        </div>
-      </Modal>
+        prefillTitle={prefillTitle}
+        loading={addMutation.isPending}
+        error={addError}
+        onSubmit={(payload) => {
+          addMutation.mutate({
+            title: payload.title,
+            content: payload.content,
+            type: payload.type,
+          });
+        }}
+      />
+
+      <ReindexKnowledgeModal
+        open={showReindex}
+        onClose={() => setShowReindex(false)}
+        docCount={stats.total}
+        failedCount={stats.failed}
+        loading={syncMutation.isPending}
+        onSubmit={() => {
+          syncMutation.mutate();
+          setShowReindex(false);
+        }}
+      />
 
       <Modal
         open={!!deleteTarget}
@@ -540,28 +516,31 @@ export function KnowledgePage() {
         }
       >
         <div className="space-y-3">
-          <p className="text-sm text-gray-600">
+          <p className="text-sm text-fg-muted">
             This removes the document and its indexed chunks immediately — the chatbot will no
             longer be able to retrieve it.
           </p>
-          <div className="rounded-lg border border-gray-200 divide-y divide-gray-100">
+          <div className="rounded-lg border border-line divide-y divide-line">
             <ImpactRow
-              icon={<FileText size={14} className="text-gray-600" />}
-              iconBg="bg-gray-100"
+              icon={<FileText size={14} style={{ color: 'var(--fg-muted)' }} />}
+              iconBg="bg-bg-sunken"
               title="Removes the document"
               detail="The document row disappears from your knowledge base."
             />
             <ImpactRow
-              icon={<Trash2 size={14} className="text-red-600" />}
-              iconBg="bg-red-100"
+              icon={<Trash2 size={14} style={{ color: 'var(--danger)' }} />}
+              iconBg="bg-bg-sunken"
               title="Deletes indexed chunks"
               detail="Search and retrieval stop using this content right away."
             />
           </div>
           {deleteError && (
-            <div className="rounded-lg border border-red-200 bg-red-50 p-3 flex items-start gap-2">
-              <AlertCircle size={16} className="text-red-600 shrink-0 mt-0.5" />
-              <p className="text-sm text-red-800">{deleteError}</p>
+            <div
+              className="rounded-lg p-3 flex items-start gap-2"
+              style={{ background: 'var(--danger-weak)', color: 'var(--danger)' }}
+            >
+              <AlertCircle size={16} className="shrink-0 mt-0.5" />
+              <p className="text-sm">{deleteError}</p>
             </div>
           )}
         </div>

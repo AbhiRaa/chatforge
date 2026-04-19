@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import { Download, ExternalLink, RefreshCw, Search } from 'lucide-react';
@@ -11,6 +11,10 @@ import {
   SectionHeader,
   useToast,
 } from '../components/ui/index.js';
+import {
+  ManualLeadModal,
+  type ManualLeadPayload,
+} from '../components/modals/ManualLeadModal.js';
 import { formatNumber } from '../lib/format.js';
 
 interface Lead {
@@ -146,6 +150,27 @@ export function LeadsPage() {
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
   const [retryingId, setRetryingId] = useState<string | null>(null);
+  const [manualLeadOpen, setManualLeadOpen] = useState(false);
+  const [manualLeadError, setManualLeadError] = useState<string | null>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      if (e.key !== '/') return;
+      const t = e.target as HTMLElement | null;
+      if (
+        t &&
+        (t.tagName === 'INPUT' ||
+          t.tagName === 'TEXTAREA' ||
+          t.isContentEditable)
+      )
+        return;
+      e.preventDefault();
+      searchRef.current?.focus();
+    }
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
 
   const params: Record<string, string | number> = { page, limit: PAGE_SIZE };
   if (search.trim()) params['search'] = search.trim();
@@ -168,6 +193,36 @@ export function LeadsPage() {
       toast.error(err?.response?.data?.message ?? 'Failed to retry webhook.');
     },
     onSettled: () => setRetryingId(null),
+  });
+
+  const manualLeadMutation = useMutation({
+    mutationFn: (payload: ManualLeadPayload) =>
+      api.post('/chat/leads', {
+        name: payload.name || undefined,
+        email: payload.email || undefined,
+        phone: payload.phone || undefined,
+        organization: payload.organization || undefined,
+        interest: payload.interest || undefined,
+        source: payload.source || 'manual',
+        type: payload.type,
+        priority: payload.priority,
+        notes: payload.notes || undefined,
+        fireWebhook: payload.fireWebhook,
+      }).then((r) => r.data),
+    onSuccess: () => {
+      toast.success('Lead created');
+      queryClient.invalidateQueries({ queryKey: ['leads'] });
+      setManualLeadOpen(false);
+      setManualLeadError(null);
+    },
+    onError: (err: { response?: { data?: { error?: string; message?: string } }; message?: string }) => {
+      const msg =
+        err?.response?.data?.error ??
+        err?.response?.data?.message ??
+        err?.message ??
+        'Failed to create lead';
+      setManualLeadError(msg);
+    },
   });
 
   const counts = data?.counts ?? {
@@ -203,9 +258,8 @@ export function LeadsPage() {
   }
 
   function handleManualLead() {
-    // ManualLeadModal is wired in Session 4 — UI scaffold only.
-    // eslint-disable-next-line no-console
-    console.info('[dashboard] manual lead requested');
+    setManualLeadError(null);
+    setManualLeadOpen(true);
   }
 
   return (
@@ -276,6 +330,7 @@ export function LeadsPage() {
           <div className="ml-auto flex items-center gap-2 h-9 px-3 rounded-md border border-line bg-bg-elev w-[300px] max-w-full">
             <Search size={14} className="text-fg-subtle" />
             <input
+              ref={searchRef}
               value={search}
               onChange={(e) => {
                 setSearch(e.target.value);
@@ -284,6 +339,7 @@ export function LeadsPage() {
               placeholder="Search leads…"
               className="flex-1 bg-transparent text-[13px] outline-none placeholder:text-fg-subtle text-fg"
             />
+            <span className="kbd">/</span>
           </div>
         </div>
 
@@ -463,6 +519,18 @@ export function LeadsPage() {
           )}
         </div>
       </div>
+
+      <ManualLeadModal
+        open={manualLeadOpen}
+        onClose={() => {
+          setManualLeadOpen(false);
+          setManualLeadError(null);
+          manualLeadMutation.reset();
+        }}
+        onSubmit={(payload) => manualLeadMutation.mutate(payload)}
+        loading={manualLeadMutation.isPending}
+        error={manualLeadError}
+      />
     </div>
   );
 }

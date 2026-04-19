@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Download } from 'lucide-react';
+import { Download, Sparkles } from 'lucide-react';
 import { api } from '../api/client.js';
 import { ErrorBanner } from '../components/ErrorBanner.js';
 import {
@@ -9,7 +9,9 @@ import {
   KpiCell,
   ProgressBar,
   SegmentedControl,
+  useToast,
 } from '../components/ui/index.js';
+import { UpgradePlanModal } from '../components/modals/UpgradePlanModal.js';
 import {
   formatNumber,
   formatCompactNumber,
@@ -70,6 +72,8 @@ function cycleRange(): { startLabel: string; endLabel: string; elapsedDays: numb
 
 export function UsagePage() {
   const [range, setRange] = useState<RangeId>('30d');
+  const [upgradeOpen, setUpgradeOpen] = useState(false);
+  const { toast } = useToast();
   const days = RANGES.find((r) => r.id === range)?.days ?? 30;
 
   const { data, isLoading, isError, error, refetch, dataUpdatedAt } = useQuery<UsageData>({
@@ -193,6 +197,13 @@ export function UsagePage() {
               onClick={exportCsv}
             >
               <Download size={14} /> Export
+            </button>
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => setUpgradeOpen(true)}
+            >
+              <Sparkles size={14} /> Upgrade
             </button>
           </>
         }
@@ -410,6 +421,16 @@ export function UsagePage() {
           </table>
         </section>
       </div>
+
+      <UpgradePlanModal
+        open={upgradeOpen}
+        onClose={() => setUpgradeOpen(false)}
+        currentPlan="starter"
+        onSelect={(planId) => {
+          toast.success(`Plan change to ${planId} queued — billing integration coming soon.`);
+          setUpgradeOpen(false);
+        }}
+      />
     </div>
   );
 }
