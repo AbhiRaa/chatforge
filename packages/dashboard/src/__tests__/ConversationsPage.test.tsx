@@ -80,8 +80,8 @@ describe('ConversationsPage', () => {
       expect(screen.getByText('Do you ship internationally?')).toBeInTheDocument();
     });
     expect(screen.getByText('Thanks for your help!')).toBeInTheDocument();
-    expect(screen.getByText('5 messages')).toBeInTheDocument();
-    expect(screen.getByText('3 messages')).toBeInTheDocument();
+    expect(screen.getByText('5')).toBeInTheDocument();
+    expect(screen.getByText('3')).toBeInTheDocument();
   });
 
   it('shows empty state', async () => {
@@ -95,7 +95,7 @@ describe('ConversationsPage', () => {
     renderConversationsPage();
 
     await waitFor(() => {
-      expect(screen.getByText('No conversations')).toBeInTheDocument();
+      expect(screen.getByText(/No conversations match/i)).toBeInTheDocument();
     });
   });
 
@@ -111,10 +111,10 @@ describe('ConversationsPage', () => {
     renderConversationsPage();
 
     await waitFor(() => {
-      expect(screen.getByText('No conversations')).toBeInTheDocument();
+      expect(screen.getByText(/No conversations match/i)).toBeInTheDocument();
     });
 
-    const searchInput = screen.getByPlaceholderText(/search visitor id/i);
+    const searchInput = screen.getByPlaceholderText(/search by visitor/i);
     await user.type(searchInput, 'visitor-abc');
 
     await waitFor(() => {

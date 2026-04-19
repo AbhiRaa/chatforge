@@ -17,6 +17,8 @@ export { Breadcrumbs } from './Breadcrumbs.js';
 export { UserMenu } from './UserMenu.js';
 export { ImpactRow } from './ImpactRow.js';
 export { StatTile, StatTileGrid } from './StatTile.js';
+export { SectionHeader } from './SectionHeader.js';
+export { ProgressBar } from './ProgressBar.js';
 export { ThemeToggle } from './ThemeToggle.js';
 export { BrandMark } from './BrandMark.js';
 export { Alert } from './Alert.js';
