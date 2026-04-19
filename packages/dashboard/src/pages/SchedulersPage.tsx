@@ -1,35 +1,21 @@
-import { useState, type ReactNode } from 'react';
+import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  Activity,
-  AlertTriangle,
-  CheckCircle2,
-  Clock,
-  HelpCircle,
-  Loader2,
-  PauseCircle,
-  Play,
-  Plug,
   RefreshCw,
   RotateCw,
-  ShieldAlert,
-  Timer,
+  Play,
+  Clock,
+  Loader2,
+  Plug,
 } from 'lucide-react';
 import { api } from '../api/client.js';
 import { ErrorBanner } from '../components/ErrorBanner.js';
 import {
-  Badge,
-  Button,
-  Card,
   ConfirmModal,
-  EmptyState,
   LoadingSkeleton,
-  Modal,
-  PageHeader,
-  StatTile,
-  StatTileGrid,
-  Table,
+  SectionHeader,
+  KpiCell,
   useToast,
 } from '../components/ui/index.js';
 import { formatNumber, formatRelative } from '../lib/format.js';
@@ -93,11 +79,58 @@ type ConfirmAction =
   | { kind: 'retry'; scheduler: Scheduler }
   | { kind: 'replay'; lead: DeadLetter };
 
+function statusChip(s: Scheduler): { label: string; cls: string; title?: string } {
+  if (s.paused) return { label: 'paused', cls: 'chip chip-warn' };
+  if (s.counts.active > 0) return { label: 'active', cls: 'chip chip-accent' };
+  if (s.counts.failed > 0) {
+    return {
+      label: `${s.counts.failed} failed`,
+      cls: 'chip chip-warn',
+      title: s.lastError ?? undefined,
+    };
+  }
+  if (s.lastRunStatus === 'success') return { label: 'healthy', cls: 'chip chip-success' };
+  if (s.lastRunStatus === 'failed') {
+    return { label: 'last failed', cls: 'chip chip-danger', title: s.lastError ?? undefined };
+  }
+  return { label: 'idle', cls: 'chip' };
+}
+
+function extractError(err: unknown, fallback: string): string {
+  if (typeof err === 'object' && err !== null) {
+    const maybeResp = (err as { response?: { data?: { message?: string; error?: string } } })
+      .response;
+    const msg = maybeResp?.data?.message ?? maybeResp?.data?.error;
+    if (typeof msg === 'string' && msg.length > 0) return msg;
+    const raw = (err as { message?: string }).message;
+    if (typeof raw === 'string' && raw.length > 0) return raw;
+  }
+  return fallback;
+}
+
+function formatUntil(iso: string | null): string {
+  if (!iso) return '—';
+  const target = new Date(iso).getTime();
+  if (Number.isNaN(target)) return '—';
+  const diff = target - Date.now();
+  if (diff <= 0) return 'due now';
+  const sec = Math.floor(diff / 1000);
+  if (sec < 60) return `in ${sec}s`;
+  const min = Math.floor(sec / 60);
+  if (min < 60) return `in ${min}m`;
+  const hr = Math.floor(min / 60);
+  if (hr < 24) {
+    const remMin = min - hr * 60;
+    return remMin > 0 ? `in ${hr}h ${remMin}m` : `in ${hr}h`;
+  }
+  const day = Math.floor(hr / 24);
+  return `in ${day}d`;
+}
+
 export function SchedulersPage() {
   const { toast } = useToast();
   const qc = useQueryClient();
   const navigate = useNavigate();
-  const [helpOpen, setHelpOpen] = useState(false);
   const [pending, setPending] = useState<ConfirmAction | null>(null);
 
   const schedulersQuery = useQuery<SchedulersResponse>({
@@ -120,7 +153,6 @@ export function SchedulersPage() {
     onSuccess: (_data, id) => {
       toast.success(`Triggered ${id}`);
       qc.invalidateQueries({ queryKey: ['schedulers'] });
-      // Catch the active/waiting transition for snappy "Running…" feedback.
       window.setTimeout(() => {
         qc.invalidateQueries({ queryKey: ['schedulers'] });
       }, 1500);
@@ -162,21 +194,25 @@ export function SchedulersPage() {
 
   if (schedulersQuery.isLoading) {
     return (
-      <div>
-        <PageHeader title="Schedulers" />
-        <LoadingSkeleton variant="page" />
+      <div className="cf-page">
+        <SectionHeader kicker="Operate" title="Schedulers" />
+        <div className="px-8 py-6">
+          <LoadingSkeleton variant="page" />
+        </div>
       </div>
     );
   }
 
   if (schedulersQuery.isError) {
     return (
-      <div>
-        <PageHeader title="Schedulers" />
-        <ErrorBanner
-          message={(schedulersQuery.error as Error)?.message}
-          onRetry={() => schedulersQuery.refetch()}
-        />
+      <div className="cf-page">
+        <SectionHeader kicker="Operate" title="Schedulers" />
+        <div className="px-8 py-6">
+          <ErrorBanner
+            message={(schedulersQuery.error as Error)?.message}
+            onRetry={() => schedulersQuery.refetch()}
+          />
+        </div>
       </div>
     );
   }
@@ -200,210 +236,180 @@ export function SchedulersPage() {
   };
 
   return (
-    <div className="p-6">
-      <PageHeader
+    <div className="cf-page">
+      <SectionHeader
+        kicker="Operate"
         title="Schedulers"
-        subtitle="Background jobs & queue health"
-        titleAddon={
+        subtitle="Background jobs, retries, and queues"
+        actions={
           <button
             type="button"
-            onClick={() => setHelpOpen(true)}
-            className="text-gray-400 hover:text-gray-600 transition-colors"
-            aria-label="What does each scheduler do?"
-            title="What does each scheduler do?"
-          >
-            <HelpCircle size={18} />
-          </button>
-        }
-        actions={
-          <Button
-            variant="secondary"
-            icon={<RefreshCw size={14} />}
+            className="btn btn-ghost"
             onClick={() => {
               schedulersQuery.refetch();
               deadLettersQuery.refetch();
             }}
           >
-            Refresh
-          </Button>
+            <RefreshCw size={14} /> Refresh
+          </button>
         }
       />
 
-      <StatTileGrid count={4}>
-        <StatTile
-          icon={<Activity size={18} className="text-indigo-600" />}
-          iconBg="bg-indigo-100"
-          label="Active"
-          value={formatNumber(summary.totalActive)}
-          sub="Jobs running now"
-        />
-        <StatTile
-          icon={<Clock size={18} className="text-blue-600" />}
-          iconBg="bg-blue-100"
-          label="Waiting"
-          value={formatNumber(summary.totalWaiting)}
-          sub="Queued for execution"
-        />
-        <StatTile
-          icon={<AlertTriangle size={18} className="text-amber-600" />}
-          iconBg="bg-amber-100"
-          label="Failed"
-          value={formatNumber(summary.totalFailed)}
-          sub="Retryable failures"
-          emphasis="amber"
-          accent="amber"
-        />
-        <StatTile
-          icon={<ShieldAlert size={18} className="text-red-600" />}
-          iconBg="bg-red-100"
-          label="Dead letters"
-          value={formatNumber(summary.deadLetters)}
-          sub="Webhooks past max retries"
-          emphasis="red"
-        />
-      </StatTileGrid>
+      <div className="px-8 py-6 space-y-6">
+        {/* KPI strip */}
+        <section className="grid grid-cols-2 md:grid-cols-4 gap-3">
+          <KpiCell
+            kicker="Waiting"
+            value={formatNumber(summary.totalWaiting)}
+            sub="queued for execution"
+          />
+          <KpiCell
+            kicker="Active"
+            value={formatNumber(summary.totalActive)}
+            sub="running now"
+          />
+          <KpiCell
+            kicker="Failed · 24h"
+            value={formatNumber(summary.totalFailed)}
+            sub={summary.totalFailed > 0 ? 'needs attention' : 'all green'}
+            danger={summary.totalFailed > 0}
+          />
+          <KpiCell
+            kicker="Dead letters"
+            value={formatNumber(summary.deadLetters)}
+            sub={summary.deadLetters > 0 ? 'retry exhausted' : 'none'}
+            danger={summary.deadLetters > 0}
+          />
+        </section>
 
-      <p className="text-xs text-gray-500 flex items-center gap-1.5 -mt-3 mb-6">
-        <Clock size={12} />
-        Updated {formatRelative(schedulersQuery.dataUpdatedAt)} — refreshes every 15s
-      </p>
+        {/* Jobs table */}
+        <section className="cf-card overflow-hidden">
+          <div className="px-5 py-3.5 border-b border-line">
+            <div className="lbl">Jobs</div>
+            <div className="text-[14.5px] font-medium mt-0.5">
+              Every scheduled queue and its current state
+            </div>
+          </div>
+          <table className="w-full text-[13px]">
+            <thead className="bg-bg-sunken">
+              <tr className="text-[10.5px] mono uppercase tracking-wider text-fg-subtle">
+                <th className="text-left font-normal px-5 py-2.5">Name</th>
+                <th className="text-left font-normal py-2.5">Cadence</th>
+                <th className="text-left font-normal py-2.5">Status</th>
+                <th className="text-left font-normal py-2.5">Queue</th>
+                <th className="text-right font-normal py-2.5">Last run</th>
+                <th className="text-right font-normal py-2.5">Next run</th>
+                <th className="text-right font-normal px-5 py-2.5">Actions</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-line">
+              {schedulers.length === 0 ? (
+                <tr>
+                  <td
+                    colSpan={7}
+                    className="px-5 py-10 text-center text-[13px] text-fg-subtle"
+                  >
+                    No schedulers registered.
+                  </td>
+                </tr>
+              ) : (
+                schedulers.map((s) => {
+                  const chip = statusChip(s);
+                  return (
+                    <tr key={s.id} className="hover:bg-bg-sunken">
+                      <td className="px-5 py-3">
+                        <div className="mono text-[12.5px] text-fg">{s.label}</div>
+                        <div className="text-[11.5px] text-fg-subtle truncate max-w-[320px]">
+                          {s.description}
+                        </div>
+                      </td>
+                      <td className="py-3 text-fg-muted">{s.cadence}</td>
+                      <td className="py-3">
+                        <span className={chip.cls} title={chip.title}>
+                          {chip.label}
+                        </span>
+                      </td>
+                      <td className="py-3 mono text-[11.5px] text-fg-subtle">
+                        {s.queue}
+                      </td>
+                      <td className="py-3 text-right mono tnum text-[11.5px] text-fg-subtle whitespace-nowrap">
+                        {formatRelative(s.lastRunAt)}
+                      </td>
+                      <td className="py-3 text-right mono tnum text-[11.5px] text-fg-subtle whitespace-nowrap">
+                        {s.nextRunAt ? formatUntil(s.nextRunAt) : '—'}
+                      </td>
+                      <td className="px-5 py-3 text-right">
+                        <div className="flex items-center justify-end gap-2">
+                          <ActionButtons
+                            scheduler={s}
+                            running={
+                              runMutation.isPending && runMutation.variables === s.id
+                            }
+                            retrying={
+                              retryMutation.isPending && retryMutation.variables === s.id
+                            }
+                            onRun={() => setPending({ kind: 'run', scheduler: s })}
+                            onRetry={() => setPending({ kind: 'retry', scheduler: s })}
+                            onConnect={() => navigate('/integrations')}
+                          />
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </section>
 
-      <Card className="mb-6">
-        <CardHeader
-          icon={<Timer size={20} className="text-indigo-600" />}
-          iconBg="bg-indigo-100"
-          title="Background jobs"
-          subtitle="Every scheduled queue and its current state"
-        />
-        <div className="mt-4 rounded-lg border border-gray-200 overflow-hidden">
-          <Table>
-            <Table.Head>
-              <Table.Row>
-                <Table.HeaderCell className="min-w-[180px]">Job</Table.HeaderCell>
-                <Table.HeaderCell>Cadence</Table.HeaderCell>
-                <Table.HeaderCell>Last run</Table.HeaderCell>
-                <Table.HeaderCell>Status</Table.HeaderCell>
-                <Table.HeaderCell className="text-right">Waiting</Table.HeaderCell>
-                <Table.HeaderCell className="text-right">Active</Table.HeaderCell>
-                <Table.HeaderCell className="text-right">Failed</Table.HeaderCell>
-                <Table.HeaderCell className="text-right">Actions</Table.HeaderCell>
-              </Table.Row>
-            </Table.Head>
-            <Table.Body>
-              {schedulers.map((s) => (
-                <SchedulerRow
-                  key={s.id}
-                  scheduler={s}
-                  running={runMutation.isPending && runMutation.variables === s.id}
-                  retrying={retryMutation.isPending && retryMutation.variables === s.id}
-                  onRun={() => setPending({ kind: 'run', scheduler: s })}
-                  onRetry={() => setPending({ kind: 'retry', scheduler: s })}
-                  onConnect={() => navigate('/integrations')}
-                />
-              ))}
-            </Table.Body>
-          </Table>
-        </div>
-      </Card>
-
-      <Card>
-        <CardHeader
-          icon={<ShieldAlert size={20} className="text-red-600" />}
-          iconBg="bg-red-100"
-          title="Webhook dead letters"
-          subtitle="Leads whose webhook delivery failed past the retry budget"
-        />
-        <div className="mt-4">
+        {/* Dead letters card */}
+        <section className="cf-card p-5">
+          <div className="flex items-center justify-between mb-3">
+            <div>
+              <div className="lbl">Dead letters</div>
+              <div className="text-[14px] font-medium mt-0.5">
+                Webhook retries exhausted
+              </div>
+            </div>
+          </div>
           {deadLettersQuery.isLoading ? (
             <LoadingSkeleton variant="table" count={3} />
           ) : deadLetters.length === 0 ? (
-            <EmptyState
-              icon={CheckCircle2}
-              title="No dead letters"
-              description="Every lead webhook has either delivered or is still retrying."
-            />
+            <p className="text-[13px] text-fg-subtle py-4">
+              Every lead webhook has either delivered or is still retrying.
+            </p>
           ) : (
-            <div className="rounded-lg border border-gray-200 overflow-hidden">
-              <Table>
-                <Table.Head>
-                  <Table.Row>
-                    <Table.HeaderCell>Lead</Table.HeaderCell>
-                    <Table.HeaderCell>Error</Table.HeaderCell>
-                    <Table.HeaderCell>Failed at</Table.HeaderCell>
-                    <Table.HeaderCell className="text-right">Retries</Table.HeaderCell>
-                    <Table.HeaderCell className="text-right">Actions</Table.HeaderCell>
-                  </Table.Row>
-                </Table.Head>
-                <Table.Body>
-                  {deadLetters.map((lead) => (
-                    <Table.Row key={lead.id}>
-                      <Table.Cell>
-                        <div className="min-w-0">
-                          <div className="text-sm font-medium text-gray-900 truncate">
-                            {lead.name ?? lead.email ?? lead.phone ?? lead.id}
-                          </div>
-                          <div className="text-xs text-gray-500 truncate">
-                            {lead.email ?? lead.phone ?? lead.organization ?? '—'}
-                          </div>
-                        </div>
-                      </Table.Cell>
-                      <Table.Cell className="text-gray-600">
-                        <span
-                          className="block max-w-[360px] truncate"
-                          title={lead.lastError ?? undefined}
-                        >
-                          {lead.lastError ?? '—'}
-                        </span>
-                      </Table.Cell>
-                      <Table.Cell className="whitespace-nowrap text-gray-600">
-                        {formatRelative(lead.lastAttemptAt)}
-                      </Table.Cell>
-                      <Table.Cell className="text-right">
-                        {formatNumber(lead.retryCount)}
-                      </Table.Cell>
-                      <Table.Cell className="text-right">
-                        <Button
-                          size="sm"
-                          variant="secondary"
-                          icon={<RotateCw size={12} />}
-                          loading={
-                            replayMutation.isPending && replayMutation.variables === lead.id
-                          }
-                          onClick={() => setPending({ kind: 'replay', lead })}
-                        >
-                          Replay
-                        </Button>
-                      </Table.Cell>
-                    </Table.Row>
-                  ))}
-                </Table.Body>
-              </Table>
-            </div>
+            <ul className="divide-y divide-line text-[13px]">
+              {deadLetters.map((lead) => (
+                <li
+                  key={lead.id}
+                  className="py-2.5 flex items-center gap-3 flex-wrap"
+                >
+                  <div className="flex-1 min-w-0">
+                    <div className="font-medium text-fg truncate">
+                      {lead.name ?? lead.email ?? lead.phone ?? lead.id}
+                    </div>
+                    <div className="text-[11.5px] text-fg-subtle truncate max-w-[420px]">
+                      {lead.email ?? lead.phone ?? lead.organization ?? '—'}
+                      {lead.lastError ? ` · ${lead.lastError}` : ''}
+                    </div>
+                  </div>
+                  <span className="text-[11.5px] mono text-fg-subtle whitespace-nowrap">
+                    {formatRelative(lead.lastAttemptAt)} · {lead.retryCount} retries
+                  </span>
+                  <button
+                    type="button"
+                    className="btn btn-ghost"
+                    onClick={() => setPending({ kind: 'replay', lead })}
+                  >
+                    <RotateCw size={12} /> Retry
+                  </button>
+                </li>
+              ))}
+            </ul>
           )}
-        </div>
-      </Card>
-
-      <Modal open={helpOpen} onClose={() => setHelpOpen(false)} title="About the schedulers" size="lg">
-        <div className="space-y-4">
-          <p className="text-sm text-gray-600">
-            These background jobs keep ChatForge's data fresh and deliver leads to your
-            external systems. Schedule cadence lives in code — this page is for visibility
-            and safe manual re-triggers.
-          </p>
-          <ul className="space-y-3">
-            {schedulers.map((s) => (
-              <li key={s.id} className="border border-gray-200 rounded-lg p-3">
-                <div className="flex items-baseline gap-2 flex-wrap">
-                  <span className="text-sm font-medium text-gray-900">{s.label}</span>
-                  <span className="text-xs text-gray-500">{s.cadence}</span>
-                  <span className="text-xs text-gray-400">· scope: {s.scope}</span>
-                </div>
-                <p className="text-sm text-gray-600 mt-1">{s.description}</p>
-              </li>
-            ))}
-          </ul>
-        </div>
-      </Modal>
+        </section>
+      </div>
 
       <ConfirmModal
         open={pending?.kind === 'run'}
@@ -434,7 +440,7 @@ export function SchedulersPage() {
         }
         description={
           pending?.kind === 'retry'
-            ? `This will re-enqueue up to 100 failed jobs from the ${pending.scheduler.label} queue. Each job re-uses its original data and attempt budget.`
+            ? `This will re-enqueue up to 100 failed jobs from the ${pending.scheduler.label} queue.`
             : ''
         }
         confirmLabel="Retry failed"
@@ -450,7 +456,7 @@ export function SchedulersPage() {
           pending?.kind === 'replay'
             ? `Re-enqueue the webhook for ${
                 pending.lead.name ?? pending.lead.email ?? pending.lead.id
-              }. The lead's webhook status will move to "queued" until delivery completes.`
+              }.`
             : ''
         }
         confirmLabel="Replay"
@@ -460,7 +466,7 @@ export function SchedulersPage() {
   );
 }
 
-interface SchedulerRowProps {
+interface ActionProps {
   scheduler: Scheduler;
   running: boolean;
   retrying: boolean;
@@ -469,251 +475,90 @@ interface SchedulerRowProps {
   onConnect: () => void;
 }
 
-function SchedulerRow({
+function ActionButtons({
   scheduler,
   running,
   retrying,
   onRun,
   onRetry,
   onConnect,
-}: SchedulerRowProps) {
-  return (
-    <Table.Row>
-      <Table.Cell className="align-top">
-        <div className="text-sm font-medium text-gray-900">{scheduler.label}</div>
-      </Table.Cell>
-      <Table.Cell className="text-gray-600 whitespace-nowrap align-top">
-        <div>{scheduler.cadence}</div>
-        {scheduler.nextRunAt && (
-          <div className="text-xs text-gray-400 mt-0.5">
-            next {formatUntil(scheduler.nextRunAt)}
-          </div>
-        )}
-      </Table.Cell>
-      <Table.Cell className="text-gray-600 whitespace-nowrap align-top">
-        {formatRelative(scheduler.lastRunAt)}
-      </Table.Cell>
-      <Table.Cell className="align-top">
-        <StatusBadge scheduler={scheduler} />
-      </Table.Cell>
-      <Table.Cell className="text-right align-top">
-        {formatNumber(scheduler.counts.waiting)}
-      </Table.Cell>
-      <Table.Cell className="text-right align-top">
-        {formatNumber(scheduler.counts.active)}
-      </Table.Cell>
-      <Table.Cell
-        className={`text-right align-top ${
-          scheduler.counts.failed > 0 ? 'text-amber-700 font-medium' : ''
-        }`}
-      >
-        {formatNumber(scheduler.counts.failed)}
-      </Table.Cell>
-      <Table.Cell className="text-right align-top">
-        <div className="flex items-center justify-end gap-2">
-          <RunButton
-            scheduler={scheduler}
-            starting={running}
-            onClick={onRun}
-            onConnect={onConnect}
-          />
-          <Button
-            size="sm"
-            variant="secondary"
-            icon={<RotateCw size={12} />}
-            disabled={scheduler.counts.failed === 0}
-            loading={retrying}
-            onClick={onRetry}
-            title={
-              scheduler.counts.failed === 0
-                ? 'No failed jobs to retry'
-                : `Retry ${scheduler.counts.failed} failed`
-            }
-          >
-            Retry
-          </Button>
-        </div>
-      </Table.Cell>
-    </Table.Row>
-  );
-}
-
-interface RunButtonProps {
-  scheduler: Scheduler;
-  starting: boolean;
-  onClick: () => void;
-  onConnect: () => void;
-}
-
-function RunButton({ scheduler, starting, onClick, onConnect }: RunButtonProps) {
-  if (!scheduler.canRunNow) {
+}: ActionProps) {
+  if (
+    scheduler.requiresIntegration &&
+    !scheduler.integrationConnected
+  ) {
     return (
-      <Button
-        size="sm"
-        variant="primary"
-        icon={<Play size={12} />}
-        disabled
-        title="Event-driven — cannot be run manually"
-      >
-        Run
-      </Button>
-    );
-  }
-
-  if (scheduler.requiresIntegration && !scheduler.integrationConnected) {
-    const platform =
-      scheduler.requiresIntegration === 'WOOCOMMERCE' ? 'WooCommerce' : scheduler.requiresIntegration;
-    return (
-      <Button
-        size="sm"
-        variant="secondary"
-        icon={<Plug size={12} />}
+      <button
+        type="button"
+        className="btn btn-ghost"
         onClick={onConnect}
-        title={`${platform} is not connected — click to open Integrations`}
+        title="Integration not connected"
       >
-        Connect
-      </Button>
-    );
-  }
-
-  if (starting) {
-    return (
-      <Button size="sm" variant="primary" loading disabled>
-        Starting…
-      </Button>
+        <Plug size={12} /> Connect
+      </button>
     );
   }
 
   const isActive = scheduler.counts.active > 0;
   const isQueued = !isActive && scheduler.counts.waiting > 0;
 
-  if (isActive) {
-    return (
-      <Button
-        size="sm"
-        variant="primary"
-        icon={<Loader2 size={12} className="animate-spin" />}
-        disabled
-        title={`${scheduler.counts.active} job${scheduler.counts.active === 1 ? '' : 's'} currently processing`}
-      >
-        Running…
-      </Button>
-    );
-  }
+  let runContent = (
+    <>
+      <Play size={12} /> Run now
+    </>
+  );
+  let runDisabled = !scheduler.canRunNow || running;
+  let runTitle: string | undefined;
 
-  if (isQueued) {
-    return (
-      <Button
-        size="sm"
-        variant="primary"
-        icon={<Clock size={12} />}
-        disabled
-        title={`${scheduler.counts.waiting} job${scheduler.counts.waiting === 1 ? '' : 's'} waiting to start`}
-      >
-        Queued
-      </Button>
+  if (running) {
+    runContent = (
+      <>
+        <Loader2 size={12} className="animate-spin" /> Starting…
+      </>
     );
+    runDisabled = true;
+  } else if (isActive) {
+    runContent = (
+      <>
+        <Loader2 size={12} className="animate-spin" /> Running…
+      </>
+    );
+    runDisabled = true;
+    runTitle = `${scheduler.counts.active} job${
+      scheduler.counts.active === 1 ? '' : 's'
+    } currently processing`;
+  } else if (isQueued) {
+    runContent = (
+      <>
+        <Clock size={12} /> Queued
+      </>
+    );
+    runDisabled = true;
+  } else if (!scheduler.canRunNow) {
+    runTitle = 'Event-driven — cannot be run manually';
   }
 
   return (
-    <Button
-      size="sm"
-      variant="primary"
-      icon={<Play size={12} />}
-      onClick={onClick}
-      title={`Run ${scheduler.label} now`}
-    >
-      Run
-    </Button>
+    <>
+      <button
+        type="button"
+        className="btn btn-ghost"
+        onClick={onRun}
+        disabled={runDisabled}
+        title={runTitle}
+      >
+        {runContent}
+      </button>
+      {scheduler.counts.failed > 0 && (
+        <button
+          type="button"
+          className="btn btn-ghost"
+          onClick={onRetry}
+          disabled={retrying}
+        >
+          <RotateCw size={12} className={retrying ? 'animate-spin' : ''} /> Retry
+        </button>
+      )}
+    </>
   );
-}
-
-function StatusBadge({ scheduler }: { scheduler: Scheduler }) {
-  if (scheduler.paused) {
-    return (
-      <Badge variant="error" className="gap-1">
-        <PauseCircle size={12} /> Paused
-      </Badge>
-    );
-  }
-  if (scheduler.counts.failed > 0) {
-    return (
-      <span title={scheduler.lastError ?? undefined}>
-        <Badge variant="warning" className="gap-1">
-          <AlertTriangle size={12} />
-          {scheduler.counts.failed} failed
-        </Badge>
-      </span>
-    );
-  }
-  if (scheduler.lastRunStatus === 'success') {
-    return (
-      <Badge variant="success" className="gap-1">
-        <CheckCircle2 size={12} /> Healthy
-      </Badge>
-    );
-  }
-  if (scheduler.lastRunStatus === 'failed') {
-    return (
-      <span title={scheduler.lastError ?? undefined}>
-        <Badge variant="error" className="gap-1">
-          <AlertTriangle size={12} /> Last failed
-        </Badge>
-      </span>
-    );
-  }
-  return <Badge variant="neutral">Idle</Badge>;
-}
-
-function CardHeader({
-  icon,
-  iconBg,
-  title,
-  subtitle,
-}: {
-  icon: ReactNode;
-  iconBg: string;
-  title: string;
-  subtitle: string;
-}) {
-  return (
-    <div className="flex items-center gap-3">
-      <div className={`w-10 h-10 rounded-lg ${iconBg} flex items-center justify-center shrink-0`}>
-        {icon}
-      </div>
-      <div className="min-w-0">
-        <h3 className="font-medium text-gray-900">{title}</h3>
-        <p className="text-sm text-gray-500">{subtitle}</p>
-      </div>
-    </div>
-  );
-}
-
-function formatUntil(iso: string): string {
-  const target = new Date(iso).getTime();
-  if (Number.isNaN(target)) return '—';
-  const diff = target - Date.now();
-  if (diff <= 0) return 'due now';
-  const sec = Math.floor(diff / 1000);
-  if (sec < 60) return `in ${sec}s`;
-  const min = Math.floor(sec / 60);
-  if (min < 60) return `in ${min} min`;
-  const hr = Math.floor(min / 60);
-  if (hr < 24) {
-    const remMin = min - hr * 60;
-    return remMin > 0 ? `in ${hr}h ${remMin}m` : `in ${hr}h`;
-  }
-  const day = Math.floor(hr / 24);
-  return `in ${day}d`;
-}
-
-function extractError(err: unknown, fallback: string): string {
-  if (typeof err === 'object' && err !== null) {
-    const maybeResp = (err as { response?: { data?: { message?: string; error?: string } } }).response;
-    const msg = maybeResp?.data?.message ?? maybeResp?.data?.error;
-    if (typeof msg === 'string' && msg.length > 0) return msg;
-    const raw = (err as { message?: string }).message;
-    if (typeof raw === 'string' && raw.length > 0) return raw;
-  }
-  return fallback;
 }

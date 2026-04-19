@@ -2,7 +2,7 @@ import { useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../hooks/use-auth.js';
 import { AuthLayout } from '../components/AuthLayout.js';
-import { Alert, Button, Input } from '../components/ui/index.js';
+import { Alert } from '../components/ui/index.js';
 
 export function LoginPage() {
   const { login, register, isAuthenticated } = useAuth();
@@ -25,7 +25,6 @@ export function LoginPage() {
     e.preventDefault();
     setError('');
     setLoading(true);
-
     try {
       if (isRegister) {
         await register(email, password, name, tenantSlug);
@@ -42,7 +41,7 @@ export function LoginPage() {
 
   return (
     <AuthLayout
-      title={isRegister ? 'Create your account' : 'Sign in to ChatForge'}
+      title={isRegister ? 'Create your account' : 'Welcome back — sign in to ChatForge'}
       subtitle={
         isRegister
           ? 'Set up your admin account for an existing tenant.'
@@ -57,7 +56,7 @@ export function LoginPage() {
               setIsRegister(!isRegister);
               setError('');
             }}
-            className="font-medium text-indigo-600 hover:text-indigo-500"
+            className="text-fg hover:underline font-medium"
           >
             {isRegister ? 'Sign in' : 'Create account'}
           </button>
@@ -70,64 +69,94 @@ export function LoginPage() {
         </div>
       )}
 
-      <form onSubmit={handleSubmit} className="space-y-4">
-        <Input
-          label="Tenant"
-          type="text"
-          value={tenantSlug}
-          onChange={(e) => setTenantSlug(e.target.value)}
-          placeholder="e.g. surgical-shoppe"
-          autoComplete="organization"
-          required
-        />
-
-        {isRegister && (
-          <Input
-            label="Name"
+      <form onSubmit={handleSubmit} className="space-y-3">
+        <div>
+          <label className="text-[12.5px] text-fg-muted">Workspace</label>
+          <input
+            className="input mt-1"
             type="text"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            placeholder="Your name"
-            autoComplete="name"
+            value={tenantSlug}
+            onChange={(e) => setTenantSlug(e.target.value)}
+            placeholder="e.g. surgical-shoppe"
+            autoComplete="organization"
             required
           />
-        )}
+        </div>
 
-        <Input
-          label="Email"
-          type="email"
-          value={email}
-          onChange={(e) => setEmail(e.target.value)}
-          placeholder="you@example.com"
-          autoComplete="email"
-          required
-        />
-
-        <Input
-          label="Password"
-          type="password"
-          value={password}
-          onChange={(e) => setPassword(e.target.value)}
-          placeholder="Min. 8 characters"
-          autoComplete={isRegister ? 'new-password' : 'current-password'}
-          required
-          minLength={8}
-        />
-
-        {!isRegister && (
-          <div className="flex justify-end">
-            <Link
-              to="/forgot-password"
-              className="text-sm text-indigo-600 hover:text-indigo-500"
-            >
-              Forgot password?
-            </Link>
+        {isRegister && (
+          <div>
+            <label className="text-[12.5px] text-fg-muted">Name</label>
+            <input
+              className="input mt-1"
+              type="text"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="Your name"
+              autoComplete="name"
+              required
+            />
           </div>
         )}
 
-        <Button type="submit" variant="primary" loading={loading} className="w-full" size="lg">
-          {isRegister ? 'Create account' : 'Sign in'}
-        </Button>
+        <div>
+          <label className="text-[12.5px] text-fg-muted">Email</label>
+          <input
+            className="input mt-1"
+            type="email"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            placeholder="you@example.com"
+            autoComplete="email"
+            required
+          />
+        </div>
+
+        <div>
+          <label className="text-[12.5px] text-fg-muted flex items-center justify-between">
+            Password
+            {!isRegister && (
+              <Link
+                to="/forgot-password"
+                className="text-fg hover:underline text-[11.5px]"
+              >
+                Forgot?
+              </Link>
+            )}
+          </label>
+          <input
+            className="input mt-1"
+            type="password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            placeholder="Min. 8 characters"
+            autoComplete={isRegister ? 'new-password' : 'current-password'}
+            required
+            minLength={8}
+          />
+        </div>
+
+        <button
+          type="submit"
+          className="btn btn-primary w-full justify-center h-10"
+          disabled={loading}
+        >
+          {loading ? 'Signing in…' : isRegister ? 'Create account' : 'Sign in →'}
+        </button>
+
+        <div className="flex items-center gap-2 my-3">
+          <div className="flex-1 h-px bg-line" />
+          <span className="text-[11px] mono text-fg-subtle">or</span>
+          <div className="flex-1 h-px bg-line" />
+        </div>
+
+        <button
+          type="button"
+          className="btn btn-ghost w-full justify-center h-10"
+          disabled
+          title="SSO coming soon"
+        >
+          Continue with SSO
+        </button>
       </form>
     </AuthLayout>
   );

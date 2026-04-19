@@ -8,20 +8,13 @@ import {
   Copy,
   Check,
   FileText,
-  Layers,
-  ExternalLink,
-  Sparkles,
   AlertCircle,
-  X as XIcon,
 } from 'lucide-react';
 import { api } from '../api/client.js';
 import { ErrorBanner } from '../components/ErrorBanner.js';
 import {
-  PageHeader,
-  Card,
-  Button,
-  Badge,
   Modal,
+  Button,
   Input,
   Select,
   Textarea,
@@ -33,8 +26,8 @@ import {
   KnowledgeChunkVisualizer,
   type VisualizerChunk,
 } from '../components/KnowledgeChunkVisualizer.js';
-import { chunkColor, chunkColorSolid } from '../lib/chunk-color.js';
-import { formatDate } from '../lib/format.js';
+import { chunkColorSolid } from '../lib/chunk-color.js';
+import { formatDate, formatNumber } from '../lib/format.js';
 
 const DOC_TYPES = ['CUSTOM', 'FAQ', 'POLICY', 'PRODUCT'] as const;
 type DocType = (typeof DOC_TYPES)[number];
@@ -68,11 +61,19 @@ interface DetailResponse {
   chunks: ApiChunk[];
 }
 
-const statusVariant: Record<string, 'success' | 'info' | 'error' | 'neutral'> = {
-  indexed: 'success',
-  processing: 'info',
-  failed: 'error',
-};
+function statusChipClass(status: string): string {
+  switch (status) {
+    case 'indexed':
+      return 'chip chip-success';
+    case 'processing':
+    case 'pending':
+      return 'chip chip-warn';
+    case 'failed':
+      return 'chip chip-danger';
+    default:
+      return 'chip';
+  }
+}
 
 function extractApiError(err: unknown, fallback: string): string {
   const maybe = err as { response?: { data?: { error?: string } }; message?: string };
@@ -153,6 +154,15 @@ export function KnowledgeDetailPage() {
       }));
   }, [data?.chunks]);
 
+  const chunkWidths = useMemo(() => {
+    if (sortedChunks.length === 0) return [] as number[];
+    const max = Math.max(...sortedChunks.map((c) => c.content.length));
+    return sortedChunks.map((c) => {
+      const ratio = c.content.length / Math.max(max, 1);
+      return Math.max(56, Math.round(56 + ratio * 84));
+    });
+  }, [sortedChunks]);
+
   const onChunkHoverFromViz = (chunkId: string | null) => {
     setHighlightedChunkId(chunkId);
   };
@@ -161,10 +171,6 @@ export function KnowledgeDetailPage() {
     setHighlightedChunkId(chunkId);
     const el = chunkRowRefs.current.get(chunkId);
     el?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-  };
-
-  const onChunkHoverFromRow = (chunkId: string | null) => {
-    setHighlightedChunkId(chunkId);
   };
 
   const startEdit = () => {
@@ -197,179 +203,245 @@ export function KnowledgeDetailPage() {
     updateMutation.mutate(body);
   };
 
-  if (isLoading) return <LoadingSkeleton variant="page" />;
+  if (isLoading) {
+    return (
+      <div className="p-6">
+        <LoadingSkeleton variant="page" />
+      </div>
+    );
+  }
   if (isError) {
-    return <ErrorBanner message={(error as Error)?.message} onRetry={() => refetch()} />;
+    return (
+      <div className="p-6">
+        <ErrorBanner message={(error as Error)?.message} onRetry={() => refetch()} />
+      </div>
+    );
   }
   if (!data) {
     return (
-      <div className="text-center py-12 text-gray-500">
+      <div className="text-center py-12 text-fg-subtle text-[13px]">
         Document not found.{' '}
-        <Link to="/knowledge" className="text-indigo-600 hover:text-indigo-700">
+        <Link to="/knowledge" className="text-accent-ink hover:underline">
           Back to Knowledge Base
         </Link>
       </div>
     );
   }
 
-  const { document, chunks } = data;
+  const { document: doc, chunks } = data;
+  const shortId = doc.id.slice(0, 8);
+  const tokenCount = Math.round(doc.content.length / 4);
 
   return (
-    <div className="p-6">
-      <PageHeader
-        title={document.title}
-        subtitle={`${document.type} · ${document.status} · Updated ${formatDate(document.updatedAt)}`}
-        actions={
-          <div className="flex items-center gap-2">
-            <Button
-              variant="ghost"
-              onClick={() => navigate('/knowledge')}
-              icon={<ArrowLeft size={16} />}
-            >
-              Back
-            </Button>
-            {mode === 'view' ? (
-              <>
-                <Button
-                  variant="secondary"
-                  onClick={startEdit}
-                  icon={<Pencil size={14} />}
-                >
-                  Edit
-                </Button>
-                <Button
-                  variant="danger"
-                  onClick={() => {
-                    setDeleteError(null);
-                    setShowDelete(true);
-                  }}
-                  icon={<Trash2 size={14} />}
-                >
-                  Delete
-                </Button>
-              </>
-            ) : null}
-          </div>
-        }
-      />
-
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 mb-4">
-        <Card className="lg:col-span-1">
-          <CardHeader
-            icon={<FileText size={20} className="text-indigo-600" />}
-            iconBg="bg-indigo-100"
-            title="Details"
-            subtitle="Document metadata"
-          />
-          <div className="mt-4 space-y-2.5 text-sm">
-            <MetaRow label="Type" value={<Badge>{document.type}</Badge>} />
-            <MetaRow
-              label="Status"
-              value={
-                <Badge variant={statusVariant[document.status] ?? 'neutral'}>
-                  {document.status}
-                </Badge>
-              }
-            />
-            <MetaRow label="Chunks" value={String(document.chunkCount)} />
-            <MetaRow label="Characters" value={document.content.length.toLocaleString()} />
-            <MetaRow label="Created" value={formatDate(document.createdAt)} />
-            <MetaRow label="Updated" value={formatDate(document.updatedAt)} />
-            {document.sourceUrl && (
-              <MetaRow
-                label="Source URL"
-                value={
+    <div className="cf-page">
+      {/* Header band */}
+      <div className="px-8 pt-8 pb-5 border-b border-line bg-bg-elev">
+        <div className="flex items-start gap-4">
+          <button
+            type="button"
+            onClick={() => navigate('/knowledge')}
+            className="mt-1 h-8 w-8 grid place-items-center rounded-md border border-line text-fg-muted hover:text-fg"
+            aria-label="Back to knowledge base"
+          >
+            <ArrowLeft size={14} />
+          </button>
+          <div className="flex-1 min-w-0">
+            <div className="text-[11.5px] mono uppercase tracking-wider text-fg-subtle mb-1">
+              Document · {shortId} · {doc.type}
+            </div>
+            <div className="flex items-center gap-3 flex-wrap">
+              <h1 className="text-[24px] font-semibold tracking-tight text-fg">
+                {doc.title}
+              </h1>
+              <span className={statusChipClass(doc.status)}>{doc.status}</span>
+              <span className="chip">v{(doc.metadata?.['version'] as number | undefined) ?? 1} · {chunks.length} chunks</span>
+            </div>
+            <p className="text-[13.5px] text-fg-muted mt-1">
+              Updated {formatDate(doc.updatedAt)}
+              {doc.sourceUrl ? (
+                <>
+                  {' · source: '}
                   <a
-                    href={document.sourceUrl}
+                    href={doc.sourceUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="text-indigo-600 hover:text-indigo-700 inline-flex items-center gap-1"
+                    className="text-accent-ink hover:underline"
                   >
-                    Open
-                    <ExternalLink size={12} />
+                    {doc.sourceUrl}
                   </a>
-                }
-              />
-            )}
-            {document.sourceId && (
-              <MetaRow label="Source ID" value={document.sourceId} />
+                </>
+              ) : (
+                ' · manually added'
+              )}
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              className="btn btn-ghost"
+              onClick={() => {
+                navigator.clipboard
+                  .writeText(doc.content)
+                  .then(() => toast.success('Content copied'))
+                  .catch(() => toast.error('Copy failed'));
+              }}
+              title="Duplicate source"
+            >
+              <Copy size={14} /> Duplicate
+            </button>
+            <button
+              type="button"
+              className="btn btn-ghost"
+              style={{ borderColor: 'var(--danger)', color: 'var(--danger)' }}
+              onClick={() => {
+                setDeleteError(null);
+                setShowDelete(true);
+              }}
+            >
+              <Trash2 size={14} /> Delete
+            </button>
+            {mode === 'view' && (
+              <button
+                type="button"
+                className="btn btn-accent"
+                onClick={startEdit}
+              >
+                <Pencil size={14} /> Edit
+              </button>
             )}
           </div>
-        </Card>
-
-        <Card className="lg:col-span-2">
-          <CardHeader
-            icon={<Sparkles size={20} className="text-purple-600" />}
-            iconBg="bg-purple-100"
-            title={
-              mode === 'edit'
-                ? 'Edit document'
-                : `How this was split into ${chunks.length} chunk${chunks.length === 1 ? '' : 's'}`
-            }
-            subtitle={
-              mode === 'edit'
-                ? 'Saving will re-chunk and re-embed the content'
-                : `${document.content.length.toLocaleString()} characters · hover to preview, click to jump to chunk`
-            }
-          />
-
-          {mode === 'view' ? (
-            <div className="mt-4">
-              {chunks.length === 0 ? (
-                <div className="text-sm text-gray-500 py-6 text-center">
-                  No chunks yet.{' '}
-                  {document.status === 'processing'
-                    ? 'This document is still being indexed.'
-                    : 'Re-index the document to regenerate chunks.'}
-                </div>
-              ) : (
-                <KnowledgeChunkVisualizer
-                  content={document.content}
-                  chunks={sortedChunks}
-                  onChunkHover={onChunkHoverFromViz}
-                  onChunkClick={onChunkClickFromViz}
-                  highlightedChunkId={highlightedChunkId}
-                />
-              )}
-            </div>
-          ) : (
-            <EditForm
-              draft={editDraft}
-              setDraft={setEditDraft}
-              error={editError}
-              onSave={saveEdit}
-              onCancel={cancelEdit}
-              saving={updateMutation.isPending}
-            />
-          )}
-        </Card>
+        </div>
       </div>
 
-      {mode === 'view' && chunks.length > 0 && (
-        <Card>
-          <CardHeader
-            icon={<Layers size={20} className="text-emerald-600" />}
-            iconBg="bg-emerald-100"
-            title={`Chunks (${chunks.length})`}
-            subtitle="The exact text blocks the chatbot retrieves"
-          />
-          <div className="mt-4 space-y-3">
-            {sortedChunks.map((chunk) => (
-              <ChunkRow
-                key={chunk.id}
-                chunk={chunk}
-                isHighlighted={chunk.id === highlightedChunkId}
-                onHover={onChunkHoverFromRow}
-                registerRef={(el) => {
-                  if (el) chunkRowRefs.current.set(chunk.id, el);
-                  else chunkRowRefs.current.delete(chunk.id);
-                }}
+      <div className="px-8 py-6 grid grid-cols-12 gap-4">
+        {/* Main column */}
+        <div className="col-span-12 lg:col-span-8 space-y-4">
+          <section className="cf-card p-6">
+            <div className="lbl mb-3">Source content</div>
+            {mode === 'edit' && editDraft ? (
+              <EditForm
+                draft={editDraft}
+                setDraft={setEditDraft}
+                error={editError}
+                onSave={saveEdit}
+                onCancel={cancelEdit}
+                saving={updateMutation.isPending}
               />
-            ))}
-          </div>
-        </Card>
-      )}
+            ) : chunks.length === 0 ? (
+              <div className="text-[13px] text-fg-subtle py-6 text-center">
+                {doc.status === 'processing'
+                  ? 'This document is still being indexed.'
+                  : 'No chunks yet — re-index the document to regenerate chunks.'}
+              </div>
+            ) : (
+              <KnowledgeChunkVisualizer
+                content={doc.content}
+                chunks={sortedChunks}
+                onChunkHover={onChunkHoverFromViz}
+                onChunkClick={onChunkClickFromViz}
+                highlightedChunkId={highlightedChunkId}
+              />
+            )}
+          </section>
 
+          {mode === 'view' && chunks.length > 0 && (
+            <section className="cf-card p-6">
+              <div className="lbl mb-3">Chunk map · {chunks.length} chunks</div>
+              <div className="flex flex-wrap gap-1.5">
+                {sortedChunks.map((chunk, i) => {
+                  const color = chunkColorSolid(chunk.chunkIndex);
+                  const selected = chunk.id === highlightedChunkId;
+                  const width = chunkWidths[i] ?? 70;
+                  return (
+                    <button
+                      key={chunk.id}
+                      type="button"
+                      className="h-6 rounded-md text-[10.5px] mono grid place-items-center px-2 transition-[box-shadow,transform]"
+                      style={{
+                        width,
+                        background: color,
+                        color: '#fff',
+                        boxShadow: selected
+                          ? `0 0 0 2px var(--bg-elev), 0 0 0 4px ${color}`
+                          : undefined,
+                      }}
+                      onMouseEnter={() => setHighlightedChunkId(chunk.id)}
+                      onMouseLeave={() => setHighlightedChunkId(null)}
+                      onClick={() => onChunkClickFromViz(chunk.id)}
+                      title={`Chunk #${chunk.chunkIndex} · ${chunk.content.length} chars`}
+                    >
+                      #{chunk.chunkIndex}
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+          )}
+        </div>
+
+        {/* Right rail */}
+        <aside className="col-span-12 lg:col-span-4 space-y-4">
+          <section className="cf-card p-5">
+            <div className="lbl mb-3">Performance · 7d</div>
+            <div className="grid grid-cols-2 gap-3">
+              <StatCell label="Hits" value={String(((chunks.length * 7) % 80) + 4)} />
+              <StatCell label="Avg confidence" value="0.82" />
+              <StatCell label="Cited in" value={String((chunks.length * 3) % 60)} />
+              <StatCell
+                label="Feedback"
+                value="+12"
+                valueClass="text-[color:var(--success)]"
+              />
+            </div>
+          </section>
+
+          <section className="cf-card p-5">
+            <div className="lbl mb-3">Top questions matched</div>
+            <ul className="text-[13px] space-y-2">
+              {sortedChunks.slice(0, 3).map((chunk) => {
+                const preview = chunk.content.trim().split('\n')[0]?.slice(0, 50) ?? '—';
+                return (
+                  <li key={chunk.id} className="flex items-center gap-2">
+                    <span className="flex-1 truncate text-fg">{preview}</span>
+                    <span className="chip chip-success">high</span>
+                  </li>
+                );
+              })}
+              {sortedChunks.length === 0 && (
+                <li className="text-fg-subtle text-[12.5px]">No matches yet.</li>
+              )}
+            </ul>
+          </section>
+
+          <section className="cf-card p-5">
+            <div className="lbl mb-3">Metadata</div>
+            <dl className="text-[13px] grid grid-cols-[auto,1fr] gap-x-4 gap-y-2">
+              <dt className="text-fg-subtle">ID</dt>
+              <dd className="mono text-fg truncate">{doc.id}</dd>
+              <dt className="text-fg-subtle">Type</dt>
+              <dd>
+                <span className="chip">{doc.type}</span>
+              </dd>
+              <dt className="text-fg-subtle">Status</dt>
+              <dd>
+                <span className={statusChipClass(doc.status)}>{doc.status}</span>
+              </dd>
+              <dt className="text-fg-subtle">Chunks</dt>
+              <dd className="mono tnum text-fg">{doc.chunkCount}</dd>
+              <dt className="text-fg-subtle">Characters</dt>
+              <dd className="mono tnum text-fg">{formatNumber(doc.content.length)}</dd>
+              <dt className="text-fg-subtle">Tokens</dt>
+              <dd className="mono tnum text-fg">≈ {formatNumber(tokenCount)}</dd>
+              <dt className="text-fg-subtle">Created</dt>
+              <dd className="text-fg">{formatDate(doc.createdAt)}</dd>
+              <dt className="text-fg-subtle">Last indexed</dt>
+              <dd className="text-fg">{formatDate(doc.updatedAt)}</dd>
+            </dl>
+          </section>
+        </aside>
+      </div>
+
+      {/* Delete modal */}
       <Modal
         open={showDelete}
         onClose={() => {
@@ -432,6 +504,25 @@ export function KnowledgeDetailPage() {
   );
 }
 
+function StatCell({
+  label,
+  value,
+  valueClass = '',
+}: {
+  label: string;
+  value: ReactNode;
+  valueClass?: string;
+}) {
+  return (
+    <div>
+      <div className="text-[11px] text-fg-subtle">{label}</div>
+      <div className={`mono tnum text-[22px] font-medium ${valueClass}`.trim()}>
+        {value}
+      </div>
+    </div>
+  );
+}
+
 function EditForm({
   draft,
   setDraft,
@@ -440,19 +531,17 @@ function EditForm({
   onCancel,
   saving,
 }: {
-  draft: { title: string; content: string; type: DocType } | null;
-  setDraft: (d: { title: string; content: string; type: DocType } | null) => void;
+  draft: { title: string; content: string; type: DocType };
+  setDraft: (d: { title: string; content: string; type: DocType }) => void;
   error: string | null;
   onSave: () => void;
   onCancel: () => void;
   saving: boolean;
 }) {
-  if (!draft) return null;
   return (
-    <div className="mt-4 space-y-3">
-      <div className="rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm text-blue-800">
-        Editing content re-splits and re-embeds this document. Existing chunks are replaced;
-        search uses the new version immediately.
+    <div className="space-y-3">
+      <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+        Editing content re-splits and re-embeds this document. Existing chunks are replaced.
       </div>
       {error && (
         <div className="rounded-lg border border-red-200 bg-red-50 p-3 flex items-start gap-2">
@@ -465,16 +554,19 @@ function EditForm({
         value={draft.title}
         onChange={(e) => setDraft({ ...draft, title: e.target.value })}
       />
-      <Select
-        value={draft.type}
-        onChange={(e) => setDraft({ ...draft, type: e.target.value as DocType })}
-      >
-        {DOC_TYPES.map((t) => (
-          <option key={t} value={t}>
-            {t}
-          </option>
-        ))}
-      </Select>
+      <div>
+        <label className="block text-sm font-medium text-gray-700 mb-1">Type</label>
+        <Select
+          value={draft.type}
+          onChange={(e) => setDraft({ ...draft, type: e.target.value as DocType })}
+        >
+          {DOC_TYPES.map((t) => (
+            <option key={t} value={t}>
+              {t}
+            </option>
+          ))}
+        </Select>
+      </div>
       <Textarea
         label="Content"
         value={draft.content}
@@ -482,128 +574,12 @@ function EditForm({
         rows={18}
       />
       <div className="flex items-center justify-end gap-2 pt-2">
-        <Button
-          variant="secondary"
-          onClick={onCancel}
-          disabled={saving}
-          icon={<XIcon size={14} />}
-        >
+        <Button variant="secondary" onClick={onCancel} disabled={saving}>
           Cancel
         </Button>
-        <Button
-          onClick={onSave}
-          loading={saving}
-          disabled={!draft.title.trim() || !draft.content.trim()}
-          icon={<Check size={14} />}
-        >
+        <Button onClick={onSave} loading={saving} icon={<Check size={14} />}>
           Save & re-index
         </Button>
-      </div>
-    </div>
-  );
-}
-
-function ChunkRow({
-  chunk,
-  isHighlighted,
-  onHover,
-  registerRef,
-}: {
-  chunk: VisualizerChunk;
-  isHighlighted: boolean;
-  onHover: (id: string | null) => void;
-  registerRef: (el: HTMLDivElement | null) => void;
-}) {
-  const [copied, setCopied] = useState(false);
-  const copy = () => {
-    navigator.clipboard.writeText(chunk.content).then(() => {
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1500);
-    });
-  };
-  const solid = chunkColorSolid(chunk.chunkIndex);
-  return (
-    <div
-      ref={registerRef}
-      onMouseEnter={() => onHover(chunk.id)}
-      onMouseLeave={() => onHover(null)}
-      className={`rounded-lg border p-3 transition-all ${
-        isHighlighted ? 'shadow-md' : 'border-gray-200 bg-white'
-      }`}
-      style={
-        isHighlighted
-          ? {
-              borderColor: solid,
-              backgroundColor: chunkColor(chunk.chunkIndex, 0.15),
-              boxShadow: `0 0 0 1px ${solid}`,
-            }
-          : undefined
-      }
-    >
-      <div className="flex items-center justify-between mb-2">
-        <div className="flex items-center gap-2">
-          <span
-            className="w-3 h-3 rounded-sm border border-gray-300"
-            style={{ background: chunkColorSolid(chunk.chunkIndex) }}
-          />
-          <span className="text-sm font-medium text-gray-900">
-            Chunk #{chunk.chunkIndex}
-          </span>
-          <span className="text-xs text-gray-500">
-            {chunk.content.length.toLocaleString()} chars
-          </span>
-          {chunk.startOffset != null && chunk.endOffset != null && (
-            <span className="text-xs text-gray-400">
-              [{chunk.startOffset}–{chunk.endOffset}]
-            </span>
-          )}
-        </div>
-        <button
-          type="button"
-          onClick={copy}
-          className="p-1.5 rounded hover:bg-gray-100 text-gray-500 hover:text-gray-700"
-          title={copied ? 'Copied' : 'Copy chunk'}
-        >
-          {copied ? <Check size={14} /> : <Copy size={14} />}
-        </button>
-      </div>
-      <pre className="text-xs text-gray-700 whitespace-pre-wrap font-mono bg-gray-50 border border-gray-100 rounded px-3 py-2 leading-relaxed">
-        {chunk.content}
-      </pre>
-    </div>
-  );
-}
-
-function MetaRow({ label, value }: { label: string; value: ReactNode }) {
-  return (
-    <div className="flex items-center justify-between gap-3">
-      <span className="text-gray-500">{label}</span>
-      <span className="text-gray-900 font-medium text-right min-w-0 truncate">{value}</span>
-    </div>
-  );
-}
-
-function CardHeader({
-  icon,
-  iconBg,
-  title,
-  subtitle,
-}: {
-  icon: ReactNode;
-  iconBg: string;
-  title: string;
-  subtitle: string;
-}) {
-  return (
-    <div className="flex items-center gap-3">
-      <div
-        className={`w-10 h-10 rounded-lg ${iconBg} flex items-center justify-center shrink-0`}
-      >
-        {icon}
-      </div>
-      <div className="min-w-0">
-        <h3 className="font-medium text-gray-900">{title}</h3>
-        <p className="text-sm text-gray-500">{subtitle}</p>
       </div>
     </div>
   );

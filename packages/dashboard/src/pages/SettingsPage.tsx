@@ -1,32 +1,15 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { useState, useEffect, type ReactNode } from 'react';
-import {
-  Save,
-  Settings as SettingsIcon,
-  Key,
-  KeyRound,
-  Building2,
-  UserCircle,
-  Copy,
-  Check,
-  AlertCircle,
-  ShoppingCart,
-  ShoppingBag,
-  ExternalLink,
-} from 'lucide-react';
-import { Link } from 'react-router-dom';
+import { useState, useEffect } from 'react';
+import { AlertCircle } from 'lucide-react';
 import { api } from '../api/client.js';
 import { useAuth } from '../hooks/use-auth.js';
 import { ErrorBanner } from '../components/ErrorBanner.js';
 import { ChangePasswordModal } from '../components/modals/ChangePasswordModal.js';
 import {
-  PageHeader,
-  Card,
-  Input,
-  Button,
-  Badge,
   LoadingSkeleton,
   useToast,
+  SectionHeader,
+  ConfirmModal,
 } from '../components/ui/index.js';
 
 interface TenantData {
@@ -41,12 +24,25 @@ interface TenantData {
   settings: Record<string, unknown>;
 }
 
-interface ApiKeyRecord {
-  id: string;
-  type: 'publishable' | 'secret';
-  keyPrefix: string;
-  label: string;
-}
+const NAV_ITEMS = [
+  { id: 'workspace', label: 'Workspace' },
+  { id: 'account', label: 'Account' },
+  { id: 'password', label: 'Password' },
+  { id: 'danger', label: 'Danger zone' },
+] as const;
+
+type NavId = (typeof NAV_ITEMS)[number]['id'];
+
+const PLATFORMS = ['WOOCOMMERCE', 'SHOPIFY', 'CUSTOM'] as const;
+const TIMEZONES = [
+  'UTC',
+  'America/Los_Angeles',
+  'America/New_York',
+  'Europe/London',
+  'Europe/Berlin',
+  'Asia/Kolkata',
+  'Asia/Tokyo',
+] as const;
 
 const NAME_MAX = 64;
 
@@ -61,36 +57,37 @@ export function SettingsPage() {
     enabled: !!user?.tenantId,
   });
 
-  const { data: apiKeys } = useQuery<ApiKeyRecord[]>({
-    queryKey: ['api-keys'],
-    queryFn: () => api.get('/admin/api-keys').then((r) => r.data),
-  });
-
-  const publishableKey = apiKeys?.find((k) => k.type === 'publishable');
-
-  const [form, setForm] = useState({ name: '', domain: '' });
+  const [form, setForm] = useState({ name: '', domain: '', timezone: 'UTC' });
   const [isDirty, setIsDirty] = useState(false);
+  const [active, setActive] = useState<NavId>('workspace');
   const [changePasswordOpen, setChangePasswordOpen] = useState(false);
+  const [resetConvsOpen, setResetConvsOpen] = useState(false);
+  const [deleteWorkspaceOpen, setDeleteWorkspaceOpen] = useState(false);
 
   useEffect(() => {
     if (tenant && !isDirty) {
-      setForm({ name: tenant.name, domain: tenant.domain ?? '' });
+      const tz =
+        typeof tenant.config?.['timezone'] === 'string'
+          ? (tenant.config['timezone'] as string)
+          : 'UTC';
+      setForm({ name: tenant.name, domain: tenant.domain ?? '', timezone: tz });
     }
   }, [tenant, isDirty]);
 
   const saveMutation = useMutation({
-    mutationFn: (data: { name: string; domain: string }) =>
+    mutationFn: (data: { name: string; domain: string; timezone: string }) =>
       api.patch(`/tenants/${user?.tenantId}`, {
         name: data.name.trim(),
         domain: data.domain.trim(),
+        config: { timezone: data.timezone },
       }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['tenant'] });
-      toast.success('Settings saved');
+      toast.success('Workspace saved');
       setIsDirty(false);
     },
     onError: () => {
-      toast.error('Failed to save settings');
+      toast.error('Failed to save workspace');
     },
   });
 
@@ -98,316 +95,325 @@ export function SettingsPage() {
   const domainError = domainValidationError(form.domain);
   const hasValidationErrors = Boolean(nameError) || Boolean(domainError);
 
-  if (isLoading) {
-    return <LoadingSkeleton variant="page" />;
-  }
+  const scrollTo = (id: NavId) => {
+    setActive(id);
+    const el = document.getElementById(`settings-${id}`);
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  };
 
+  if (isLoading) {
+    return (
+      <div className="cf-page">
+        <SectionHeader kicker="Admin" title="Settings" />
+        <div className="px-8 py-6">
+          <LoadingSkeleton variant="page" />
+        </div>
+      </div>
+    );
+  }
   if (isError) {
     return (
-      <div>
-        <PageHeader title="Settings" />
-        <ErrorBanner message={(error as Error)?.message} onRetry={() => refetch()} />
+      <div className="cf-page">
+        <SectionHeader kicker="Admin" title="Settings" />
+        <div className="px-8 py-6">
+          <ErrorBanner message={(error as Error)?.message} onRetry={() => refetch()} />
+        </div>
       </div>
     );
   }
 
+  const role = user?.role ?? 'member';
+  const initials = (user?.name ?? user?.email ?? 'U')
+    .split(/\s+|@/)
+    .slice(0, 2)
+    .map((p) => p[0]?.toUpperCase() ?? '')
+    .join('');
+
   return (
-    <div className="p-6">
-      <PageHeader
+    <div className="cf-page">
+      <SectionHeader
+        kicker="Admin"
         title="Settings"
-        subtitle="Manage your tenant, API access, and account info"
+        subtitle="Tenant, account, and workspace preferences"
       />
 
-      <div className="space-y-6 max-w-2xl">
-        {/* General */}
-        <Card>
-          <CardHeader
-            icon={<SettingsIcon size={20} className="text-indigo-600" />}
-            iconBg="bg-indigo-100"
-            title="General"
-            subtitle="Public-facing tenant identity"
-          />
-          <div className="space-y-4 mt-4">
-            <Input
-              label="Tenant Name"
-              type="text"
-              value={form.name}
-              maxLength={NAME_MAX}
-              onChange={(e) => {
-                setForm({ ...form, name: e.target.value });
-                setIsDirty(true);
-              }}
-              error={nameError}
-              hint={`${form.name.length}/${NAME_MAX}`}
-            />
-            <Input
-              label="Custom Domain"
-              type="text"
-              value={form.domain}
-              onChange={(e) => {
-                setForm({ ...form, domain: e.target.value });
-                setIsDirty(true);
-              }}
-              placeholder="chat.yourdomain.com"
-              error={domainError}
-              hint="Your widget's hostname — leave blank to skip"
-            />
+      <div className="px-8 py-6 grid grid-cols-12 gap-6">
+        {/* Left nav */}
+        <aside className="col-span-12 lg:col-span-3">
+          <ul className="cf-card p-1 sticky top-4">
+            {NAV_ITEMS.map((item) => (
+              <li key={item.id}>
+                <button
+                  type="button"
+                  onClick={() => scrollTo(item.id)}
+                  className={`nav-item w-full text-left ${
+                    active === item.id ? 'is-active' : ''
+                  }`}
+                  style={{ margin: 0 }}
+                >
+                  {item.label}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </aside>
+
+        {/* Right column: stacked cards */}
+        <div className="col-span-12 lg:col-span-9 space-y-4">
+          {/* Workspace */}
+          <section id="settings-workspace" className="cf-card p-6">
+            <div className="lbl mb-4">Workspace</div>
+            <div className="grid grid-cols-2 gap-4">
+              <div>
+                <label className="text-[12.5px] text-fg-muted">Name</label>
+                <input
+                  className="input mt-1"
+                  value={form.name}
+                  maxLength={NAME_MAX}
+                  onChange={(e) => {
+                    setForm({ ...form, name: e.target.value });
+                    setIsDirty(true);
+                  }}
+                />
+                {nameError && (
+                  <p className="text-[11.5px] text-[color:var(--danger)] mt-1">
+                    {nameError}
+                  </p>
+                )}
+              </div>
+              <div>
+                <label className="text-[12.5px] text-fg-muted">Slug</label>
+                <input
+                  className="input mono mt-1"
+                  value={tenant?.slug ?? ''}
+                  readOnly
+                />
+              </div>
+              <div>
+                <label className="text-[12.5px] text-fg-muted">Primary domain</label>
+                <input
+                  className="input mt-1"
+                  value={form.domain}
+                  onChange={(e) => {
+                    setForm({ ...form, domain: e.target.value });
+                    setIsDirty(true);
+                  }}
+                  placeholder="chat.yourdomain.com"
+                />
+                {domainError && (
+                  <p className="text-[11.5px] text-[color:var(--danger)] mt-1">
+                    {domainError}
+                  </p>
+                )}
+              </div>
+              <div>
+                <label className="text-[12.5px] text-fg-muted">Platform</label>
+                <select
+                  className="input mt-1"
+                  value={tenant?.platform ?? 'CUSTOM'}
+                  disabled
+                >
+                  {PLATFORMS.map((p) => (
+                    <option key={p} value={p}>
+                      {p}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="col-span-2">
+                <label className="text-[12.5px] text-fg-muted">Time zone</label>
+                <select
+                  className="input mt-1"
+                  value={form.timezone}
+                  onChange={(e) => {
+                    setForm({ ...form, timezone: e.target.value });
+                    setIsDirty(true);
+                  }}
+                >
+                  {TIMEZONES.map((tz) => (
+                    <option key={tz} value={tz}>
+                      {tz}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
             <SaveErrorBanner error={saveMutation.error} />
-            <div className="flex items-center justify-end pt-1">
-              <Button
-                icon={<Save size={14} />}
-                loading={saveMutation.isPending}
-                disabled={!isDirty || hasValidationErrors}
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                className="btn btn-ghost"
+                disabled={!isDirty || saveMutation.isPending}
+                onClick={() => {
+                  setIsDirty(false);
+                  if (tenant) {
+                    const tz =
+                      typeof tenant.config?.['timezone'] === 'string'
+                        ? (tenant.config['timezone'] as string)
+                        : 'UTC';
+                    setForm({ name: tenant.name, domain: tenant.domain ?? '', timezone: tz });
+                  }
+                }}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={!isDirty || hasValidationErrors || saveMutation.isPending}
                 onClick={() => saveMutation.mutate(form)}
               >
-                Save Changes
-              </Button>
+                {saveMutation.isPending ? 'Saving…' : 'Save changes'}
+              </button>
             </div>
-          </div>
-        </Card>
+          </section>
 
-        {/* API Key */}
-        <Card>
-          <CardHeader
-            icon={<Key size={20} className="text-blue-600" />}
-            iconBg="bg-blue-100"
-            title="Publishable Key"
-            subtitle="For embedding the widget in your site"
-          />
-          <div className="mt-4">
-            {publishableKey ? (
-              <>
-                <div className="flex items-center gap-2">
-                  <div className="flex-1 px-3 py-2 bg-gray-50 border border-gray-200 rounded-lg text-sm font-mono text-gray-700 truncate">
-                    {publishableKey.keyPrefix}
-                    <span className="text-gray-400">…</span>
-                    {publishableKey.label && (
-                      <span className="ml-2 text-xs text-gray-400 font-sans">
-                        ({publishableKey.label})
-                      </span>
-                    )}
-                  </div>
-                  <CopyButton value={publishableKey.keyPrefix} label="Copy prefix" />
+          {/* Account */}
+          <section id="settings-account" className="cf-card p-6">
+            <div className="lbl mb-4">Account</div>
+            <div className="flex items-center gap-4 mb-4">
+              <div className="w-14 h-14 rounded-full bg-bg-sunken border border-line grid place-items-center text-[18px] font-semibold text-fg">
+                {initials || 'U'}
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="text-[15px] font-medium text-fg">
+                  {user?.name ?? '—'}
                 </div>
-                <p className="text-xs text-gray-500 mt-2">
-                  Full keys are shown only once at creation. Rotate or create new keys in{' '}
-                  <Link to="/api-keys" className="text-indigo-600 hover:text-indigo-500">
-                    API Keys
-                  </Link>
-                  .
-                </p>
-              </>
-            ) : (
-              <div className="flex items-center justify-between">
-                <Badge variant="neutral">No publishable key</Badge>
-                <Link to="/api-keys" className="text-sm text-indigo-600 hover:text-indigo-500">
-                  Create one →
-                </Link>
+                <div className="text-[12.5px] text-fg-muted mono">
+                  {user?.email ?? '—'}
+                </div>
               </div>
-            )}
-          </div>
-        </Card>
+              <span className="chip chip-accent">{role}</span>
+            </div>
+            <div className="grid grid-cols-2 gap-4">
+              <div>
+                <label className="text-[12.5px] text-fg-muted">Email</label>
+                <input
+                  className="input mt-1 mono"
+                  value={user?.email ?? ''}
+                  readOnly
+                />
+              </div>
+              <div>
+                <label className="text-[12.5px] text-fg-muted">Display name</label>
+                <input
+                  className="input mt-1"
+                  value={user?.name ?? ''}
+                  readOnly
+                />
+              </div>
+            </div>
+          </section>
 
-        {/* Tenant Information */}
-        <Card>
-          <CardHeader
-            icon={<Building2 size={20} className="text-purple-600" />}
-            iconBg="bg-purple-100"
-            title="Tenant Information"
-            subtitle="Immutable identifiers and integration status"
-          />
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-4">
-            <InfoTile label="Slug" value={tenant?.slug ?? '—'} mono copyable />
-            <InfoTile label="Tenant ID" value={tenant?.id ?? '—'} mono copyable />
-            <InfoTile
-              label="Platform"
-              value={<PlatformValue platform={tenant?.platform} />}
-            />
-            <InfoTile
-              label="Site URL"
-              value={<SiteUrlValue url={tenant?.siteUrl ?? null} />}
-            />
-          </div>
-        </Card>
-
-        {/* Account */}
-        <Card>
-          <CardHeader
-            icon={<UserCircle size={20} className="text-gray-600" />}
-            iconBg="bg-gray-100"
-            title="Account"
-            subtitle="Signed in as this user"
-          />
-          <div className="space-y-3 mt-4">
-            <InfoTile label="Name" value={user?.name ?? '—'} />
-            <InfoTile label="Email" value={user?.email ?? '—'} copyable />
-            <InfoTile
-              label="Role"
-              value={
-                user?.role ? (
-                  <Badge variant={roleBadgeVariant(user.role)}>{capitalize(user.role)}</Badge>
-                ) : (
-                  '—'
-                )
-              }
-            />
-          </div>
-          <div className="mt-4 pt-4 border-t border-gray-200">
-            <div className="flex items-center justify-between gap-3">
-              <div className="min-w-0">
-                <p className="text-sm font-medium text-gray-900">Password</p>
-                <p className="text-xs text-gray-500">
+          {/* Password */}
+          <section id="settings-password" className="cf-card p-6">
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <div className="lbl">Password</div>
+                <div className="text-[13.5px] mt-1 text-fg-muted">
                   Changing it signs you out on other devices.
-                </p>
+                </div>
               </div>
-              <Button
-                size="sm"
-                variant="secondary"
-                icon={<KeyRound size={14} />}
+              <button
+                type="button"
+                className="btn btn-ghost"
                 onClick={() => setChangePasswordOpen(true)}
               >
                 Change password
-              </Button>
+              </button>
             </div>
-          </div>
-        </Card>
+          </section>
+
+          {/* Danger zone */}
+          <section
+            id="settings-danger"
+            className="cf-card p-6"
+            style={{ borderColor: 'var(--danger)' }}
+          >
+            <div className="lbl mb-4" style={{ color: 'var(--danger)' }}>
+              Danger zone
+            </div>
+            <div className="space-y-3">
+              <div className="flex items-center gap-4 flex-wrap">
+                <div className="flex-1 min-w-0">
+                  <div className="text-[14px] font-medium text-fg">
+                    Reset all conversations
+                  </div>
+                  <div className="text-[12.5px] text-fg-muted">
+                    Permanently deletes transcripts. Cannot be undone.
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-ghost"
+                  style={{
+                    color: 'var(--danger)',
+                    borderColor: 'var(--danger)',
+                  }}
+                  onClick={() => setResetConvsOpen(true)}
+                >
+                  Reset
+                </button>
+              </div>
+              <div className="flex items-center gap-4 flex-wrap">
+                <div className="flex-1 min-w-0">
+                  <div className="text-[14px] font-medium text-fg">
+                    Delete workspace
+                  </div>
+                  <div className="text-[12.5px] text-fg-muted">
+                    Removes this tenant, all data, and API keys.
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-ghost"
+                  style={{
+                    color: 'var(--danger)',
+                    borderColor: 'var(--danger)',
+                  }}
+                  onClick={() => setDeleteWorkspaceOpen(true)}
+                >
+                  Delete workspace
+                </button>
+              </div>
+            </div>
+          </section>
+        </div>
       </div>
 
       <ChangePasswordModal
         open={changePasswordOpen}
         onClose={() => setChangePasswordOpen(false)}
       />
+
+      <ConfirmModal
+        open={resetConvsOpen}
+        onClose={() => setResetConvsOpen(false)}
+        onConfirm={() => {
+          setResetConvsOpen(false);
+          toast.warning('Reset is not wired yet — Session 4 will ship a dedicated modal.');
+        }}
+        title="Reset all conversations?"
+        description="This permanently deletes every transcript on this tenant. This action cannot be undone."
+        confirmLabel="Reset"
+      />
+
+      <ConfirmModal
+        open={deleteWorkspaceOpen}
+        onClose={() => setDeleteWorkspaceOpen(false)}
+        onConfirm={() => {
+          setDeleteWorkspaceOpen(false);
+          toast.warning(
+            'Workspace delete is wired in Session 4 — uses a typed-slug confirmation modal.',
+          );
+        }}
+        title="Delete workspace?"
+        description="Deletes this tenant, all data, and API keys. The DeleteWorkspaceModal with typed-slug confirmation ships in Session 4."
+        confirmLabel="Delete"
+      />
     </div>
-  );
-}
-
-function CardHeader({
-  icon,
-  iconBg,
-  title,
-  subtitle,
-}: {
-  icon: ReactNode;
-  iconBg: string;
-  title: string;
-  subtitle: string;
-}) {
-  return (
-    <div className="flex items-center gap-3">
-      <div
-        className={`w-10 h-10 rounded-lg ${iconBg} flex items-center justify-center shrink-0`}
-      >
-        {icon}
-      </div>
-      <div className="min-w-0">
-        <h3 className="font-medium text-gray-900">{title}</h3>
-        <p className="text-sm text-gray-500">{subtitle}</p>
-      </div>
-    </div>
-  );
-}
-
-function InfoTile({
-  label,
-  value,
-  mono,
-  copyable,
-}: {
-  label: string;
-  value: ReactNode;
-  mono?: boolean;
-  copyable?: boolean;
-}) {
-  const stringValue = typeof value === 'string' ? value : null;
-  return (
-    <div className="rounded-lg border border-gray-200 bg-gray-50 px-3 py-2">
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-xs uppercase tracking-wide text-gray-500">{label}</span>
-        {copyable && stringValue && stringValue !== '—' && (
-          <CopyButton value={stringValue} label={`Copy ${label}`} compact />
-        )}
-      </div>
-      <div
-        className={`text-sm text-gray-900 mt-1 truncate ${mono ? 'font-mono' : ''}`}
-        title={stringValue ?? undefined}
-      >
-        {value}
-      </div>
-    </div>
-  );
-}
-
-function CopyButton({
-  value,
-  label,
-  compact,
-}: {
-  value: string;
-  label: string;
-  compact?: boolean;
-}) {
-  const [copied, setCopied] = useState(false);
-
-  const handleCopy = async () => {
-    try {
-      await navigator.clipboard.writeText(value);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1500);
-    } catch {
-      // ignore
-    }
-  };
-
-  const size = compact ? 14 : 16;
-  const padding = compact ? 'p-1' : 'p-2';
-
-  return (
-    <button
-      type="button"
-      onClick={handleCopy}
-      title={label}
-      aria-label={label}
-      className={`${padding} text-gray-400 hover:text-gray-600 hover:bg-gray-100 rounded transition-colors`}
-    >
-      {copied ? (
-        <Check size={size} className="text-green-500" />
-      ) : (
-        <Copy size={size} />
-      )}
-    </button>
-  );
-}
-
-function PlatformValue({ platform }: { platform: string | undefined }) {
-  if (!platform) return <>—</>;
-  const { icon, name } = platformLabel(platform);
-  return (
-    <span className="inline-flex items-center gap-1.5">
-      {icon}
-      <span>{name}</span>
-    </span>
-  );
-}
-
-function SiteUrlValue({ url }: { url: string | null }) {
-  if (!url) return <span className="text-gray-400 italic">Not set</span>;
-  let host = url;
-  try {
-    host = new URL(url).host;
-  } catch {
-    // keep raw
-  }
-  return (
-    <a
-      href={url}
-      target="_blank"
-      rel="noopener noreferrer"
-      className="inline-flex items-center gap-1 text-indigo-600 hover:text-indigo-500"
-      title={url}
-    >
-      {host}
-      <ExternalLink size={12} />
-    </a>
   );
 }
 
@@ -418,7 +424,7 @@ function SaveErrorBanner({ error }: { error: unknown }) {
     (error as Error).message ??
     'Failed to save settings';
   return (
-    <div className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm">
+    <div className="mt-4 flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm">
       <AlertCircle size={16} className="text-red-600 shrink-0 mt-0.5" />
       <div className="text-red-800">{msg}</div>
     </div>
@@ -440,34 +446,8 @@ function domainValidationError(domain: string): string | undefined {
   if (trimmed.includes('/') || trimmed.includes('?')) {
     return 'Hostname only — no paths or query strings';
   }
-  if (!/^[a-z0-9.-]+\.[a-z]{2,}$/i.test(trimmed)) return 'Enter a valid domain like chat.example.com';
+  if (!/^[a-z0-9.-]+\.[a-z]{2,}$/i.test(trimmed))
+    return 'Enter a valid domain like chat.example.com';
   return undefined;
 }
 
-function platformLabel(platform: string): { icon: ReactNode; name: string } {
-  switch (platform.toUpperCase()) {
-    case 'WOOCOMMERCE':
-      return { icon: <ShoppingCart size={14} className="text-purple-600" />, name: 'WooCommerce' };
-    case 'SHOPIFY':
-      return { icon: <ShoppingBag size={14} className="text-green-600" />, name: 'Shopify' };
-    case 'CUSTOM':
-      return { icon: <SettingsIcon size={14} className="text-gray-600" />, name: 'Custom' };
-    default:
-      return { icon: <SettingsIcon size={14} className="text-gray-600" />, name: platform };
-  }
-}
-
-function roleBadgeVariant(role: string): 'warning' | 'info' | 'neutral' {
-  switch (role.toLowerCase()) {
-    case 'owner':
-      return 'warning';
-    case 'admin':
-      return 'info';
-    default:
-      return 'neutral';
-  }
-}
-
-function capitalize(s: string): string {
-  return s.charAt(0).toUpperCase() + s.slice(1);
-}

@@ -4,13 +4,10 @@ import {
   Plus,
   RefreshCw,
   Trash2,
-  Key,
   Copy,
   Check,
   Eye,
   EyeOff,
-  Globe,
-  Lock,
   Pencil,
   AlertTriangle,
   AlertCircle,
@@ -20,16 +17,13 @@ import {
 } from 'lucide-react';
 import { api } from '../api/client.js';
 import {
-  PageHeader,
   Button,
-  Table,
-  Badge,
   Modal,
   Input,
   LoadingSkeleton,
-  EmptyState,
   useToast,
   ImpactRow,
+  SectionHeader,
 } from '../components/ui/index.js';
 import { ErrorBanner } from '../components/ErrorBanner.js';
 import { formatDate, formatRelative } from '../lib/format.js';
@@ -66,26 +60,28 @@ const STALE_DAYS = 90;
 const NEW_DAYS = 7;
 const LABEL_MAX = 64;
 
-function keyStatus(k: ApiKeyRecord): {
-  variant: 'success' | 'warning' | 'info' | 'neutral';
-  label: string;
-  tooltip?: string;
-} {
+function keyStatus(k: ApiKeyRecord): { chip: string; label: string; tooltip?: string } {
   const now = Date.now();
   if (k.lastUsedAt) {
     const days = (now - new Date(k.lastUsedAt).getTime()) / 86_400_000;
     if (days > STALE_DAYS) {
       return {
-        variant: 'warning',
-        label: 'Stale',
+        chip: 'chip chip-warn',
+        label: 'stale',
         tooltip: `Not used in ${Math.floor(days)} days — consider revoking`,
       };
     }
-    return { variant: 'success', label: 'Active' };
+    return { chip: 'chip chip-success', label: 'active' };
   }
   const createdDays = (now - new Date(k.createdAt).getTime()) / 86_400_000;
-  if (createdDays < NEW_DAYS) return { variant: 'info', label: 'New' };
-  return { variant: 'neutral', label: 'Never used' };
+  if (createdDays < NEW_DAYS) return { chip: 'chip chip-accent', label: 'new' };
+  return { chip: 'chip', label: 'unused' };
+}
+
+function typeChip(type: KeyType): { cls: string; label: string } {
+  return type === 'secret'
+    ? { cls: 'chip chip-danger', label: 'secret' }
+    : { cls: 'chip chip-success', label: 'publishable' };
 }
 
 export function ApiKeysPage() {
@@ -112,22 +108,24 @@ export function ApiKeysPage() {
     queryFn: () => api.get('/admin/api-keys').then((r) => r.data),
   });
 
-  const createMutation = useMutation<CreateKeyResponse, Error, { type: KeyType; label?: string }>({
-    mutationFn: (body) => api.post('/admin/api-keys', body).then((r) => r.data),
-    onSuccess: (data) => {
-      queryClient.invalidateQueries({ queryKey: ['api-keys'] });
-      setShowCreateModal(false);
-      setCreateType('publishable');
-      setCreateLabel('');
-      setReveal({
-        plaintext: data.key,
-        title: 'Key Created',
-        label: data.label,
-        type: data.type,
-        keyPrefix: data.keyPrefix,
-      });
+  const createMutation = useMutation<CreateKeyResponse, Error, { type: KeyType; label?: string }>(
+    {
+      mutationFn: (body) => api.post('/admin/api-keys', body).then((r) => r.data),
+      onSuccess: (data) => {
+        queryClient.invalidateQueries({ queryKey: ['api-keys'] });
+        setShowCreateModal(false);
+        setCreateType('publishable');
+        setCreateLabel('');
+        setReveal({
+          plaintext: data.key,
+          title: 'Key Created',
+          label: data.label,
+          type: data.type,
+          keyPrefix: data.keyPrefix,
+        });
+      },
     },
-  });
+  );
 
   const rotateMutation = useMutation<CreateKeyResponse, Error, string>({
     mutationFn: (id) => api.post(`/admin/api-keys/${id}/rotate`).then((r) => r.data),
@@ -175,127 +173,140 @@ export function ApiKeysPage() {
   };
 
   return (
-    <div className="p-6">
-      <PageHeader
+    <div className="cf-page">
+      <SectionHeader
+        kicker="Admin"
         title="API Keys"
+        subtitle="Publishable keys for your widget · secret keys for server-to-server"
         actions={
-          <Button icon={<Plus size={16} />} onClick={() => setShowCreateModal(true)}>
-            Create Key
-          </Button>
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={() => setShowCreateModal(true)}
+          >
+            <Plus size={14} /> Create key
+          </button>
         }
       />
 
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mb-6">
-        <KeyTypeExplainer
-          icon={<Globe size={20} className="text-blue-600" />}
-          iconBg="bg-blue-100"
-          title="Publishable"
-          prefix="pk_"
-          description="Used in the widget embed code. Safe to expose in client-side JavaScript."
-        />
-        <KeyTypeExplainer
-          icon={<Lock size={20} className="text-purple-600" />}
-          iconBg="bg-purple-100"
-          title="Secret"
-          prefix="sk_"
-          description="Used for server-to-server API calls. Keep confidential — rotate immediately if leaked."
-        />
-      </div>
+      <div className="px-8 py-6 space-y-6">
+        {/* Warning banner */}
+        <section
+          className="cf-card p-5 flex items-start gap-3"
+          style={{ borderColor: 'var(--accent)', background: 'var(--accent-weak)' }}
+        >
+          <div className="mt-0.5 w-7 h-7 rounded-md grid place-items-center text-accent-ink bg-bg-elev border border-line shrink-0">
+            !
+          </div>
+          <div className="flex-1">
+            <div className="text-[13.5px] font-medium text-accent-ink">
+              Secret keys are shown only once at creation
+            </div>
+            <div className="text-[12.5px] text-accent-ink opacity-80">
+              Store them in a password manager or environment variables. Rotate stale keys
+              every 90 days.
+            </div>
+          </div>
+        </section>
 
-      {isLoading && <LoadingSkeleton variant="table" />}
+        {isLoading && <LoadingSkeleton variant="table" />}
 
-      {isError && (
-        <ErrorBanner message={(error as Error)?.message} onRetry={() => refetch()} />
-      )}
+        {isError && (
+          <ErrorBanner message={(error as Error)?.message} onRetry={() => refetch()} />
+        )}
 
-      {!isLoading && !isError && apiKeys && apiKeys.length === 0 && (
-        <EmptyState
-          icon={Key}
-          title="No API keys yet"
-          description="Create your first publishable key to embed the widget, or a secret key for server-to-server calls."
-          action={
-            <Button icon={<Plus size={16} />} onClick={() => setShowCreateModal(true)}>
-              Create Key
-            </Button>
-          }
-        />
-      )}
+        {!isLoading && !isError && apiKeys && apiKeys.length === 0 && (
+          <div className="cf-card py-16 text-center">
+            <p className="text-[14px] font-medium text-fg">No API keys yet</p>
+            <p className="text-[12.5px] text-fg-muted mt-1">
+              Create your first publishable key to embed the widget, or a secret key for
+              server-to-server calls.
+            </p>
+            <button
+              type="button"
+              className="btn btn-primary mt-4"
+              onClick={() => setShowCreateModal(true)}
+            >
+              <Plus size={14} /> Create key
+            </button>
+          </div>
+        )}
 
-      {!isLoading && !isError && apiKeys && apiKeys.length > 0 && (
-        <div className="bg-white rounded-xl border border-gray-200">
-          <Table>
-            <Table.Head>
-              <Table.Row>
-                <Table.HeaderCell>Label</Table.HeaderCell>
-                <Table.HeaderCell>Type</Table.HeaderCell>
-                <Table.HeaderCell>Key Prefix</Table.HeaderCell>
-                <Table.HeaderCell>Status</Table.HeaderCell>
-                <Table.HeaderCell>Last Used</Table.HeaderCell>
-                <Table.HeaderCell>Created</Table.HeaderCell>
-                <Table.HeaderCell>Actions</Table.HeaderCell>
-              </Table.Row>
-            </Table.Head>
-            <Table.Body>
-              {apiKeys.map((apiKey) => {
-                const status = keyStatus(apiKey);
-                return (
-                  <Table.Row key={apiKey.id}>
-                    <Table.Cell>
-                      <span className="font-medium text-gray-900">
-                        {apiKey.label || <span className="text-gray-400">Untitled</span>}
-                      </span>
-                    </Table.Cell>
-                    <Table.Cell>
-                      <TypePill type={apiKey.type} />
-                    </Table.Cell>
-                    <Table.Cell>
-                      <code className="text-xs bg-gray-100 px-1.5 py-0.5 rounded">
-                        {apiKey.keyPrefix}…
-                      </code>
-                    </Table.Cell>
-                    <Table.Cell>
-                      <span title={status.tooltip}>
-                        <Badge variant={status.variant}>{status.label}</Badge>
-                      </span>
-                    </Table.Cell>
-                    <Table.Cell>
-                      <span title={apiKey.lastUsedAt ?? undefined} className="text-sm text-gray-700">
+        {!isLoading && !isError && apiKeys && apiKeys.length > 0 && (
+          <div className="cf-card overflow-hidden">
+            <table className="w-full text-[13px]">
+              <thead className="bg-bg-sunken">
+                <tr className="text-[10.5px] mono uppercase tracking-wider text-fg-subtle">
+                  <th className="text-left font-normal px-5 py-2.5">Label</th>
+                  <th className="text-left font-normal py-2.5">Key</th>
+                  <th className="text-left font-normal py-2.5">Type</th>
+                  <th className="text-left font-normal py-2.5">Status</th>
+                  <th className="text-right font-normal py-2.5">Last used</th>
+                  <th className="text-right font-normal px-5 py-2.5">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-line">
+                {apiKeys.map((apiKey) => {
+                  const status = keyStatus(apiKey);
+                  const type = typeChip(apiKey.type);
+                  return (
+                    <tr key={apiKey.id} className="hover:bg-bg-sunken">
+                      <td className="px-5 py-3 text-fg">
+                        {apiKey.label ? (
+                          apiKey.label
+                        ) : (
+                          <span className="text-fg-subtle italic">Untitled</span>
+                        )}
+                      </td>
+                      <td className="py-3">
+                        <KeyCell value={apiKey.keyPrefix} />
+                      </td>
+                      <td className="py-3">
+                        <span className={type.cls}>{type.label}</span>
+                      </td>
+                      <td className="py-3">
+                        <span className={status.chip} title={status.tooltip}>
+                          {status.label}
+                        </span>
+                      </td>
+                      <td className="py-3 text-right mono tnum text-[11.5px] text-fg-subtle whitespace-nowrap">
                         {apiKey.lastUsedAt ? formatRelative(apiKey.lastUsedAt) : 'Never'}
-                      </span>
-                    </Table.Cell>
-                    <Table.Cell>{formatDate(apiKey.createdAt)}</Table.Cell>
-                    <Table.Cell>
-                      <div className="flex items-center gap-1">
-                        <IconButton
-                          onClick={() => setRenameTarget(apiKey)}
-                          label="Rename"
-                          hoverColor="hover:text-indigo-600"
-                        >
-                          <Pencil size={16} />
-                        </IconButton>
-                        <IconButton
-                          onClick={() => setRotateTarget(apiKey)}
-                          label="Rotate"
-                          hoverColor="hover:text-indigo-600"
-                        >
-                          <RefreshCw size={16} />
-                        </IconButton>
-                        <IconButton
-                          onClick={() => setRevokeTarget(apiKey)}
-                          label="Revoke"
-                          hoverColor="hover:text-red-600"
-                        >
-                          <Trash2 size={16} />
-                        </IconButton>
-                      </div>
-                    </Table.Cell>
-                  </Table.Row>
-                );
-              })}
-            </Table.Body>
-          </Table>
-        </div>
-      )}
+                      </td>
+                      <td className="px-5 py-3 text-right">
+                        <div className="flex items-center justify-end gap-1">
+                          <IconButton
+                            onClick={() => setRenameTarget(apiKey)}
+                            label="Rename"
+                          >
+                            <Pencil size={14} />
+                          </IconButton>
+                          <IconButton
+                            onClick={() => setRotateTarget(apiKey)}
+                            label="Rotate"
+                          >
+                            <RefreshCw size={14} />
+                          </IconButton>
+                          <button
+                            type="button"
+                            className="btn btn-ghost"
+                            style={{ color: 'var(--danger)' }}
+                            onClick={() => setRevokeTarget(apiKey)}
+                          >
+                            <Trash2 size={12} /> Revoke
+                          </button>
+                        </div>
+                        <div className="text-[11px] text-fg-subtle text-right mt-1">
+                          Created {formatDate(apiKey.createdAt)}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
 
       <CreateKeyModal
         open={showCreateModal}
@@ -357,75 +368,51 @@ export function ApiKeysPage() {
   );
 }
 
-function KeyTypeExplainer({
-  icon,
-  iconBg,
-  title,
-  prefix,
-  description,
-}: {
-  icon: ReactNode;
-  iconBg: string;
-  title: string;
-  prefix: string;
-  description: string;
-}) {
+function KeyCell({ value }: { value: string }) {
+  const [copied, setCopied] = useState(false);
+  const copy = () => {
+    navigator.clipboard.writeText(value).then(() => {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    });
+  };
+  const preview = value.length > 12 ? `${value.slice(0, 8)}…` : value;
   return (
-    <div className="rounded-xl border border-gray-200 bg-white p-4 flex items-start gap-3">
-      <div
-        className={`w-10 h-10 rounded-lg ${iconBg} flex items-center justify-center shrink-0`}
+    <span className="inline-flex items-center gap-1.5 mono text-[11.5px]">
+      <code className="bg-bg-sunken border border-line px-1.5 py-0.5 rounded text-fg-muted">
+        {preview}
+      </code>
+      <button
+        type="button"
+        className="p-1 rounded text-fg-subtle hover:text-fg hover:bg-bg-sunken"
+        onClick={copy}
+        aria-label={`Copy ${value}`}
+        title={copied ? 'Copied' : 'Copy prefix'}
       >
-        {icon}
-      </div>
-      <div className="min-w-0">
-        <div className="flex items-center gap-2">
-          <h3 className="font-medium text-gray-900 text-sm">{title}</h3>
-          <code className="text-xs bg-gray-100 px-1.5 py-0.5 rounded text-gray-700">
-            {prefix}
-          </code>
-        </div>
-        <p className="text-xs text-gray-500 mt-1">{description}</p>
-      </div>
-    </div>
-  );
-}
-
-function TypePill({ type }: { type: KeyType }) {
-  if (type === 'publishable') {
-    return (
-      <Badge variant="info">
-        <span className="inline-flex items-center gap-1">
-          <Globe size={12} />
-          publishable
-        </span>
-      </Badge>
-    );
-  }
-  return (
-    <Badge className="bg-purple-100 text-purple-700">
-      <span className="inline-flex items-center gap-1">
-        <Lock size={12} />
-        secret
-      </span>
-    </Badge>
+        {copied ? (
+          <Check size={12} className="text-[color:var(--success)]" />
+        ) : (
+          <Copy size={12} />
+        )}
+      </button>
+    </span>
   );
 }
 
 function IconButton({
   onClick,
   label,
-  hoverColor,
   children,
 }: {
   onClick: () => void;
   label: string;
-  hoverColor: string;
   children: ReactNode;
 }) {
   return (
     <button
+      type="button"
       onClick={onClick}
-      className={`p-1.5 text-gray-400 ${hoverColor} rounded-lg hover:bg-gray-100 transition-colors`}
+      className="p-1.5 text-fg-subtle hover:text-fg hover:bg-bg-sunken rounded"
       title={label}
       aria-label={label}
     >
@@ -480,8 +467,6 @@ function CreateKeyModal({
             <TypeCard
               selected={type === 'publishable'}
               onClick={() => setType('publishable')}
-              icon={<Globe size={18} className="text-blue-600" />}
-              iconBg="bg-blue-100"
               title="Publishable"
               prefix="pk_"
               tagline="Widget embed, client-side use."
@@ -489,8 +474,6 @@ function CreateKeyModal({
             <TypeCard
               selected={type === 'secret'}
               onClick={() => setType('secret')}
-              icon={<Lock size={18} className="text-purple-600" />}
-              iconBg="bg-purple-100"
               title="Secret"
               prefix="sk_"
               tagline="Server-side API calls."
@@ -520,16 +503,12 @@ function CreateKeyModal({
 function TypeCard({
   selected,
   onClick,
-  icon,
-  iconBg,
   title,
   prefix,
   tagline,
 }: {
   selected: boolean;
   onClick: () => void;
-  icon: ReactNode;
-  iconBg: string;
   title: string;
   prefix: string;
   tagline: string;
@@ -540,22 +519,17 @@ function TypeCard({
       onClick={onClick}
       className={`text-left rounded-lg border p-3 transition-colors ${
         selected
-          ? 'border-indigo-500 bg-indigo-50 ring-2 ring-indigo-200'
-          : 'border-gray-200 bg-white hover:border-gray-300'
+          ? 'border-accent bg-accent-weak'
+          : 'border-line bg-bg-elev hover:border-line-strong'
       }`}
     >
       <div className="flex items-center gap-2">
-        <div className={`w-8 h-8 rounded-md ${iconBg} flex items-center justify-center`}>
-          {icon}
-        </div>
-        <div className="flex items-center gap-1.5">
-          <span className="text-sm font-medium text-gray-900">{title}</span>
-          <code className="text-[10px] bg-gray-100 px-1 py-0.5 rounded text-gray-600">
-            {prefix}
-          </code>
-        </div>
+        <span className="text-[13.5px] font-medium text-fg">{title}</span>
+        <code className="text-[10px] bg-bg-sunken border border-line px-1 py-0.5 rounded text-fg-muted">
+          {prefix}
+        </code>
       </div>
-      <p className="text-xs text-gray-500 mt-2">{tagline}</p>
+      <p className="text-xs text-fg-muted mt-1">{tagline}</p>
     </button>
   );
 }
@@ -616,43 +590,47 @@ function RevealKeyModal({ context, onClose }: RevealKeyModalProps) {
           <div className="flex items-start gap-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2">
             <AlertTriangle size={16} className="text-amber-600 shrink-0 mt-0.5" />
             <div className="text-sm text-amber-900">
-              <strong>This is the only time you'll see this key.</strong> Copy it now —
-              we only store a hash.
+              <strong>This is the only time you'll see this key.</strong> Copy it now — we only
+              store a hash.
             </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2 text-xs">
             {context.label && (
-              <span className="inline-flex items-center gap-1 rounded-full bg-gray-100 px-2 py-0.5 text-gray-700">
-                <span className="text-gray-500">Label</span>
-                <span className="font-medium">{context.label}</span>
+              <span className="inline-flex items-center gap-1 rounded-full bg-bg-sunken px-2 py-0.5 text-fg-muted">
+                <span className="text-fg-subtle">Label</span>
+                <span className="font-medium text-fg">{context.label}</span>
               </span>
             )}
-            <TypePill type={context.type} />
-            <code className="text-xs bg-gray-100 px-1.5 py-0.5 rounded text-gray-700">
+            <span className={typeChip(context.type).cls}>{typeChip(context.type).label}</span>
+            <code className="text-xs bg-bg-sunken px-1.5 py-0.5 rounded text-fg-muted mono">
               {context.keyPrefix}…
             </code>
           </div>
 
           <div className="flex items-center gap-2">
-            <div className="flex-1 px-3 py-2 bg-gray-50 border border-gray-200 rounded-lg text-sm font-mono text-gray-700 break-all">
+            <div className="flex-1 px-3 py-2 bg-bg-sunken border border-line rounded-lg text-sm font-mono text-fg break-all">
               {hidden ? maskedValue : context.plaintext}
             </div>
             <button
+              type="button"
               onClick={() => setHidden((v) => !v)}
-              className="p-2 text-gray-400 hover:text-gray-600 border border-gray-300 rounded-lg"
+              className="p-2 text-fg-muted hover:text-fg border border-line rounded-lg"
               title={hidden ? 'Show' : 'Hide'}
-              aria-label={hidden ? 'Show key' : 'Hide key'}
             >
               {hidden ? <Eye size={16} /> : <EyeOff size={16} />}
             </button>
             <button
+              type="button"
               onClick={handleCopy}
-              className="p-2 text-gray-400 hover:text-gray-600 border border-gray-300 rounded-lg"
+              className="p-2 text-fg-muted hover:text-fg border border-line rounded-lg"
               title="Copy"
-              aria-label="Copy key"
             >
-              {copied ? <Check size={16} className="text-green-500" /> : <Copy size={16} />}
+              {copied ? (
+                <Check size={16} className="text-[color:var(--success)]" />
+              ) : (
+                <Copy size={16} />
+              )}
             </button>
           </div>
         </div>
@@ -705,9 +683,9 @@ function RenameKeyModal({ target, onClose, onSubmit, submitting, error }: Rename
       }
     >
       <div className="space-y-3">
-        <div className="text-xs text-gray-500">
+        <div className="text-xs text-fg-muted">
           Key prefix:{' '}
-          <code className="bg-gray-100 px-1.5 py-0.5 rounded text-gray-700">
+          <code className="bg-bg-sunken border border-line px-1.5 py-0.5 rounded text-fg mono">
             {target.keyPrefix}…
           </code>
         </div>
@@ -718,7 +696,7 @@ function RenameKeyModal({ target, onClose, onSubmit, submitting, error }: Rename
           onChange={(e) => setDraft(e.target.value.slice(0, LABEL_MAX))}
           maxLength={LABEL_MAX}
         />
-        <div className="text-xs text-gray-400 text-right">
+        <div className="text-xs text-fg-subtle text-right">
           {draft.length}/{LABEL_MAX}
         </div>
         <InlineError error={error} fallback="Failed to rename key" />
@@ -760,9 +738,8 @@ function RotateKeyModal({ target, onClose, onConfirm, submitting, error }: Rotat
             </div>
             <div className="min-w-0">
               <p className="text-sm text-gray-700">
-                Rotate{' '}
-                <strong>{target.label || 'Untitled'}</strong>{' '}
-                <code className="text-xs bg-gray-100 px-1 py-0.5 rounded text-gray-600">
+                Rotate <strong>{target.label || 'Untitled'}</strong>{' '}
+                <code className="text-xs bg-bg-sunken px-1 py-0.5 rounded text-fg-muted mono">
                   {target.keyPrefix}…
                 </code>
                 ?
@@ -831,9 +808,8 @@ function RevokeKeyModal({ target, onClose, onConfirm, submitting, error }: Revok
             </div>
             <div className="min-w-0">
               <p className="text-sm text-gray-700">
-                Revoke{' '}
-                <strong>{target.label || 'Untitled'}</strong>{' '}
-                <code className="text-xs bg-gray-100 px-1 py-0.5 rounded text-gray-600">
+                Revoke <strong>{target.label || 'Untitled'}</strong>{' '}
+                <code className="text-xs bg-bg-sunken px-1 py-0.5 rounded text-fg-muted mono">
                   {target.keyPrefix}…
                 </code>
                 ?

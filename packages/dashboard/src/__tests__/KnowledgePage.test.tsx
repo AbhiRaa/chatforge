@@ -107,13 +107,13 @@ describe('KnowledgePage', () => {
     renderKnowledgePage();
 
     await waitFor(() => {
-      expect(screen.getByText('No documents')).toBeInTheDocument();
+      expect(screen.getByText(/No documents yet/i)).toBeInTheDocument();
     });
 
-    await user.click(screen.getByRole('button', { name: /add document/i }));
+    await user.click(screen.getByRole('button', { name: /^add document$/i }));
 
-    expect(screen.getByText('Title')).toBeInTheDocument();
-    expect(screen.getByText('Content')).toBeInTheDocument();
-    expect(screen.getByText('Type')).toBeInTheDocument();
+    expect(screen.getByLabelText(/title/i)).toBeInTheDocument();
+    expect(screen.getByLabelText(/content/i)).toBeInTheDocument();
+    expect(screen.getByLabelText(/^type$/i)).toBeInTheDocument();
   });
 });

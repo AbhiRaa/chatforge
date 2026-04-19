@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { useMutation } from '@tanstack/react-query';
 import { api } from '../api/client.js';
 import { AuthLayout } from '../components/AuthLayout.js';
-import { Alert, Button, Input } from '../components/ui/index.js';
+import { Alert } from '../components/ui/index.js';
 
 export function ForgotPasswordPage() {
   const [tenantSlug, setTenantSlug] = useState('');
@@ -26,10 +26,10 @@ export function ForgotPasswordPage() {
   return (
     <AuthLayout
       title="Reset your password"
-      subtitle="Enter your email and tenant. If an account exists, we'll send a reset link."
+      subtitle="Enter your email and workspace. We'll send you a link if an account exists."
       footer={
-        <Link to="/login" className="text-indigo-600 hover:text-indigo-500 font-medium">
-          Back to sign in
+        <Link to="/login" className="text-fg hover:underline font-medium">
+          ← Back to sign in
         </Link>
       }
     >
@@ -49,35 +49,40 @@ export function ForgotPasswordPage() {
             </div>
           )}
 
-          <form onSubmit={handleSubmit} className="space-y-4">
-            <Input
-              label="Tenant"
-              type="text"
-              value={tenantSlug}
-              onChange={(e) => setTenantSlug(e.target.value)}
-              placeholder="e.g. surgical-shoppe"
-              autoComplete="organization"
-              required
-            />
+          <form onSubmit={handleSubmit} className="space-y-3">
+            <div>
+              <label className="text-[12.5px] text-fg-muted">Workspace</label>
+              <input
+                className="input mt-1"
+                type="text"
+                value={tenantSlug}
+                onChange={(e) => setTenantSlug(e.target.value)}
+                placeholder="e.g. surgical-shoppe"
+                autoComplete="organization"
+                required
+              />
+            </div>
 
-            <Input
-              label="Email"
-              type="email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              placeholder="you@example.com"
-              autoComplete="email"
-              required
-            />
+            <div>
+              <label className="text-[12.5px] text-fg-muted">Email</label>
+              <input
+                className="input mt-1"
+                type="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="you@example.com"
+                autoComplete="email"
+                required
+              />
+            </div>
 
-            <Button
+            <button
               type="submit"
-              loading={mutation.isPending}
-              className="w-full"
-              size="lg"
+              className="btn btn-primary w-full justify-center h-10"
+              disabled={mutation.isPending}
             >
-              Send reset link
-            </Button>
+              {mutation.isPending ? 'Sending…' : 'Send reset link'}
+            </button>
           </form>
         </>
       )}

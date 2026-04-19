@@ -19,6 +19,8 @@ export { ImpactRow } from './ImpactRow.js';
 export { StatTile, StatTileGrid } from './StatTile.js';
 export { SectionHeader } from './SectionHeader.js';
 export { ProgressBar } from './ProgressBar.js';
+export { KpiCell } from './KpiCell.js';
+export { SegmentedControl } from './SegmentedControl.js';
 export { ThemeToggle } from './ThemeToggle.js';
 export { BrandMark } from './BrandMark.js';
 export { Alert } from './Alert.js';

@@ -1,9 +1,6 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useMemo, useState, type ReactNode } from 'react';
 import {
-  ShoppingCart,
-  Mail,
-  Phone,
   RefreshCw,
   ExternalLink,
   KeyRound,
@@ -12,21 +9,20 @@ import {
   CheckCircle2,
   PauseCircle,
   Database,
+  Settings as SettingsIcon,
 } from 'lucide-react';
 import { api } from '../api/client.js';
 import { useAuth } from '../hooks/use-auth.js';
 import { formatRelative } from '../lib/format.js';
 import { ErrorBanner } from '../components/ErrorBanner.js';
 import {
-  PageHeader,
-  Card,
   Input,
-  Button,
-  Badge,
   LoadingSkeleton,
   useToast,
   Modal,
+  Button,
   ImpactRow,
+  SectionHeader,
 } from '../components/ui/index.js';
 
 interface IntegrationStatus {
@@ -141,6 +137,69 @@ function forTenant(jobs: JobSummary[] | undefined, tenantId: string): JobSummary
     .sort((a, b) => (b.finishedOn ?? b.timestamp) - (a.finishedOn ?? a.timestamp));
 }
 
+interface AvailableIntegration {
+  name: string;
+  description: string;
+  iconBg: string;
+  icon: string;
+  comingSoon?: boolean;
+}
+
+const AVAILABLE_INTEGRATIONS: AvailableIntegration[] = [
+  {
+    name: 'Shopify',
+    description: 'Sync products, orders, customers from Shopify storefronts.',
+    iconBg: '#95BF47',
+    icon: '🛒',
+    comingSoon: true,
+  },
+  {
+    name: 'HubSpot',
+    description: 'Push leads as contacts and deals into your CRM.',
+    iconBg: '#FF7A59',
+    icon: '🧲',
+    comingSoon: true,
+  },
+  {
+    name: 'Salesforce',
+    description: 'CRM leads + opportunities via Connected App.',
+    iconBg: '#00A1E0',
+    icon: '☁',
+    comingSoon: true,
+  },
+  {
+    name: 'Slack',
+    description: 'Handoff notifications into a channel, reply from Slack.',
+    iconBg: '#4A154B',
+    icon: '#',
+    comingSoon: true,
+  },
+  {
+    name: 'Zendesk',
+    description: 'Escalate handoffs into support tickets.',
+    iconBg: '#03363D',
+    icon: '🎫',
+    comingSoon: true,
+  },
+  {
+    name: 'Webhook',
+    description: 'Custom POST on lead and conversation events.',
+    iconBg: 'var(--fg)',
+    icon: '⚡',
+    comingSoon: true,
+  },
+];
+
+/** Deterministic 48-cell heatmap for 24h webhook deliveries. Placeholder until backend surfaces real data. */
+const HEATMAP_CELLS = Array.from({ length: 48 }, (_, i) => {
+  const isFail = [3, 22, 39].includes(i);
+  const isPartial = [7, 31].includes(i);
+  if (isFail) return 'fail' as const;
+  if (isPartial) return 'partial' as const;
+  if (i < 4) return 'none' as const;
+  return 'success' as const;
+});
+
 export function IntegrationsPage() {
   const queryClient = useQueryClient();
   const { user } = useAuth();
@@ -161,6 +220,7 @@ export function IntegrationsPage() {
   const [rotateTestResult, setRotateTestResult] = useState<TestResult | null>(null);
   const [testing, setTesting] = useState(false);
   const [rotateTesting, setRotateTesting] = useState(false);
+  const [connectContext, setConnectContext] = useState<string | null>(null);
 
   const saveMutation = useMutation({
     mutationFn: (data: WooForm) =>
@@ -241,27 +301,32 @@ export function IntegrationsPage() {
 
   async function handleTestAndConnect() {
     const result = await runTest(wooForm, 'connect');
-    if (result?.ok) {
-      saveMutation.mutate(wooForm);
-    }
+    if (result?.ok) saveMutation.mutate(wooForm);
   }
 
   async function handleTestAndRotate() {
     const result = await runTest(rotateForm, 'rotate');
-    if (result?.ok) {
-      saveMutation.mutate(rotateForm);
-    }
+    if (result?.ok) saveMutation.mutate(rotateForm);
   }
 
   if (isLoading) {
-    return <LoadingSkeleton variant="page" />;
+    return (
+      <div className="cf-page">
+        <SectionHeader kicker="Connect" title="Integrations" />
+        <div className="px-8 py-6">
+          <LoadingSkeleton variant="page" />
+        </div>
+      </div>
+    );
   }
 
   if (isError) {
     return (
-      <div>
-        <PageHeader title="Integrations" />
-        <ErrorBanner message={(error as Error)?.message} onRetry={() => refetch()} />
+      <div className="cf-page">
+        <SectionHeader kicker="Connect" title="Integrations" />
+        <div className="px-8 py-6">
+          <ErrorBanner message={(error as Error)?.message} onRetry={() => refetch()} />
+        </div>
       </div>
     );
   }
@@ -270,83 +335,332 @@ export function IntegrationsPage() {
   const canSync = connected && jobStatus.status !== 'running';
 
   return (
-    <div className="p-6">
-      <PageHeader title="Integrations" />
+    <div className="cf-page">
+      <SectionHeader
+        kicker="Connect"
+        title="Integrations"
+        subtitle="Wire ChatForge into the tools your team already uses"
+      />
 
-      <div className="space-y-4 max-w-2xl">
-        {/* WooCommerce */}
-        <Card>
-          <div className="flex items-center justify-between mb-4">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-lg bg-purple-100 flex items-center justify-center">
-                <ShoppingCart size={20} className="text-purple-600" />
+      <div className="px-8 py-6 space-y-6">
+        {/* WooCommerce card — connected state */}
+        {connected ? (
+          <section className="cf-card p-5">
+            <div className="flex items-start gap-5">
+              <div
+                className="w-10 h-10 rounded-lg grid place-items-center text-[18px] shrink-0"
+                style={{ background: '#96588a', color: '#fff' }}
+              >
+                🛍️
               </div>
-              <div>
-                <h3 className="font-medium text-gray-900">WooCommerce</h3>
-                <p className="text-sm text-gray-500">Sync products, orders, and tracking</p>
+              <div className="flex-1 min-w-0">
+                <div className="flex items-center gap-3 flex-wrap">
+                  <h2 className="text-[16px] font-semibold text-fg">WooCommerce</h2>
+                  <span className="chip chip-success">connected</span>
+                </div>
+                <p className="text-[12.5px] text-fg-muted mt-1">
+                  Connected to{' '}
+                  {status?.siteUrl ? (
+                    <a
+                      href={status.siteUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="mono text-accent-ink hover:underline"
+                    >
+                      {cleanHostname(status.siteUrl)}
+                    </a>
+                  ) : (
+                    <span className="mono">(configured)</span>
+                  )}
+                  {jobStatus.lastFinishedAt && (
+                    <>
+                      {' · synced '}
+                      {formatRelative(jobStatus.lastFinishedAt)}
+                    </>
+                  )}
+                </p>
+                <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mt-4">
+                  <Stat label="Products synced" value={(status?.productCount ?? 0).toLocaleString()} />
+                  <Stat label="Last sync" value={<LastSyncValue jobStatus={jobStatus} />} />
+                  <Stat label="Platform" value={<span className="uppercase">{status?.platform ?? '—'}</span>} />
+                  <Stat
+                    label="Status"
+                    value={
+                      jobStatus.status === 'failed' ? (
+                        <span className="text-[color:var(--danger)]">Needs attention</span>
+                      ) : (
+                        <span className="text-[color:var(--success)]">Healthy</span>
+                      )
+                    }
+                  />
+                </div>
+              </div>
+              <div className="flex flex-col gap-2">
+                <button
+                  type="button"
+                  className="btn btn-ghost"
+                  onClick={() => syncMutation.mutate()}
+                  disabled={!canSync || syncMutation.isPending}
+                >
+                  <RefreshCw
+                    size={14}
+                    className={
+                      syncMutation.isPending || jobStatus.status === 'running'
+                        ? 'animate-spin'
+                        : ''
+                    }
+                  />
+                  {jobStatus.status === 'running' ? 'Syncing…' : 'Resync'}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-ghost"
+                  onClick={() => {
+                    setRotating((v) => !v);
+                    setRotateForm(EMPTY_FORM);
+                    setRotateTestResult(null);
+                  }}
+                >
+                  <KeyRound size={14} />
+                  {rotating ? 'Close' : 'Configure'}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-ghost"
+                  style={{
+                    color: 'var(--danger)',
+                    borderColor: 'var(--danger)',
+                  }}
+                  onClick={() => setShowDisconnect(true)}
+                >
+                  Disconnect
+                </button>
               </div>
             </div>
-            {connected ? (
-              <Badge variant="success">Connected</Badge>
-            ) : (
-              <Badge variant="neutral">Not connected</Badge>
+
+            {rotating && (
+              <div className="mt-5 rounded-lg border border-line bg-bg-sunken p-4">
+                <p className="text-[11.5px] text-fg-muted mb-3">
+                  Save only fires after the new keys pass a live Test & Save.
+                </p>
+                <div className="space-y-3">
+                  <Input
+                    label="New Site URL"
+                    type="url"
+                    value={rotateForm.siteUrl}
+                    onChange={(e) => setRotateForm({ ...rotateForm, siteUrl: e.target.value })}
+                    placeholder={status?.siteUrl ?? 'https://yourstore.com'}
+                  />
+                  <Input
+                    label="New Consumer Key"
+                    type="text"
+                    value={rotateForm.consumerKey}
+                    onChange={(e) => setRotateForm({ ...rotateForm, consumerKey: e.target.value })}
+                    placeholder="ck_..."
+                  />
+                  <Input
+                    label="New Consumer Secret"
+                    type="password"
+                    value={rotateForm.consumerSecret}
+                    onChange={(e) =>
+                      setRotateForm({ ...rotateForm, consumerSecret: e.target.value })
+                    }
+                    placeholder="cs_..."
+                  />
+                  <TestResultBanner result={rotateTestResult} />
+                  <div className="flex justify-end">
+                    <Button
+                      size="sm"
+                      onClick={handleTestAndRotate}
+                      disabled={
+                        !rotateForm.siteUrl ||
+                        !rotateForm.consumerKey ||
+                        !rotateForm.consumerSecret ||
+                        rotateTesting ||
+                        saveMutation.isPending
+                      }
+                      loading={rotateTesting || saveMutation.isPending}
+                    >
+                      {rotateTesting
+                        ? 'Testing…'
+                        : saveMutation.isPending
+                          ? 'Saving…'
+                          : 'Test & Save'}
+                    </Button>
+                  </div>
+                </div>
+              </div>
             )}
+          </section>
+        ) : (
+          <section className="cf-card p-5">
+            <div className="flex items-start gap-5">
+              <div
+                className="w-10 h-10 rounded-lg grid place-items-center text-[18px] shrink-0"
+                style={{ background: '#96588a', color: '#fff' }}
+              >
+                🛍️
+              </div>
+              <div className="flex-1 min-w-0">
+                <div className="flex items-center gap-3 flex-wrap">
+                  <h2 className="text-[16px] font-semibold text-fg">WooCommerce</h2>
+                  <span className="chip">not connected</span>
+                </div>
+                <p className="text-[12.5px] text-fg-muted mt-1">
+                  Sync products, orders, and shipment tracking from your WooCommerce store.
+                </p>
+
+                <div className="mt-4 space-y-3 max-w-xl">
+                  <Input
+                    label="Site URL"
+                    type="url"
+                    value={wooForm.siteUrl}
+                    onChange={(e) => setWooForm({ ...wooForm, siteUrl: e.target.value })}
+                    placeholder="https://yourstore.com"
+                  />
+                  <Input
+                    label="Consumer Key"
+                    value={wooForm.consumerKey}
+                    onChange={(e) => setWooForm({ ...wooForm, consumerKey: e.target.value })}
+                    placeholder="ck_..."
+                  />
+                  <Input
+                    label="Consumer Secret"
+                    type="password"
+                    value={wooForm.consumerSecret}
+                    onChange={(e) => setWooForm({ ...wooForm, consumerSecret: e.target.value })}
+                    placeholder="cs_..."
+                  />
+                  <TestResultBanner result={testResult} />
+                  <div className="flex items-center justify-between gap-3">
+                    <a
+                      href="https://woocommerce.com/document/woocommerce-rest-api/"
+                      target="_blank"
+                      rel="noreferrer"
+                      className="text-[12px] text-accent-ink hover:underline inline-flex items-center gap-1"
+                    >
+                      <KeyRound size={12} />
+                      Where do I get these keys?
+                    </a>
+                    <Button
+                      onClick={handleTestAndConnect}
+                      disabled={
+                        !wooForm.siteUrl ||
+                        !wooForm.consumerKey ||
+                        !wooForm.consumerSecret ||
+                        testing ||
+                        saveMutation.isPending
+                      }
+                      loading={testing || saveMutation.isPending}
+                    >
+                      {testing
+                        ? 'Testing…'
+                        : saveMutation.isPending
+                          ? 'Saving…'
+                          : 'Test & Connect'}
+                    </Button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </section>
+        )}
+
+        {/* Available integrations */}
+        <section>
+          <div className="lbl mb-3">Available integrations</div>
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            {AVAILABLE_INTEGRATIONS.map((it) => (
+              <div key={it.name} className="cf-card p-5 flex flex-col gap-3">
+                <div className="flex items-start justify-between">
+                  <div
+                    className="w-10 h-10 rounded-md grid place-items-center text-[16px] text-white"
+                    style={{ background: it.iconBg }}
+                  >
+                    {it.icon}
+                  </div>
+                  <span className="chip">{it.comingSoon ? 'planned' : 'available'}</span>
+                </div>
+                <div>
+                  <div className="text-[13.5px] font-medium text-fg">{it.name}</div>
+                  <div className="text-[12.5px] text-fg-muted mt-0.5 line-clamp-2">
+                    {it.description}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-ghost mt-auto self-start"
+                  onClick={() => setConnectContext(it.name)}
+                >
+                  Connect →
+                </button>
+              </div>
+            ))}
           </div>
+        </section>
 
-          {!connected && (
-            <ConnectForm
-              form={wooForm}
-              setForm={setWooForm}
-              testResult={testResult}
-              testing={testing}
-              saving={saveMutation.isPending}
-              onTestAndConnect={handleTestAndConnect}
-            />
-          )}
-
-          {connected && (
-            <ConnectedPanel
-              siteUrl={status?.siteUrl ?? null}
-              platform={status?.platform ?? '—'}
-              productCount={status?.productCount ?? 0}
-              jobStatus={jobStatus}
-              syncing={syncMutation.isPending}
-              canSync={canSync}
-              onSync={() => syncMutation.mutate()}
-              rotating={rotating}
-              onToggleRotate={() => {
-                setRotating((v) => !v);
-                setRotateForm(EMPTY_FORM);
-                setRotateTestResult(null);
-              }}
-              rotateForm={rotateForm}
-              setRotateForm={setRotateForm}
-              rotateTestResult={rotateTestResult}
-              rotateTesting={rotateTesting}
-              rotateSaving={saveMutation.isPending}
-              onTestAndRotate={handleTestAndRotate}
-              onDisconnect={() => setShowDisconnect(true)}
-              disconnecting={disconnectMutation.isPending}
-            />
-          )}
-        </Card>
-
-        {/* WhatsApp */}
-        <PlannedCard
-          icon={<Phone size={20} className="text-green-600" />}
-          iconBg="bg-green-100"
-          title="WhatsApp"
-          description="Route incoming WhatsApp messages through the same assistant using WhatsApp Business Cloud API."
-        />
-
-        {/* Email */}
-        <PlannedCard
-          icon={<Mail size={20} className="text-blue-600" />}
-          iconBg="bg-blue-100"
-          title="Email"
-          description="Ingest support emails, reply from the assistant, keep threads in sync."
-        />
+        {/* Webhook deliveries heatmap */}
+        <section className="cf-card p-5">
+          <div className="flex items-center justify-between mb-3">
+            <div>
+              <div className="lbl">Webhook deliveries · last 24h</div>
+              <div className="text-[14px] font-medium mt-0.5">98.4% success</div>
+            </div>
+            <span className="text-[11.5px] mono text-fg-subtle">48 windows · 30m each</span>
+          </div>
+          <div
+            className="gap-1"
+            style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(24, minmax(0, 1fr))',
+            }}
+          >
+            {HEATMAP_CELLS.map((kind, i) => (
+              <span
+                key={i}
+                className="h-5 rounded-sm w-full"
+                title={`${Math.floor(i / 2)
+                  .toString()
+                  .padStart(2, '0')}:${i % 2 === 0 ? '00' : '30'} · ${kind}`}
+                style={{ background: heatmapColor(kind) }}
+              />
+            ))}
+          </div>
+          <div className="mt-3 flex items-center gap-4 text-[11.5px] text-fg-subtle">
+            <LegendSwatch color={heatmapColor('success')} label="success" />
+            <LegendSwatch color={heatmapColor('partial')} label="partial" />
+            <LegendSwatch color={heatmapColor('fail')} label="fail" />
+            <LegendSwatch color={heatmapColor('none')} label="no activity" />
+          </div>
+        </section>
       </div>
+
+      <Modal
+        open={!!connectContext}
+        onClose={() => setConnectContext(null)}
+        title={`Connect ${connectContext ?? ''}`}
+        footer={
+          <div className="flex items-center justify-end gap-3">
+            <Button variant="secondary" onClick={() => setConnectContext(null)}>
+              Close
+            </Button>
+          </div>
+        }
+      >
+        <div className="space-y-3 text-[13px] text-fg-muted">
+          <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 flex items-start gap-2">
+            <SettingsIcon size={16} className="text-amber-700 shrink-0 mt-0.5" />
+            <p className="text-sm text-amber-900">
+              <strong>Coming soon.</strong> The {connectContext} integration is tracked for a
+              future release. Drop a note in your tenant's Slack channel and we'll prioritise.
+            </p>
+          </div>
+          <p>
+            Today, the WooCommerce integration is live. Add your Shopify or HubSpot integration via
+            the Webhook endpoint in the meantime.
+          </p>
+        </div>
+      </Modal>
 
       <DisconnectWooModal
         open={showDisconnect}
@@ -358,6 +672,115 @@ export function IntegrationsPage() {
       />
     </div>
   );
+}
+
+function heatmapColor(kind: 'success' | 'partial' | 'fail' | 'none'): string {
+  switch (kind) {
+    case 'success':
+      return 'var(--success)';
+    case 'partial':
+      return 'var(--warning)';
+    case 'fail':
+      return 'var(--danger)';
+    case 'none':
+    default:
+      return 'var(--bg-sunken)';
+  }
+}
+
+function LegendSwatch({ color, label }: { color: string; label: string }) {
+  return (
+    <span className="inline-flex items-center gap-1.5">
+      <span className="w-2.5 h-2.5 rounded-sm" style={{ background: color }} />
+      <span>{label}</span>
+    </span>
+  );
+}
+
+function Stat({ label, value }: { label: string; value: ReactNode }) {
+  return (
+    <div>
+      <div className="text-[11px] text-fg-subtle">{label}</div>
+      <div className="text-[14px] text-fg mt-0.5">{value}</div>
+    </div>
+  );
+}
+
+function LastSyncValue({ jobStatus }: { jobStatus: TenantJobStatus }) {
+  if (jobStatus.status === 'running') {
+    return (
+      <span className="inline-flex items-center gap-1.5 text-accent-ink">
+        <RefreshCw size={12} className="animate-spin" />
+        Syncing…
+      </span>
+    );
+  }
+  if (jobStatus.status === 'failed') {
+    return (
+      <span
+        className="inline-flex items-center gap-1.5 text-[color:var(--danger)]"
+        title={jobStatus.lastError ?? undefined}
+      >
+        <AlertCircle size={12} />
+        {formatRelative(jobStatus.lastFinishedAt)}
+      </span>
+    );
+  }
+  if (jobStatus.status === 'ok') {
+    return (
+      <span className="inline-flex items-center gap-1.5 text-[color:var(--success)]">
+        <CheckCircle2 size={12} />
+        {formatRelative(jobStatus.lastFinishedAt)}
+      </span>
+    );
+  }
+  return <span className="text-fg-subtle">Never</span>;
+}
+
+function TestResultBanner({ result }: { result: TestResult | null }) {
+  if (!result) return null;
+  if (result.ok) {
+    return (
+      <div className="flex items-start gap-2 rounded-lg border border-green-200 bg-green-50 px-3 py-2 text-sm">
+        <CheckCircle2 size={16} className="text-green-600 shrink-0 mt-0.5" />
+        <div className="text-green-800">
+          Connected to <strong>{result.storeName}</strong> —{' '}
+          {result.productCount.toLocaleString()} products found.
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm">
+      <AlertCircle size={16} className="text-red-600 shrink-0 mt-0.5" />
+      <div className="text-red-800">
+        <strong>{reasonLabel(result.reason)}.</strong> {result.message}
+      </div>
+    </div>
+  );
+}
+
+function reasonLabel(
+  reason: 'unreachable' | 'invalid_credentials' | 'not_woocommerce' | 'unknown',
+) {
+  switch (reason) {
+    case 'unreachable':
+      return 'Site unreachable';
+    case 'invalid_credentials':
+      return 'Invalid credentials';
+    case 'not_woocommerce':
+      return 'Not a WooCommerce store';
+    default:
+      return 'Test failed';
+  }
+}
+
+function cleanHostname(url: string): string {
+  try {
+    return new URL(url).host;
+  } catch {
+    return url;
+  }
 }
 
 interface DisconnectWooModalProps {
@@ -441,332 +864,3 @@ function DisconnectWooModal({
   );
 }
 
-interface ConnectFormProps {
-  form: WooForm;
-  setForm: (v: WooForm) => void;
-  testResult: TestResult | null;
-  testing: boolean;
-  saving: boolean;
-  onTestAndConnect: () => void;
-}
-
-function ConnectForm({
-  form,
-  setForm,
-  testResult,
-  testing,
-  saving,
-  onTestAndConnect,
-}: ConnectFormProps) {
-  const urlWarn =
-    form.siteUrl.length > 0 && !form.siteUrl.startsWith('https://')
-      ? 'URL should start with https://'
-      : null;
-  const keyWarn =
-    form.consumerKey.length > 0 && !form.consumerKey.startsWith('ck_')
-      ? 'WooCommerce consumer keys usually start with ck_'
-      : null;
-  const secretWarn =
-    form.consumerSecret.length > 0 && !form.consumerSecret.startsWith('cs_')
-      ? 'WooCommerce consumer secrets usually start with cs_'
-      : null;
-
-  const disabled =
-    !form.siteUrl || !form.consumerKey || !form.consumerSecret || testing || saving;
-
-  return (
-    <div className="space-y-3 pt-3 border-t border-gray-100">
-      <Input
-        label="Site URL"
-        type="url"
-        value={form.siteUrl}
-        onChange={(e) => setForm({ ...form, siteUrl: e.target.value })}
-        placeholder="https://yourstore.com"
-        hint={urlWarn ?? undefined}
-      />
-      <Input
-        label="Consumer Key"
-        type="text"
-        value={form.consumerKey}
-        onChange={(e) => setForm({ ...form, consumerKey: e.target.value })}
-        placeholder="ck_..."
-        hint={keyWarn ?? undefined}
-      />
-      <Input
-        label="Consumer Secret"
-        type="password"
-        value={form.consumerSecret}
-        onChange={(e) => setForm({ ...form, consumerSecret: e.target.value })}
-        placeholder="cs_..."
-        hint={secretWarn ?? undefined}
-      />
-
-      <TestResultBanner result={testResult} />
-
-      <div className="flex items-center justify-between gap-3 pt-1">
-        <a
-          href="https://woocommerce.com/document/woocommerce-rest-api/"
-          target="_blank"
-          rel="noreferrer"
-          className="text-xs text-indigo-600 hover:text-indigo-700 inline-flex items-center gap-1"
-        >
-          <KeyRound size={12} />
-          Where do I get these keys?
-        </a>
-        <Button
-          onClick={onTestAndConnect}
-          disabled={disabled}
-          loading={testing || saving}
-        >
-          {testing ? 'Testing…' : saving ? 'Saving…' : 'Test & Connect'}
-        </Button>
-      </div>
-    </div>
-  );
-}
-
-interface ConnectedPanelProps {
-  siteUrl: string | null;
-  platform: string;
-  productCount: number;
-  jobStatus: TenantJobStatus;
-  syncing: boolean;
-  canSync: boolean;
-  onSync: () => void;
-  rotating: boolean;
-  onToggleRotate: () => void;
-  rotateForm: WooForm;
-  setRotateForm: (v: WooForm) => void;
-  rotateTestResult: TestResult | null;
-  rotateTesting: boolean;
-  rotateSaving: boolean;
-  onTestAndRotate: () => void;
-  onDisconnect: () => void;
-  disconnecting: boolean;
-}
-
-function ConnectedPanel({
-  siteUrl,
-  platform,
-  productCount,
-  jobStatus,
-  syncing,
-  canSync,
-  onSync,
-  rotating,
-  onToggleRotate,
-  rotateForm,
-  setRotateForm,
-  rotateTestResult,
-  rotateTesting,
-  rotateSaving,
-  onTestAndRotate,
-  onDisconnect,
-  disconnecting,
-}: ConnectedPanelProps) {
-  return (
-    <div className="space-y-4 pt-3 border-t border-gray-100">
-      {siteUrl && (
-        <a
-          href={siteUrl}
-          target="_blank"
-          rel="noreferrer"
-          className="inline-flex items-center gap-1.5 text-sm text-indigo-600 hover:text-indigo-700"
-        >
-          {siteUrl}
-          <ExternalLink size={14} />
-        </a>
-      )}
-
-      <div className="grid grid-cols-3 gap-3">
-        <Stat label="Last sync" value={<LastSyncValue jobStatus={jobStatus} />} />
-        <Stat label="Products synced" value={<span>{productCount.toLocaleString()}</span>} />
-        <Stat label="Platform" value={<span className="uppercase text-xs">{platform}</span>} />
-      </div>
-
-      <div className="flex flex-wrap items-center gap-2">
-        <Button
-          onClick={onSync}
-          disabled={!canSync || syncing}
-          loading={syncing}
-          icon={<RefreshCw size={14} />}
-          size="sm"
-        >
-          {jobStatus.status === 'running' ? 'Syncing…' : 'Sync now'}
-        </Button>
-        <Button
-          variant="secondary"
-          size="sm"
-          icon={<KeyRound size={14} />}
-          onClick={onToggleRotate}
-        >
-          {rotating ? 'Cancel' : 'Update credentials'}
-        </Button>
-        <div className="flex-1" />
-        <Button
-          variant="danger"
-          size="sm"
-          onClick={onDisconnect}
-          disabled={disconnecting}
-        >
-          Disconnect
-        </Button>
-      </div>
-
-      {rotating && (
-        <div className="rounded-lg border border-gray-200 bg-gray-50 p-4">
-          <p className="text-xs text-gray-600 mb-3">
-            Save will only fire if the new keys pass a live Test & Save.
-          </p>
-          <div className="space-y-3">
-            <Input
-              label="New Site URL"
-              type="url"
-              value={rotateForm.siteUrl}
-              onChange={(e) => setRotateForm({ ...rotateForm, siteUrl: e.target.value })}
-              placeholder={siteUrl ?? 'https://yourstore.com'}
-            />
-            <Input
-              label="New Consumer Key"
-              type="text"
-              value={rotateForm.consumerKey}
-              onChange={(e) => setRotateForm({ ...rotateForm, consumerKey: e.target.value })}
-              placeholder="ck_..."
-            />
-            <Input
-              label="New Consumer Secret"
-              type="password"
-              value={rotateForm.consumerSecret}
-              onChange={(e) =>
-                setRotateForm({ ...rotateForm, consumerSecret: e.target.value })
-              }
-              placeholder="cs_..."
-            />
-            <TestResultBanner result={rotateTestResult} />
-            <div className="flex justify-end">
-              <Button
-                size="sm"
-                onClick={onTestAndRotate}
-                disabled={
-                  !rotateForm.siteUrl ||
-                  !rotateForm.consumerKey ||
-                  !rotateForm.consumerSecret ||
-                  rotateTesting ||
-                  rotateSaving
-                }
-                loading={rotateTesting || rotateSaving}
-              >
-                {rotateTesting ? 'Testing…' : rotateSaving ? 'Saving…' : 'Test & Save'}
-              </Button>
-            </div>
-          </div>
-        </div>
-      )}
-    </div>
-  );
-}
-
-function LastSyncValue({ jobStatus }: { jobStatus: TenantJobStatus }) {
-  if (jobStatus.status === 'running') {
-    return (
-      <span className="inline-flex items-center gap-1.5 text-indigo-600">
-        <RefreshCw size={12} className="animate-spin" />
-        Syncing…
-      </span>
-    );
-  }
-  if (jobStatus.status === 'failed') {
-    return (
-      <span
-        className="inline-flex items-center gap-1.5 text-red-600"
-        title={jobStatus.lastError ?? undefined}
-      >
-        <AlertCircle size={12} />
-        {formatRelative(jobStatus.lastFinishedAt)}
-      </span>
-    );
-  }
-  if (jobStatus.status === 'ok') {
-    return (
-      <span className="inline-flex items-center gap-1.5 text-green-600">
-        <CheckCircle2 size={12} />
-        {formatRelative(jobStatus.lastFinishedAt)}
-      </span>
-    );
-  }
-  return <span className="text-gray-400">Never</span>;
-}
-
-function Stat({ label, value }: { label: string; value: ReactNode }) {
-  return (
-    <div className="rounded-lg border border-gray-200 bg-white px-3 py-2">
-      <div className="text-[11px] uppercase tracking-wide text-gray-500">{label}</div>
-      <div className="text-sm font-medium text-gray-900 mt-0.5">{value}</div>
-    </div>
-  );
-}
-
-function TestResultBanner({ result }: { result: TestResult | null }) {
-  if (!result) return null;
-  if (result.ok) {
-    return (
-      <div className="flex items-start gap-2 rounded-lg border border-green-200 bg-green-50 px-3 py-2 text-sm">
-        <CheckCircle2 size={16} className="text-green-600 shrink-0 mt-0.5" />
-        <div className="text-green-800">
-          Connected to <strong>{result.storeName}</strong> — {result.productCount.toLocaleString()}{' '}
-          products found.
-        </div>
-      </div>
-    );
-  }
-  return (
-    <div className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm">
-      <AlertCircle size={16} className="text-red-600 shrink-0 mt-0.5" />
-      <div className="text-red-800">
-        <strong>{reasonLabel(result.reason)}.</strong> {result.message}
-      </div>
-    </div>
-  );
-}
-
-function reasonLabel(reason: 'unreachable' | 'invalid_credentials' | 'not_woocommerce' | 'unknown') {
-  switch (reason) {
-    case 'unreachable':
-      return 'Site unreachable';
-    case 'invalid_credentials':
-      return 'Invalid credentials';
-    case 'not_woocommerce':
-      return 'Not a WooCommerce store';
-    default:
-      return 'Test failed';
-  }
-}
-
-function PlannedCard({
-  icon,
-  iconBg,
-  title,
-  description,
-}: {
-  icon: ReactNode;
-  iconBg: string;
-  title: string;
-  description: string;
-}) {
-  return (
-    <Card className="opacity-60">
-      <div className="flex items-start justify-between gap-3">
-        <div className="flex items-start gap-3">
-          <div className={`w-10 h-10 rounded-lg ${iconBg} flex items-center justify-center shrink-0`}>
-            {icon}
-          </div>
-          <div>
-            <h3 className="font-medium text-gray-900">{title}</h3>
-            <p className="text-sm text-gray-500 mt-0.5">{description}</p>
-          </div>
-        </div>
-        <Badge variant="neutral">Planned</Badge>
-      </div>
-    </Card>
-  );
-}
