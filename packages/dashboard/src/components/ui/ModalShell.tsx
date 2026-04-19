@@ -118,20 +118,13 @@ export function ModalFooter({
   primaryDisabled = false,
   primaryLoading = false,
 }: ModalFooterProps) {
-  const primaryStyle = destructive
-    ? { background: 'var(--danger)', color: '#fff' }
-    : { background: 'var(--accent)', color: '#fff' };
-
+  const primaryClass = destructive ? 'btn btn-danger' : 'btn btn-primary';
   return (
     <div className={`modal-foot ${extra ? 'modal-foot-split' : ''}`.trim()}>
-      {extra && <div className="flex items-center gap-2">{extra}</div>}
+      {extra ? <div className="flex items-center gap-2">{extra}</div> : null}
       <div className="flex items-center gap-2">
         {onCancel && (
-          <button
-            type="button"
-            onClick={onCancel}
-            className="h-8 px-3 rounded-md border border-line text-[12.5px] font-medium text-fg-muted hover:text-fg hover:border-line-strong"
-          >
+          <button type="button" onClick={onCancel} className="btn btn-ghost">
             {cancelLabel}
           </button>
         )}
@@ -140,8 +133,7 @@ export function ModalFooter({
             type="button"
             onClick={onPrimary}
             disabled={primaryDisabled || primaryLoading}
-            style={primaryDisabled || primaryLoading ? { ...primaryStyle, opacity: 0.5 } : primaryStyle}
-            className="h-8 px-3 rounded-md text-[12.5px] font-medium disabled:cursor-not-allowed transition-opacity"
+            className={primaryClass}
           >
             {primaryLoading ? 'Working…' : primaryLabel}
           </button>

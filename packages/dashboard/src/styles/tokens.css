@@ -207,6 +207,46 @@ html.dark .flame-mark { background: linear-gradient(180deg, #1c1b18, #0b0b0a); }
   to   { opacity: 1; transform: none; }
 }
 
+/* --- Form controls ------------------------------------------ */
+.input {
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--bg-elev);
+  color: var(--fg);
+  outline: none;
+  font-size: 13px;
+  width: 100%;
+}
+.input:focus { border-color: var(--fg-muted); }
+textarea.input { height: auto; padding: 10px 12px; line-height: 1.45; }
+select.input { appearance: none; background-image: linear-gradient(45deg, transparent 50%, var(--fg-muted) 50%), linear-gradient(-45deg, transparent 50%, var(--fg-muted) 50%); background-position: right 12px center, right 7px center; background-size: 5px 5px; background-repeat: no-repeat; padding-right: 28px; }
+
+.btn {
+  height: 34px;
+  padding: 0 12px;
+  border-radius: 7px;
+  font-size: 12.5px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+.btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.btn-primary { background: var(--fg); color: var(--bg); }
+.btn-primary:hover:not(:disabled) { opacity: 0.9; }
+.btn-ghost {
+  border: 1px solid var(--line);
+  color: var(--fg-muted);
+  background: transparent;
+}
+.btn-ghost:hover:not(:disabled) { color: var(--fg); border-color: var(--line-strong); }
+.btn-accent { background: var(--accent); color: #fff; }
+html.dark .btn-accent { color: #0b0b0a; }
+.btn-danger { background: var(--danger); color: #fff; }
+
 /* --- Labels + chips ----------------------------------------- */
 .lbl {
   font-size: 11px;
@@ -319,6 +359,28 @@ html.dark .modal-scrim { background: rgba(0, 0, 0, 0.7); }
   border: 0;
 }
 .modal-close:hover { color: var(--fg); background: var(--bg-sunken); }
+
+/* --- Modal form primitives (labels, hints, rows) ------------ */
+.field { margin-bottom: 14px; }
+.field:last-child { margin-bottom: 0; }
+.field-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+.field > label,
+.field-row > div > label {
+  display: block;
+  font-size: 12.5px;
+  color: var(--fg-muted);
+  margin-bottom: 5px;
+}
+.field .hint {
+  font-size: 11.5px;
+  color: var(--fg-subtle);
+  margin-top: 5px;
+}
 
 /* --- Radio card --------------------------------------------- */
 .radio-card {

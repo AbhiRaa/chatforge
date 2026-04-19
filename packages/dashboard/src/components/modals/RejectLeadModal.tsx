@@ -18,11 +18,11 @@ interface RejectLeadModalProps {
 }
 
 const REASONS = [
-  'Not a real person',
-  'Test submission',
-  'Duplicate of existing lead',
-  'Spam/junk',
-  'Wrong contact info',
+  'Low intent / spam',
+  'Invalid email',
+  'Duplicate — already in pipeline',
+  'Not our ICP',
+  'Test / internal',
   'Other',
 ];
 
@@ -46,7 +46,7 @@ export function RejectLeadModal({
       setBlock(false);
       slug.setValue('');
     }
-    // slug.setValue is stable (setState)
+    // slug.setValue is stable (setState identity).
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
@@ -57,7 +57,7 @@ export function RejectLeadModal({
       <ModalHeader
         icon={<XCircle size={16} />}
         kind="danger"
-        title="Reject this lead"
+        title="Reject lead"
         subtitle={subtitle}
         titleId="reject-lead-title"
       />
@@ -79,25 +79,26 @@ export function RejectLeadModal({
         </div>
 
         <div className="field">
-          <label htmlFor="reject-note">Note (optional)</label>
+          <label htmlFor="reject-note">
+            Note <span className="text-[11.5px]" style={{ color: 'var(--fg-subtle)' }}>· optional</span>
+          </label>
           <textarea
             id="reject-note"
             className="input"
-            style={{ height: 72, padding: '8px 10px', resize: 'vertical' }}
+            rows={3}
             value={note}
             onChange={(e) => setNote(e.target.value)}
-            placeholder="Add any context for audit logs"
+            placeholder="Add context for the team…"
           />
         </div>
 
-        <label className="flex items-start gap-2 text-[12.5px] text-fg-muted mb-4">
+        <label className="flex items-center gap-2 text-[12.5px] mb-4" style={{ color: 'var(--fg-muted)' }}>
           <input
             type="checkbox"
             checked={block}
             onChange={(e) => setBlock(e.target.checked)}
-            className="mt-0.5"
           />
-          <span>Block this visitor/email from future captures</span>
+          <span>Block this visitor / email from future capture</span>
         </label>
 
         <div className="field">
