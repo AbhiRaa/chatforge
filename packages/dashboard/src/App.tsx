@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AuthProvider } from './hooks/use-auth.js';
 import { ProtectedRoute } from './components/ProtectedRoute.js';
 import { ErrorBoundary } from './components/ErrorBoundary.js';
-import { Layout } from './components/Layout.js';
+import { AppShell } from './components/layout/AppShell.js';
 import { LoginPage } from './pages/LoginPage.js';
 import { DashboardPage } from './pages/DashboardPage.js';
 import { ConversationsPage } from './pages/ConversationsPage.js';
@@ -48,7 +48,7 @@ export function App() {
             <Route
               element={
                 <ProtectedRoute>
-                  <Layout />
+                  <AppShell />
                 </ProtectedRoute>
               }
             >

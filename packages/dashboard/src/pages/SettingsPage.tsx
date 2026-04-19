@@ -18,7 +18,7 @@ import { Link } from 'react-router-dom';
 import { api } from '../api/client.js';
 import { useAuth } from '../hooks/use-auth.js';
 import { ErrorBanner } from '../components/ErrorBanner.js';
-import { ChangePasswordModal } from '../components/ChangePasswordModal.js';
+import { ChangePasswordModal } from '../components/modals/ChangePasswordModal.js';
 import {
   PageHeader,
   Card,

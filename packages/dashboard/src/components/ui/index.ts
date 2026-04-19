@@ -20,3 +20,13 @@ export { StatTile, StatTileGrid } from './StatTile.js';
 export { ThemeToggle } from './ThemeToggle.js';
 export { BrandMark } from './BrandMark.js';
 export { Alert } from './Alert.js';
+export { FlameMark } from './FlameMark.js';
+export {
+  ModalShell,
+  ModalHeader,
+  ModalBody,
+  ModalFooter,
+  RadioCard,
+  Callout,
+  useConfirmSlug,
+} from './ModalShell.js';

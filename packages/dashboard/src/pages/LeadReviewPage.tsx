@@ -23,7 +23,6 @@ import { ErrorBanner } from '../components/ErrorBanner.js';
 import {
   Button,
   Card,
-  ConfirmModal,
   EmptyState,
   Input,
   LoadingSkeleton,
@@ -34,6 +33,7 @@ import {
   StatTile,
   StatTileGrid,
 } from '../components/ui/index.js';
+import { RejectLeadModal } from '../components/modals/RejectLeadModal.js';
 import { formatNumber } from '../lib/format.js';
 import { TagPill } from '../lib/lead-tags.js';
 
@@ -345,17 +345,15 @@ function LeadReviewCard({
         )}
       </div>
 
-      <ConfirmModal
+      <RejectLeadModal
         open={rejectOpen}
         onClose={() => setRejectOpen(false)}
         onConfirm={() => {
           setRejectOpen(false);
           onMutate(lead.id, 'reject');
         }}
-        title="Reject lead?"
-        description="This lead will be marked as rejected and removed from the review queue. This is a soft-delete convention."
-        variant="danger"
-        confirmLabel="Reject lead"
+        leadName={primaryLabel}
+        leadEmail={lead.email}
         loading={isMutating}
       />
     </div>

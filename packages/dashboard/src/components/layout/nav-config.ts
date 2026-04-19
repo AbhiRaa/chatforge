@@ -1,0 +1,85 @@
+import type { ComponentType } from 'react';
+import {
+  LayoutDashboard,
+  MessageSquare,
+  Users,
+  ShieldAlert,
+  BookOpen,
+  Palette,
+  Plug,
+  BarChart3,
+  Activity,
+  Timer,
+  Settings as SettingsIcon,
+  Key,
+} from 'lucide-react';
+
+type IconComponent = ComponentType<{ size?: number; className?: string }>;
+
+export interface NavItem {
+  id: string;
+  label: string;
+  to: string;
+  icon: IconComponent;
+  meta?: string;
+  metaAccent?: string;
+}
+
+export interface NavSection {
+  id: string;
+  label: string;
+  items: NavItem[];
+}
+
+export const NAV_SECTIONS: NavSection[] = [
+  {
+    id: 'operate',
+    label: 'Operate',
+    items: [
+      { id: 'overview', label: 'Overview', to: '/', icon: LayoutDashboard },
+      { id: 'conversations', label: 'Conversations', to: '/conversations', icon: MessageSquare, meta: '1.2k' },
+      { id: 'leads', label: 'Leads', to: '/leads', icon: Users, metaAccent: '38 new' },
+      { id: 'leadReview', label: 'Lead Review', to: '/leads/review', icon: ShieldAlert, meta: '7' },
+    ],
+  },
+  {
+    id: 'build',
+    label: 'Build',
+    items: [
+      { id: 'knowledge', label: 'Knowledge', to: '/knowledge', icon: BookOpen },
+      { id: 'widget', label: 'Widget', to: '/widget', icon: Palette },
+      { id: 'integrations', label: 'Integrations', to: '/integrations', icon: Plug },
+    ],
+  },
+  {
+    id: 'observe',
+    label: 'Observe',
+    items: [
+      { id: 'analytics', label: 'Analytics', to: '/analytics', icon: BarChart3 },
+      { id: 'usage', label: 'Usage', to: '/usage', icon: Activity },
+      { id: 'schedulers', label: 'Schedulers', to: '/schedulers', icon: Timer },
+    ],
+  },
+  {
+    id: 'admin',
+    label: 'Admin',
+    items: [
+      { id: 'settings', label: 'Settings', to: '/settings', icon: SettingsIcon },
+      { id: 'apiKeys', label: 'API Keys', to: '/api-keys', icon: Key },
+    ],
+  },
+];
+
+export const ALL_NAV_ITEMS: Array<NavItem & { section: string }> = NAV_SECTIONS.flatMap(
+  (section) => section.items.map((item) => ({ ...item, section: section.label })),
+);
+
+export function getBreadcrumbFor(pathname: string): { parent: string; current: string } {
+  // Match longest prefix first — conversations/:id and leads/review are
+  // the only two-segment routes. Detail pages fall back to the parent list.
+  const match = ALL_NAV_ITEMS.find((item) =>
+    item.to === '/' ? pathname === '/' : pathname === item.to || pathname.startsWith(item.to + '/'),
+  );
+  if (match) return { parent: match.section, current: match.label };
+  return { parent: 'ChatForge', current: '' };
+}
