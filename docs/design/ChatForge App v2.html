@@ -1,0 +1,1839 @@
+<!doctype html>
+<html lang="en" class="light">
+<head>
+<meta charset="utf-8" />
+<title>ChatForge — Full App Redesign</title>
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<script src="https://cdn.tailwindcss.com"></script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
+<script>
+  tailwind.config = { darkMode: 'class',
+    theme: { extend: { fontFamily: {
+      sans: ['Geist','ui-sans-serif','system-ui','sans-serif'],
+      mono: ['Geist Mono','ui-monospace','SFMono-Regular','monospace'],
+    }}}};
+</script>
+<style>
+  :root{
+    --bg:#fafaf9;--bg-elev:#fff;--bg-sunken:#f3f3f1;
+    --line:#e7e6e3;--line-strong:#d1cfca;
+    --fg:#121210;--fg-muted:#6e6b65;--fg-subtle:#9b9893;
+    --accent:#e56a1a;--accent-weak:#fff6ee;--accent-ink:#973d0f;
+    --success:#2f7a4e;--success-weak:#e7f3ec;
+    --warning:#a5640b;--warning-weak:#fbf0de;
+    --danger:#a23030;--danger-weak:#f7e6e6;
+  }
+  html.dark{
+    --bg:#0b0b0a;--bg-elev:#141413;--bg-sunken:#1c1b18;
+    --line:#2a2925;--line-strong:#3b3a35;
+    --fg:#f3f3f1;--fg-muted:#a09d96;--fg-subtle:#6e6b65;
+    --accent:#f7a868;--accent-weak:#2a1d10;--accent-ink:#fccca0;
+    --success:#78c594;--success-weak:#11231a;
+    --warning:#e7b872;--warning-weak:#241b0f;
+    --danger:#e78686;--danger-weak:#231212;
+  }
+  html,body{font-family:'Geist',ui-sans-serif,system-ui,sans-serif;background:var(--bg);color:var(--fg);}
+  body{font-feature-settings:'ss01','cv11';}
+  .mono{font-family:'Geist Mono',ui-monospace,monospace;font-feature-settings:'zero','tnum';}
+  .tnum{font-variant-numeric:tabular-nums;}
+  .bg-app{background:var(--bg);} .bg-elev{background:var(--bg-elev);} .bg-sunken{background:var(--bg-sunken);}
+  .bg-accent{background:var(--accent);} .bg-accent-weak{background:var(--accent-weak);}
+  .text-fg{color:var(--fg);} .text-muted{color:var(--fg-muted);} .text-subtle{color:var(--fg-subtle);}
+  .text-accent{color:var(--accent);} .text-accent-ink{color:var(--accent-ink);}
+  .border-line{border-color:var(--line);} .border-strong{border-color:var(--line-strong);}
+  .divide-line>*+*{border-color:var(--line);}
+  .card{background:var(--bg-elev);border:1px solid var(--line);border-radius:10px;}
+  .kbd{font-family:'Geist Mono',monospace;font-size:10.5px;line-height:1;padding:3px 5px;border:1px solid var(--line-strong);border-bottom-width:2px;border-radius:4px;color:var(--fg-muted);background:var(--bg-elev);}
+  .flame-mark{position:relative;width:28px;height:28px;border-radius:8px;background:linear-gradient(180deg,#2f2d29,#121210);display:grid;place-items:center;box-shadow:inset 0 0 0 1px rgba(255,255,255,.05),0 1px 0 rgba(0,0,0,.35);}
+  html.dark .flame-mark{background:linear-gradient(180deg,#1c1b18,#0b0b0a);}
+  .flame-mark::before{content:"";position:absolute;inset:-2px;border-radius:10px;background:radial-gradient(closest-side,rgba(229,106,26,.55),rgba(229,106,26,0) 70%);filter:blur(4px);z-index:-1;}
+  .flame-spark{width:10px;height:10px;border-radius:2px;transform:rotate(45deg);background:linear-gradient(135deg,#ffb066,#e56a1a 55%,#973d0f);box-shadow:0 0 8px rgba(229,106,26,.7);}
+  .nav-item{display:flex;align-items:center;gap:10px;padding:7px 10px;border-radius:7px;font-size:13.5px;color:var(--fg-muted);position:relative;cursor:pointer;}
+  .nav-item:hover{color:var(--fg);background:var(--bg-sunken);}
+  .nav-item.is-active{color:var(--fg);background:var(--bg-sunken);}
+  .nav-item.is-active::before{content:"";position:absolute;left:-13px;top:6px;bottom:6px;width:2px;background:var(--accent);border-radius:2px;}
+  .seg button{color:var(--fg-muted);}
+  .seg button.is-active{background:var(--bg-elev);color:var(--fg);box-shadow:0 1px 0 var(--line),0 0 0 1px var(--line);}
+  .rail-accent{box-shadow:inset 3px 0 0 var(--accent);} .rail-warn{box-shadow:inset 3px 0 0 var(--warning);} .rail-danger{box-shadow:inset 3px 0 0 var(--danger);}
+  .chart-grid{stroke:var(--line);stroke-dasharray:2 3;}
+  .chart-line{fill:none;stroke:var(--fg);stroke-width:1.5;}
+  .chart-fill{fill:var(--fg);opacity:.06;}
+  .chart-axis{fill:var(--fg-subtle);font:11px 'Geist Mono',monospace;}
+  .chart-bench{stroke:var(--accent);stroke-dasharray:3 3;stroke-width:1;}
+  .spark-line{fill:none;stroke:var(--accent);stroke-width:1.5;}
+  .spark-area{fill:var(--accent);opacity:.12;}
+  .bubble-user{background:var(--bg-sunken);color:var(--fg);border:1px solid var(--line);}
+  .bubble-bot{background:var(--bg-elev);color:var(--fg);border:1px solid var(--line);}
+  .stripes{background-image:repeating-linear-gradient(135deg,var(--line) 0 1px,transparent 1px 8px);}
+  @keyframes pulseDot{0%,100%{box-shadow:0 0 0 0 rgba(229,106,26,.45);}50%{box-shadow:0 0 0 6px rgba(229,106,26,0);}}
+  .live-dot{width:6px;height:6px;border-radius:50%;background:var(--accent);animation:pulseDot 1.8s ease-out infinite;}
+  .page{animation:fade .22s ease;}
+  @keyframes fade{from{opacity:0;transform:translateY(2px);}to{opacity:1;transform:none;}}
+  ::-webkit-scrollbar{width:10px;height:10px;} ::-webkit-scrollbar-thumb{background:var(--line-strong);border-radius:10px;border:2px solid var(--bg);} ::-webkit-scrollbar-track{background:transparent;}
+  /* form controls */
+  .input{height:34px;padding:0 10px;border:1px solid var(--line);border-radius:7px;background:var(--bg-elev);color:var(--fg);outline:none;font-size:13px;width:100%;}
+  .input:focus{border-color:var(--fg-muted);}
+  .btn{height:34px;padding:0 12px;border-radius:7px;font-size:12.5px;font-weight:500;display:inline-flex;align-items:center;gap:6px;}
+  .btn-primary{background:var(--fg);color:var(--bg);}
+  .btn-ghost{border:1px solid var(--line);color:var(--fg-muted);}
+  .btn-ghost:hover{color:var(--fg);border-color:var(--line-strong);}
+  .btn-accent{background:var(--accent);color:#fff;}
+  html.dark .btn-accent{color:#0b0b0a;}
+  .lbl{font-size:11px;font-family:'Geist Mono',monospace;text-transform:uppercase;letter-spacing:.06em;color:var(--fg-subtle);}
+  .chip{display:inline-flex;align-items:center;gap:4px;padding:2px 7px;border-radius:999px;font-size:10.5px;font-family:'Geist Mono',monospace;border:1px solid var(--line);color:var(--fg-muted);}
+  .chip-accent{background:var(--accent-weak);color:var(--accent-ink);border-color:transparent;}
+  .chip-success{background:var(--success-weak);color:var(--success);border-color:transparent;}
+  .chip-warn{background:var(--warning-weak);color:var(--warning);border-color:transparent;}
+  .chip-danger{background:var(--danger-weak);color:var(--danger);border-color:transparent;}
+  /* toggle */
+  .tog{width:30px;height:18px;background:var(--bg-sunken);border:1px solid var(--line);border-radius:999px;position:relative;cursor:pointer;}
+  .tog::after{content:"";position:absolute;width:12px;height:12px;background:var(--fg);border-radius:50%;top:2px;left:2px;transition:.15s;}
+  .tog.on{background:var(--accent);border-color:transparent;} .tog.on::after{left:14px;background:#fff;}
+  /* ============ MODALS ============ */
+  .modal-scrim{position:fixed;inset:0;z-index:60;background:rgba(10,10,9,.55);backdrop-filter:blur(4px);animation:scrimIn .18s ease;}
+  html.dark .modal-scrim{background:rgba(0,0,0,.7);}
+  @keyframes scrimIn{from{opacity:0}to{opacity:1}}
+  .modal{position:fixed;left:50%;top:10vh;transform:translateX(-50%);z-index:61;width:min(640px,92vw);max-height:82vh;background:var(--bg-elev);border:1px solid var(--line);border-radius:12px;box-shadow:0 30px 80px rgba(0,0,0,.25);display:flex;flex-direction:column;overflow:hidden;animation:modalIn .2s cubic-bezier(.2,.7,.3,1);}
+  .modal-lg{width:min(860px,94vw);}
+  .modal-sm{width:min(440px,92vw);}
+  .modal-xl{width:min(1040px,96vw);}
+  @keyframes modalIn{from{opacity:0;transform:translate(-50%,-4px) scale(.98)}to{opacity:1;transform:translate(-50%,0) scale(1)}}
+  .modal-head{display:flex;align-items:flex-start;gap:12px;padding:18px 22px 14px;border-bottom:1px solid var(--line);}
+  .modal-icon{width:34px;height:34px;border-radius:8px;background:var(--bg-sunken);border:1px solid var(--line);display:grid;place-items:center;color:var(--fg-muted);flex-shrink:0;}
+  .modal-icon.accent{background:var(--accent-weak);color:var(--accent-ink);border-color:transparent;}
+  .modal-icon.danger{background:var(--danger-weak);color:var(--danger);border-color:transparent;}
+  .modal-icon.success{background:var(--success-weak);color:var(--success);border-color:transparent;}
+  .modal-body{padding:18px 22px;overflow-y:auto;flex:1;}
+  .modal-foot{display:flex;align-items:center;justify-content:flex-end;gap:8px;padding:14px 22px;border-top:1px solid var(--line);background:var(--bg-sunken);}
+  .modal-foot-split{justify-content:space-between;}
+  .field{margin-bottom:14px;}
+  .field-row{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:14px;}
+  .field > label, .field-row > div > label{display:block;font-size:12.5px;color:var(--fg-muted);margin-bottom:5px;}
+  .field .hint{font-size:11.5px;color:var(--fg-subtle);margin-top:5px;}
+  .radio-card{display:flex;gap:10px;padding:12px;border:1px solid var(--line);border-radius:8px;cursor:pointer;align-items:flex-start;transition:.12s;}
+  .radio-card:hover{border-color:var(--line-strong);}
+  .radio-card.is-sel{border-color:var(--accent);background:var(--accent-weak);}
+  .radio-card .dot{width:16px;height:16px;border-radius:50%;border:1.5px solid var(--line-strong);margin-top:1px;flex-shrink:0;}
+  .radio-card.is-sel .dot{border-color:var(--accent);background:radial-gradient(circle,var(--accent) 40%,transparent 42%);}
+  .modal-close{position:absolute;top:14px;right:14px;width:28px;height:28px;border-radius:6px;display:grid;place-items:center;color:var(--fg-muted);cursor:pointer;}
+  .modal-close:hover{color:var(--fg);background:var(--bg-sunken);}
+  .callout{border:1px solid var(--line);border-radius:8px;padding:12px 14px;font-size:12.5px;display:flex;gap:10px;align-items:flex-start;}
+  .callout.accent{background:var(--accent-weak);border-color:transparent;color:var(--accent-ink);}
+  .callout.danger{background:var(--danger-weak);border-color:transparent;color:var(--danger);}
+  .callout.warn{background:var(--warning-weak);border-color:transparent;color:var(--warning);}
+  .reveal-key{font-family:'Geist Mono',ui-monospace,monospace;font-size:12.5px;padding:10px 12px;border:1px solid var(--line);border-radius:7px;background:var(--bg-sunken);word-break:break-all;}
+</style>
+</head>
+<body class="bg-app text-fg antialiased">
+
+<!-- ============================================================== APP SHELL ============================================================== -->
+<div id="shell" class="flex h-screen">
+
+  <!-- SIDEBAR -->
+  <aside id="sidebar" class="hidden lg:flex flex-col w-[232px] border-r border-line bg-elev shrink-0">
+    <div class="flex items-center gap-2.5 h-14 px-4 border-b border-line">
+      <div class="flame-mark"><div class="flame-spark"></div></div>
+      <div class="leading-none">
+        <div class="text-[15px] font-semibold tracking-tight">ChatForge</div>
+        <div class="text-[10.5px] text-subtle mono uppercase tracking-wider mt-0.5">acme · production</div>
+      </div>
+    </div>
+    <div class="px-3 pt-3">
+      <button onclick="openPalette()" class="w-full flex items-center gap-2 h-8 px-2.5 rounded-md border border-line bg-app text-subtle hover:text-fg hover:border-strong">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+        <span class="text-[12.5px] flex-1 text-left">Jump to…</span>
+        <span class="kbd">⌘K</span>
+      </button>
+    </div>
+    <nav id="navList" class="flex-1 overflow-y-auto px-4 py-3 space-y-5 text-[13px]"></nav>
+    <div class="m-3 card p-3">
+      <div class="flex items-center gap-2 mb-2"><span class="live-dot shrink-0"></span><span class="text-[10.5px] mono uppercase tracking-wider text-muted">Assistant live</span></div>
+      <div class="flex items-end justify-between gap-2">
+        <div class="min-w-0"><div class="text-[10.5px] text-subtle">7-day chats</div><div class="mono tnum text-[15px] font-medium leading-tight mt-0.5">8,432</div></div>
+        <svg class="shrink-0" viewBox="0 0 80 28" width="64" height="24" preserveAspectRatio="none">
+          <path class="spark-area" d="M0,22 L0,18 L10,20 L20,14 L30,16 L40,10 L50,12 L60,6 L70,9 L80,4 L80,28 L0,28 Z"/>
+          <path class="spark-line" d="M0,18 L10,20 L20,14 L30,16 L40,10 L50,12 L60,6 L70,9 L80,4"/>
+        </svg>
+      </div>
+    </div>
+  </aside>
+
+  <!-- MAIN -->
+  <main class="flex-1 flex flex-col min-w-0">
+    <header id="topbar" class="h-14 border-b border-line bg-elev flex items-center px-6 gap-4">
+      <div class="flex items-center gap-2 text-[13px]">
+        <span class="text-muted" id="crumb-parent">Operate</span>
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="text-subtle"><path d="m9 18 6-6-6-6"/></svg>
+        <span class="font-medium" id="crumb-current">Overview</span>
+      </div>
+      <div class="ml-auto flex items-center gap-2">
+        <button class="hidden md:flex items-center gap-2 h-8 px-2.5 rounded-md border border-line text-[12.5px] text-muted hover:text-fg">
+          <span class="inline-block w-1.5 h-1.5 rounded-full bg-accent"></span> Production
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="text-subtle"><path d="m6 9 6 6 6-6"/></svg>
+        </button>
+        <button onclick="toggleTheme()" class="h-8 w-8 grid place-items-center rounded-md border border-line text-muted hover:text-fg" title="Toggle theme">
+          <svg id="iconSun" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+          <svg id="iconMoon" class="hidden" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+        </button>
+        <button class="ml-1 h-8 w-8 rounded-full bg-sunken border border-line grid place-items-center text-[12px] font-medium">AC</button>
+      </div>
+    </header>
+    <div id="pageHost" class="flex-1 overflow-auto"></div>
+  </main>
+</div>
+
+<!-- Modal host -->
+<div id="modalHost"></div>
+
+<!-- Command palette -->
+<div id="palette" class="fixed inset-0 z-50 hidden">
+  <div class="absolute inset-0" style="background:rgba(10,10,9,.55);backdrop-filter:blur(4px)" onclick="closePalette()"></div>
+  <div class="relative mx-auto mt-[12vh] w-[min(620px,92vw)] card overflow-hidden shadow-2xl">
+    <div class="flex items-center gap-2 h-12 px-4 border-b border-line">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="text-subtle"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+      <input id="paletteInput" placeholder="Jump to page…" class="flex-1 bg-transparent text-[14px] outline-none placeholder:text-subtle">
+      <span class="kbd">esc</span>
+    </div>
+    <div id="paletteList" class="max-h-[60vh] overflow-y-auto py-1.5 text-[13.5px]"></div>
+  </div>
+</div>
+
+<script>
+// ====================== NAV CONFIG ======================
+const NAV = [
+  { section:'Operate', items: [
+    { id:'overview',      label:'Overview',      icon:'dashboard' },
+    { id:'conversations', label:'Conversations', icon:'chat', meta:'1.2k' },
+    { id:'convDetail',    label:'Conversation',  icon:'chat', hidden:true, parent:'Operate', crumb:'Conversation #a38f12c9' },
+    { id:'leads',         label:'Leads',         icon:'users', metaAccent:'38 new' },
+    { id:'leadReview',    label:'Lead Review',   icon:'shield', meta:'7' },
+  ]},
+  { section:'Build', items: [
+    { id:'knowledge',     label:'Knowledge',     icon:'book' },
+    { id:'knowledgeDoc',  label:'Document',      icon:'book', hidden:true, parent:'Build', crumb:'Refund policy · v4' },
+    { id:'widget',        label:'Widget',        icon:'widget' },
+    { id:'integrations',  label:'Integrations',  icon:'plug' },
+  ]},
+  { section:'Observe', items: [
+    { id:'analytics',     label:'Analytics',     icon:'chart' },
+    { id:'usage',         label:'Usage',         icon:'zap' },
+    { id:'schedulers',    label:'Schedulers',    icon:'timer' },
+  ]},
+  { section:'Admin', items: [
+    { id:'settings',      label:'Settings',      icon:'gear' },
+    { id:'apiKeys',       label:'API Keys',      icon:'key' },
+    { id:'modalGallery',  label:'Dialogs',       icon:'widget', metaAccent:'new' },
+  ]},
+  { section:'Auth', hidden:true, items: [
+    { id:'login',   label:'Sign in',     icon:'user', hidden:true, parent:'Auth', crumb:'Sign in' },
+    { id:'forgot',  label:'Forgot password', icon:'user', hidden:true, parent:'Auth', crumb:'Forgot password' },
+    { id:'reset',   label:'Reset password',  icon:'user', hidden:true, parent:'Auth', crumb:'Reset password' },
+  ]},
+];
+const ICONS = {
+  dashboard:'<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><rect width="7" height="9" x="3" y="3" rx="1"/><rect width="7" height="5" x="14" y="3" rx="1"/><rect width="7" height="9" x="14" y="12" rx="1"/><rect width="7" height="5" x="3" y="16" rx="1"/></svg>',
+  chat:     '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>',
+  users:    '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/></svg>',
+  shield:   '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/></svg>',
+  book:     '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>',
+  widget:   '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M8 2v4M16 2v4M3 10h18"/></svg>',
+  plug:     '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M12 22v-5M9 8V2M15 8V2M18 8v4a6 6 0 0 1-12 0V8z"/></svg>',
+  chart:    '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M3 3v18h18"/><path d="M18 17V9M13 17V5M8 17v-3"/></svg>',
+  zap:      '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>',
+  timer:    '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2 2M9 2h6"/></svg>',
+  gear:     '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>',
+  key:      '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="m21 2-9.6 9.6"/><circle cx="7.5" cy="15.5" r="5.5"/></svg>',
+  user:     '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>',
+};
+
+// ====================== NAV RENDER ======================
+function renderNav(){
+  const el = document.getElementById('navList');
+  el.innerHTML = NAV.filter(s=>!s.hidden).map(sec => `
+    <div>
+      <div class="text-[10.5px] mono uppercase tracking-wider text-subtle px-2 mb-1.5">${sec.section}</div>
+      <div class="space-y-0.5">
+        ${sec.items.filter(i=>!i.hidden).map(i => `
+          <a class="nav-item" data-nav="${i.id}" onclick="showPage('${i.id}')">
+            ${ICONS[i.icon]||''}
+            <span class="flex-1">${i.label}</span>
+            ${i.metaAccent ? `<span class="inline-flex items-center gap-1 text-[10.5px] mono text-accent-ink bg-accent-weak rounded px-1.5 py-0.5">${i.metaAccent}</span>`
+              : i.meta ? `<span class="text-[10.5px] mono text-subtle">${i.meta}</span>` : ''}
+          </a>`).join('')}
+      </div>
+    </div>
+  `).join('');
+}
+renderNav();
+
+// ====================== THEME ======================
+function toggleTheme(){
+  const html = document.documentElement;
+  html.classList.toggle('dark');
+  html.classList.toggle('light', !html.classList.contains('dark'));
+  document.getElementById('iconSun').classList.toggle('hidden', html.classList.contains('dark'));
+  document.getElementById('iconMoon').classList.toggle('hidden', !html.classList.contains('dark'));
+  if (typeof redrawCharts === 'function') redrawCharts();
+}
+
+// ====================== PAGE ROUTER ======================
+const META = {};
+NAV.forEach(s => s.items.forEach(i => META[i.id] = { parent: i.parent || s.section, label: i.crumb || i.label }));
+function showPage(id){
+  const host = document.getElementById('pageHost');
+  host.innerHTML = (PAGES[id] || PAGES.overview)();
+  host.scrollTo(0,0);
+  document.querySelectorAll('[data-nav]').forEach(el => el.classList.toggle('is-active', el.dataset.nav === id));
+  const m = META[id] || { parent:'', label:'' };
+  document.getElementById('crumb-parent').textContent = m.parent;
+  document.getElementById('crumb-current').textContent = m.label;
+  // auth pages hide shell chrome
+  const isAuth = ['login','forgot','reset'].includes(id);
+  document.getElementById('sidebar').classList.toggle('hidden', isAuth);
+  document.getElementById('sidebar').classList.toggle('lg:flex', !isAuth);
+  document.getElementById('topbar').classList.toggle('hidden', isAuth);
+  if (typeof redrawCharts === 'function') redrawCharts();
+}
+
+// ====================== PALETTE ======================
+function openPalette(){
+  const list = document.getElementById('paletteList');
+  const items = [];
+  NAV.forEach(sec => sec.items.forEach(i => items.push({section:sec.section, ...i})));
+  list.innerHTML = items.map(i => `
+    <button class="w-full px-4 py-2 hover:bg-sunken flex items-center gap-3 text-left" onclick="showPage('${i.id}');closePalette()">
+      <span class="w-5 h-5 rounded bg-sunken grid place-items-center text-subtle">${ICONS[i.icon]||''}</span>
+      <span class="flex-1">${i.label}</span>
+      <span class="text-[10.5px] mono text-subtle">${i.section}</span>
+    </button>
+  `).join('') + `
+    <div class="px-4 py-1.5 mt-1 text-[10.5px] mono uppercase tracking-wider text-subtle">Actions</div>
+    <button class="w-full px-4 py-2 hover:bg-sunken flex items-center gap-3" onclick="toggleTheme();closePalette()"><span class="w-5 h-5 rounded bg-sunken grid place-items-center">◐</span>Toggle light / dark</button>
+  `;
+  document.getElementById('palette').classList.remove('hidden');
+  setTimeout(()=>document.getElementById('paletteInput').focus(),30);
+}
+function closePalette(){ document.getElementById('palette').classList.add('hidden'); }
+document.addEventListener('keydown', e => {
+  if ((e.metaKey||e.ctrlKey) && e.key.toLowerCase()==='k') { e.preventDefault(); openPalette(); }
+  if (e.key==='Escape') closePalette();
+});
+
+// ====================== PAGES ======================
+const PAGES = {};
+
+// -------- helpers --------
+const pageHeader = (kicker, title, sub, right='') => `
+  <div class="px-8 pt-8 pb-5 border-b border-line">
+    <div class="flex items-end justify-between flex-wrap gap-4">
+      <div>
+        <div class="text-[11.5px] mono uppercase tracking-wider text-subtle mb-2">${kicker}</div>
+        <h1 class="text-[28px] font-semibold tracking-tight">${title}</h1>
+        ${sub?`<p class="text-[13.5px] text-muted mt-1">${sub}</p>`:''}
+      </div>
+      ${right?`<div class="flex items-center gap-2">${right}</div>`:''}
+    </div>
+  </div>`;
+
+// ================================ OVERVIEW ================================
+PAGES.overview = () => `
+<section class="page">
+  <div class="px-8 pt-8 pb-6 border-b border-line">
+    <div class="flex items-end justify-between flex-wrap gap-4">
+      <div>
+        <div class="text-[11.5px] mono uppercase tracking-wider text-subtle mb-2">Sunday · Apr 19 · 2026</div>
+        <h1 class="text-[34px] leading-[1.05] tracking-tight font-semibold">Good afternoon, Avery. <span class="text-muted">Three conversations need a human.</span></h1>
+        <p class="mt-3 text-[14px] text-muted max-w-xl">Here's what's happening across ChatForge today.</p>
+      </div>
+      <div class="flex items-center gap-2">
+        <div class="seg flex h-8 rounded-md bg-sunken border border-line p-0.5 text-[12px]">
+          <button class="is-active px-3 rounded-[5px]">Today</button>
+          <button class="px-3 rounded-[5px]">7d</button>
+          <button class="px-3 rounded-[5px]">30d</button>
+        </div>
+        <button class="btn btn-primary">+ New workflow</button>
+      </div>
+    </div>
+  </div>
+  <div class="px-8 py-6 space-y-6">
+    <!-- KPI strip -->
+    <section class="card">
+      <div class="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-5 divide-line">
+        ${[
+          {k:'Chats today', v:'1,284', sub:'of 1,088 yesterday', trend:'+18%', cls:'text-success'},
+          {k:'Avg response', v:'1.42<span class="text-[15px] text-subtle">s</span>', sub:'p50 latency', trend:'−240ms', cls:'text-success'},
+          {k:'Active visitors', v:'47', sub:'in the last hour', trend:'live', cls:'text-muted', live:true},
+          {k:'Leads today', v:'38', sub:'12 hot · 19 warm · 7 review', trend:'+27%', cls:'text-success'},
+          {k:'Handoffs open', v:'3', sub:'oldest waiting 14m', trend:'needs human', cls:'text-accent', rail:true},
+        ].map((t,i)=>`
+          <div class="p-5 ${i<4?'border-b md:border-b-0 md:border-r border-line':''} ${t.rail?'relative':''}">
+            <div class="flex items-center justify-between gap-2">
+              <div class="text-[10.5px] mono uppercase tracking-wider truncate ${t.rail?'text-accent-ink':'text-subtle'}">${t.k}</div>
+              ${t.live?'<span class="live-dot shrink-0"></span>':`<div class="text-[10.5px] mono shrink-0 ${t.cls}">${t.trend}</div>`}
+            </div>
+            <div class="mt-3 mono tnum text-[26px] font-medium leading-[1.1] ${t.rail?'text-accent-ink':''}">${t.v}</div>
+            <div class="text-[11.5px] text-subtle mt-1">${t.sub}</div>
+            ${t.rail?'<div class="absolute inset-y-0 right-0 w-[3px] bg-accent rounded-r-[10px]"></div>':''}
+          </div>`).join('')}
+      </div>
+    </section>
+    <!-- Attention + chart -->
+    <section class="grid grid-cols-12 gap-6">
+      <div class="col-span-12 xl:col-span-5 card">
+        <div class="px-5 py-3.5 border-b border-line"><div class="text-[11px] mono uppercase tracking-wider text-subtle">Needs your attention</div><div class="text-[14.5px] font-medium mt-0.5">3 items · triaged by urgency</div></div>
+        <ul class="divide-y divide-line">
+          <li class="px-5 py-3.5 rail-danger hover:bg-sunken cursor-pointer">
+            <div class="flex items-start gap-3">
+              <div class="min-w-0 flex-1">
+                <div class="text-[13.5px] font-medium">Upload endpoint returning 500</div>
+                <p class="text-[12.5px] text-muted mt-1 leading-snug">"I keep getting a 500 error when trying to upload large PDFs…"</p>
+                <div class="text-[11px] mono text-subtle mt-1.5">visitor 1d4b7f02 · 14m waiting</div>
+              </div>
+              <span class="chip chip-danger shrink-0">handoff</span>
+            </div>
+          </li>
+          <li class="px-5 py-3.5 rail-accent hover:bg-sunken cursor-pointer" onclick="showPage('convDetail')">
+            <div class="flex items-start gap-3">
+              <div class="min-w-0 flex-1">
+                <div class="text-[13.5px] font-medium">Priya Raman wants a quote</div>
+                <p class="text-[12.5px] text-muted mt-1 leading-snug">Northwind Co · 1,200 seats · Director of RevOps</p>
+                <div class="text-[11px] mono text-subtle mt-1.5">priya@northwind.co · 3m ago</div>
+              </div>
+              <span class="chip chip-accent shrink-0">hot · 92</span>
+            </div>
+          </li>
+          <li class="px-5 py-3.5 rail-warn hover:bg-sunken cursor-pointer">
+            <div class="flex items-start gap-3">
+              <div class="min-w-0 flex-1">
+                <div class="text-[13.5px] font-medium">"Do you support SSO with Okta?" — no answer</div>
+                <p class="text-[12.5px] text-muted mt-1 leading-snug">Knowledge base has no matching doc.</p>
+                <div class="text-[11px] mono text-subtle mt-1.5">confidence 0.34 · 38m ago</div>
+              </div>
+              <span class="chip chip-warn shrink-0">gap · 6×</span>
+            </div>
+          </li>
+        </ul>
+      </div>
+      <div class="col-span-12 xl:col-span-7 card p-5">
+        <div class="flex items-start justify-between gap-4 mb-2 flex-wrap">
+          <div class="min-w-0"><div class="text-[11px] mono uppercase tracking-wider text-subtle">Chats over time</div><div class="text-[14.5px] font-medium mt-1">Last 14 days</div></div>
+          <div class="seg flex h-7 rounded-md bg-sunken border border-line p-0.5 text-[11px] shrink-0">
+            <button class="is-active px-2.5 rounded-[5px]">Chats</button><button class="px-2.5 rounded-[5px]">Leads</button><button class="px-2.5 rounded-[5px]">Handoffs</button>
+          </div>
+        </div>
+        <div class="grid grid-cols-3 gap-4 mt-3 mb-4">
+          <div><div class="text-[11px] text-subtle">Total</div><div class="mono tnum text-[20px] font-medium">8,432</div></div>
+          <div><div class="text-[11px] text-subtle">Peak</div><div class="mono tnum text-[20px] font-medium">Apr 17 · 152</div></div>
+          <div><div class="text-[11px] text-subtle">Trend</div><div class="mono tnum text-[20px] font-medium text-success">+22%</div></div>
+        </div>
+        <svg data-chart="main" viewBox="0 0 900 240" width="100%" height="240" preserveAspectRatio="none"></svg>
+      </div>
+    </section>
+    <!-- Secondary: recent conversations + top questions -->
+    <section class="grid grid-cols-12 gap-6">
+      <div class="col-span-12 lg:col-span-7 card">
+        <div class="flex items-start justify-between gap-4 px-5 py-3.5 border-b border-line">
+          <div class="min-w-0"><div class="text-[11px] mono uppercase tracking-wider text-subtle">Recent conversations</div><div class="text-[14.5px] font-medium mt-1">Live stream</div></div>
+          <button class="text-[12px] text-muted hover:text-fg shrink-0 mt-1" onclick="showPage('conversations')">See all 1,284 →</button>
+        </div>
+        <table class="w-full text-[13px]"><tbody class="divide-y divide-line" id="ov-conv"></tbody></table>
+      </div>
+      <div class="col-span-12 lg:col-span-5 card">
+        <div class="px-5 py-3.5 border-b border-line"><div class="text-[11px] mono uppercase tracking-wider text-subtle">Top questions · 7d</div><div class="text-[14.5px] font-medium mt-1">What visitors keep asking</div></div>
+        <ul id="ov-q" class="py-1"></ul>
+      </div>
+    </section>
+  </div>
+</section>`;
+
+// ================================ CONVERSATIONS ================================
+PAGES.conversations = () => `
+<section class="page">
+  ${pageHeader('Inbox','Conversations','1,284 total · 47 active · 3 need a human',`
+    <div class="seg flex h-8 rounded-md bg-sunken border border-line p-0.5 text-[12px]">
+      <button class="is-active px-3 rounded-[5px]">All</button>
+      <button class="px-3 rounded-[5px]">Active <span class="mono text-subtle ml-1">47</span></button>
+      <button class="px-3 rounded-[5px]">Handoff <span class="text-accent ml-1">3</span></button>
+      <button class="px-3 rounded-[5px]">With lead</button>
+      <button class="px-3 rounded-[5px]">Ended</button>
+    </div>
+    <button class="btn btn-ghost">⚲ Filter</button>`)}
+  <div class="px-8 py-6">
+    <div class="mb-5 flex items-center gap-2 h-9 px-3 rounded-md border border-line bg-elev">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="text-subtle"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+      <input placeholder="Search by visitor, email, or message content…" class="flex-1 bg-transparent text-[13px] outline-none placeholder:text-subtle">
+      <span class="kbd">/</span>
+    </div>
+    <div class="card overflow-hidden">
+      <table class="w-full text-[13px]">
+        <thead class="bg-sunken"><tr class="text-[10.5px] mono uppercase tracking-wider text-subtle">
+          <th class="text-left font-normal px-5 py-2.5 w-8"><input type="checkbox"></th>
+          <th class="text-left font-normal py-2.5">Visitor</th><th class="text-left font-normal py-2.5">Last message</th>
+          <th class="text-left font-normal py-2.5">Flags</th><th class="text-right font-normal py-2.5">Duration</th>
+          <th class="text-right font-normal py-2.5">Msgs</th><th class="text-right font-normal px-5 py-2.5">Started</th>
+        </tr></thead>
+        <tbody id="conv-rows" class="divide-y divide-line"></tbody>
+      </table>
+      <div class="px-5 py-3 border-t border-line flex items-center justify-between text-[11.5px] text-subtle">
+        <span>Showing <span class="mono tnum">1–20</span> of <span class="mono tnum">1,284</span></span>
+        <div class="flex items-center gap-1">
+          <button class="h-7 w-7 grid place-items-center rounded-md border border-line">‹</button>
+          <button class="h-7 px-2.5 rounded-md border border-line mono tnum">1</button>
+          <button class="h-7 px-2.5 rounded-md hover:bg-sunken mono tnum">2</button>
+          <button class="h-7 px-2.5 rounded-md hover:bg-sunken mono tnum">3</button>
+          <span>…</span><button class="h-7 w-7 grid place-items-center rounded-md border border-line">›</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>`;
+
+// ================================ CONVERSATION DETAIL ================================
+PAGES.convDetail = () => `
+<section class="page">
+  <div class="px-8 pt-8 pb-5 border-b border-line">
+    <div class="flex items-start gap-4">
+      <button onclick="showPage('conversations')" class="mt-1 h-8 w-8 grid place-items-center rounded-md border border-line text-muted hover:text-fg">‹</button>
+      <div class="flex-1">
+        <div class="text-[11.5px] mono uppercase tracking-wider text-subtle mb-1">Conversation · a38f12c9</div>
+        <div class="flex items-center gap-3 flex-wrap">
+          <h1 class="text-[24px] font-semibold tracking-tight">Priya Raman · Northwind Co</h1>
+          <span class="chip chip-accent">lead · 92</span>
+          <span class="chip chip-success">active</span>
+          <span class="chip">8 messages</span><span class="chip">4m 12s</span>
+        </div>
+        <p class="text-[13.5px] text-muted mt-1"><span class="mono">priya@northwind.co</span> · widget @ /pricing · started 14:02 · 2 low-confidence replies</p>
+      </div>
+      <div class="flex items-center gap-2">
+        <button class="btn btn-ghost">Export</button>
+        <button class="btn btn-ghost">Assign</button>
+        <button class="btn btn-primary">Reply in chat</button>
+      </div>
+    </div>
+  </div>
+  <div class="px-8 py-6 grid grid-cols-12 gap-6">
+    <div class="col-span-12 lg:col-span-8 card">
+      <div class="px-5 py-3.5 border-b border-line flex items-center justify-between">
+        <div><div class="text-[11px] mono uppercase tracking-wider text-subtle">Transcript</div><div class="text-[14.5px] font-medium mt-0.5">8 messages</div></div>
+        <div class="flex items-center gap-2 text-[11.5px] text-subtle"><span class="live-dot"></span> active now</div>
+      </div>
+      <div class="p-5 space-y-4">
+        ${[
+          {r:'u',n:'Priya',t:'14:02:11',m:"Hi, we're evaluating ChatForge for our support team — about 1,200 seats. Can someone walk me through pricing?"},
+          {r:'a',n:'Assistant',t:'14:02:14 · confidence 0.91',m:"Happy to help! For 1,000+ seats we'd put you on our Enterprise plan — SSO, dedicated SLA, volume pricing. Would you like an account exec to reach out?",cites:['enterprise-pricing.md','sla-tiers.md']},
+          {r:'u',n:'Priya',t:'14:03:02',m:"Yes please. Also — do you support Okta SSO out of the box?"},
+          {r:'a',n:'Assistant',t:'14:03:04 · confidence 0.34',m:"I'm not certain — let me loop in a human who can confirm. Flagging this now.",low:true},
+        ].map(msg => `
+          <div class="flex gap-3">
+            ${msg.r==='u'
+              ? `<div class="w-7 h-7 rounded-full bg-sunken border border-line grid place-items-center text-[11px] font-medium">${msg.n[0]}</div>`
+              : `<div class="flame-mark"><div class="flame-spark"></div></div>`}
+            <div class="flex-1 min-w-0">
+              <div class="text-[11.5px] text-subtle mono mb-1">${msg.n} · ${msg.t}</div>
+              <div class="${msg.r==='u'?'bubble-user':'bubble-bot'} ${msg.low?'border-dashed':''} rounded-lg rounded-tl-sm px-3.5 py-2.5 text-[13.5px] max-w-[620px]" ${msg.low?'style=border-style:dashed':''}>${msg.m}</div>
+              ${msg.cites?`<div class="text-[11px] mono text-subtle mt-1.5 flex gap-2">${msg.cites.map(c=>`<span class="px-1.5 py-0.5 rounded bg-sunken">cited: ${c}</span>`).join('')}</div>`:''}
+              ${msg.low?`<div class="text-[11px] mono mt-1.5 flex items-center gap-2" style="color:var(--warning)">⚠ low confidence · knowledge gap detected</div>`:''}
+            </div>
+          </div>
+        `).join('')}
+      </div>
+      <div class="border-t border-line p-3 flex items-end gap-2 bg-sunken rounded-b-[10px]">
+        <textarea rows="2" placeholder="Reply as a human — the assistant will stop auto-responding…" class="flex-1 bg-transparent text-[13.5px] outline-none resize-none placeholder:text-subtle"></textarea>
+        <button class="btn btn-primary">Send ⌘↵</button>
+      </div>
+    </div>
+    <div class="col-span-12 lg:col-span-4 space-y-4">
+      <div class="card p-5">
+        <div class="lbl mb-3">Lead score</div>
+        ${[['Budget signal',28,90],['Seat volume (1,200)',24,78],['Decision maker title',22,72],['Business email',12,40],['Return visit (3×)',6,20]].map(([l,v,pct])=>`
+          <div class="mb-2.5"><div class="flex justify-between text-[12px]"><span>${l}</span><span class="mono">+${v}</span></div><div class="h-1.5 bg-sunken rounded-full mt-1 overflow-hidden"><div class="h-full bg-accent" style="width:${pct}%"></div></div></div>
+        `).join('')}
+        <div class="mt-3 pt-3 border-t border-line flex items-baseline justify-between"><span class="text-[12px] text-muted">Total</span><span class="mono tnum text-[22px] font-medium text-accent-ink">92 <span class="text-[12px] text-subtle">/ 100</span></span></div>
+      </div>
+      <div class="card p-5">
+        <div class="lbl mb-3">Enrichment</div>
+        <dl class="text-[13px] grid grid-cols-[auto,1fr] gap-x-4 gap-y-2">
+          <dt class="text-subtle">Company</dt><dd class="mono">Northwind Co</dd>
+          <dt class="text-subtle">Employees</dt><dd class="mono tnum">1,200</dd>
+          <dt class="text-subtle">Industry</dt><dd>B2B SaaS · RevOps</dd>
+          <dt class="text-subtle">Location</dt><dd>San Francisco, CA</dd>
+          <dt class="text-subtle">Stack</dt><dd class="flex flex-wrap gap-1">${['Salesforce','Okta','Segment'].map(s=>`<span class="text-[10.5px] mono px-1.5 py-0.5 rounded bg-sunken">${s}</span>`).join('')}</dd>
+          <dt class="text-subtle">Source</dt><dd>Organic · /pricing</dd>
+        </dl>
+      </div>
+      <div class="card p-5">
+        <div class="lbl mb-3">Activity</div>
+        <ol class="relative border-l border-line ml-1 space-y-3 text-[12.5px]">
+          ${[['Asked about Okta SSO','2m ago',true],['Captured lead','3m ago'],['Viewed /pricing','12m ago'],['First visit','3 days ago']].map(([l,t,active])=>`
+            <li class="pl-3.5 relative"><span class="absolute -left-[5px] top-1 w-2.5 h-2.5 rounded-full ${active?'bg-accent':'bg-sunken border border-line'}"></span><div>${l} · <span class="text-subtle">${t}</span></div></li>
+          `).join('')}
+        </ol>
+      </div>
+    </div>
+  </div>
+</section>`;
+
+// ================================ LEADS ================================
+PAGES.leads = () => `
+<section class="page">
+  ${pageHeader('Pipeline','Leads','412 total · 38 captured today · 7 pending review',`
+    <button class="btn btn-ghost">Export CSV</button><button class="btn btn-primary">+ Manual lead</button>`)}
+  <div class="px-8 py-6 space-y-6">
+    <section class="grid grid-cols-2 md:grid-cols-5 gap-3">
+      ${[
+        {k:'Total',v:'412',s:'last 30d'},
+        {k:'Actionable',v:'184',s:'ready to contact',accent:true},
+        {k:'Hot (80+)',v:'47',s:'≥ 80 score'},
+        {k:'Review pending',v:'7',s:'needs triage'},
+        {k:'Dead webhooks',v:'2',s:'retry exhausted', danger:true},
+      ].map(t=>`
+        <div class="card p-4 ${t.accent?'relative':''}">
+          <div class="lbl">${t.k}</div>
+          <div class="mono tnum text-[24px] font-medium mt-1 ${t.danger?'text-[color:var(--danger)]':''} ${t.accent?'text-accent-ink':''}">${t.v}</div>
+          <div class="text-[11.5px] text-subtle">${t.s}</div>
+          ${t.accent?'<div class="absolute inset-y-0 right-0 w-[3px] bg-accent rounded-r-[10px]"></div>':''}
+        </div>`).join('')}
+    </section>
+    <div class="flex items-center gap-2">
+      <div class="seg flex h-8 rounded-md bg-sunken border border-line p-0.5 text-[12px]">
+        ${['All','Warm','Contact','Customer','B2B','Rejected'].map((l,i)=>`<button class="${i===0?'is-active':''} px-3 rounded-[5px]">${l}</button>`).join('')}
+      </div>
+      <div class="ml-auto flex items-center gap-2 h-9 px-3 rounded-md border border-line bg-elev w-[300px]">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="text-subtle"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+        <input placeholder="Search leads…" class="flex-1 bg-transparent text-[13px] outline-none placeholder:text-subtle">
+      </div>
+    </div>
+    <div class="card overflow-hidden">
+      <table class="w-full text-[13px]"><thead class="bg-sunken"><tr class="text-[10.5px] mono uppercase tracking-wider text-subtle">
+        <th class="text-left font-normal px-5 py-2.5 w-8"><input type="checkbox"></th>
+        <th class="text-left font-normal py-2.5">Lead</th>
+        <th class="text-left font-normal py-2.5">Interest</th>
+        <th class="text-left font-normal py-2.5">Type</th>
+        <th class="text-left font-normal py-2.5">Priority</th>
+        <th class="text-left font-normal py-2.5">Score</th>
+        <th class="text-left font-normal py-2.5">Webhook</th>
+        <th class="text-right font-normal px-5 py-2.5">Captured</th>
+      </tr></thead><tbody id="leads-rows" class="divide-y divide-line"></tbody></table>
+    </div>
+  </div>
+</section>`;
+
+// ================================ LEAD REVIEW ================================
+PAGES.leadReview = () => `
+<section class="page">
+  ${pageHeader('Triage','Lead Review','7 leads need a human decision before handoff',`
+    <button class="btn btn-ghost">↻ Refresh</button>`)}
+  <div class="px-8 py-6 grid grid-cols-12 gap-6">
+    <aside class="col-span-12 lg:col-span-3 space-y-3">
+      <div class="card overflow-hidden">
+        <div class="px-4 py-3 border-b border-line flex items-center justify-between"><div class="lbl">Queue</div><span class="chip">7</span></div>
+        <ul id="review-queue" class="divide-y divide-line"></ul>
+      </div>
+    </aside>
+    <div class="col-span-12 lg:col-span-9 space-y-4">
+      <div class="card p-6">
+        <div class="flex items-start justify-between gap-4">
+          <div>
+            <div class="lbl mb-1">Reviewing · 1 of 7</div>
+            <h2 class="text-[22px] font-semibold tracking-tight">Mika Tanaka <span class="text-muted font-normal text-[16px]">· Fabricate.io</span></h2>
+            <p class="text-[13.5px] text-muted mt-1"><span class="mono">mika.t@fabricate.io</span> · asked about integrations · 42m ago</p>
+          </div>
+          <div class="flex items-center gap-2">
+            <button class="btn btn-ghost">↶ Skip</button>
+            <button class="btn btn-ghost" style="border-color:var(--danger);color:var(--danger)">✕ Reject</button>
+            <button class="btn btn-accent">✓ Approve as Warm</button>
+          </div>
+        </div>
+        <div class="mt-5 grid grid-cols-3 gap-4">
+          <div class="card p-4"><div class="lbl">Score</div><div class="mono tnum text-[28px] font-medium mt-1 text-accent-ink">58</div><div class="text-[11.5px] text-subtle">mid · review recommended</div></div>
+          <div class="card p-4"><div class="lbl">Category guess</div><div class="text-[15px] font-medium mt-1">Warm</div><div class="text-[11.5px] text-subtle">confidence 0.72</div></div>
+          <div class="card p-4"><div class="lbl">Signals</div><div class="text-[15px] font-medium mt-1">5 captured</div><div class="text-[11.5px] text-subtle">company, email, interest…</div></div>
+        </div>
+      </div>
+      <div class="card p-6">
+        <div class="lbl mb-3">Score breakdown</div>
+        ${[['Business email (fabricate.io)',18,60],['Interest keyword "integrations"',14,47],['First-time visitor',10,33],['Mobile session',8,27],['No budget signal',8,27]].map(([l,v,p])=>`
+          <div class="mb-3"><div class="flex justify-between text-[12.5px]"><span>${l}</span><span class="mono">+${v}</span></div><div class="h-1.5 bg-sunken rounded-full mt-1 overflow-hidden"><div class="h-full bg-accent" style="width:${p}%"></div></div></div>`).join('')}
+      </div>
+      <div class="card p-6">
+        <div class="lbl mb-3">Transcript excerpt</div>
+        <div class="space-y-3 text-[13.5px]">
+          <div class="bubble-user rounded-lg rounded-tl-sm px-3.5 py-2.5 max-w-[640px]">Do you integrate with Segment?</div>
+          <div class="bubble-bot rounded-lg rounded-tl-sm px-3.5 py-2.5 max-w-[640px]">Yes — Segment is supported via our Events API. Want me to share the docs?</div>
+          <div class="bubble-user rounded-lg rounded-tl-sm px-3.5 py-2.5 max-w-[640px]">Sure. Also, do you have a sales contact?</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>`;
+
+// ================================ KNOWLEDGE ================================
+PAGES.knowledge = () => `
+<section class="page">
+  ${pageHeader('Content','Knowledge Base','48 documents · 312 chunks indexed · 3 failed',`
+    <button class="btn btn-ghost">↻ Resync</button><button class="btn btn-primary">+ Add document</button>`)}
+  <div class="px-8 py-6 space-y-6">
+    <section class="grid grid-cols-2 md:grid-cols-4 gap-3">
+      ${[
+        {k:'Documents',v:'48',s:'across 4 types'},
+        {k:'Chunks',v:'312',s:'embedded'},
+        {k:'Failed',v:'3',s:'need retry',danger:true},
+        {k:'Coverage',v:'87%',s:'questions matched last 7d'},
+      ].map(t=>`<div class="card p-4"><div class="lbl">${t.k}</div><div class="mono tnum text-[24px] font-medium mt-1 ${t.danger?'text-[color:var(--danger)]':''}">${t.v}</div><div class="text-[11.5px] text-subtle">${t.s}</div></div>`).join('')}
+    </section>
+    <div class="flex items-center gap-2">
+      <div class="seg flex h-8 rounded-md bg-sunken border border-line p-0.5 text-[12px]">
+        ${['All','FAQ','Policy','Product','Custom'].map((l,i)=>`<button class="${i===0?'is-active':''} px-3 rounded-[5px]">${l}</button>`).join('')}
+      </div>
+      <div class="ml-auto flex items-center gap-2 h-9 px-3 rounded-md border border-line bg-elev w-[300px]">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="text-subtle"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+        <input placeholder="Search docs…" class="flex-1 bg-transparent text-[13px] outline-none placeholder:text-subtle">
+      </div>
+    </div>
+    <div class="card overflow-hidden">
+      <table class="w-full text-[13px]"><thead class="bg-sunken"><tr class="text-[10.5px] mono uppercase tracking-wider text-subtle">
+        <th class="text-left font-normal px-5 py-2.5">Title</th>
+        <th class="text-left font-normal py-2.5">Type</th>
+        <th class="text-left font-normal py-2.5">Status</th>
+        <th class="text-right font-normal py-2.5">Chunks</th>
+        <th class="text-right font-normal py-2.5">Hits · 7d</th>
+        <th class="text-right font-normal py-2.5">Confidence</th>
+        <th class="text-right font-normal px-5 py-2.5">Updated</th>
+      </tr></thead><tbody id="kb-rows" class="divide-y divide-line"></tbody></table>
+    </div>
+    <div class="card p-5">
+      <div class="flex items-center justify-between mb-3"><div><div class="lbl">Gaps · knowledge not covered</div><div class="text-[14px] font-medium mt-0.5">Questions the assistant struggles with</div></div></div>
+      <ul class="divide-y divide-line text-[13px]">
+        ${[['Do you support SSO with Okta?',6,'0.34'],['Can I export conversations as JSON?',4,'0.41'],['Does pricing include volume discounts for non-profits?',3,'0.38']].map(([q,n,c])=>`
+          <li class="py-2.5 flex items-center gap-3"><span class="flex-1">${q}</span><span class="mono tnum text-subtle">${n}× asked</span><span class="chip chip-warn">confidence ${c}</span><button class="btn btn-ghost">Create doc</button></li>`).join('')}
+      </ul>
+    </div>
+  </div>
+</section>`;
+
+// ================================ KNOWLEDGE DETAIL ================================
+PAGES.knowledgeDoc = () => `
+<section class="page">
+  <div class="px-8 pt-8 pb-5 border-b border-line">
+    <div class="flex items-start gap-4">
+      <button onclick="showPage('knowledge')" class="mt-1 h-8 w-8 grid place-items-center rounded-md border border-line text-muted hover:text-fg">‹</button>
+      <div class="flex-1">
+        <div class="lbl mb-1">Document · kb_d14f · Policy</div>
+        <div class="flex items-center gap-3 flex-wrap"><h1 class="text-[24px] font-semibold tracking-tight">Refund policy</h1><span class="chip chip-success">indexed</span><span class="chip">v4 · 12 chunks</span></div>
+        <p class="text-[13.5px] text-muted mt-1">Source: manually added · updated 2h ago by Avery Chen</p>
+      </div>
+      <div class="flex items-center gap-2"><button class="btn btn-ghost">⎘ Duplicate</button><button class="btn btn-ghost" style="border-color:var(--danger);color:var(--danger)">Delete</button><button class="btn btn-primary">✎ Edit</button></div>
+    </div>
+  </div>
+  <div class="px-8 py-6 grid grid-cols-12 gap-6">
+    <div class="col-span-12 lg:col-span-8 card p-6">
+      <div class="lbl mb-3">Source content</div>
+      <article class="text-[14px] leading-relaxed space-y-3 max-w-[70ch]">
+        <p><span class="bg-accent-weak px-1 rounded">We offer a 30-day refund window</span> for any annual subscription, starting from the date of first payment. Refunds for monthly plans are pro-rated to the remaining period.</p>
+        <p>To request a refund, reach out to <span class="mono">billing@chatforge.io</span> with your tenant slug and invoice ID. Requests are processed within 5 business days.</p>
+        <p>Refunds are issued to the original payment method. We cannot issue refunds to alternate cards, bank accounts, or methods that differ from the original charge.</p>
+        <p>Enterprise contracts follow the refund terms in their signed MSA.</p>
+      </article>
+      <div class="mt-6 pt-5 border-t border-line">
+        <div class="lbl mb-3">Chunk map · 12 chunks</div>
+        <div class="flex flex-wrap gap-1.5">
+          ${Array.from({length:12},(_,i)=>{
+            const widths=[22,18,26,14,20,18,24,16,22,18,20,16]; const colors=[0,1,2,0,1,2,0,1,2,0,1,2];
+            const stops=['var(--accent)','#c25211','#e7b872'];
+            return `<span class="h-6 rounded-md text-[10.5px] mono grid place-items-center px-2" style="width:${widths[i]*4}px;background:${stops[colors[i]]};color:#fff">#${i+1}</span>`;
+          }).join('')}
+        </div>
+      </div>
+    </div>
+    <div class="col-span-12 lg:col-span-4 space-y-4">
+      <div class="card p-5"><div class="lbl mb-3">Performance · 7d</div>
+        <div class="grid grid-cols-2 gap-3">
+          <div><div class="text-[11px] text-subtle">Hits</div><div class="mono tnum text-[22px] font-medium">84</div></div>
+          <div><div class="text-[11px] text-subtle">Avg confidence</div><div class="mono tnum text-[22px] font-medium">0.82</div></div>
+          <div><div class="text-[11px] text-subtle">Cited in</div><div class="mono tnum text-[22px] font-medium">41</div></div>
+          <div><div class="text-[11px] text-subtle">Feedback</div><div class="mono tnum text-[22px] font-medium text-success">+12</div></div>
+        </div>
+      </div>
+      <div class="card p-5"><div class="lbl mb-3">Top questions matched</div>
+        <ul class="text-[13px] space-y-2">${['Can I get a refund?','What is your refund window?','Are monthly plans refundable?'].map(q=>`<li class="flex items-center gap-2"><span class="flex-1 truncate">${q}</span><span class="chip chip-success">high</span></li>`).join('')}</ul>
+      </div>
+      <div class="card p-5"><div class="lbl mb-3">Metadata</div>
+        <dl class="text-[13px] grid grid-cols-[auto,1fr] gap-x-4 gap-y-2">
+          <dt class="text-subtle">ID</dt><dd class="mono">kb_d14f</dd>
+          <dt class="text-subtle">Type</dt><dd>Policy</dd>
+          <dt class="text-subtle">Version</dt><dd>v4</dd>
+          <dt class="text-subtle">Language</dt><dd>English</dd>
+          <dt class="text-subtle">Tokens</dt><dd class="mono tnum">1,284</dd>
+        </dl>
+      </div>
+    </div>
+  </div>
+</section>`;
+
+// ================================ WIDGET CONFIG ================================
+PAGES.widget = () => `
+<section class="page">
+  ${pageHeader('Appearance','Widget','Tune how your assistant looks and behaves on your site',`
+    <button class="btn btn-ghost">↺ Revert</button><button class="btn btn-primary">Save changes</button>`)}
+  <div class="px-8 py-6 grid grid-cols-12 gap-6">
+    <div class="col-span-12 lg:col-span-7 space-y-4">
+      <div class="card p-6">
+        <div class="lbl mb-4">Identity</div>
+        <div class="grid grid-cols-2 gap-4">
+          <div><label class="text-[12.5px] text-muted">Bot name</label><input class="input mt-1" value="Forge"/></div>
+          <div><label class="text-[12.5px] text-muted">Company</label><input class="input mt-1" value="Acme Supply"/></div>
+          <div class="col-span-2"><label class="text-[12.5px] text-muted">Welcome message</label>
+            <textarea rows="2" class="input mt-1" style="height:auto;padding:8px 10px">Hi! I'm Forge. Ask me anything about Acme Supply — orders, pricing, or sizing.</textarea>
+            <div class="text-[11px] text-subtle mt-1">87 / 140 characters</div>
+          </div>
+        </div>
+      </div>
+      <div class="card p-6">
+        <div class="lbl mb-4">Appearance</div>
+        <div class="grid grid-cols-2 gap-4">
+          <div><label class="text-[12.5px] text-muted">Primary color</label>
+            <div class="flex gap-1.5 mt-1">${['#e56a1a','#4F46E5','#0EA5E9','#10B981','#111827','#EC4899'].map((c,i)=>`<button class="w-8 h-8 rounded-md border border-line ${i===0?'ring-2 ring-offset-2':''}" style="background:${c};--tw-ring-color:var(--accent)"></button>`).join('')}</div>
+          </div>
+          <div><label class="text-[12.5px] text-muted">Mode</label>
+            <div class="seg flex h-9 mt-1 rounded-md bg-sunken border border-line p-0.5 text-[12px]"><button class="px-3 rounded-[5px]">Light</button><button class="is-active px-3 rounded-[5px]">Auto</button><button class="px-3 rounded-[5px]">Dark</button></div>
+          </div>
+          <div><label class="text-[12.5px] text-muted">Font</label><select class="input mt-1"><option>System Default</option><option>Geist</option><option>Inter</option></select></div>
+          <div><label class="text-[12.5px] text-muted">Radius</label><input class="input mt-1" value="12px"/></div>
+        </div>
+      </div>
+      <div class="card p-6">
+        <div class="lbl mb-4">Quick actions</div>
+        <ul class="space-y-2">${['Track my order','Store hours','Return an item'].map((q,i)=>`
+          <li class="flex items-center gap-2 border border-line rounded-md px-3 py-2">
+            <span class="text-subtle mono text-[11px]">${i+1}</span><span class="flex-1 text-[13px]">${q}</span>
+            <button class="text-subtle hover:text-fg">✕</button>
+          </li>`).join('')}</ul>
+        <button class="mt-3 btn btn-ghost">+ Add quick action</button>
+      </div>
+      <div class="card p-6">
+        <div class="flex items-center justify-between mb-3"><div><div class="lbl">Proactive message</div><div class="text-[13px] mt-1">Open the widget after a delay with a custom message</div></div><div class="tog on" onclick="this.classList.toggle('on')"></div></div>
+        <input class="input" value="Need help finding something? I'm right here."/>
+        <div class="text-[11px] text-subtle mt-2">Delay · <span class="mono">15s</span></div>
+      </div>
+      <div class="card p-6">
+        <div class="lbl mb-3">Embed snippet</div>
+        <pre class="bg-sunken border border-line rounded-md p-3 text-[12px] mono overflow-x-auto"><span class="text-subtle">&lt;!-- ChatForge widget --&gt;</span>
+&lt;script async src="https://cdn.chatforge.io/widget.js"
+  data-key="pk_live_a8f…7c2"
+  data-tenant="acme"&gt;&lt;/script&gt;</pre>
+        <div class="mt-2 flex gap-2"><button class="btn btn-ghost">⎘ Copy</button><button class="btn btn-ghost">↗ Preview in new tab</button></div>
+      </div>
+    </div>
+    <!-- Live preview -->
+    <div class="col-span-12 lg:col-span-5">
+      <div class="sticky top-6">
+        <div class="lbl mb-2">Live preview</div>
+        <div class="card overflow-hidden relative" style="height:540px;background:linear-gradient(180deg,var(--bg-sunken),var(--bg))">
+          <div class="stripes absolute inset-0 opacity-30"></div>
+          <div class="absolute top-3 left-3 text-[11px] mono text-subtle">acme-supply.com/pricing</div>
+          <!-- widget mock -->
+          <div class="absolute right-5 bottom-5 w-[320px] card overflow-hidden" style="box-shadow:0 20px 60px rgba(0,0,0,.12)">
+            <div class="flex items-center gap-2 p-3 border-b border-line" style="background:var(--accent);color:#fff">
+              <div class="w-8 h-8 rounded-full bg-white/20 grid place-items-center text-[14px] font-semibold">F</div>
+              <div><div class="text-[13px] font-semibold">Forge · Acme Supply</div><div class="text-[10.5px] opacity-80">online · replies instantly</div></div>
+              <button class="ml-auto opacity-80">✕</button>
+            </div>
+            <div class="p-3 space-y-2.5 text-[13px] h-[320px] overflow-y-auto">
+              <div class="bubble-bot max-w-[80%] px-3 py-2 rounded-lg rounded-tl-sm">Hi! I'm Forge. Ask me anything about Acme Supply — orders, pricing, or sizing.</div>
+              <div class="flex flex-wrap gap-1.5">${['Track my order','Store hours','Return an item'].map(q=>`<button class="text-[11.5px] px-2.5 py-1 rounded-full border border-line hover:bg-sunken">${q}</button>`).join('')}</div>
+              <div class="bubble-user max-w-[80%] px-3 py-2 rounded-lg rounded-tr-sm ml-auto" style="background:var(--accent-weak);color:var(--accent-ink);border-color:transparent">How much is shipping to Canada?</div>
+              <div class="bubble-bot max-w-[80%] px-3 py-2 rounded-lg rounded-tl-sm">Shipping to Canada is $12 flat for orders under $150, and free above that.</div>
+            </div>
+            <div class="p-2 border-t border-line flex items-center gap-2"><input class="flex-1 bg-transparent text-[13px] outline-none px-2" placeholder="Message Forge…"><button class="btn btn-accent h-7 px-2.5">Send</button></div>
+          </div>
+          <div class="absolute right-5 bottom-5 w-12 h-12 rounded-full bg-accent grid place-items-center text-white shadow-lg" style="display:none">💬</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>`;
+
+// ================================ INTEGRATIONS ================================
+PAGES.integrations = () => `
+<section class="page">
+  ${pageHeader('Connect','Integrations','Wire ChatForge into the tools your team already uses')}
+  <div class="px-8 py-6 space-y-6">
+    <section class="card p-5">
+      <div class="flex items-start gap-5">
+        <div class="w-14 h-14 rounded-lg grid place-items-center text-[22px]" style="background:#96588a;color:#fff">🛍️</div>
+        <div class="flex-1">
+          <div class="flex items-center gap-3 flex-wrap"><h2 class="text-[18px] font-semibold">WooCommerce</h2><span class="chip chip-success">connected</span></div>
+          <p class="text-[13.5px] text-muted mt-1">Sync 1,284 products from <span class="mono">acme-supply.com</span> · last sync 2m ago</p>
+          <div class="grid grid-cols-4 gap-4 mt-4">
+            <div><div class="text-[11px] text-subtle">Products</div><div class="mono tnum text-[18px]">1,284</div></div>
+            <div><div class="text-[11px] text-subtle">Orders/day</div><div class="mono tnum text-[18px]">47</div></div>
+            <div><div class="text-[11px] text-subtle">Last sync</div><div class="mono tnum text-[18px]">2m ago</div></div>
+            <div><div class="text-[11px] text-subtle">Status</div><div class="text-[14px] text-success">Healthy</div></div>
+          </div>
+        </div>
+        <div class="flex flex-col gap-2"><button class="btn btn-ghost">↻ Resync</button><button class="btn btn-ghost">⚙ Configure</button><button class="btn btn-ghost" style="color:var(--danger)">Disconnect</button></div>
+      </div>
+    </section>
+    <section>
+      <div class="lbl mb-3">Available integrations</div>
+      <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+        ${[
+          {n:'Shopify',d:'Sync products, orders, customers',c:'#95BF47',e:'🛒'},
+          {n:'HubSpot',d:'Push leads as contacts & deals',c:'#FF7A59',e:'🧲'},
+          {n:'Salesforce',d:'CRM leads + opportunities',c:'#00A1E0',e:'☁'},
+          {n:'Slack',d:'Handoff notifications & replies',c:'#4A154B',e:'#'},
+          {n:'Zendesk',d:'Escalate to support tickets',c:'#03363D',e:'🎫'},
+          {n:'Webhook',d:'Custom POST on lead events',c:'var(--fg)',e:'⚡'},
+        ].map(i=>`
+          <div class="card p-5 flex flex-col gap-3">
+            <div class="flex items-start justify-between">
+              <div class="w-10 h-10 rounded-md grid place-items-center text-[16px]" style="background:${i.c};color:#fff">${i.e}</div>
+              <span class="chip">not connected</span>
+            </div>
+            <div><div class="text-[15px] font-semibold">${i.n}</div><div class="text-[12.5px] text-muted mt-0.5">${i.d}</div></div>
+            <button class="btn btn-ghost mt-auto self-start">Connect →</button>
+          </div>`).join('')}
+      </div>
+    </section>
+    <section class="card p-5">
+      <div class="flex items-center justify-between mb-3"><div><div class="lbl">Webhook deliveries · last 24h</div><div class="text-[14px] font-medium mt-0.5">98.4% success</div></div><button class="btn btn-ghost">View all</button></div>
+      <div class="h-8 flex overflow-hidden rounded border border-line">
+        ${Array.from({length:48},(_,i)=>{const bad=[3,22,39].includes(i);return `<span class="flex-1" style="background:${bad?'var(--danger)':'var(--success)'};opacity:${bad?1:.55}" title="${i}:00"></span>`;}).join('')}
+      </div>
+      <div class="flex items-center justify-between text-[11px] mono text-subtle mt-1"><span>00:00</span><span>12:00</span><span>23:59</span></div>
+    </section>
+  </div>
+</section>`;
+
+// ================================ ANALYTICS ================================
+PAGES.analytics = () => `
+<section class="page">
+  ${pageHeader('Observe','Analytics','Behavior, content, and outcomes — last 30 days',`
+    <div class="seg flex h-8 rounded-md bg-sunken border border-line p-0.5 text-[12px]"><button class="px-3 rounded-[5px]">7d</button><button class="is-active px-3 rounded-[5px]">30d</button><button class="px-3 rounded-[5px]">90d</button></div>
+    <button class="btn btn-ghost">⬇ Export CSV</button>`)}
+  <div class="px-8 py-6 space-y-6">
+    <section class="grid grid-cols-2 md:grid-cols-4 gap-3">
+      ${[['Total chats','8,432','+22%'],['Unique visitors','5,118','+14%'],['Avg session','3m 42s','+0:18'],['Deflection rate','71%','+4%']].map(([k,v,t])=>`
+        <div class="card p-4"><div class="lbl">${k}</div><div class="mono tnum text-[24px] font-medium mt-1">${v}</div><div class="text-[11.5px] text-success mono">${t}</div></div>`).join('')}
+    </section>
+    <section class="card p-5">
+      <div class="flex items-start justify-between mb-2"><div><div class="lbl">Chats over time</div><div class="text-[14.5px] font-medium mt-0.5">Daily volume · 30 days</div></div></div>
+      <svg data-chart="analytics" viewBox="0 0 1200 260" width="100%" height="260" preserveAspectRatio="none"></svg>
+    </section>
+    <section class="grid grid-cols-12 gap-6">
+      <div class="col-span-12 lg:col-span-7 card p-5">
+        <div class="lbl mb-3">Busiest hours · local</div>
+        <div class="flex items-end gap-1 h-48">
+          ${Array.from({length:24},(_,h)=>{
+            const v=[3,2,1,1,1,2,4,9,22,48,72,88,94,81,76,82,68,52,36,24,18,11,7,5][h];
+            return `<div class="flex-1 flex flex-col items-center gap-1"><div class="w-full rounded-t" style="height:${v}%;background:${h>=9&&h<=14?'var(--accent)':'var(--line-strong)'}"></div></div>`;
+          }).join('')}
+        </div>
+        <div class="flex justify-between text-[10.5px] mono text-subtle mt-2"><span>00</span><span>06</span><span>12</span><span>18</span><span>23</span></div>
+      </div>
+      <div class="col-span-12 lg:col-span-5 card p-5">
+        <div class="lbl mb-3">Top keywords · 30d</div>
+        <ul id="kw-list" class="space-y-2"></ul>
+      </div>
+    </section>
+    <section class="grid grid-cols-12 gap-6">
+      <div class="col-span-12 lg:col-span-6 card p-5">
+        <div class="lbl mb-3">Conversion funnel</div>
+        ${[['Widget opened',12800,100,'var(--line-strong)'],['First message sent',9420,73,'var(--fg)'],['Multi-turn (3+)',6180,48,'var(--fg)'],['Lead captured',412,3.2,'var(--accent)']].map(([l,n,p,c])=>`
+          <div class="mb-3"><div class="flex justify-between text-[12.5px]"><span>${l}</span><span class="mono tnum text-subtle">${n.toLocaleString()} · ${p}%</span></div><div class="h-2 bg-sunken rounded-full mt-1 overflow-hidden"><div class="h-full" style="width:${p}%;background:${c}"></div></div></div>`).join('')}
+      </div>
+      <div class="col-span-12 lg:col-span-6 card p-5">
+        <div class="lbl mb-3">Answer quality</div>
+        <div class="grid grid-cols-3 gap-3">
+          <div class="card p-3 text-center"><div class="mono tnum text-[22px] font-medium text-success">82%</div><div class="text-[11px] text-subtle">high confidence</div></div>
+          <div class="card p-3 text-center"><div class="mono tnum text-[22px] font-medium" style="color:var(--warning)">14%</div><div class="text-[11px] text-subtle">low confidence</div></div>
+          <div class="card p-3 text-center"><div class="mono tnum text-[22px] font-medium" style="color:var(--danger)">4%</div><div class="text-[11px] text-subtle">escalated</div></div>
+        </div>
+        <div class="mt-4 lbl">Feedback</div>
+        <div class="mt-1 flex items-end gap-3"><div class="flex-1"><div class="text-[11px] text-subtle">👍 positive</div><div class="mono tnum text-[22px] text-success">1,284</div></div><div class="flex-1"><div class="text-[11px] text-subtle">👎 negative</div><div class="mono tnum text-[22px]" style="color:var(--danger)">48</div></div></div>
+      </div>
+    </section>
+  </div>
+</section>`;
+
+// ================================ USAGE ================================
+PAGES.usage = () => `
+<section class="page">
+  ${pageHeader('Billing','Usage','Tokens, messages, and spend — this billing cycle',`
+    <button class="btn btn-ghost">⬇ Export</button>`)}
+  <div class="px-8 py-6 space-y-6">
+    <section class="card p-5">
+      <div class="flex items-start justify-between gap-4">
+        <div>
+          <div class="lbl">Current cycle · Apr 1 – Apr 30</div>
+          <div class="text-[28px] font-semibold tracking-tight mono tnum mt-1">$142.<span class="text-[18px] text-subtle">68</span></div>
+          <div class="text-[12.5px] text-muted">projected · $198.40 by month end</div>
+        </div>
+        <div class="w-full max-w-[400px]">
+          <div class="flex items-center justify-between text-[11.5px] text-subtle mb-1"><span>$0</span><span>plan limit · $500</span></div>
+          <div class="h-3 bg-sunken rounded-full overflow-hidden"><div class="h-full bg-accent" style="width:28.5%"></div></div>
+          <div class="text-[11.5px] text-subtle mt-1">28.5% used · 12 days in cycle</div>
+        </div>
+      </div>
+    </section>
+    <section class="grid grid-cols-2 md:grid-cols-4 gap-3">
+      ${[['Messages (30d)','42,108','mono tnum'],['Tokens (30d)','18.4M','mono tnum'],['Storage','3.2 GB','mono tnum'],['API calls','128,402','mono tnum']].map(([k,v])=>`
+        <div class="card p-4"><div class="lbl">${k}</div><div class="mono tnum text-[24px] font-medium mt-1">${v}</div></div>`).join('')}
+    </section>
+    <section class="card p-5">
+      <div class="flex items-start justify-between mb-2"><div><div class="lbl">Tokens per day</div><div class="text-[14.5px] font-medium mt-0.5">Input vs output · 30d</div></div><div class="flex items-center gap-3 text-[11.5px] text-muted"><span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded" style="background:var(--fg)"></span>input</span><span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded" style="background:var(--accent)"></span>output</span></div></div>
+      <div class="flex items-end gap-[2px] h-48">
+        ${Array.from({length:30},(_,i)=>{
+          const h1=30+Math.floor(Math.sin(i/3)*20+Math.random()*15);const h2=20+Math.floor(Math.sin(i/4)*15+Math.random()*10);
+          return `<div class="flex-1 flex flex-col-reverse"><div style="height:${h1}%;background:var(--fg);border-top-left-radius:2px;border-top-right-radius:2px"></div><div style="height:${h2}%;background:var(--accent)"></div></div>`;
+        }).join('')}
+      </div>
+      <div class="flex justify-between text-[10.5px] mono text-subtle mt-2"><span>Apr 1</span><span>Apr 15</span><span>Apr 30</span></div>
+    </section>
+    <section class="card overflow-hidden">
+      <div class="px-5 py-3.5 border-b border-line flex items-center justify-between"><div><div class="lbl">Daily breakdown</div><div class="text-[14.5px] font-medium mt-0.5">Last 14 days</div></div></div>
+      <table class="w-full text-[13px]"><thead class="bg-sunken"><tr class="text-[10.5px] mono uppercase tracking-wider text-subtle">
+        <th class="text-left font-normal px-5 py-2.5">Date</th><th class="text-right font-normal py-2.5">Messages</th>
+        <th class="text-right font-normal py-2.5">Input tokens</th><th class="text-right font-normal py-2.5">Output tokens</th>
+        <th class="text-right font-normal py-2.5">Est. cost</th><th class="text-right font-normal px-5 py-2.5">% vs avg</th>
+      </tr></thead><tbody id="usage-rows" class="divide-y divide-line"></tbody></table>
+    </section>
+  </div>
+</section>`;
+
+// ================================ SCHEDULERS ================================
+PAGES.schedulers = () => `
+<section class="page">
+  ${pageHeader('Operate','Schedulers','Background jobs, retries, and queues',`<button class="btn btn-ghost">↻ Refresh</button>`)}
+  <div class="px-8 py-6 space-y-6">
+    <section class="grid grid-cols-2 md:grid-cols-4 gap-3">
+      ${[['Waiting','12',''],['Active','3','running'],['Failed (24h)','2','needs attention'],['Dead letters','0','none']].map(([k,v,s])=>`<div class="card p-4"><div class="lbl">${k}</div><div class="mono tnum text-[24px] font-medium mt-1">${v}</div><div class="text-[11.5px] text-subtle">${s}</div></div>`).join('')}
+    </section>
+    <div class="card overflow-hidden">
+      <table class="w-full text-[13px]"><thead class="bg-sunken"><tr class="text-[10.5px] mono uppercase tracking-wider text-subtle">
+        <th class="text-left font-normal px-5 py-2.5">Job</th><th class="text-left font-normal py-2.5">Cadence</th>
+        <th class="text-left font-normal py-2.5">Status</th><th class="text-left font-normal py-2.5">Queue</th>
+        <th class="text-right font-normal py-2.5">Last run</th><th class="text-right font-normal py-2.5">Next run</th>
+        <th class="text-right font-normal px-5 py-2.5">Actions</th>
+      </tr></thead><tbody id="sched-rows" class="divide-y divide-line"></tbody></table>
+    </div>
+    <div class="card p-5">
+      <div class="flex items-center justify-between mb-3"><div><div class="lbl">Dead letters</div><div class="text-[14px] font-medium mt-0.5">Leads with exhausted webhook retries</div></div><button class="btn btn-ghost">Retry all</button></div>
+      <ul class="divide-y divide-line text-[13px]">
+        ${[['Jordan Ellis','jordan@lumen.dev','Timeout at https://hooks.internal/leads','3h ago'],['Sam Delgado','sam@belltower.app','500 Internal Server Error','7h ago']].map(([n,e,err,t])=>`
+          <li class="py-2.5 flex items-center gap-3"><div class="flex-1"><div class="font-medium">${n}</div><div class="text-[11.5px] text-subtle">${e} · ${err}</div></div><span class="text-[11.5px] mono text-subtle">${t}</span><button class="btn btn-ghost">Retry</button></li>`).join('')}
+      </ul>
+    </div>
+  </div>
+</section>`;
+
+// ================================ SETTINGS ================================
+PAGES.settings = () => `
+<section class="page">
+  ${pageHeader('Admin','Settings','Tenant, account, and workspace preferences')}
+  <div class="px-8 py-6 grid grid-cols-12 gap-6">
+    <aside class="col-span-12 lg:col-span-3"><ul class="card p-1">
+      ${['Workspace','Account','Password','Danger zone'].map((l,i)=>`<li><a class="nav-item ${i===0?'is-active':''}" style="margin:0">${l}</a></li>`).join('')}
+    </ul></aside>
+    <div class="col-span-12 lg:col-span-9 space-y-4">
+      <div class="card p-6">
+        <div class="lbl mb-4">Workspace</div>
+        <div class="grid grid-cols-2 gap-4">
+          <div><label class="text-[12.5px] text-muted">Name</label><input class="input mt-1" value="Acme Supply Co"></div>
+          <div><label class="text-[12.5px] text-muted">Slug</label><input class="input mt-1 mono" value="acme"></div>
+          <div><label class="text-[12.5px] text-muted">Primary domain</label><input class="input mt-1" value="acme-supply.com"></div>
+          <div><label class="text-[12.5px] text-muted">Platform</label><select class="input mt-1"><option>WooCommerce</option><option>Shopify</option><option>Custom</option></select></div>
+          <div class="col-span-2"><label class="text-[12.5px] text-muted">Time zone</label><select class="input mt-1"><option>America/Los_Angeles (PDT)</option><option>America/New_York</option><option>Europe/London</option></select></div>
+        </div>
+        <div class="mt-5 flex justify-end gap-2"><button class="btn btn-ghost">Cancel</button><button class="btn btn-primary">Save changes</button></div>
+      </div>
+      <div class="card p-6">
+        <div class="lbl mb-4">Account</div>
+        <div class="flex items-center gap-4"><div class="w-14 h-14 rounded-full bg-sunken border border-line grid place-items-center text-[18px] font-semibold">AC</div><div><div class="text-[15px] font-medium">Avery Chen</div><div class="text-[12.5px] text-muted mono">avery@acme-supply.com · owner</div></div><button class="ml-auto btn btn-ghost">Change avatar</button></div>
+      </div>
+      <div class="card p-6">
+        <div class="flex items-start justify-between gap-4"><div><div class="lbl">Password</div><div class="text-[13.5px] mt-1">Last changed 42 days ago</div></div><button class="btn btn-ghost">Change password</button></div>
+      </div>
+      <div class="card p-6" style="border-color:var(--danger)">
+        <div class="lbl mb-4" style="color:var(--danger)">Danger zone</div>
+        <div class="space-y-3">
+          <div class="flex items-center gap-4"><div class="flex-1"><div class="text-[14px] font-medium">Reset all conversations</div><div class="text-[12.5px] text-muted">Permanently deletes transcripts. Cannot be undone.</div></div><button class="btn btn-ghost" style="color:var(--danger);border-color:var(--danger)">Reset</button></div>
+          <div class="flex items-center gap-4"><div class="flex-1"><div class="text-[14px] font-medium">Delete workspace</div><div class="text-[12.5px] text-muted">Removes this tenant, all data, and API keys.</div></div><button class="btn btn-ghost" style="color:var(--danger);border-color:var(--danger)">Delete workspace</button></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>`;
+
+// ================================ DIALOGS GALLERY ================================
+PAGES.modalGallery = () => {
+  const groups = [
+    { title:'Security', desc:'API keys, credentials, and authentication flows', items:[
+      {id:'createKey', name:'Create API key', sub:'Type picker · origins · expiry', icon:'🔑', kind:'form'},
+      {id:'revealKey', name:'Key created · reveal', sub:'One-time secret reveal', icon:'👁', kind:'reveal'},
+      {id:'revokeKey', name:'Revoke key', sub:'Typed confirmation', icon:'✕', kind:'danger'},
+      {id:'changePassword', name:'Change password', sub:'With strength hints', icon:'🔒', kind:'form'},
+    ]},
+    { title:'Content & knowledge', desc:'Knowledge base, documents, and reindex actions', items:[
+      {id:'addDoc', name:'Add document', sub:'Paste · upload · URL', icon:'📄', kind:'form'},
+      {id:'reindex', name:'Reindex knowledge', sub:'Scope + embedding model', icon:'↻', kind:'action'},
+      {id:'exportConvs', name:'Export conversations', sub:'CSV / JSON / JSONL', icon:'⬇', kind:'form'},
+    ]},
+    { title:'Pipeline & people', desc:'Leads, team, and pipeline management', items:[
+      {id:'manualLead', name:'Add lead manually', sub:'Bypass scoring', icon:'👤', kind:'form'},
+      {id:'rejectLead', name:'Reject lead', sub:'Reason + block rule', icon:'🚫', kind:'danger'},
+      {id:'invite', name:'Invite teammates', sub:'Role assignment · bulk', icon:'✉', kind:'form'},
+    ]},
+    { title:'Platform', desc:'Integrations, schedulers, billing, and danger zone', items:[
+      {id:'connectIntegration', name:'Connect integration', sub:'Per-integration fields', icon:'⚡', kind:'form', ctx:{name:'HubSpot'}},
+      {id:'disconnectIntegration', name:'Disconnect integration', sub:'Typed confirmation', icon:'🔌', kind:'danger', ctx:{name:'WooCommerce'}},
+      {id:'editScheduler', name:'Edit scheduler job', sub:'Cadence + retries + pause', icon:'⏱', kind:'form', ctx:{job:'lead-webhook-retry'}},
+      {id:'upgradePlan', name:'Upgrade plan', sub:'4-tier plan comparison', icon:'⬆', kind:'plan'},
+      {id:'deleteWorkspace', name:'Delete workspace', sub:'Final destructive action', icon:'💣', kind:'danger'},
+    ]},
+  ];
+  const kindChip = { form:'chip', danger:'chip chip-danger', action:'chip chip-accent', reveal:'chip chip-success', plan:'chip chip-accent' };
+  return `
+<section class="page">
+  ${pageHeader('Admin','Dialogs','15 modals covering every CRUD, danger, and confirmation path in the app',`
+    <button class="btn btn-ghost" onclick="openModal('createKey')">Open sample →</button>`)}
+  <div class="px-8 py-6 space-y-8">
+    <section class="card p-5 flex items-start gap-3">
+      <div class="mt-0.5 w-7 h-7 rounded bg-sunken grid place-items-center text-[13px]">ⓘ</div>
+      <div class="flex-1">
+        <div class="text-[13.5px] font-medium">System reference</div>
+        <div class="text-[12.5px] text-muted mt-0.5">Click any tile to preview. Every dialog uses the same shell: neutral header with an icon-tinted glyph, scrollable body, and a sticky footer that houses the primary CTA on the right. Danger actions flip primary to red and require a typed slug.</div>
+      </div>
+      <div class="flex gap-2 flex-wrap">
+        <span class="chip">form</span><span class="chip chip-accent">action</span><span class="chip chip-success">reveal</span><span class="chip chip-danger">danger</span>
+      </div>
+    </section>
+    ${groups.map(g => `
+      <section>
+        <div class="flex items-end justify-between mb-3">
+          <div>
+            <div class="lbl">${g.title}</div>
+            <div class="text-[14.5px] font-medium mt-0.5">${g.desc}</div>
+          </div>
+          <span class="mono text-[11.5px] text-subtle tnum">${g.items.length} dialogs</span>
+        </div>
+        <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
+          ${g.items.map(it => `
+            <button onclick='openModal("${it.id}", ${JSON.stringify(it.ctx||{})})' class="card p-4 text-left hover:border-strong transition">
+              <div class="flex items-start justify-between mb-3">
+                <div class="w-9 h-9 rounded-md bg-sunken border border-line grid place-items-center text-[16px]">${it.icon}</div>
+                <span class="${kindChip[it.kind]}">${it.kind}</span>
+              </div>
+              <div class="text-[13.5px] font-medium">${it.name}</div>
+              <div class="text-[12px] text-muted mt-0.5">${it.sub}</div>
+              <div class="mt-3 text-[11px] mono text-subtle flex items-center gap-1">preview <span>→</span></div>
+            </button>`).join('')}
+        </div>
+      </section>`).join('')}
+  </div>
+</section>`;
+};
+
+// ================================ API KEYS ================================
+PAGES.apiKeys = () => `
+<section class="page">
+  ${pageHeader('Admin','API Keys','Publishable keys for your widget · secret keys for server-to-server',`<button class="btn btn-primary">+ Create key</button>`)}
+  <div class="px-8 py-6 space-y-6">
+    <section class="card p-5 flex items-start gap-3" style="border-color:var(--accent)">
+      <div class="mt-0.5 w-7 h-7 rounded bg-accent-weak grid place-items-center text-accent-ink">!</div>
+      <div class="flex-1"><div class="text-[13.5px] font-medium">Secret keys are shown only once at creation</div><div class="text-[12.5px] text-muted">Rotate stale keys every 90 days. Never embed secrets in client-side code.</div></div>
+    </section>
+    <div class="card overflow-hidden">
+      <table class="w-full text-[13px]"><thead class="bg-sunken"><tr class="text-[10.5px] mono uppercase tracking-wider text-subtle">
+        <th class="text-left font-normal px-5 py-2.5">Label</th><th class="text-left font-normal py-2.5">Key</th>
+        <th class="text-left font-normal py-2.5">Type</th><th class="text-left font-normal py-2.5">Status</th>
+        <th class="text-right font-normal py-2.5">Last used</th><th class="text-right font-normal px-5 py-2.5">Actions</th>
+      </tr></thead><tbody id="keys-rows" class="divide-y divide-line"></tbody></table>
+    </div>
+  </div>
+</section>`;
+
+// ================================ AUTH PAGES ================================
+const authShell = (title, sub, body, foot) => `
+<section class="page min-h-screen grid lg:grid-cols-2">
+  <div class="hidden lg:flex flex-col justify-between p-10 relative overflow-hidden" style="background:var(--bg-sunken)">
+    <div class="flex items-center gap-2.5"><div class="flame-mark"><div class="flame-spark"></div></div><span class="text-[15px] font-semibold">ChatForge</span></div>
+    <div class="relative">
+      <div class="text-[11.5px] mono uppercase tracking-wider text-subtle mb-3">Forged from your content</div>
+      <h1 class="text-[36px] leading-[1.1] font-semibold tracking-tight max-w-md">The AI support assistant that learns your catalog, your docs, your voice.</h1>
+      <p class="text-[14px] text-muted mt-4 max-w-md">Connect your store, upload policies, embed a widget — Forge handles the rest, and tells you exactly when to step in.</p>
+      <div class="mt-8 flex items-center gap-3 text-[12px] text-muted">
+        <div class="flex -space-x-1">${['JP','MT','PR','SD'].map(i=>`<span class="w-6 h-6 rounded-full border border-line bg-elev text-[9.5px] grid place-items-center mono">${i}</span>`).join('')}</div>
+        <span>Trusted by 1,200+ teams</span>
+      </div>
+    </div>
+    <div class="absolute right-[-120px] bottom-[-120px] w-[400px] h-[400px] rounded-full" style="background:radial-gradient(closest-side,var(--accent-weak),transparent)"></div>
+    <div class="text-[11.5px] mono text-subtle">© 2026 ChatForge · Open source · MIT</div>
+  </div>
+  <div class="flex items-center justify-center p-8">
+    <div class="w-full max-w-[380px]">
+      <div class="lg:hidden flex items-center gap-2.5 mb-8"><div class="flame-mark"><div class="flame-spark"></div></div><span class="text-[15px] font-semibold">ChatForge</span></div>
+      <h2 class="text-[24px] font-semibold tracking-tight">${title}</h2>
+      <p class="text-[13.5px] text-muted mt-1">${sub}</p>
+      <div class="mt-6">${body}</div>
+      <div class="mt-6 text-[12.5px] text-muted">${foot||''}</div>
+    </div>
+  </div>
+</section>`;
+
+PAGES.login = () => authShell('Sign in', 'Manage your chatbot, knowledge base, and integrations.',`
+  <form class="space-y-3" onsubmit="event.preventDefault();showPage('overview')">
+    <div><label class="text-[12.5px] text-muted">Workspace</label><input class="input mt-1" placeholder="e.g. acme" autofocus></div>
+    <div><label class="text-[12.5px] text-muted">Email</label><input class="input mt-1" type="email" placeholder="you@company.com"></div>
+    <div><label class="text-[12.5px] text-muted flex justify-between">Password<button type="button" onclick="showPage('forgot')" class="text-fg hover:underline">Forgot?</button></label><input class="input mt-1" type="password" placeholder="••••••••"></div>
+    <button class="btn btn-primary w-full justify-center h-10">Sign in →</button>
+    <div class="flex items-center gap-2 my-3"><div class="flex-1 h-px bg-line"></div><span class="text-[11px] mono text-subtle">or</span><div class="flex-1 h-px bg-line"></div></div>
+    <button class="btn btn-ghost w-full justify-center h-10">Continue with SSO</button>
+  </form>
+`, `Don't have an account? <button onclick="showPage('login')" class="text-fg font-medium hover:underline">Create workspace</button>`);
+
+PAGES.forgot = () => authShell('Reset your password',`Enter your email and workspace. We'll send a link if the account exists.`,`
+  <form class="space-y-3" onsubmit="event.preventDefault();showPage('reset')">
+    <div><label class="text-[12.5px] text-muted">Workspace</label><input class="input mt-1" placeholder="e.g. acme"></div>
+    <div><label class="text-[12.5px] text-muted">Email</label><input class="input mt-1" type="email" placeholder="you@company.com"></div>
+    <button class="btn btn-primary w-full justify-center h-10">Send reset link</button>
+  </form>
+`,`<button onclick="showPage('login')" class="text-fg hover:underline">← Back to sign in</button>`);
+
+PAGES.reset = () => authShell('Choose a new password','Your reset link was verified. Pick something only you would guess.',`
+  <form class="space-y-3" onsubmit="event.preventDefault();showPage('login')">
+    <div><label class="text-[12.5px] text-muted">New password</label><input class="input mt-1" type="password"></div>
+    <div><label class="text-[12.5px] text-muted">Confirm</label><input class="input mt-1" type="password"></div>
+    <ul class="text-[11.5px] mono text-subtle space-y-1 mt-2">
+      <li>✓ at least 10 characters</li><li>✓ one number</li><li class="text-muted">• one symbol</li>
+    </ul>
+    <button class="btn btn-primary w-full justify-center h-10 mt-2">Update password</button>
+  </form>
+`,'');
+
+// ====================== TABLE DATA ======================
+const CONVS = [
+  { vid:'a38f12c9', email:'priya@northwind.co', msg:"Can you send me a price quote for the Pro plan?", flags:['lead','active'], dur:'2m 14s', msgs:8,  at:'14:03' },
+  { vid:'1d4b7f02', email:null,                  msg:"I keep getting a 500 error when trying to upload…", flags:['handoff','active'], dur:'9m 02s', msgs:14, at:'13:58' },
+  { vid:'9c2ea710', email:'jordan@lumen.dev',    msg:"Thanks, that worked!",                            flags:['lead','ended'], dur:'3m 40s', msgs:6,  at:'13:41' },
+  { vid:'55b0d1ea', email:null,                  msg:"Do you integrate with HubSpot?",                   flags:['ended'], dur:'1m 12s', msgs:4,  at:'13:22' },
+  { vid:'e7904b3d', email:null,                  msg:"Okay thanks",                                      flags:['ended'], dur:'00:04', msgs:1,  at:'12:58' },
+  { vid:'b1289c4e', email:'mika.t@fabricate.io', msg:"How do I connect Segment events?",                 flags:['lead','ended'], dur:'5m 02s', msgs:10, at:'12:34' },
+  { vid:'62aa4490', email:null,                  msg:"What's your SLA on Enterprise?",                   flags:['ended'], dur:'2m 48s', msgs:6,  at:'11:58' },
+  { vid:'d003e17f', email:null,                  msg:"Is there a Spanish version?",                      flags:['ended'], dur:'0m 44s', msgs:3,  at:'11:31' },
+];
+const flagPill = f => {
+  const map = {
+    active:  `<span class="chip chip-success">active</span>`,
+    ended:   `<span class="chip">ended</span>`,
+    handoff: `<span class="chip chip-warn">handoff</span>`,
+    lead:    `<span class="chip chip-accent">lead</span>`,
+  };
+  return map[f] || '';
+};
+
+const LEADS = [
+  {n:'Priya Raman',  e:'priya@northwind.co',   o:'Northwind Co', int:'Pro plan · 1,200 seats', type:'b2b',      p:'urgent', s:92, hook:'delivered',        at:'just now'},
+  {n:'Jordan Ellis', e:'jordan@lumen.dev',     o:'Lumen Dev',    int:'API access',             type:'contact',  p:'high',   s:74, hook:'failed_retrying',  at:'11m ago'},
+  {n:'Mika Tanaka',  e:'mika.t@fabricate.io',  o:'Fabricate',    int:'Integrations',           type:'warm',     p:'normal', s:58, hook:'queued',           at:'42m ago'},
+  {n:'Sam Delgado',  e:'sam@belltower.app',    o:'Belltower',    int:'—',                      type:'warm',     p:'low',    s:41, hook:'dead',             at:'1h ago'},
+  {n:'Leo Park',     e:'leo@greymoor.io',      o:'Greymoor',     int:'Pricing',                type:'customer', p:'normal', s:81, hook:'delivered',        at:'2h ago'},
+  {n:'Anon',         e:null,                    o:null,           int:'General',                type:'rejected', p:'low',    s:22, hook:'none',             at:'3h ago'},
+];
+const typeChip = { warm:'chip', contact:'chip chip-success', customer:'chip chip-accent', b2b:'chip chip-warn', rejected:'chip chip-danger' };
+const prioChip = { low:'chip', normal:'chip', high:'chip chip-warn', urgent:'chip chip-danger' };
+const hookChip = { none:'chip', queued:'chip chip-success', delivered:'chip chip-success', failed_retrying:'chip chip-warn', dead:'chip chip-danger' };
+
+const KB_DOCS = [
+  ['Refund policy','Policy','indexed',12,84,'0.82','2h ago'],
+  ['Shipping FAQ','FAQ','indexed',8,62,'0.79','1d ago'],
+  ['Product: Folding chair (FOL-24)','Product','indexed',4,41,'0.88','3d ago'],
+  ['Enterprise pricing','Custom','indexed',6,38,'0.91','5d ago'],
+  ['Sizing guide','FAQ','processing',0,0,'—','12m ago'],
+  ['Return instructions v2','Policy','failed',0,0,'—','7h ago'],
+];
+const statusChip = s => s==='indexed' ? 'chip chip-success' : s==='processing' ? 'chip chip-success' : s==='failed' ? 'chip chip-danger' : 'chip';
+
+const SCHED = [
+  ['lead-webhook-retry','every 5m','ok','webhooks','2m ago','in 3m','running'],
+  ['product-sync-woocommerce','every 15m','ok','sync','4m ago','in 11m','idle'],
+  ['kb-reindex','nightly 03:00','ok','knowledge','yesterday','in 9h','idle'],
+  ['analytics-rollup','hourly','failed','analytics','8m ago','retrying','failed'],
+  ['conversation-archive','weekly Sun 02:00','ok','archive','3d ago','in 4d','idle'],
+];
+const schedChip = s => ({ok:'chip chip-success',failed:'chip chip-danger',paused:'chip'}[s] || 'chip');
+const schedStatus = s => ({running:'chip chip-success',idle:'chip',failed:'chip chip-danger'}[s] || 'chip');
+
+const KEYS = [
+  {label:'Widget · production', type:'publishable', prefix:'pk_live_a8f…7c2', status:'active', last:'2m ago'},
+  {label:'Server · production', type:'secret',      prefix:'sk_live_…hidden', status:'active', last:'4m ago'},
+  {label:'Staging',              type:'publishable', prefix:'pk_test_4d2…9a1', status:'stale', last:'112d ago'},
+  {label:'Retired zapier',       type:'secret',      prefix:'sk_live_…hidden', status:'paused', last:'never'},
+];
+
+// ====================== POPULATE TABLES ======================
+function populate() {
+  const leadTbody = document.getElementById('leads-rows');
+  if (leadTbody) leadTbody.innerHTML = LEADS.map(l => `
+    <tr class="hover:bg-sunken cursor-pointer" onclick="showPage('convDetail')">
+      <td class="px-5 py-3"><input type="checkbox"></td>
+      <td class="py-3"><div class="flex items-center gap-2"><span class="w-7 h-7 rounded-full bg-sunken border border-line grid place-items-center text-[10.5px] font-medium">${l.n.split(' ').map(p=>p[0]).join('').slice(0,2)}</span><div class="leading-tight"><div class="text-[13px] font-medium">${l.n}</div><div class="text-[11px] mono text-subtle">${l.e||'—'}</div></div></div></td>
+      <td class="py-3 text-muted">${l.int}</td>
+      <td class="py-3"><span class="${typeChip[l.type]}">${l.type}</span></td>
+      <td class="py-3"><span class="${prioChip[l.p]}">${l.p}</span></td>
+      <td class="py-3"><div class="flex items-center gap-2"><span class="mono tnum w-6 text-right">${l.s}</span><div class="h-1.5 w-20 bg-sunken rounded-full overflow-hidden"><div class="h-full bg-accent" style="width:${l.s}%"></div></div></div></td>
+      <td class="py-3"><span class="${hookChip[l.hook]}">${l.hook.replace('_',' ')}</span></td>
+      <td class="px-5 py-3 text-right mono tnum text-[12.5px] text-subtle">${l.at}</td>
+    </tr>`).join('');
+
+  const rq = document.getElementById('review-queue');
+  if (rq) rq.innerHTML = LEADS.slice(0,7).map((l,i)=>`
+    <li class="px-4 py-2.5 hover:bg-sunken cursor-pointer ${i===0?'rail-accent':''}">
+      <div class="flex items-center justify-between"><span class="text-[13px] font-medium">${l.n}</span><span class="mono tnum text-[11px] text-subtle">${l.s}</span></div>
+      <div class="text-[11.5px] text-subtle mono truncate">${l.e||'—'}</div>
+    </li>`).join('');
+
+  const convTb = document.getElementById('conv-rows');
+  if (convTb) convTb.innerHTML = CONVS.map(c => `
+    <tr class="hover:bg-sunken cursor-pointer" onclick="showPage('convDetail')">
+      <td class="px-5 py-3"><input type="checkbox"></td>
+      <td class="py-3"><div class="flex items-center gap-2"><span class="w-6 h-6 rounded-full bg-sunken border border-line grid place-items-center text-[10px] mono">${c.vid.slice(0,2).toUpperCase()}</span><div class="leading-tight"><div class="mono text-[12.5px]">${c.vid}</div>${c.email?`<div class="text-[11px] text-subtle">${c.email}</div>`:''}</div></div></td>
+      <td class="py-3 pr-4 text-muted truncate max-w-[360px]">${c.msg}</td>
+      <td class="py-3"><div class="flex flex-wrap gap-1">${c.flags.map(flagPill).join('')}</div></td>
+      <td class="py-3 text-right mono tnum text-[12.5px]">${c.dur}</td>
+      <td class="py-3 text-right mono tnum text-[12.5px] text-muted">${c.msgs}</td>
+      <td class="px-5 py-3 text-right mono tnum text-[12.5px] text-subtle">${c.at}</td>
+    </tr>`).join('');
+
+  const ovConv = document.getElementById('ov-conv');
+  if (ovConv) ovConv.innerHTML = CONVS.slice(0,5).map(c=>`
+    <tr class="hover:bg-sunken cursor-pointer" onclick="showPage('convDetail')">
+      <td class="px-5 py-2.5"><div class="flex items-center gap-2"><span class="mono text-[12.5px]">${c.vid}</span><div class="flex gap-1">${c.flags.slice(0,2).map(flagPill).join('')}</div></div><div class="text-[12px] text-muted truncate max-w-[400px] mt-0.5">${c.msg}</div></td>
+      <td class="px-5 py-2.5 text-right mono tnum text-[11.5px] text-subtle">${c.at}</td>
+    </tr>`).join('');
+
+  const ovQ = document.getElementById('ov-q');
+  if (ovQ) {
+    const QS = [['How does pricing work for enterprise?',48,'+12','t'],['Do you support SSO with Okta?',31,'gap','a'],['Can I export conversations to CSV?',27,'+5','t'],['What models power the assistant?',22,'—','s'],['Is there a free trial?',19,'+2','t']];
+    const maxN = 48;
+    ovQ.innerHTML = QS.map(([q,n,tr,k])=>`
+      <li class="px-5 py-2.5 hover:bg-sunken cursor-pointer">
+        <div class="flex items-center justify-between gap-3 text-[13px]"><span class="truncate">${q}</span><span class="mono tnum text-[12px] ${k==='a'?'text-accent-ink':k==='s'?'text-subtle':'text-muted'}">${tr}</span></div>
+        <div class="mt-1.5 flex items-center gap-2"><div class="h-1 flex-1 bg-sunken rounded-full overflow-hidden"><div class="h-full" style="width:${(n/maxN)*100}%;background:${k==='a'?'var(--accent)':'var(--fg)'}"></div></div><span class="mono tnum text-[11px] text-subtle w-8 text-right">${n}</span></div>
+      </li>`).join('');
+  }
+
+  const kb = document.getElementById('kb-rows');
+  if (kb) kb.innerHTML = KB_DOCS.map(([t,ty,st,ch,hi,co,u])=>`
+    <tr class="hover:bg-sunken cursor-pointer" onclick="showPage('knowledgeDoc')">
+      <td class="px-5 py-3"><div class="flex items-center gap-2"><span class="text-subtle">▣</span><span class="text-[13px] font-medium">${t}</span></div></td>
+      <td class="py-3"><span class="chip">${ty}</span></td>
+      <td class="py-3"><span class="${statusChip(st)}">${st}</span></td>
+      <td class="py-3 text-right mono tnum">${ch||'—'}</td>
+      <td class="py-3 text-right mono tnum text-muted">${hi||'—'}</td>
+      <td class="py-3 text-right mono tnum text-muted">${co}</td>
+      <td class="px-5 py-3 text-right mono tnum text-[12.5px] text-subtle">${u}</td>
+    </tr>`).join('');
+
+  const sch = document.getElementById('sched-rows');
+  if (sch) sch.innerHTML = SCHED.map(([n,c,last,q,la,na,st])=>`
+    <tr class="hover:bg-sunken">
+      <td class="px-5 py-3"><div class="mono text-[12.5px] font-medium">${n}</div></td>
+      <td class="py-3 text-muted">${c}</td>
+      <td class="py-3"><span class="${schedChip(last)}">${last}</span></td>
+      <td class="py-3 mono text-subtle">${q}</td>
+      <td class="py-3 text-right mono tnum text-[12.5px]">${la}</td>
+      <td class="py-3 text-right mono tnum text-[12.5px] text-subtle">${na}</td>
+      <td class="px-5 py-3 text-right"><button class="btn btn-ghost h-7 text-[11.5px]">${st==='running'?'… running':'Run now'}</button></td>
+    </tr>`).join('');
+
+  const kr = document.getElementById('keys-rows');
+  if (kr) kr.innerHTML = KEYS.map(k=>`
+    <tr class="hover:bg-sunken">
+      <td class="px-5 py-3"><div class="text-[13px] font-medium">${k.label}</div></td>
+      <td class="py-3"><div class="flex items-center gap-2"><span class="mono text-[12.5px]">${k.prefix}</span><button class="text-subtle hover:text-fg">⎘</button></div></td>
+      <td class="py-3"><span class="chip ${k.type==='secret'?'chip-danger':'chip-success'}">${k.type}</span></td>
+      <td class="py-3"><span class="chip ${k.status==='active'?'chip-success':k.status==='stale'?'chip-warn':''}">${k.status}</span></td>
+      <td class="py-3 text-right mono tnum text-[12.5px] text-subtle">${k.last}</td>
+      <td class="px-5 py-3 text-right"><button class="btn btn-ghost h-7 text-[11.5px]">Revoke</button></td>
+    </tr>`).join('');
+
+  const kw = document.getElementById('kw-list');
+  if (kw) {
+    const items = [['pricing',248],['refund',182],['shipping',164],['enterprise',141],['sso',98],['integration',87],['api',71],['trial',54]];
+    const max=248;
+    kw.innerHTML = items.map(([w,n])=>`<li class="flex items-center gap-2 text-[13px]"><span class="w-20 text-muted truncate">${w}</span><div class="flex-1 h-2 bg-sunken rounded overflow-hidden"><div class="h-full bg-accent" style="width:${(n/max)*100}%"></div></div><span class="mono tnum w-10 text-right text-subtle">${n}</span></li>`).join('');
+  }
+
+  const ur = document.getElementById('usage-rows');
+  if (ur) {
+    const days=['Apr 19','Apr 18','Apr 17','Apr 16','Apr 15','Apr 14','Apr 13','Apr 12','Apr 11','Apr 10','Apr 9','Apr 8','Apr 7','Apr 6'];
+    ur.innerHTML = days.map((d,i)=>{
+      const m=1400+Math.floor(Math.random()*800); const inT=m*120+Math.floor(Math.random()*4000); const outT=m*80+Math.floor(Math.random()*3000);
+      const cost=(inT*0.000003+outT*0.000015).toFixed(2); const pct=(-10+Math.floor(Math.random()*40));
+      return `<tr class="hover:bg-sunken"><td class="px-5 py-2.5 mono">${d}</td><td class="py-2.5 text-right mono tnum">${m.toLocaleString()}</td><td class="py-2.5 text-right mono tnum text-muted">${inT.toLocaleString()}</td><td class="py-2.5 text-right mono tnum text-muted">${outT.toLocaleString()}</td><td class="py-2.5 text-right mono tnum">$${cost}</td><td class="px-5 py-2.5 text-right mono tnum ${pct>0?'text-success':'text-muted'}">${pct>0?'+':''}${pct}%</td></tr>`;
+    }).join('');
+  }
+}
+
+// ====================== CHART DRAW ======================
+function drawChart(svg, vals, days) {
+  const X0=40, X1=+svg.viewBox.baseVal.width-20, Y0=210, Y1=20, maxY=Math.max(...vals)*1.1;
+  const step=(X1-X0)/(vals.length-1);
+  const pts=vals.map((v,i)=>[X0+i*step, Y0-(v/maxY)*(Y0-Y1)]);
+  const smooth=p=>{let d=`M ${p[0][0]} ${p[0][1]}`;for(let i=1;i<p.length;i++){const[x0,y0]=p[i-1],[x1,y1]=p[i];const cx=(x0+x1)/2;d+=` C ${cx} ${y0}, ${cx} ${y1}, ${x1} ${y1}`;}return d;};
+  const line=smooth(pts);
+  const grid = [0.25,0.5,0.75,1].map(f=>{const y=Y0-f*(Y0-Y1);return `<line class="chart-grid" x1="${X0}" x2="${X1}" y1="${y}" y2="${y}"/><text class="chart-axis" x="${X0-8}" y="${y+4}" text-anchor="end">${Math.round(maxY*f)}</text>`;}).join('');
+  const xs = days.map((d,i)=> i%Math.ceil(days.length/7)===0 ? `<text class="chart-axis" x="${pts[i][0]}" y="${Y0+22}" text-anchor="middle">${d}</text>` : '').join('');
+  const maxI=vals.indexOf(Math.max(...vals)),[px,py]=pts[maxI];
+  const peak=`<line x1="${px}" x2="${px}" y1="${py}" y2="${Y0}" stroke="var(--accent)" stroke-dasharray="2 2"/><circle cx="${px}" cy="${py}" r="4" fill="var(--bg-elev)" stroke="var(--accent)" stroke-width="1.5"/>`;
+  svg.innerHTML = `${grid}${xs}<path class="chart-fill" d="${line} L ${X1} ${Y0} L ${X0} ${Y0} Z"/><path class="chart-line" d="${line}"/>${peak}`;
+}
+function redrawCharts() {
+  document.querySelectorAll('svg[data-chart]').forEach(svg => {
+    if (svg.dataset.chart==='main') drawChart(svg, [72,88,64,95,110,128,96,118,134,122,140,115,152,138], ['Apr 6','7','8','9','10','11','12','13','14','15','16','17','18','19']);
+    if (svg.dataset.chart==='analytics') {
+      const days = Array.from({length:30},(_,i)=>(i+1)+'');
+      const vals = days.map((_,i)=> 60 + Math.round(Math.sin(i/3)*20 + Math.random()*40 + i*2.5));
+      drawChart(svg, vals, days);
+    }
+  });
+}
+// wrap showPage to also populate tables and redraw charts
+window.showPage = (function(orig){
+  return function(id){ orig(id); try{ populate(); }catch(e){} try{ redrawCharts(); }catch(e){} };
+})(window.showPage || showPage);
+
+// ====================== MODAL ENGINE ======================
+const MODALS = {};
+let modalStack = [];
+function openModal(id, ctx={}){
+  const def = MODALS[id]; if(!def) return;
+  const host = document.getElementById('modalHost');
+  const idx = modalStack.length;
+  const html = `
+    <div class="modal-scrim" data-mi="${idx}" onclick="if(event.target===this)closeModal()"></div>
+    <div class="modal ${def.size||''}" data-mi="${idx}" role="dialog" aria-modal="true">
+      <button class="modal-close" onclick="closeModal()" aria-label="Close">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6L6 18M6 6l12 12"/></svg>
+      </button>
+      ${def.render(ctx)}
+    </div>`;
+  host.insertAdjacentHTML('beforeend', html);
+  modalStack.push(id);
+  if(def.mount) def.mount(ctx);
+}
+function closeModal(){
+  const host = document.getElementById('modalHost');
+  if(!modalStack.length) return;
+  const idx = modalStack.length-1;
+  host.querySelectorAll(`[data-mi="${idx}"]`).forEach(n=>n.remove());
+  modalStack.pop();
+}
+document.addEventListener('keydown', e=>{ if(e.key==='Escape' && modalStack.length){ closeModal(); e.stopPropagation(); } });
+
+// ====================== MODAL DEFS ======================
+const modalHead = (iconSvg, kind, title, sub) => `
+  <div class="modal-head">
+    <div class="modal-icon ${kind||''}">${iconSvg}</div>
+    <div class="flex-1 min-w-0 pr-6"><div class="text-[15.5px] font-semibold tracking-tight">${title}</div>${sub?`<div class="text-[12.5px] text-muted mt-0.5">${sub}</div>`:''}</div>
+  </div>`;
+const footBtn = (primary, primaryLabel, extra='') => `
+  <div class="modal-foot">
+    ${extra}
+    <button class="btn btn-ghost" onclick="closeModal()">Cancel</button>
+    <button class="btn ${primary==='danger'?'':'btn-primary'}" style="${primary==='danger'?'background:var(--danger);color:#fff':''}" onclick="closeModal()">${primaryLabel}</button>
+  </div>`;
+
+// ---- 1. Create API key
+MODALS.createKey = { render(){
+  return modalHead(
+    '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="m21 2-9.6 9.6"/><circle cx="7.5" cy="15.5" r="5.5"/></svg>',
+    'accent','Create API key','Choose a key type — publishable for browsers, secret for servers.') + `
+    <div class="modal-body">
+      <div class="field"><label>Key type</label>
+        <div class="space-y-2">
+          <div class="radio-card is-sel" onclick="selectRadio(this,'keyType','publishable')">
+            <div class="dot"></div>
+            <div class="flex-1"><div class="text-[13.5px] font-medium">Publishable <span class="chip chip-success ml-1.5">safe in browsers</span></div><div class="text-[12px] text-muted mt-0.5 mono">pk_live_…</div><div class="text-[12px] text-muted mt-1">Embedded in the widget. Rate-limited per origin.</div></div>
+          </div>
+          <div class="radio-card" onclick="selectRadio(this,'keyType','secret')">
+            <div class="dot"></div>
+            <div class="flex-1"><div class="text-[13.5px] font-medium">Secret <span class="chip chip-danger ml-1.5">server-only</span></div><div class="text-[12px] text-muted mt-0.5 mono">sk_live_…</div><div class="text-[12px] text-muted mt-1">Full REST API access. Never ship this to a browser.</div></div>
+          </div>
+        </div>
+      </div>
+      <div class="field"><label>Label</label><input class="input" placeholder="e.g. Widget · marketing site" autofocus/><div class="hint">Optional — helps you remember where this key lives.</div></div>
+      <div class="field-row">
+        <div><label>Allowed origins</label><input class="input" placeholder="https://acme.com, https://*.acme.com"/></div>
+        <div><label>Expires</label><select class="input"><option>Never</option><option>30 days</option><option>90 days</option><option>1 year</option></select></div>
+      </div>
+    </div>` + footBtn('primary','Create key');
+}};
+
+// ---- 2. Reveal key (post-creation)
+MODALS.revealKey = { render(ctx){
+  const k = ctx.key || 'sk_live_H9a7e1c84b62d_dRqP8FmL2sX1yZn3tVb';
+  return modalHead(
+    '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M20 6L9 17l-5-5"/></svg>',
+    'success','Key created','Copy this now — you won’t see it again.') + `
+    <div class="modal-body">
+      <div class="callout warn mb-3"><span>⚠</span><div><strong>Secret keys are shown only once.</strong> Store it in your secrets manager before closing this dialog.</div></div>
+      <label class="text-[12.5px] text-muted">Secret key</label>
+      <div class="reveal-key mt-1">${k}</div>
+      <div class="mt-3 flex gap-2"><button class="btn btn-ghost" onclick="navigator.clipboard&&navigator.clipboard.writeText('${k}')">⎘ Copy</button><button class="btn btn-ghost">⬇ Download .env</button></div>
+    </div>
+    <div class="modal-foot modal-foot-split">
+      <label class="flex items-center gap-2 text-[12.5px] text-muted"><input type="checkbox"/> I’ve stored this key securely</label>
+      <button class="btn btn-primary" onclick="closeModal()">Done</button>
+    </div>`;
+}};
+
+// ---- 3. Revoke key (danger)
+MODALS.revokeKey = { size:'modal-sm', render(ctx){
+  return modalHead(
+    '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M12 9v4M12 17h.01M10.3 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/></svg>',
+    'danger','Revoke this key?',`<span class="mono">${ctx.key||'pk_live_a8f…7c2'}</span> will stop working immediately.`) + `
+    <div class="modal-body">
+      <p class="text-[13px] text-muted">Any site or service using this key will return <span class="mono">401 Unauthorized</span>. This cannot be undone — you’ll need to create a new key and redeploy.</p>
+      <div class="field mt-4"><label>Type <span class="mono text-accent-ink">revoke</span> to confirm</label><input class="input" placeholder="revoke"/></div>
+    </div>` + footBtn('danger','Revoke key');
+}};
+
+// ---- 4. Add document
+MODALS.addDoc = { render(){
+  return modalHead(
+    '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M12 18v-6M9 15h6"/></svg>',
+    'accent','Add document','Paste content, upload a file, or sync from a URL.') + `
+    <div class="modal-body">
+      <div class="seg flex h-8 rounded-md bg-sunken border border-line p-0.5 text-[12px] mb-4" style="width:fit-content">
+        <button class="is-active px-3 rounded-[5px]">Paste content</button>
+        <button class="px-3 rounded-[5px]">Upload file</button>
+        <button class="px-3 rounded-[5px]">From URL</button>
+      </div>
+      <div class="field-row">
+        <div><label>Title</label><input class="input" placeholder="e.g. Refund policy" autofocus/></div>
+        <div><label>Type</label><select class="input"><option>FAQ</option><option>Policy</option><option>Product</option><option>Custom</option></select></div>
+      </div>
+      <div class="field"><label>Content</label>
+        <textarea rows="8" class="input" style="height:auto;padding:10px 12px;font-family:'Geist Mono',monospace;font-size:12.5px" placeholder="Paste the document body here. Markdown supported."></textarea>
+        <div class="hint">Will be split into ~512-token chunks and embedded with text-embedding-3-small.</div>
+      </div>
+      <div class="field-row">
+        <div><label>Language</label><select class="input"><option>English</option><option>Spanish</option><option>French</option><option>Auto-detect</option></select></div>
+        <div><label>Tags <span class="text-subtle">· optional</span></label><input class="input" placeholder="billing, refund"/></div>
+      </div>
+    </div>
+    <div class="modal-foot modal-foot-split">
+      <label class="flex items-center gap-2 text-[12.5px] text-muted"><input type="checkbox" checked/> Index immediately</label>
+      <div class="flex gap-2"><button class="btn btn-ghost" onclick="closeModal()">Cancel</button><button class="btn btn-primary" onclick="closeModal()">Add document</button></div>
+    </div>`;
+}};
+
+// ---- 5. Manual lead (uses Lead + Conversation shape)
+MODALS.manualLead = { size:'modal-lg', render(){
+  return modalHead(
+    '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M19 8v6M22 11h-6"/></svg>',
+    'accent','Add lead manually','Skips scoring — this lead goes straight into the pipeline.') + `
+    <div class="modal-body">
+      <div class="field-row">
+        <div><label>Full name</label><input class="input" placeholder="Priya Raman" autofocus/></div>
+        <div><label>Email</label><input type="email" class="input" placeholder="priya@company.com"/></div>
+      </div>
+      <div class="field-row">
+        <div><label>Organization</label><input class="input" placeholder="Northwind Co"/></div>
+        <div><label>Phone <span class="text-subtle">· optional</span></label><input class="input" placeholder="+1 415…"/></div>
+      </div>
+      <div class="field-row">
+        <div><label>Type</label><select class="input"><option>Warm</option><option>Contact</option><option>Customer</option><option>B2B</option></select></div>
+        <div><label>Priority</label><select class="input"><option>Normal</option><option>High</option><option>Urgent</option><option>Low</option></select></div>
+      </div>
+      <div class="field"><label>Interest / notes</label>
+        <textarea rows="3" class="input" style="height:auto;padding:10px 12px" placeholder="What are they interested in? Any context?"></textarea>
+      </div>
+      <div class="field"><label>Source</label>
+        <div class="flex gap-2"><select class="input flex-1"><option>Manual</option><option>Email reply</option><option>Phone call</option><option>Trade show</option><option>Referral</option></select></div>
+      </div>
+      <div class="field"><label class="flex items-center gap-2"><input type="checkbox" checked/> Fire webhook to integrations</label></div>
+    </div>` + footBtn('primary','Create lead');
+}};
+
+// ---- 6. Reject lead (from review)
+MODALS.rejectLead = { size:'modal-sm', render(ctx){
+  return modalHead(
+    '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><circle cx="12" cy="12" r="10"/><path d="m15 9-6 6M9 9l6 6"/></svg>',
+    'danger','Reject lead', ctx.name || 'Mika Tanaka · Fabricate.io') + `
+    <div class="modal-body">
+      <div class="field"><label>Reason</label>
+        <select class="input">
+          <option>Low intent / spam</option>
+          <option>Invalid email</option>
+          <option>Duplicate — already in pipeline</option>
+          <option>Not our ICP</option>
+          <option>Test / internal</option>
+          <option>Other</option>
+        </select>
+      </div>
+      <div class="field"><label>Note <span class="text-subtle">· optional</span></label>
+        <textarea rows="3" class="input" style="height:auto;padding:10px 12px" placeholder="Add context for the team…"></textarea>
+      </div>
+      <label class="flex items-center gap-2 text-[12.5px] text-muted mt-2"><input type="checkbox"/> Block this visitor / email from future capture</label>
+    </div>` + footBtn('danger','Reject lead');
+}};
+
+// ---- 7. Invite teammate (User)
+MODALS.invite = { render(){
+  return modalHead(
+    '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/><path d="M19 16v6M22 19h-6"/></svg>',
+    'accent','Invite teammates','They’ll receive an email with a magic link. Expires in 7 days.') + `
+    <div class="modal-body">
+      <div class="field"><label>Emails</label>
+        <textarea rows="3" class="input" style="height:auto;padding:10px 12px;font-family:'Geist Mono',monospace;font-size:12.5px" placeholder="one per line…&#10;alex@acme.com&#10;sam@acme.com" autofocus></textarea>
+        <div class="hint">Comma or newline separated · max 20</div>
+      </div>
+      <div class="field"><label>Role</label>
+        <div class="space-y-2">
+          <div class="radio-card is-sel" onclick="selectRadio(this,'role','admin')"><div class="dot"></div><div class="flex-1"><div class="text-[13.5px] font-medium">Admin</div><div class="text-[12px] text-muted mt-0.5">Manage billing, integrations, keys, members</div></div></div>
+          <div class="radio-card" onclick="selectRadio(this,'role','member')"><div class="dot"></div><div class="flex-1"><div class="text-[13.5px] font-medium">Member</div><div class="text-[12px] text-muted mt-0.5">Read conversations, manage knowledge, edit widget</div></div></div>
+          <div class="radio-card" onclick="selectRadio(this,'role','viewer')"><div class="dot"></div><div class="flex-1"><div class="text-[13.5px] font-medium">Viewer</div><div class="text-[12px] text-muted mt-0.5">Read-only — analytics, conversations, leads</div></div></div>
+        </div>
+      </div>
+      <div class="field"><label>Personal note <span class="text-subtle">· optional</span></label>
+        <textarea rows="2" class="input" style="height:auto;padding:10px 12px" placeholder="Welcome to ChatForge!"></textarea>
+      </div>
+    </div>` + footBtn('primary','Send invites');
+}};
+
+// ---- 8. Change password
+MODALS.changePassword = { size:'modal-sm', render(){
+  return modalHead(
+    '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>',
+    null,'Change password','You’ll stay signed in on this device.') + `
+    <div class="modal-body">
+      <div class="field"><label>Current password</label><input type="password" class="input" autofocus/></div>
+      <div class="field"><label>New password</label><input type="password" class="input"/>
+        <div class="mt-2 space-y-1 text-[11.5px] mono text-subtle">
+          <div>✓ at least 10 characters</div>
+          <div>✓ one number</div>
+          <div class="text-muted">• one symbol recommended</div>
+        </div>
+      </div>
+      <div class="field"><label>Confirm new password</label><input type="password" class="input"/></div>
+    </div>` + footBtn('primary','Update password');
+}};
+
+// ---- 9. Connect integration (generic)
+MODALS.connectIntegration = { size:'modal-lg', render(ctx){
+  const name = ctx.name || 'Shopify';
+  const fields = ({
+    Shopify: [['Store URL','e.g. acme.myshopify.com'],['Admin API token','shpat_…']],
+    HubSpot: [['Private app token','pat-…'],['Portal ID','12345678']],
+    Salesforce: [['Instance URL','https://acme.my.salesforce.com'],['Connected App client ID',''],['Client secret','']],
+    Slack: [['Workspace','acme.slack.com'],['Default channel','#leads']],
+    Zendesk: [['Subdomain','acme'],['API token','']],
+    Webhook: [['POST URL','https://hooks.internal/chatforge'],['Signing secret','optional']],
+  })[name] || [['API key',''],['Endpoint','']];
+  return modalHead(
+    '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>',
+    'accent',`Connect ${name}`,`Authenticate so ChatForge can read and write on your behalf.`) + `
+    <div class="modal-body">
+      <div class="callout accent mb-4"><span>ⓘ</span><div>ChatForge never stores raw credentials — they’re encrypted at rest with your tenant key.</div></div>
+      ${fields.map(([l,p])=>`<div class="field"><label>${l}</label><input class="input" placeholder="${p}"/></div>`).join('')}
+      <div class="field"><label>Events to sync</label>
+        <div class="space-y-1.5">
+          ${['lead.created','lead.approved','conversation.handoff','conversation.ended'].map((e,i)=>`<label class="flex items-center gap-2 text-[13px]"><input type="checkbox" ${i<2?'checked':''}/><span class="mono">${e}</span></label>`).join('')}
+        </div>
+      </div>
+    </div>
+    <div class="modal-foot modal-foot-split">
+      <button class="btn btn-ghost">Test connection</button>
+      <div class="flex gap-2"><button class="btn btn-ghost" onclick="closeModal()">Cancel</button><button class="btn btn-primary" onclick="closeModal()">Connect ${name}</button></div>
+    </div>`;
+}};
+
+// ---- 10. Disconnect integration
+MODALS.disconnectIntegration = { size:'modal-sm', render(ctx){
+  const name = ctx.name || 'WooCommerce';
+  return modalHead(
+    '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M12 9v4M12 17h.01M10.3 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/></svg>',
+    'danger',`Disconnect ${name}?`,'The chatbot won’t pick up new products, stock, or price updates.') + `
+    <div class="modal-body">
+      <ul class="text-[13px] text-muted space-y-2 leading-relaxed">
+        <li class="flex gap-2"><span>•</span> <span>Existing indexed products stay searchable until you run a reindex.</span></li>
+        <li class="flex gap-2"><span>•</span> <span>Pending webhook deliveries will be dropped.</span></li>
+        <li class="flex gap-2"><span>•</span> <span>You can reconnect anytime — credentials will not be remembered.</span></li>
+      </ul>
+      <div class="field mt-4"><label>Type <span class="mono text-accent-ink">disconnect</span> to confirm</label><input class="input" placeholder="disconnect"/></div>
+    </div>` + footBtn('danger',`Disconnect ${name}`);
+}};
+
+// ---- 11. Run / edit scheduler job
+MODALS.editScheduler = { render(ctx){
+  return modalHead(
+    '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2 2M9 2h6"/></svg>',
+    null,ctx.job||'lead-webhook-retry','Background job · edit cadence and retry policy') + `
+    <div class="modal-body">
+      <div class="field-row">
+        <div><label>Cadence</label><select class="input"><option>every 5 minutes</option><option>every 15 minutes</option><option>hourly</option><option>nightly 03:00</option><option>weekly Sun 02:00</option><option>Custom cron…</option></select></div>
+        <div><label>Queue</label><select class="input"><option>webhooks</option><option>sync</option><option>knowledge</option><option>analytics</option><option>archive</option></select></div>
+      </div>
+      <div class="field-row">
+        <div><label>Max retries</label><input class="input mono tnum" value="5"/></div>
+        <div><label>Backoff</label><select class="input"><option>Exponential (2x)</option><option>Linear (30s)</option><option>Fixed (60s)</option></select></div>
+      </div>
+      <div class="field"><label>Timeout</label>
+        <div class="flex items-center gap-3">
+          <input type="range" min="5" max="300" value="60" class="flex-1"/>
+          <span class="mono tnum text-[13px]">60s</span>
+        </div>
+      </div>
+      <label class="flex items-center gap-2 text-[12.5px] text-muted"><input type="checkbox" checked/> Alert on 3+ consecutive failures</label>
+    </div>
+    <div class="modal-foot modal-foot-split">
+      <button class="btn btn-ghost" style="color:var(--warning)">⏸ Pause job</button>
+      <div class="flex gap-2"><button class="btn btn-ghost" onclick="closeModal()">Cancel</button><button class="btn btn-primary" onclick="closeModal()">Save & run now</button></div>
+    </div>`;
+}};
+
+// ---- 12. Delete workspace (danger)
+MODALS.deleteWorkspace = { size:'modal-sm', render(){
+  return modalHead(
+    '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>',
+    'danger','Delete workspace','This is permanent — there is no restore.') + `
+    <div class="modal-body">
+      <p class="text-[13px] text-muted">Deleting <strong class="text-fg mono">acme</strong> will remove:</p>
+      <ul class="text-[13px] text-muted space-y-1.5 mt-3 leading-relaxed">
+        <li class="flex gap-2"><span>•</span><span>1,284 conversations and transcripts</span></li>
+        <li class="flex gap-2"><span>•</span><span>412 leads and pipeline history</span></li>
+        <li class="flex gap-2"><span>•</span><span>48 knowledge documents and their embeddings</span></li>
+        <li class="flex gap-2"><span>•</span><span>All API keys, webhooks, and integrations</span></li>
+      </ul>
+      <div class="field mt-4"><label>Type the workspace slug <span class="mono text-accent-ink">acme</span> to confirm</label><input class="input mono" placeholder="acme"/></div>
+    </div>` + footBtn('danger','Delete workspace forever');
+}};
+
+// ---- 13. Export conversations
+MODALS.exportConvs = { render(){
+  return modalHead(
+    '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg>',
+    null,'Export conversations','Generate a CSV, JSON, or JSONL of your transcripts.') + `
+    <div class="modal-body">
+      <div class="field"><label>Format</label>
+        <div class="space-y-2">
+          <div class="radio-card is-sel" onclick="selectRadio(this,'fmt','csv')"><div class="dot"></div><div class="flex-1"><div class="text-[13.5px] font-medium">CSV <span class="text-subtle text-[11.5px] mono ml-1">· one row per message</span></div></div></div>
+          <div class="radio-card" onclick="selectRadio(this,'fmt','json')"><div class="dot"></div><div class="flex-1"><div class="text-[13.5px] font-medium">JSON <span class="text-subtle text-[11.5px] mono ml-1">· nested · conversation[]</span></div></div></div>
+          <div class="radio-card" onclick="selectRadio(this,'fmt','jsonl')"><div class="dot"></div><div class="flex-1"><div class="text-[13.5px] font-medium">JSONL <span class="text-subtle text-[11.5px] mono ml-1">· one conversation per line · LLM-friendly</span></div></div></div>
+        </div>
+      </div>
+      <div class="field-row">
+        <div><label>From</label><input type="date" class="input mono" value="2026-03-19"/></div>
+        <div><label>To</label><input type="date" class="input mono" value="2026-04-19"/></div>
+      </div>
+      <div class="field"><label>Include</label>
+        <div class="flex flex-wrap gap-3 text-[13px]">
+          ${['Messages','Visitor metadata','Citations','Confidence','Lead data','Feedback'].map((l,i)=>`<label class="flex items-center gap-1.5"><input type="checkbox" ${i<4?'checked':''}/>${l}</label>`).join('')}
+        </div>
+      </div>
+      <div class="callout mt-2"><span>📦</span><div><strong>1,284 conversations</strong> · ~2.4 MB · we’ll email you the download link.</div></div>
+    </div>` + footBtn('primary','Generate export');
+}};
+
+// ---- 14. Upgrade plan
+MODALS.upgradePlan = { size:'modal-xl', render(){
+  const plans = [
+    {n:'Starter',p:'$49',m:'/mo',sub:'up to 2,000 chats',feats:['1 workspace','Email support','30-day retention']},
+    {n:'Growth',p:'$199',m:'/mo',sub:'up to 20,000 chats',feats:['3 workspaces','Priority support','Integrations','90-day retention'],current:true},
+    {n:'Business',p:'$499',m:'/mo',sub:'up to 100,000 chats',feats:['10 workspaces','Slack connect','Custom models','1-year retention'],rec:true},
+    {n:'Enterprise',p:'Custom',m:'',sub:'unlimited',feats:['SSO / SAML','Dedicated SLA','Custom contracts','Audit logs']},
+  ];
+  return modalHead(
+    '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5"/></svg>',
+    'accent','Upgrade plan','Scale up — or pay less if you’re using less than expected.') + `
+    <div class="modal-body">
+      <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        ${plans.map(pl=>`
+          <div class="card p-4 relative ${pl.rec?'':''}" style="${pl.rec?'border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)':''}">
+            ${pl.rec?'<span class="chip chip-accent absolute -top-2.5 right-3">Recommended</span>':''}
+            ${pl.current?'<span class="chip absolute -top-2.5 left-3">Current</span>':''}
+            <div class="text-[13px] font-semibold mt-1">${pl.n}</div>
+            <div class="mt-2"><span class="text-[26px] font-semibold mono tnum">${pl.p}</span><span class="text-[13px] text-subtle">${pl.m}</span></div>
+            <div class="text-[11.5px] text-muted">${pl.sub}</div>
+            <ul class="mt-3 text-[12.5px] text-muted space-y-1.5 min-h-[110px]">
+              ${pl.feats.map(f=>`<li class="flex gap-1.5"><span class="text-success">✓</span>${f}</li>`).join('')}
+            </ul>
+            <button class="btn ${pl.current?'btn-ghost':'btn-primary'} w-full justify-center mt-3">${pl.current?'Current plan':'Choose '+pl.n}</button>
+          </div>`).join('')}
+      </div>
+      <div class="callout mt-4"><span>ⓘ</span><div>Changes prorate to the current billing cycle. Downgrades take effect at renewal.</div></div>
+    </div>
+    <div class="modal-foot"><button class="btn btn-ghost" onclick="closeModal()">Close</button></div>`;
+}};
+
+// ---- 15. Reindex knowledge base
+MODALS.reindex = { size:'modal-sm', render(){
+  return modalHead(
+    '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M21 2v6h-6M3 12a9 9 0 0 1 15-6.7L21 8M3 22v-6h6M21 12a9 9 0 0 1-15 6.7L3 16"/></svg>',
+    'accent','Reindex knowledge','Re-chunk and re-embed all documents. Takes ~4 minutes.') + `
+    <div class="modal-body">
+      <div class="field"><label>Scope</label>
+        <div class="space-y-2">
+          <div class="radio-card is-sel" onclick="selectRadio(this,'scope','all')"><div class="dot"></div><div class="flex-1"><div class="text-[13.5px] font-medium">All documents <span class="text-subtle text-[11.5px] ml-1 mono">· 48</span></div></div></div>
+          <div class="radio-card" onclick="selectRadio(this,'scope','failed')"><div class="dot"></div><div class="flex-1"><div class="text-[13.5px] font-medium">Failed only <span class="text-subtle text-[11.5px] ml-1 mono">· 3</span></div></div></div>
+          <div class="radio-card" onclick="selectRadio(this,'scope','products')"><div class="dot"></div><div class="flex-1"><div class="text-[13.5px] font-medium">Products synced from WooCommerce</div></div></div>
+        </div>
+      </div>
+      <div class="field"><label>Embedding model</label>
+        <select class="input mono"><option>text-embedding-3-small · 1536d</option><option>text-embedding-3-large · 3072d</option></select>
+      </div>
+    </div>` + footBtn('primary','Start reindex');
+}};
+
+// ---- helpers ----
+window.selectRadio = function(el, group, val){
+  el.parentElement.querySelectorAll('.radio-card').forEach(n=>n.classList.remove('is-sel'));
+  el.classList.add('is-sel');
+};
+window.openModal = openModal; window.closeModal = closeModal;
+
+// ====================== WIRE UP MODAL TRIGGERS ======================
+// Delegate clicks on buttons with specific labels or contexts.
+document.addEventListener('click', (e)=>{
+  const t = e.target.closest('button, a'); if(!t) return;
+  const txt = (t.textContent||'').trim();
+  const map = {
+    '+ Create key':'createKey','+ Create Key':'createKey','+ Create key →':'createKey',
+    '+ Add document':'addDoc','+ Add Document':'addDoc','Create doc':'addDoc',
+    '+ Manual lead':'manualLead','+ Invite':'invite',
+    '↻ Resync':'reindex','Reindex':'reindex',
+    'Change password':'changePassword',
+    'Delete workspace':'deleteWorkspace',
+    'Export CSV':'exportConvs','⬇ Export CSV':'exportConvs','⬇ Export':'exportConvs',
+    'Upgrade':'upgradePlan','Upgrade plan':'upgradePlan',
+    '✕ Reject':'rejectLead',
+    'Revoke':'revokeKey',
+  };
+  if(map[txt]){ e.preventDefault(); openModal(map[txt]); return; }
+  // Integrations: "Connect →" buttons on cards
+  if(txt==='Connect →'){
+    const card = t.closest('.card');
+    const name = card ? card.querySelector('.text-\\[15px\\].font-semibold')?.textContent?.trim() : null;
+    e.preventDefault(); openModal('connectIntegration', {name: name||'Integration'});
+    return;
+  }
+  // WooCommerce "Disconnect"
+  if(txt==='Disconnect'){ e.preventDefault(); openModal('disconnectIntegration', {name:'WooCommerce'}); return; }
+  // Scheduler Run now / configure
+  if(txt==='Run now' || txt==='… running'){
+    const row = t.closest('tr');
+    const job = row?.querySelector('.mono')?.textContent?.trim();
+    e.preventDefault(); openModal('editScheduler', {job});
+    return;
+  }
+});
+
+showPage('overview');
+</script>
+</body>
+</html>
