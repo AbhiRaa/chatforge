@@ -209,7 +209,7 @@ export function LeadsPage() {
   }
 
   return (
-    <div className="cf-page -m-6">
+    <div className="cf-page">
       <SectionHeader
         kicker="Pipeline"
         title="Leads"

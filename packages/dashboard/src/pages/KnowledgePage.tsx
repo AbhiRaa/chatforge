@@ -202,7 +202,7 @@ export function KnowledgePage() {
   };
 
   return (
-    <div>
+    <div className="p-6">
       <PageHeader
         title="Knowledge Base"
         subtitle="Train your chatbot on FAQs, policies, and product information"

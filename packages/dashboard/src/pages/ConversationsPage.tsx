@@ -102,7 +102,7 @@ export function ConversationsPage() {
   const subtitle = `${formatNumber(counts.total)} total · ${formatNumber(counts.active)} active · ${formatNumber(counts.handoff)} need a human`;
 
   return (
-    <div className="cf-page -m-6">
+    <div className="cf-page">
       <SectionHeader
         kicker="Inbox"
         title="Conversations"

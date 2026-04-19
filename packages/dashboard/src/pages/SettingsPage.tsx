@@ -112,7 +112,7 @@ export function SettingsPage() {
   }
 
   return (
-    <div>
+    <div className="p-6">
       <PageHeader
         title="Settings"
         subtitle="Manage your tenant, API access, and account info"

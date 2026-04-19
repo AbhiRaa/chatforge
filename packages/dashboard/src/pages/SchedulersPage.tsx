@@ -200,7 +200,7 @@ export function SchedulersPage() {
   };
 
   return (
-    <div>
+    <div className="p-6">
       <PageHeader
         title="Schedulers"
         subtitle="Background jobs & queue health"

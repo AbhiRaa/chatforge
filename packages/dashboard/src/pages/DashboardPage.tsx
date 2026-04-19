@@ -221,7 +221,7 @@ export function DashboardPage() {
   const attentionItems = buildAttentionItems(recentConversations);
 
   return (
-    <div className="cf-page -m-6">
+    <div className="cf-page">
       {/* Hero band */}
       <div className="px-8 pt-8 pb-6 border-b border-line bg-bg-elev">
         <div className="flex items-end justify-between flex-wrap gap-4">

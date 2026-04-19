@@ -185,7 +185,7 @@ export function UsagePage() {
   );
 
   return (
-    <div>
+    <div className="p-6">
       <PageHeader
         title="Usage"
         subtitle="Messages and tokens across your widget"

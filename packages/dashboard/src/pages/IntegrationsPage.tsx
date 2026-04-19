@@ -270,7 +270,7 @@ export function IntegrationsPage() {
   const canSync = connected && jobStatus.status !== 'running';
 
   return (
-    <div>
+    <div className="p-6">
       <PageHeader title="Integrations" />
 
       <div className="space-y-4 max-w-2xl">

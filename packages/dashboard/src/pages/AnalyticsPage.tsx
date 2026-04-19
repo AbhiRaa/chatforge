@@ -147,7 +147,7 @@ export function AnalyticsPage() {
   );
 
   return (
-    <div>
+    <div className="p-6">
       <PageHeader
         title="Analytics"
         subtitle="Traffic, popular topics, and busiest hours"

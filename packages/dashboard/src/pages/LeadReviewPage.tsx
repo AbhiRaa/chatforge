@@ -95,7 +95,7 @@ export function LeadReviewPage() {
 
   if (isLoading) {
     return (
-      <div className="cf-page -m-6">
+      <div className="cf-page">
         <SectionHeader
           kicker="Triage"
           title="Lead Review"
@@ -109,7 +109,7 @@ export function LeadReviewPage() {
   }
   if (isError) {
     return (
-      <div className="cf-page -m-6">
+      <div className="cf-page">
         <SectionHeader kicker="Triage" title="Lead Review" />
         <div className="px-8 py-6">
           <ErrorBanner message={(error as Error)?.message} onRetry={() => refetch()} />
@@ -124,7 +124,7 @@ export function LeadReviewPage() {
       : `${leads.length} lead${leads.length === 1 ? '' : 's'} need a human decision before handoff`;
 
   return (
-    <div className="cf-page -m-6">
+    <div className="cf-page">
       <SectionHeader
         kicker="Triage"
         title="Lead Review"

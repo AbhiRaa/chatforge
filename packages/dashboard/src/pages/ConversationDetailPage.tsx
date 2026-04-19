@@ -124,7 +124,7 @@ export function ConversationDetailPage() {
   const titleOrg = leadOrg ? ` · ${leadOrg}` : '';
 
   return (
-    <div className="cf-page -m-6">
+    <div className="cf-page">
       {/* Header */}
       <div className="px-8 pt-8 pb-5 border-b border-line bg-bg-elev">
         <div className="flex items-start gap-4 flex-wrap">

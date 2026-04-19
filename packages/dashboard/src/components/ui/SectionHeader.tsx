@@ -14,7 +14,7 @@ interface SectionHeaderProps {
  */
 export function SectionHeader({ kicker, title, subtitle, actions }: SectionHeaderProps) {
   return (
-    <div className="-mx-6 -mt-6 mb-6 px-8 pt-8 pb-5 border-b border-line bg-bg-elev">
+    <div className="px-8 pt-8 pb-5 border-b border-line bg-bg-elev">
       <div className="flex items-end justify-between flex-wrap gap-4">
         <div className="min-w-0">
           <div className="text-[11.5px] mono uppercase tracking-wider text-fg-subtle mb-2">

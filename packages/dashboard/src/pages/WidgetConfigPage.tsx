@@ -205,7 +205,7 @@ export function WidgetConfigPage() {
   );
 
   return (
-    <div>
+    <div className="p-6">
       <PageHeader title="Widget Configuration" actions={headerActions} />
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">

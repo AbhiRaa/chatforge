@@ -215,7 +215,7 @@ export function KnowledgeDetailPage() {
   const { document, chunks } = data;
 
   return (
-    <div>
+    <div className="p-6">
       <PageHeader
         title={document.title}
         subtitle={`${document.type} · ${document.status} · Updated ${formatDate(document.updatedAt)}`}
