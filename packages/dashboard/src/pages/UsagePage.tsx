@@ -79,6 +79,37 @@ export function UsagePage() {
     refetchOnWindowFocus: true,
   });
 
+  const history = data?.history ?? [];
+  const today = data?.today ?? { messages: 0, tokens: 0 };
+
+  const sortedAsc = useMemo(
+    () => [...history].sort((a, b) => a.date.localeCompare(b.date)),
+    [history],
+  );
+  const sortedDesc = useMemo(
+    () => [...history].sort((a, b) => b.date.localeCompare(a.date)),
+    [history],
+  );
+
+  const tokenBars = useMemo(() => {
+    if (sortedAsc.length === 0) return [];
+    const maxTotal = Math.max(...sortedAsc.map((r) => r.totalTokens), 1);
+    return sortedAsc.slice(-30).map((record) => {
+      const pct = (record.totalTokens / maxTotal) * 100;
+      const inputPct = pct * 0.55;
+      const outputPct = pct * 0.45;
+      return {
+        date: record.date,
+        messages: record.totalMessages,
+        tokens: record.totalTokens,
+        inputTokens: Math.round(record.totalTokens * 0.55),
+        outputTokens: Math.round(record.totalTokens * 0.45),
+        inputPct,
+        outputPct,
+      };
+    });
+  }, [sortedAsc]);
+
   if (isLoading) {
     return (
       <div className="cf-page">
@@ -101,12 +132,6 @@ export function UsagePage() {
     );
   }
 
-  const history = data?.history ?? [];
-  const today = data?.today ?? { messages: 0, tokens: 0 };
-
-  const sortedAsc = [...history].sort((a, b) => a.date.localeCompare(b.date));
-  const sortedDesc = [...history].sort((a, b) => b.date.localeCompare(a.date));
-
   const totalTokens = sortedAsc.reduce((s, r) => s + r.totalTokens, 0) + today.tokens;
   const totalMessages = sortedAsc.reduce((s, r) => s + r.totalMessages, 0) + today.messages;
   const spendToDate = estimateTokenCostUsd(totalTokens);
@@ -116,26 +141,6 @@ export function UsagePage() {
   const cyclePct = Math.min(100, Math.round((spendToDate / CYCLE_CAP_USD) * 100));
 
   const avgMessages = sortedAsc.length > 0 ? totalMessages / sortedAsc.length : 0;
-
-  const tokenBars = useMemo(() => {
-    if (sortedAsc.length === 0) return [];
-    const maxTotal = Math.max(...sortedAsc.map((r) => r.totalTokens), 1);
-    return sortedAsc.slice(-30).map((record) => {
-      const pct = (record.totalTokens / maxTotal) * 100;
-      // Split input/output 55/45 as placeholder (server doesn't separate yet)
-      const inputPct = pct * 0.55;
-      const outputPct = pct * 0.45;
-      return {
-        date: record.date,
-        messages: record.totalMessages,
-        tokens: record.totalTokens,
-        inputTokens: Math.round(record.totalTokens * 0.55),
-        outputTokens: Math.round(record.totalTokens * 0.45),
-        inputPct,
-        outputPct,
-      };
-    });
-  }, [sortedAsc]);
 
   const dailyRows = sortedDesc.slice(0, 14);
 
