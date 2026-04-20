@@ -140,7 +140,17 @@ export function WidgetConfigPage() {
 
   useEffect(() => {
     if (config) {
-      setForm(config);
+      // Merge server config over defaults so `form.theme` (and other nested
+      // objects) are always populated even when the tenant hasn't saved
+      // theme-related fields yet. Without this, a Save that only touches
+      // non-theme fields silently omits `theme` from the payload, which
+      // lets the widget fall back to its own default palette (different
+      // from the dashboard's preview palette).
+      setForm({
+        ...DEFAULTS,
+        ...config,
+        theme: { ...DEFAULTS.theme, ...(config.theme ?? {}) },
+      });
       setProactiveEnabled(Boolean(config.proactiveTrigger?.message));
     }
   }, [config]);

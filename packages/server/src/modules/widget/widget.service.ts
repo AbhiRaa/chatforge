@@ -60,10 +60,13 @@ export class WidgetService {
       tenantName: (config['companyName'] as string) ?? (tenant['name'] as string),
       botName: (config['botName'] as string) ?? (tenant['name'] as string),
       theme: {
-        primaryColor: theme['primaryColor'] ?? '#009688',
-        secondaryColor: theme['secondaryColor'] ?? '#f5f7fa',
+        // Defaults mirror the dashboard's DEFAULTS.theme in
+        // `WidgetConfigPage.tsx` so an unsaved tenant renders the same
+        // palette in the live preview and on the embedded widget.
+        primaryColor: theme['primaryColor'] ?? '#e56a1a',
+        secondaryColor: theme['secondaryColor'] ?? '#fff6ee',
         fontFamily: theme['fontFamily'] ?? 'inherit',
-        borderRadius: theme['borderRadius'] ?? '14px',
+        borderRadius: theme['borderRadius'] ?? '12px',
       },
       avatar: config['avatar'] as string | undefined,
       welcomeMessage: (config['welcomeMessage'] as string) ?? 'Hi! How can I help you today?',
