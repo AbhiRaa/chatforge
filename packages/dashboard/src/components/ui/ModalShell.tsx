@@ -192,3 +192,29 @@ export function useConfirmSlug(expected: string) {
   const [value, setValue] = useState('');
   return { value, setValue, confirmed: value === expected };
 }
+
+interface FeaturePreviewCalloutProps {
+  version?: string;
+  children: ReactNode;
+}
+
+/**
+ * Honest-disabled preview banner for modals whose backend ships in a later
+ * release. Renders an accent-tinted Callout with a "Shipping in v{version}"
+ * chip + descriptive copy. Compose inside ModalBody, above the form.
+ */
+export function FeaturePreviewCallout({
+  version = '1.1',
+  children,
+}: FeaturePreviewCalloutProps) {
+  return (
+    <div className="mb-4">
+      <Callout kind="accent">
+        <div className="flex items-start gap-2 flex-wrap">
+          <span className="chip chip-accent shrink-0">Shipping in v{version}</span>
+          <span className="text-[12.5px] leading-snug">{children}</span>
+        </div>
+      </Callout>
+    </div>
+  );
+}

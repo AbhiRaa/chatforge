@@ -32,5 +32,6 @@ export {
   ModalFooter,
   RadioCard,
   Callout,
+  FeaturePreviewCallout,
   useConfirmSlug,
 } from './ModalShell.js';

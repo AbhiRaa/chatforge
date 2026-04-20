@@ -4,7 +4,7 @@ import { useNavigate } from 'react-router-dom';
 import { Download, Search, SlidersHorizontal } from 'lucide-react';
 import { api } from '../api/client.js';
 import { ErrorBanner } from '../components/ErrorBanner.js';
-import { LoadingSkeleton, SectionHeader, useToast } from '../components/ui/index.js';
+import { LoadingSkeleton, SectionHeader } from '../components/ui/index.js';
 import { ExportConversationsModal } from '../components/modals/ExportConversationsModal.js';
 import { formatDuration, formatNumber } from '../lib/format.js';
 
@@ -59,7 +59,6 @@ function relativeTime(iso: string): string {
 
 export function ConversationsPage() {
   const navigate = useNavigate();
-  const { toast } = useToast();
   const [tab, setTab] = useState<TabId>('all');
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
@@ -274,10 +273,8 @@ export function ConversationsPage() {
         open={exportOpen}
         onClose={() => setExportOpen(false)}
         estimatedCount={data?.total ?? 0}
-        onSubmit={(payload) => {
-          toast.success(
-            `Export queued · ${payload.format.toUpperCase()} · range ${payload.range}. You'll receive an email when it's ready.`,
-          );
+        featurePreview
+        onSubmit={() => {
           setExportOpen(false);
         }}
       />

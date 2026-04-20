@@ -5,6 +5,7 @@ import {
   ModalHeader,
   ModalBody,
   ModalFooter,
+  FeaturePreviewCallout,
 } from '../ui/index.js';
 
 export type SchedulerCadence =
@@ -92,6 +93,11 @@ export function EditSchedulerModal({
         titleId="edit-scheduler-title"
       />
       <ModalBody>
+        <FeaturePreviewCallout>
+          Scheduler edits ship in v1.1. The form below lets you preview cadence,
+          queue, retry, and backoff options so you can tell us which controls
+          you need first.
+        </FeaturePreviewCallout>
         <div className="field">
           <label htmlFor="sched-cadence">Cadence</label>
           <select
@@ -210,11 +216,14 @@ export function EditSchedulerModal({
         primaryLabel="Save changes"
         onPrimary={() => onSubmit(form)}
         onCancel={onClose}
+        primaryDisabled
         primaryLoading={loading}
         extra={
           <button
             type="button"
             className="btn btn-ghost"
+            disabled
+            title="Pause/resume endpoint ships in v1.1"
             onClick={() => setForm({ ...form, paused: !form.paused })}
           >
             {form.paused ? 'Resume job' : 'Pause job'}

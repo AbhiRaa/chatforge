@@ -5,6 +5,7 @@ import {
   ModalHeader,
   ModalBody,
   ModalFooter,
+  FeaturePreviewCallout,
 } from '../ui/index.js';
 
 export interface ConnectIntegrationPayload {
@@ -82,11 +83,6 @@ export function ConnectIntegrationModal({
   }, [open, integration]);
 
   const fields = integration ? INTEGRATION_FIELDS[integration] ?? [] : [];
-  const canSubmit = fields.every(([label]) => {
-    const required = !String(label).toLowerCase().includes('optional');
-    if (!required) return true;
-    return (values[label] ?? '').trim().length > 0;
-  });
 
   const toggleEvent = (ev: string) => {
     const next = new Set(events);
@@ -116,6 +112,11 @@ export function ConnectIntegrationModal({
         titleId="connect-integration-title"
       />
       <ModalBody>
+        <FeaturePreviewCallout>
+          {integration ?? 'This'} adapter ships in v1.1. Enter your credentials
+          below to preview the flow — nothing is persisted until the adapter
+          lands. WooCommerce is available today from the Integrations page.
+        </FeaturePreviewCallout>
         <div className="space-y-0">
           {fields.map(([label, placeholder, secret], idx) => (
             <div key={label} className="field">
@@ -173,7 +174,7 @@ export function ConnectIntegrationModal({
         primaryLabel="Connect"
         onPrimary={() => onSubmit(build())}
         onCancel={onClose}
-        primaryDisabled={!canSubmit || loading}
+        primaryDisabled
         primaryLoading={loading}
         extra={
           onTest && (
@@ -181,7 +182,8 @@ export function ConnectIntegrationModal({
               type="button"
               className="btn btn-ghost"
               onClick={() => onTest(build())}
-              disabled={!canSubmit || testing}
+              disabled
+              title={`${integration ?? 'This'} adapter ships in v1.1`}
             >
               {testing ? 'Testing…' : 'Test connection'}
             </button>

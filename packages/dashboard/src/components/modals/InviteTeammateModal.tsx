@@ -6,6 +6,7 @@ import {
   ModalBody,
   ModalFooter,
   RadioCard,
+  FeaturePreviewCallout,
 } from '../ui/index.js';
 
 export type InviteRole = 'admin' | 'member' | 'viewer';
@@ -47,7 +48,10 @@ export function InviteTeammateModal({
     .split(/[,\s\n]+/)
     .map((e) => e.trim())
     .filter((e) => /.+@.+\..+/.test(e));
-  const canSubmit = parsedEmails.length > 0 && !loading;
+  // Backend endpoint for team invites (POST /admin/members) ships in v1.1 per
+  // TODO-202. Keep the form usable for demoing / prioritization, but block
+  // submit so no fake success can fire.
+  const canSubmit = false;
 
   return (
     <ModalShell open={open} onClose={onClose} size="default" labelledBy="invite-title">
@@ -59,6 +63,11 @@ export function InviteTeammateModal({
         titleId="invite-title"
       />
       <ModalBody>
+        <FeaturePreviewCallout>
+          Team invites ship in v1.1. You can still draft an invite — the form
+          stays usable so you can preview the flow and tell us which roles to
+          prioritize.
+        </FeaturePreviewCallout>
         <div className="field">
           <label htmlFor="invite-emails">Email addresses</label>
           <textarea

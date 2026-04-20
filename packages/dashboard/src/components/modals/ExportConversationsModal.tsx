@@ -7,6 +7,7 @@ import {
   ModalFooter,
   RadioCard,
   Callout,
+  FeaturePreviewCallout,
 } from '../ui/index.js';
 
 export type ExportFormat = 'csv' | 'json' | 'jsonl';
@@ -31,6 +32,13 @@ interface ExportConversationsModalProps {
   onSubmit: (payload: ExportConversationsPayload) => void;
   loading?: boolean;
   estimatedCount?: number;
+  /**
+   * When true, renders the honest-disabled preview state (Callout + disabled
+   * primary). Use when the calling page has no real export endpoint yet.
+   * Pages that actually hand back a CSV (e.g. client-side analytics dump)
+   * should leave this false/omitted.
+   */
+  featurePreview?: boolean;
 }
 
 const RANGE_OPTIONS: ReadonlyArray<{ id: ExportRange; label: string }> = [
@@ -47,6 +55,7 @@ export function ExportConversationsModal({
   onSubmit,
   loading = false,
   estimatedCount = 0,
+  featurePreview = false,
 }: ExportConversationsModalProps) {
   const [format, setFormat] = useState<ExportFormat>('csv');
   const [range, setRange] = useState<ExportRange>('30d');
@@ -99,6 +108,13 @@ export function ExportConversationsModal({
         titleId="export-title"
       />
       <ModalBody>
+        {featurePreview && (
+          <FeaturePreviewCallout>
+            Server-side conversation export ships in v1.1. You can still set
+            your preferred format and range — your selections help us decide
+            which pipeline to build first.
+          </FeaturePreviewCallout>
+        )}
         <div className="field">
           <label>Format</label>
           <div className="grid grid-cols-3 gap-2">
@@ -206,6 +222,7 @@ export function ExportConversationsModal({
         primaryLabel="Start export"
         onPrimary={submit}
         onCancel={onClose}
+        primaryDisabled={featurePreview}
         primaryLoading={loading}
       />
     </ModalShell>

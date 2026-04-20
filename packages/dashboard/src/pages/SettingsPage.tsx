@@ -12,7 +12,6 @@ import {
   LoadingSkeleton,
   useToast,
   SectionHeader,
-  ConfirmModal,
 } from '../components/ui/index.js';
 
 interface TenantData {
@@ -73,7 +72,6 @@ export function SettingsPage() {
   const [isDirty, setIsDirty] = useState(false);
   const [active, setActive] = useState<NavId>('workspace');
   const [changePasswordOpen, setChangePasswordOpen] = useState(false);
-  const [resetConvsOpen, setResetConvsOpen] = useState(false);
   const [deleteWorkspaceOpen, setDeleteWorkspaceOpen] = useState(false);
   const [inviteOpen, setInviteOpen] = useState(false);
 
@@ -395,13 +393,16 @@ export function SettingsPage() {
                 <button
                   type="button"
                   className="btn btn-ghost"
+                  disabled
+                  title="Bulk reset endpoint ships in v1.1"
                   style={{
                     color: 'var(--danger)',
                     borderColor: 'var(--danger)',
+                    opacity: 0.6,
+                    cursor: 'not-allowed',
                   }}
-                  onClick={() => setResetConvsOpen(true)}
                 >
-                  Reset
+                  Reset · v1.1
                 </button>
               </div>
               <div className="flex items-center gap-4 flex-wrap">
@@ -433,18 +434,6 @@ export function SettingsPage() {
       <ChangePasswordModal
         open={changePasswordOpen}
         onClose={() => setChangePasswordOpen(false)}
-      />
-
-      <ConfirmModal
-        open={resetConvsOpen}
-        onClose={() => setResetConvsOpen(false)}
-        onConfirm={() => {
-          setResetConvsOpen(false);
-          toast.warning('Reset is not wired yet — Session 4 will ship a dedicated modal.');
-        }}
-        title="Reset all conversations?"
-        description="This permanently deletes every transcript on this tenant. This action cannot be undone."
-        confirmLabel="Reset"
       />
 
       <DeleteWorkspaceModal

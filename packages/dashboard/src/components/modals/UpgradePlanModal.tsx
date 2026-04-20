@@ -6,6 +6,7 @@ import {
   ModalBody,
   ModalFooter,
   SegmentedControl,
+  FeaturePreviewCallout,
 } from '../ui/index.js';
 
 type Cycle = 'monthly' | 'annual';
@@ -114,6 +115,11 @@ export function UpgradePlanModal({
         titleId="upgrade-title"
       />
       <ModalBody>
+        <FeaturePreviewCallout version="1.2">
+          Billing and plan upgrades ship in v1.2. Your workspace is on the free
+          tier today with no usage limits during the beta — the plan cards
+          below preview the ladder we're building.
+        </FeaturePreviewCallout>
         <div className="flex items-center gap-3 mb-4">
           <SegmentedControl<Cycle>
             options={[
@@ -188,8 +194,13 @@ export function UpgradePlanModal({
                     if (isCurrent) return;
                     onSelect?.(plan.id);
                   }}
-                  disabled={isCurrent}
-                  style={isCurrent ? { opacity: 0.5 } : undefined}
+                  disabled
+                  title={
+                    isCurrent
+                      ? undefined
+                      : 'Billing and plan upgrades ship in v1.2'
+                  }
+                  style={{ opacity: isCurrent ? 0.5 : 0.6, cursor: 'not-allowed' }}
                 >
                   {isCurrent
                     ? 'Current'
