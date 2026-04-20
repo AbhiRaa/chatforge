@@ -262,15 +262,25 @@ function buildSystemPrompt(options: SystemPromptOptions): string {
 // preposition-anchored `to customer support` still catches the genuine
 // handoff verb phrase ("please transfer me to customer support").
 const HANDOFF_PHRASES = [
-  'talk to a human', 'speak to someone', 'real person',
+  // Article-ful and article-less variants — "talk to human" without the "a"
+  // is extremely common in chat input.
+  'talk to a human', 'talk to human',
+  'speak to a human', 'speak to human',
+  'chat with a human', 'chat with human',
+  'speak to someone', 'real person',
   'talk to support', 'to customer support', 'human agent',
   'agent please', 'live chat', 'speak to agent',
   // "connect me / transfer me" must be disambiguated from "connect me AT <number>"
   // (user sharing contact info), so we require an explicit handoff target.
-  'connect me to a human', 'connect me to an agent', 'connect me to someone',
-  'connect me with a human', 'connect me with an agent', 'connect me with someone',
+  'connect me to a human', 'connect me to human',
+  'connect me to an agent', 'connect me to agent',
+  'connect me to someone',
+  'connect me with a human', 'connect me with human',
+  'connect me with an agent', 'connect me with agent',
+  'connect me with someone',
   'connect me to support', 'connect me with support',
-  'transfer me to a human', 'transfer me to an agent',
+  'transfer me to a human', 'transfer me to human',
+  'transfer me to an agent', 'transfer me to agent',
   'transfer me to support', 'transfer me to someone',
 ];
 

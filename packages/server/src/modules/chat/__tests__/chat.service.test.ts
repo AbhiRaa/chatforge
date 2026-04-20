@@ -318,6 +318,16 @@ describe('ChatService', () => {
       expect(tokens.join('')).toContain('+91-8588855749');
     });
 
+    it('detects article-less handoff phrases ("talk to human" without "a")', async () => {
+      const result = await service.sendMessageStream(
+        'tenant-1',
+        { message: 'Talk to human', visitorId: 'v-1' },
+        { ...tenantConfig, handoffContact: '+91-8588855749' },
+      );
+
+      expect(result.needsHandoff).toBe(true);
+    });
+
     it('marks conversation as needs_human', async () => {
       const result = await service.sendMessageStream(
         'tenant-1',
