@@ -1,8 +1,14 @@
-import { useState, type FormEvent } from 'react';
+import { useState, type FormEvent, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
+import { Check } from 'lucide-react';
 import { useAuth } from '../hooks/use-auth.js';
 import { AuthLayout } from '../components/AuthLayout.js';
 import { Alert } from '../components/ui/index.js';
+import {
+  allRulesPass,
+  checkPasswordRules,
+  PASSWORD_RULE_LABELS,
+} from '../lib/password-rules.js';
 
 export function LoginPage() {
   const { login, register, isAuthenticated } = useAuth();
@@ -21,8 +27,19 @@ export function LoginPage() {
     return null;
   }
 
+  const rules = checkPasswordRules(password);
+  const canSubmit = isRegister
+    ? allRulesPass(rules) &&
+      email.trim().length > 0 &&
+      name.trim().length > 0 &&
+      tenantSlug.trim().length > 0
+    : email.trim().length > 0 &&
+      password.length > 0 &&
+      tenantSlug.trim().length > 0;
+
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    if (!canSubmit || loading) return;
     setError('');
     setLoading(true);
     try {
@@ -128,17 +145,25 @@ export function LoginPage() {
             type="password"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
-            placeholder="Min. 8 characters"
+            placeholder={isRegister ? 'Min. 12 characters' : 'Your password'}
             autoComplete={isRegister ? 'new-password' : 'current-password'}
             required
-            minLength={8}
           />
+          {isRegister && (
+            <ul className="text-[11.5px] mono text-fg-subtle space-y-1 mt-2">
+              <Rule ok={rules.length}>{PASSWORD_RULE_LABELS.length}</Rule>
+              <Rule ok={rules.lower}>{PASSWORD_RULE_LABELS.lower}</Rule>
+              <Rule ok={rules.upper}>{PASSWORD_RULE_LABELS.upper}</Rule>
+              <Rule ok={rules.number}>{PASSWORD_RULE_LABELS.number}</Rule>
+              <Rule ok={rules.symbol}>{PASSWORD_RULE_LABELS.symbol}</Rule>
+            </ul>
+          )}
         </div>
 
         <button
           type="submit"
           className="btn btn-primary w-full justify-center h-10"
-          disabled={loading}
+          disabled={loading || !canSubmit}
         >
           {loading ? 'Signing in…' : isRegister ? 'Create account' : 'Sign in →'}
         </button>
@@ -159,5 +184,18 @@ export function LoginPage() {
         </button>
       </form>
     </AuthLayout>
+  );
+}
+
+function Rule({ ok, children }: { ok: boolean; children: ReactNode }) {
+  return (
+    <li className="flex items-center gap-1.5">
+      {ok ? (
+        <Check size={12} className="text-[color:var(--success)]" />
+      ) : (
+        <span className="text-fg-subtle">•</span>
+      )}
+      <span className={ok ? 'text-fg' : 'text-fg-subtle'}>{children}</span>
+    </li>
   );
 }
