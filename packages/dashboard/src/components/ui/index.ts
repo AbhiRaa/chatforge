@@ -14,7 +14,7 @@ export { PageHeader } from './PageHeader.js';
 export { TrendIndicator } from './TrendIndicator.js';
 export { SearchInput } from './SearchInput.js';
 export { Breadcrumbs } from './Breadcrumbs.js';
-export { UserMenu } from './UserMenu.js';
+export { AccountMenu } from './AccountMenu.js';
 export { ImpactRow } from './ImpactRow.js';
 export { StatTile, StatTileGrid } from './StatTile.js';
 export { SectionHeader } from './SectionHeader.js';

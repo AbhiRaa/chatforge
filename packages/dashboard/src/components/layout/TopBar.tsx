@@ -1,7 +1,10 @@
-import { useLocation } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
+import { useQueryClient } from '@tanstack/react-query';
 import { ChevronRight, ChevronDown, Sun, Moon, Menu } from 'lucide-react';
 import { useAuth } from '../../hooks/use-auth.js';
 import { useTheme } from '../../hooks/use-theme.js';
+import { AccountMenu } from '../ui/AccountMenu.js';
+import { useToast } from '../ui/Toast.js';
 import { getBreadcrumbFor } from './nav-config.js';
 
 interface TopBarProps {
@@ -9,8 +12,11 @@ interface TopBarProps {
 }
 
 export function TopBar({ onOpenMobileSidebar }: TopBarProps) {
-  const { user } = useAuth();
+  const { user, logout } = useAuth();
   const { resolved, setMode } = useTheme();
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const { toast } = useToast();
   const location = useLocation();
   const { parent, current } = getBreadcrumbFor(location.pathname);
 
@@ -23,6 +29,13 @@ export function TopBar({ onOpenMobileSidebar }: TopBarProps) {
         .join('')
         .toUpperCase()
     : (user?.email?.[0] ?? 'U').toUpperCase();
+
+  const handleSignOut = () => {
+    logout();
+    queryClient.clear();
+    toast.success('Signed out');
+    navigate('/login', { replace: true });
+  };
 
   return (
     <header className="h-14 border-b border-line bg-bg-elev flex items-center px-4 lg:px-6 gap-4 shrink-0">
@@ -65,13 +78,14 @@ export function TopBar({ onOpenMobileSidebar }: TopBarProps) {
           {resolved === 'dark' ? <Moon size={15} /> : <Sun size={15} />}
         </button>
 
-        <button
-          type="button"
-          className="ml-1 h-8 w-8 rounded-full bg-bg-sunken border border-line grid place-items-center text-[12px] font-medium text-fg"
-          title={user?.name ?? user?.email ?? ''}
-        >
-          {initials}
-        </button>
+        <AccountMenu
+          name={user?.name ?? ''}
+          email={user?.email ?? ''}
+          role={user?.role ?? null}
+          initials={initials}
+          onNavigateSettings={() => navigate('/settings')}
+          onSignOut={handleSignOut}
+        />
       </div>
     </header>
   );

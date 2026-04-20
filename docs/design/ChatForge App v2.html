@@ -177,7 +177,31 @@
           <svg id="iconSun" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
           <svg id="iconMoon" class="hidden" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
         </button>
-        <button class="ml-1 h-8 w-8 rounded-full bg-sunken border border-line grid place-items-center text-[12px] font-medium">AC</button>
+        <!-- Updated 2026-04-20 via TODO-103b: avatar dropdown with signout, industry-standard pattern. Matches CommandPalette / ModalShell aesthetic. -->
+        <div id="acctMenuWrap" class="relative">
+          <button id="acctTrigger" class="ml-1 h-8 w-8 rounded-full bg-sunken border border-line grid place-items-center text-[12px] font-medium" onclick="toggleAcctMenu()" aria-haspopup="menu" aria-expanded="false" aria-label="Open account menu">AC</button>
+          <div id="acctMenu" class="hidden absolute right-0 top-full mt-2 w-[248px] bg-elev border border-line rounded-[10px] shadow-2xl z-50 overflow-hidden" role="menu" aria-label="Account">
+            <div class="px-3 py-2.5">
+              <div class="flex items-center gap-2 min-w-0">
+                <div class="text-[13.5px] font-medium truncate flex-1">Avery Chen</div>
+                <span class="chip chip-accent uppercase shrink-0">owner</span>
+              </div>
+              <div class="text-[12px] text-muted mono truncate" style="margin-top:2px">avery@acme-supply.com</div>
+            </div>
+            <div class="border-t border-line"></div>
+            <div class="py-1">
+              <button role="menuitem" onclick="closeAcctMenu();showPage('settings')" class="w-full flex items-center gap-2.5 px-3 py-2 text-[13.5px] text-left text-muted hover:bg-sunken hover:text-fg">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" class="text-subtle shrink-0"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+                <span class="flex-1 truncate">Settings</span>
+              </button>
+              <div class="my-1 border-t border-line"></div>
+              <button role="menuitem" onclick="closeAcctMenu();showPage('login')" class="w-full flex items-center gap-2.5 px-3 py-2 text-[13.5px] text-left text-muted hover:bg-sunken hover:text-fg">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" class="text-subtle shrink-0"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+                <span class="flex-1 truncate">Sign out</span>
+              </button>
+            </div>
+          </div>
+        </div>
       </div>
     </header>
     <div id="pageHost" class="flex-1 overflow-auto"></div>
@@ -318,7 +342,26 @@ function openPalette(){
 function closePalette(){ document.getElementById('palette').classList.add('hidden'); }
 document.addEventListener('keydown', e => {
   if ((e.metaKey||e.ctrlKey) && e.key.toLowerCase()==='k') { e.preventDefault(); openPalette(); }
-  if (e.key==='Escape') closePalette();
+  if (e.key==='Escape') { closePalette(); closeAcctMenu(); }
+});
+
+// ====================== ACCOUNT MENU (TODO-103b) ======================
+function toggleAcctMenu(){
+  const menu = document.getElementById('acctMenu');
+  const trigger = document.getElementById('acctTrigger');
+  const willOpen = menu.classList.contains('hidden');
+  menu.classList.toggle('hidden', !willOpen);
+  trigger.setAttribute('aria-expanded', String(willOpen));
+}
+function closeAcctMenu(){
+  const menu = document.getElementById('acctMenu');
+  if (!menu || menu.classList.contains('hidden')) return;
+  menu.classList.add('hidden');
+  document.getElementById('acctTrigger').setAttribute('aria-expanded', 'false');
+}
+document.addEventListener('mousedown', e => {
+  const wrap = document.getElementById('acctMenuWrap');
+  if (wrap && !wrap.contains(e.target)) closeAcctMenu();
 });
 
 // ====================== PAGES ======================
@@ -1052,6 +1095,17 @@ PAGES.settings = () => `
       <div class="card p-6">
         <div class="lbl mb-4">Account</div>
         <div class="flex items-center gap-4"><div class="w-14 h-14 rounded-full bg-sunken border border-line grid place-items-center text-[18px] font-semibold">AC</div><div><div class="text-[15px] font-medium">Avery Chen</div><div class="text-[12.5px] text-muted mono">avery@acme-supply.com · owner</div></div><button class="ml-auto btn btn-ghost">Change avatar</button></div>
+        <!-- Updated 2026-04-20 via TODO-103b: Settings → Account Sign out fallback button. Not in Danger zone — signing out is neutral, not destructive. -->
+        <div class="mt-5 pt-4 border-t border-line flex items-center justify-between gap-4 flex-wrap">
+          <div class="min-w-0">
+            <div class="text-[13.5px] font-medium">Sign out</div>
+            <div class="text-[12.5px] text-muted" style="margin-top:2px">You'll be returned to the sign-in page.</div>
+          </div>
+          <button class="btn btn-ghost" onclick="showPage('login')">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+            Sign out
+          </button>
+        </div>
       </div>
       <div class="card p-6">
         <div class="flex items-start justify-between gap-4"><div><div class="lbl">Password</div><div class="text-[13.5px] mt-1">Last changed 42 days ago</div></div><button class="btn btn-ghost">Change password</button></div>

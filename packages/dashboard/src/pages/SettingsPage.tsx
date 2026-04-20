@@ -1,6 +1,7 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState, useEffect } from 'react';
-import { AlertCircle, UserPlus } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
+import { AlertCircle, LogOut, UserPlus } from 'lucide-react';
 import { api } from '../api/client.js';
 import { useAuth } from '../hooks/use-auth.js';
 import { ErrorBanner } from '../components/ErrorBanner.js';
@@ -51,8 +52,16 @@ const NAME_MAX = 64;
 
 export function SettingsPage() {
   const queryClient = useQueryClient();
-  const { user } = useAuth();
+  const navigate = useNavigate();
+  const { user, logout } = useAuth();
   const { toast } = useToast();
+
+  const handleSignOut = () => {
+    logout();
+    queryClient.clear();
+    toast.success('Signed out');
+    navigate('/login', { replace: true });
+  };
 
   const { data: tenant, isLoading, isError, error, refetch } = useQuery<TenantData>({
     queryKey: ['tenant', user?.tenantId],
@@ -308,6 +317,21 @@ export function SettingsPage() {
                   readOnly
                 />
               </div>
+            </div>
+            <div className="mt-5 pt-4 border-t border-line flex items-center justify-between gap-4 flex-wrap">
+              <div className="min-w-0">
+                <div className="text-[13.5px] font-medium text-fg">Sign out</div>
+                <div className="text-[12.5px] text-fg-muted mt-0.5">
+                  You'll be returned to the sign-in page.
+                </div>
+              </div>
+              <button
+                type="button"
+                className="btn btn-ghost"
+                onClick={handleSignOut}
+              >
+                <LogOut size={14} /> Sign out
+              </button>
             </div>
           </section>
 

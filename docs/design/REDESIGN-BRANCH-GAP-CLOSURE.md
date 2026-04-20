@@ -91,6 +91,24 @@ If the answer to any is yes:
 
 **Legacy note:** `docs/design/ChatForge-App-v2.html` was generated before the redesign work started. Some rules in it (e.g. the original "at least 10 characters" password rule) were based on incorrect premises. If you find a contradiction between the prototype and an existing backend rule, the backend wins (per Ground Rule 1) and the prototype must be updated to match the backend — not the other way around.
 
+### Rule 7 — Preserve interactions when rebuilding visual components
+
+When rewriting a component that exists in the current codebase (not creating a new one from scratch), Claude Code must first enumerate every interaction the existing component supports:
+
+- Click handlers and what they do
+- Hover states and what they reveal
+- Keyboard shortcuts
+- Dropdowns, context menus, right-click actions
+- Focus management and tab order
+- Form submissions and mutations called
+- Navigation actions and where they route
+
+These interactions must be preserved in the rewrite unless the design spec or TODO explicitly says to remove them. Visual redesign is not permission to drop functionality.
+
+If you're uncertain whether a specific interaction should be preserved, ask before removing it.
+
+This rule exists because the 4-session dashboard redesign dropped the TopBar avatar's signout dropdown without flagging it — the redesign focused on visuals and missed the behavioral surface area. Future rebuilds must not repeat this mistake.
+
 ---
 
 ## How Claude Code should approach each TODO
@@ -204,12 +222,8 @@ correctly deferred to later TODOs (endpoints don't exist).
 | IntegrationsPage WooCommerce form didn't enforce backend `min(10)` on key/secret or `url()` on site URL | [`b36c9e3`](../../commit/b36c9e3) | `IntegrationsPage.tsx` |
 | AddDocumentModal collected `sourceUrl` but the page stripped it before POST | [`5fd9e65`](../../commit/5fd9e65) | `KnowledgePage.tsx` |
 
-All six fixes are frontend-only (no backend change was needed — backend
-was already correct per Rule 1). No prototype update was required for
-any fix: the password rule changes for LoginPage register concern a view
-the prototype does not render, and the remaining fixes only change
-disabled-button behaviour / inline hint copy that doesn't appear in the
-prototype as explicit rule text.
+All six fixes are frontend-only. Four tighten the frontend to match the backend (Rule 1). One loosens the frontend (LoginPage minLength) to match a deliberate backend loosening from TODO-101 that prevents account enumeration. One renames an outgoing key (`interest` → `interestedProduct`) to prevent silent data loss. No prototype update was required for any fix: the password rule changes for LoginPage register concern a view
+the prototype does not render, and the remaining fixes only change disabled-button behaviour / inline hint copy that doesn't appear in the prototype as explicit rule text.
 
 **Logged for follow-up (out of scope here):**
 - CreateApiKeyModal collects `allowedOrigins` + `expiry` that are silently dropped → TODO-201
@@ -254,6 +268,141 @@ Do not build the backend endpoint in this TODO. Endpoint arrives in TODO-210 (se
 - Clicking Send shows the info toast
 
 **Commit:** `"fix(ux): prevent silent failure on ConversationDetail reply composer — honest disabled state until endpoint ships"`
+
+---
+
+## TODO-103b — Restore signout: avatar dropdown + Settings fallback, 100% matching redesign aesthetic
+
+**Status:** `[x]` done
+**Effort:** 45 minutes
+**Type:** Frontend regression fix + small prototype update per Rule 6
+
+**Problem:**
+The pre-redesign TopBar had a functional avatar pill with a dropdown menu containing Sign out. The redesigned TopBar renders the avatar as a static pill — no menu, no click handler. There is currently no way to sign out of the dashboard through the UI. Users must clear cookies or hit the backend directly.
+
+**Industry standard check (reviewed 2026-04-20):** Linear, Notion, Vercel, Stripe, GitHub, Figma, Slack — all ship signout in TWO places:
+1. Avatar dropdown (primary, high-frequency)
+2. Settings → Account section (fallback, discoverability, destructive session management)
+
+We will ship both. The avatar dropdown is the main path. The Settings button is the backup.
+
+---
+
+### Part 1 — Design the dropdown to match the redesign aesthetic
+
+Claude Code must first check if the prototype already shows an account dropdown:
+
+1. Open `docs/design/ChatForge App v2.html`
+2. Search for the avatar/account area in the TopBar — typically near "AC" initials or an "avatar" class
+3. Check if there's a dropdown template for it (look for class names like `account-menu`, `user-menu`, `dropdown`, or a `<div class="menu">` positioned absolutely near the avatar)
+
+**If the prototype shows the dropdown:** Match it exactly. Same DOM structure, same tokens, same spacing. No invention needed.
+
+**If the prototype is silent on the dropdown (most likely):** Design the dropdown to match the visual language already established in the redesign. Reference these existing patterns:
+
+- **CommandPalette** (`components/layout/CommandPalette.tsx`) — closest analog. Floating card with token styling, scrim, keyboard handling. The avatar dropdown should feel like a compact cousin of this.
+- **ModalShell** — same visual hierarchy for sections (header row, divider, body items, footer actions).
+- **Sidebar nav items** — for the hover and click states of menu rows (hover: `bg-bg-sunken`, cursor-pointer, 13.5px).
+
+**Visual spec for the dropdown (design from scratch if prototype is silent):**
+
+- **Anchor:** below-right of the avatar pill, 8px offset
+- **Dimensions:** 240-260px wide, auto-height (no max)
+- **Chrome:** `bg-bg-elev`, `border border-line`, `rounded-card` (10px), `shadow-lg` or equivalent token shadow
+- **Animation:** same 200ms cubic-bezier entry as ModalShell — fade + 2px translate-Y
+- **Z-index:** above everything except active modals
+
+**Content structure (top to bottom):**
+
+1. **Account summary block** (px-3 py-2.5):
+   - User's display name (13.5px, font-medium, `text-fg`) — single line truncated
+   - User's email (12px, `text-fg-muted`, mono) — single line truncated
+   - Role chip (if available) — 10.5px mono chip, e.g. "OWNER" with `chip-accent` styling
+2. **Divider** — `border-t border-line`, full-width
+3. **Menu items** (each row px-3 py-2, hover `bg-bg-sunken`, cursor-pointer, 13.5px):
+   - "Settings" — icon: `Settings` from lucide-react, routes to `/settings`
+   - Optional: "Switch workspace" — icon: `ArrowRightLeft`, only shows if user belongs to 2+ tenants (skip for v1 since members feature isn't live)
+   - Optional: "Help & docs" — icon: `HelpCircle`, opens external docs URL (skip for v1)
+4. **Divider** — another `border-t border-line`
+5. **Sign out row** — slightly distinct from menu items:
+   - Icon: `LogOut` from lucide-react
+   - Text: "Sign out"
+   - Color: `text-fg` (not destructive red — signing out isn't destructive, just session-ending)
+   - Same hover: `bg-bg-sunken`
+
+**Keyboard behavior:**
+
+- Click avatar → opens
+- Click outside → closes
+- Escape → closes, returns focus to avatar
+- Tab / Shift+Tab → cycles through menu items
+- Enter / Space on an item → activates it
+- Arrow down/up → also navigates items (nice-to-have, not strictly required)
+
+**Dark mode:** should work automatically since everything uses tokens. Verify by toggling theme.
+
+### Part 2 — Wire the existing signout mutation
+
+Do NOT create a new signout mutation. There's an existing one somewhere in the auth hooks.
+
+1. `grep -r "signout\|logout\|signOut" packages/dashboard/src/` to find it
+2. Check the old `UserMenu.tsx` (if still in the codebase) to see how it called the mutation
+3. Wire the new Sign out row in the dropdown to call the same mutation
+4. After successful signout:
+   - Clear React Query cache: `queryClient.clear()` or at minimum invalidate all
+   - Navigate to `/login` with `replace: true` so back button doesn't return
+   - If there's a toast, show a brief "Signed out" confirmation
+
+### Part 3 — Add Settings → Account section signout button
+
+1. Open `packages/dashboard/src/pages/SettingsPage.tsx`
+2. Find the Account section (exists per the redesign — it has display name, avatar, email)
+3. Add at the bottom of the Account section:
+   - A subtle divider
+   - A button labeled "Sign out" — ghost style, left-aligned, with LogOut icon
+   - Calls the same signout mutation used by the dropdown
+   - This is NOT in the Danger zone — signing out isn't destructive. It's a neutral action.
+4. Helper text below the button (12.5px, `text-fg-muted`): "You'll be returned to the sign-in page."
+
+If you want to future-proof for session management later, structure the section so "Sign out" could grow into a list of "Active sessions" with individual revoke buttons. For v1 though: just a single button.
+
+### Part 4 — Apply Rule 6: sync the prototype
+
+In `docs/design/ChatForge App v2.html`:
+
+1. Find the TopBar template and add the dropdown DOM (hidden by default, shown when avatar is clicked in the prototype's interactive demo mode)
+2. Add a sync-marker comment: `<!-- Updated 2026-04-20 via TODO-103b: avatar dropdown with signout, industry-standard pattern. See commit <hash>. -->`
+3. Update the Settings page template to include the new Sign out button at the bottom of the Account section
+4. Same sync-marker comment on the Settings template change
+
+**Do not invent visual patterns not present elsewhere in the prototype.** If you're unsure about a styling choice, pick the pattern already used by the closest analog (CommandPalette, ModalShell, Sidebar).
+
+### Part 5 — Tests
+
+Extend existing TopBar test or create if missing:
+- Clicking avatar opens dropdown (assertion: dropdown visible in DOM)
+- Clicking Sign out calls the signout mutation (mock the mutation, assert it was called)
+- Clicking outside closes the dropdown
+- Escape key closes the dropdown
+
+---
+
+### Verification checklist before marking done
+
+- [ ] `pnpm typecheck` green
+- [ ] `pnpm test` green (extended TopBar tests pass)
+- [ ] `pnpm build` clean
+- [ ] Manual: sign in, click avatar → dropdown appears, looks like it belongs in the redesign (not obviously different from CommandPalette aesthetic)
+- [ ] Manual: click Sign out → redirects to /login, refresh the page, still on /login (session actually ended)
+- [ ] Manual: navigate to Settings → Account section → Sign out button visible with correct styling → clicking it also signs out correctly
+- [ ] Manual: dark mode — toggle theme, open dropdown → all colors flip correctly via tokens
+- [ ] Manual: keyboard — Tab to avatar, Enter to open, Tab through items, Enter on Sign out → works
+- [ ] Manual: click outside dropdown → closes
+- [ ] Manual: Escape in open dropdown → closes, focus returns to avatar
+- [ ] `docs/design/ChatForge App v2.html` updated with dropdown structure and Settings Sign out button
+- [ ] Sync-marker comments added in prototype
+
+**Commit message:** `"fix(auth): restore signout — avatar dropdown + Settings fallback, matching redesign aesthetic"`
 
 ---
 
