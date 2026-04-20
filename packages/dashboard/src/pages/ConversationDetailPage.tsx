@@ -8,6 +8,7 @@ import {
   FlameMark,
   LoadingSkeleton,
   ProgressBar,
+  useToast,
 } from '../components/ui/index.js';
 import { formatDuration } from '../lib/format.js';
 
@@ -81,10 +82,15 @@ function relativeTime(iso: string): string {
   return `${d}d ago`;
 }
 
+const COMPOSER_DISABLED_TITLE = 'Human reply endpoint not yet available. Ships in v1.1.';
+const COMPOSER_TOAST =
+  'Replying to conversations from the dashboard is coming in v1.1. For now, reply to the customer via WhatsApp or email.';
+
 export function ConversationDetailPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const [reply, setReply] = useState('');
+  const { toast } = useToast();
 
   const { data, isLoading, isError, error, refetch } = useQuery<ConversationDetail>({
     queryKey: ['conversation', id],
@@ -93,11 +99,7 @@ export function ConversationDetailPage() {
   });
 
   function handleSend() {
-    if (!reply.trim()) return;
-    // Reply endpoint is not yet wired on the backend — UI scaffolding only.
-    // eslint-disable-next-line no-console
-    console.info('[dashboard] reply composed:', reply);
-    setReply('');
+    toast.info(COMPOSER_TOAST);
   }
 
   if (isLoading) return <LoadingSkeleton variant="page" />;
@@ -218,28 +220,46 @@ export function ConversationDetailPage() {
             )}
           </div>
 
-          <div className="border-t border-line p-3 flex items-end gap-2 bg-bg-sunken rounded-b-[10px]">
-            <textarea
-              rows={2}
-              value={reply}
-              onChange={(e) => setReply(e.target.value)}
-              onKeyDown={(e) => {
-                if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
-                  e.preventDefault();
-                  handleSend();
-                }
-              }}
-              placeholder="Reply as assistant…"
-              className="flex-1 bg-transparent text-[13.5px] outline-none resize-none placeholder:text-fg-subtle text-fg"
-            />
-            <button
-              type="button"
-              onClick={handleSend}
-              disabled={!reply.trim()}
-              className="btn btn-primary"
-            >
-              Send ⌘↵
-            </button>
+          <div className="border-t border-line bg-bg-sunken rounded-b-[10px]">
+            <div className="px-3 pt-2.5 flex items-center justify-between">
+              <div className="text-[11px] mono uppercase tracking-wider text-fg-subtle">
+                Reply composer
+              </div>
+              <span
+                className="chip"
+                title={COMPOSER_DISABLED_TITLE}
+                aria-label="Preview feature"
+              >
+                Preview
+              </span>
+            </div>
+            <div className="p-3 pt-2 flex items-end gap-2">
+              <textarea
+                rows={2}
+                value={reply}
+                onChange={(e) => setReply(e.target.value)}
+                onKeyDown={(e) => {
+                  if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+                    e.preventDefault();
+                    handleSend();
+                  }
+                }}
+                placeholder="Replying from the dashboard ships in v1.1…"
+                readOnly
+                aria-disabled="true"
+                title={COMPOSER_DISABLED_TITLE}
+                className="flex-1 bg-transparent text-[13.5px] outline-none resize-none placeholder:text-fg-subtle text-fg opacity-60 cursor-not-allowed"
+              />
+              <button
+                type="button"
+                onClick={handleSend}
+                disabled
+                title={COMPOSER_DISABLED_TITLE}
+                className="btn btn-primary disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                Send ⌘↵
+              </button>
+            </div>
           </div>
         </div>
 

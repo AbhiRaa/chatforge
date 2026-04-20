@@ -585,9 +585,16 @@ PAGES.convDetail = () => `
           </div>
         `).join('')}
       </div>
-      <div class="border-t border-line p-3 flex items-end gap-2 bg-sunken rounded-b-[10px]">
-        <textarea rows="2" placeholder="Reply as a human — the assistant will stop auto-responding…" class="flex-1 bg-transparent text-[13.5px] outline-none resize-none placeholder:text-subtle"></textarea>
-        <button class="btn btn-primary">Send ⌘↵</button>
+      <!-- Updated 2026-04-20 via TODO-103: honest disabled state on the reply composer until the backend endpoint ships in v1.1. -->
+      <div class="border-t border-line bg-sunken rounded-b-[10px]">
+        <div class="px-3 pt-2.5 flex items-center justify-between">
+          <div class="text-[11px] mono uppercase tracking-wider text-subtle">Reply composer</div>
+          <span class="chip" title="Human reply endpoint not yet available. Ships in v1.1.">Preview</span>
+        </div>
+        <div class="p-3 pt-2 flex items-end gap-2">
+          <textarea rows="2" readonly placeholder="Replying from the dashboard ships in v1.1…" title="Human reply endpoint not yet available. Ships in v1.1." class="flex-1 bg-transparent text-[13.5px] outline-none resize-none placeholder:text-subtle opacity-60 cursor-not-allowed"></textarea>
+          <button class="btn btn-primary" disabled title="Human reply endpoint not yet available. Ships in v1.1." style="opacity:.6;cursor:not-allowed">Send ⌘↵</button>
+        </div>
       </div>
     </div>
     <div class="col-span-12 lg:col-span-4 space-y-4">
