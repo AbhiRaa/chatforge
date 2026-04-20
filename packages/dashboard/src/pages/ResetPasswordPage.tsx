@@ -5,20 +5,11 @@ import { Check } from 'lucide-react';
 import { api } from '../api/client.js';
 import { AuthLayout } from '../components/AuthLayout.js';
 import { Alert } from '../components/ui/index.js';
-
-interface Rules {
-  length: boolean;
-  number: boolean;
-  symbol: boolean;
-}
-
-function passwordRules(pw: string): Rules {
-  return {
-    length: pw.length >= 10,
-    number: /\d/.test(pw),
-    symbol: /[^A-Za-z0-9]/.test(pw),
-  };
-}
+import {
+  allRulesPass,
+  checkPasswordRules,
+  PASSWORD_RULE_LABELS,
+} from '../lib/password-rules.js';
 
 export function ResetPasswordPage() {
   const [searchParams] = useSearchParams();
@@ -37,9 +28,9 @@ export function ResetPasswordPage() {
     onSuccess: () => setSuccess(true),
   });
 
-  const rules = passwordRules(newPassword);
+  const rules = checkPasswordRules(newPassword);
   const canSubmit =
-    rules.length && rules.number && newPassword === confirmPassword && !!token;
+    allRulesPass(rules) && newPassword === confirmPassword && !!token;
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
@@ -126,17 +117,17 @@ export function ResetPasswordPage() {
             type="password"
             value={newPassword}
             onChange={(e) => setNewPassword(e.target.value)}
-            placeholder="Min. 10 characters"
+            placeholder="Min. 12 characters"
             autoComplete="new-password"
             required
-            minLength={8}
+            minLength={12}
           />
           <ul className="text-[11.5px] mono text-fg-subtle space-y-1 mt-2">
-            <Rule ok={rules.length}>at least 10 characters</Rule>
-            <Rule ok={rules.number}>one number</Rule>
-            <Rule ok={rules.symbol} soft>
-              one symbol recommended
-            </Rule>
+            <Rule ok={rules.length}>{PASSWORD_RULE_LABELS.length}</Rule>
+            <Rule ok={rules.lower}>{PASSWORD_RULE_LABELS.lower}</Rule>
+            <Rule ok={rules.upper}>{PASSWORD_RULE_LABELS.upper}</Rule>
+            <Rule ok={rules.number}>{PASSWORD_RULE_LABELS.number}</Rule>
+            <Rule ok={rules.symbol}>{PASSWORD_RULE_LABELS.symbol}</Rule>
           </ul>
         </div>
 
@@ -150,7 +141,7 @@ export function ResetPasswordPage() {
             placeholder="Re-enter the new password"
             autoComplete="new-password"
             required
-            minLength={8}
+            minLength={12}
           />
           {confirmPassword.length > 0 && confirmPassword !== newPassword && (
             <p className="text-[11.5px] text-[color:var(--danger)] mt-1">
@@ -171,21 +162,13 @@ export function ResetPasswordPage() {
   );
 }
 
-function Rule({
-  ok,
-  soft,
-  children,
-}: {
-  ok: boolean;
-  soft?: boolean;
-  children: ReactNode;
-}) {
+function Rule({ ok, children }: { ok: boolean; children: ReactNode }) {
   return (
     <li className="flex items-center gap-1.5">
       {ok ? (
         <Check size={12} className="text-[color:var(--success)]" />
       ) : (
-        <span className={`${soft ? 'text-fg-subtle' : 'text-fg-subtle'}`}>•</span>
+        <span className="text-fg-subtle">•</span>
       )}
       <span className={ok ? 'text-fg' : 'text-fg-subtle'}>{children}</span>
     </li>

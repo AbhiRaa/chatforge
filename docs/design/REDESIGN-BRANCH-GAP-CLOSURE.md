@@ -1,0 +1,1102 @@
+# Redesign Branch — Gap Closure TODO Tracker
+
+**Branch:** `dashboard-redesign-handoff` (not main — the previous dashboard still ships on main)
+**Status of ChatForge:** Dev phase, not hosted anywhere, no external users yet
+**Scope:** Close every gap introduced during the 4-session dashboard redesign before merging to main
+**Created:** 2026-04-20
+**Owner:** Abhinav (ChatForge creator)
+
+---
+
+## Ground rules for Claude Code — READ EVERY SESSION
+
+These rules apply to every TODO below. Claude Code must follow them without exception.
+
+### Rule 1 — Backend is the source of truth for business logic
+
+The backend was built carefully before the redesign. The redesign happened on the frontend only. During that work, the design handoff doc introduced drift — for example, the handoff said password validation should be `"at least 10 characters"` but the backend enforces 12. The frontend was changed to match the design, but the backend was left alone. Now the UI accepts a 10-char password, sends it, and the user gets a 400 error they don't understand.
+
+**This is the wrong direction.** Going forward:
+
+- **Never change backend validation to match the design.** The backend validators (Zod schemas, password rules, email rules, etc.) are correct.
+- **If the design and backend disagree, change the frontend to match the backend.** Full stop.
+- **Before wiring any form, read the corresponding Zod schema on the server.** The frontend validators must be a strict subset of the server validators — never looser.
+- **If you genuinely believe a backend rule is wrong, flag it and ask the user.** Do not silently change it.
+
+### Rule 2 — White-label is non-negotiable
+
+ChatForge is a white-label SaaS. Tenants embed the chatbot on their own sites. End users (the tenant's customers) must never see the ChatForge brand.
+
+**Rule for every surface that renders to end users:**
+
+- **Widget, emails, WhatsApp links, invoice PDFs, webhook payloads, lead notifications** — everything must be tenant-configured. Bot name, logo, color palette, welcome copy, sender email, reply-to address.
+- **No hardcoded `"ChatForge"` strings** in any widget template, email template, or visitor-facing response.
+- **The dashboard itself is the only surface that legitimately shows `"ChatForge"` branding** — because only the tenant admin sees it. Never the end user.
+- **Widget loader script** should support a `data-tenant-id` attribute that resolves everything else (branding, behavior, API key) from the server. No embedded tenant config in the snippet.
+
+Before marking any TODO done, verify: **does this touch something an end user sees? If yes, is every visible string tenant-configured?**
+
+### Rule 3 — Surgicalshoppe.co.in is tenant #1, not the product
+
+The `surgicalshoppe` slug / hardcoded values should never appear in production code. If you find any, flag them. Tenant #1 gets the same treatment as tenant #2 — everything flows through `tenant.config`, `tenant.branding`, etc.
+
+### Rule 4 — Only add backend code when genuinely new
+
+The backend is mature. Before adding a new endpoint, controller, service, or Prisma model, check:
+
+1. Does an existing endpoint already do this? (e.g. `PATCH /tenants/:id` can update most config fields — don't add a new endpoint just for one field)
+2. Does an existing service method cover the logic? (e.g. `LeadService.capture()` already handles lead persistence — don't duplicate)
+3. Is there an existing Prisma model that can be extended vs. creating a new one? (e.g. adding a column to `Tenant` is cheaper than creating a `TenantConfig` sibling table)
+
+**Only introduce new backend code when the answer to all three is no.** New CRUD operations, new background jobs, new external integrations — those are legitimate. Cosmetic refactors are not.
+
+### Rule 5 — Verify before committing
+
+Every TODO ends with:
+- `pnpm typecheck` green across all packages
+- `pnpm test` green (dashboard tests + server tests)
+- `pnpm build` produces a clean bundle
+- Manual browser check in both light and dark mode on localhost:5173
+- Relevant page / modal actually works end-to-end with real backend (not toast-only)
+
+---
+
+## How Claude Code should approach each TODO
+
+For every TODO below, the workflow is:
+
+1. **Read the relevant backend code first.** Find the existing Zod schema, service method, and controller. Understand what the backend expects before touching the frontend.
+2. **Read the design reference at `docs/design/ChatForge App v2.html`** to confirm the visual spec.
+3. **Identify the gap honestly.** Is the frontend lying to the backend (sending data the backend will reject)? Is the frontend sending data the backend silently drops? Is the frontend missing a validator the backend enforces?
+4. **Implement the fix.** Prefer frontend changes unless new backend logic is genuinely required.
+5. **Verify end-to-end.** Open the relevant page, trigger the action, confirm the backend receives what it expects, confirm the success/error states render correctly, confirm dark mode works.
+6. **Commit with a descriptive message.** Include whether this was a frontend-only fix or required backend changes.
+7. **Update this file's TODO status** from `[ ]` to `[x]` with the commit hash.
+
+---
+
+# Priority 1 — Fix silent failures and frontend/backend drift (this week)
+
+These are items where the dashboard tells the user things are working when they aren't, or where the frontend sends data the backend will reject. Highest priority because they produce confusing UX for the one person currently using the product (your brother, testing surgicalshoppe).
+
+## TODO-101 — Align password validation rules frontend ↔ backend
+
+**Status:** `[x]` (commit pending)
+**Effort:** 30 minutes (actual ~1h — scope grew once backend was read)
+**Type:** Backend hardening + frontend alignment
+
+**Note on premise (2026-04-20):** The TODO's original claim that the backend already enforced 12 chars + number + symbol was incorrect — the schemas only had `min(8)` with no content rules. Per Ground Rule 1 (flag rather than silently act on a wrong assumption), this was escalated and the user approved Option A: strengthen the backend to industry-standard rules and mirror on the frontend.
+
+**Rules now enforced (backend + frontend):**
+- At least 12 characters
+- Max 128 characters (DoS guard, kept from prior schema)
+- At least one lowercase letter
+- At least one uppercase letter
+- At least one number
+- At least one symbol (non-alphanumeric)
+- On change-password, new password must differ from current (backend-enforced with `SAME_AS_CURRENT` error)
+- Login loosened to `z.string().min(1)` so legacy accounts and arbitrary guesses flow to bcrypt.compare, not to a Zod 400 that leaks the minimum length
+
+The frontend `ChangePasswordModal` currently matches the design (10 chars, soft symbol rule). Users can submit a valid-looking 10-char password, and the backend rejects it with a 400.
+
+**Fix:**
+1. Open the backend password validator. Read the exact rules it enforces.
+2. Update `packages/dashboard/src/components/modals/ChangePasswordModal.tsx` so the frontend rules exactly match the backend:
+   - Rule 1: "At least 12 characters" (required)
+   - Rule 2: "Contains a number" (required)
+   - Rule 3: "Contains a symbol" (required — not "recommended")
+3. The validation hint state machine stays the same (neutral dot → green check), just update the rule text and threshold.
+4. The primary "Update password" button stays disabled until all 3 required rules pass AND new === confirm AND new !== current.
+5. Same review applies to `ResetPasswordPage.tsx` — it must match the backend `ResetPasswordSchema` exactly.
+6. Same for any signup form if one exists.
+7. Do NOT change the backend. If you believe 12 chars is wrong for UX, raise it as a discussion with the user — don't silently change it.
+
+**Verification:**
+- Try to submit "Password12!" (11 chars) → frontend disables button, no request fires
+- Try to submit "Password123!" (12 chars, number, symbol) → succeeds
+- Try to submit "Password1234" (12 chars, number, no symbol) → frontend disables button
+
+**Commit:** `"fix(frontend): align password validation with backend rules (12 chars, number, symbol all required)"`
+
+---
+
+## TODO-102 — Audit every frontend form against its backend Zod schema
+
+**Status:** `[ ]`
+**Effort:** 2 hours
+**Type:** Audit + frontend-only fixes
+
+**Problem:**
+The password case is one example. There are almost certainly others from the redesign. Need a systematic audit.
+
+**What to do:**
+
+For every form in the dashboard that submits to the backend, find its Zod schema on the server and verify the frontend validators are a strict subset (never looser).
+
+Forms to audit:
+1. `LoginPage.tsx` → `auth.schema.ts LoginSchema`
+2. `ForgotPasswordPage.tsx` → `auth.schema.ts ForgotPasswordSchema`
+3. `ResetPasswordPage.tsx` → `auth.schema.ts ResetPasswordSchema`
+4. `ChangePasswordModal.tsx` → done in TODO-101
+5. `CreateApiKeyModal.tsx` → `admin.schema.ts CreateApiKeySchema`
+6. `RenameKeyModal.tsx`, `RotateKeyModal.tsx` → admin schemas
+7. `AddDocumentModal.tsx` → `knowledge.schema.ts` (create/upsert document schema)
+8. `ManualLeadModal.tsx` → `lead.schema.ts CreateLeadSchema`
+9. `InviteTeammateModal.tsx` → wait for TODO-202 (endpoint doesn't exist yet)
+10. `ExportConversationsModal.tsx` → wait for TODO-204 (endpoint doesn't exist yet)
+11. `ConnectIntegrationModal.tsx` → `tenant.schema.ts` integration config schemas
+12. `EditSchedulerModal.tsx` → wait for TODO-205
+13. `DeleteWorkspaceModal.tsx` → wait for TODO-203
+14. `SettingsPage.tsx` workspace/account forms → `tenant.schema.ts UpdateTenantSchema`, user schemas
+15. `WidgetConfigPage.tsx` forms → widget config schema
+
+For each form, document:
+- Frontend validators present
+- Backend validators present
+- Gaps (frontend too loose, frontend too strict, field names mismatched, required-ness mismatched)
+
+Create `docs/design/form-validation-audit.md` with a table of findings before making any fixes. Then fix each gap in a single commit:
+- `"fix(frontend): align form validators with backend schemas (audit pass)"`
+
+**Verification:**
+For each form, try to submit invalid data. The frontend should catch it locally (no request fires). The backend should only reject genuinely edge-case inputs that somehow pass the frontend.
+
+---
+
+## TODO-103 — Replace fake reply composer with honest disabled state
+
+**Status:** `[ ]`
+**Effort:** 30 minutes
+**Type:** Frontend-only, no backend work
+
+**Problem:**
+`ConversationDetailPage.tsx` has a reply composer that calls `console.info()` on submit. Silently does nothing. Creates false confidence.
+
+**Fix:**
+1. Open `ConversationDetailPage.tsx`
+2. Find the composer (search for `console.info` or the Send button)
+3. Replace the submit handler with a toast: `toast.info('Replying to conversations from the dashboard is coming in v1.1. For now, reply to the customer via WhatsApp or email.')`
+4. Add a small "Preview" badge in the top-right of the composer card (use existing Badge primitive)
+5. Disable the textarea (add `disabled` attribute) and Send button (with `title="Human reply endpoint coming in v1.1"`)
+
+Do not build the backend endpoint in this TODO. Endpoint arrives in TODO-210 (separate future work).
+
+**Verification:**
+- Reply composer renders with Preview badge
+- Textarea is visibly disabled
+- Clicking Send shows the info toast
+
+**Commit:** `"fix(ux): prevent silent failure on ConversationDetail reply composer — honest disabled state until endpoint ships"`
+
+---
+
+## TODO-104 — Replace fake LeadReview transcript excerpt with honest link
+
+**Status:** `[ ]`
+**Effort:** 15 minutes
+**Type:** Already acceptable, just improve copy
+
+**Problem:**
+`LeadReviewPage.tsx` transcript excerpt card shows a placeholder link instead of embedded messages. Current copy may not explain clearly why.
+
+**Fix:**
+1. Open `LeadReviewPage.tsx`
+2. Find the transcript excerpt card
+3. Ensure the fallback UI has clear copy:
+   - Kicker: "RELEVANT EXCHANGE"
+   - Title: "Full conversation available"
+   - Description: "Open the full conversation to see the exchange that led to this lead capture."
+   - Button: "Open conversation →" (routes to `/conversations/:id`)
+4. If `conversationId` is missing, show: "No conversation linked. This lead was captured manually."
+
+No backend work. Embedded excerpt is TODO-211 (future).
+
+**Commit:** `"polish(lead-review): clear fallback copy when embedded excerpt isn't available yet"`
+
+---
+
+## TODO-105 — Wire every "Coming Soon" button honestly
+
+**Status:** `[ ]`
+**Effort:** 1 hour
+**Type:** Audit + frontend fixes
+
+**Problem:**
+Several dashboard buttons, forms, and modals show success states (toasts, navigation, modal-close) even when no backend endpoint exists. These fake successes erode trust faster than real failures do.
+
+**Audit list to scan and fix:**
+
+For each of these, confirm whether the backend endpoint exists:
+- `ManualLeadModal` on submit → check `POST /admin/leads` — endpoint might exist from existing lead creation paths
+- `InviteTeammateModal` on submit → no endpoint yet (TODO-202)
+- `DeleteWorkspaceModal` on submit → no endpoint yet (TODO-203)
+- `ExportConversationsModal` on submit → no endpoint yet (TODO-204)
+- `EditSchedulerModal` on submit → no endpoint yet (TODO-205)
+- `ConnectIntegrationModal` submit for non-WooCommerce (Shopify/HubSpot/Slack/Zendesk/Webhook) → no adapters yet (TODO-206, 207)
+- `UpgradePlanModal` → no billing endpoint
+- Settings "Reset all conversations" button → check if endpoint exists
+
+**For each modal/button WITHOUT a backend:**
+- Don't show success toast
+- Don't close the modal optimistically
+- Disable the primary button with a badge inside the modal: "Shipping in v1.1" or similar
+- Add a Callout (info variant): "This feature is in development. Submit to get notified when it's ready."
+- Collect the submission but POST to a `/api/admin/feature-interest` endpoint that just logs intent to a `feature_interest` table — so you know which features customers want first
+
+**For each modal/button WITH a backend that just isn't wired:**
+- Wire it properly. Don't leave it as toast-only.
+
+**Commit:** `"fix(ux): honest disabled states for modals whose backends ship in v1.1"`
+
+---
+
+# Priority 2 — White-label completeness audit (before any second tenant)
+
+ChatForge is meant to be white-label. Any ChatForge branding that leaks to end users is a blocker. These TODOs audit every tenant-facing surface.
+
+## TODO-106 — Audit widget for ChatForge brand leaks
+
+**Status:** `[ ]`
+**Effort:** 2 hours
+**Type:** Audit + frontend/widget fixes
+
+**What to do:**
+
+1. Read `packages/widget/src/*` — the embeddable chat widget
+2. Search for any hardcoded strings:
+   - `grep -r "ChatForge" packages/widget/`
+   - `grep -r "chatforge" packages/widget/` (case insensitive)
+3. For every match, replace with tenant-configured value:
+   - Bot name → `tenantConfig.botName` (fallback: "Assistant")
+   - Header title → `tenantConfig.headerTitle` (fallback: tenant's company name)
+   - Welcome message → `tenantConfig.welcomeMessage`
+   - Colors → `tenantConfig.primaryColor` etc.
+   - Avatar → `tenantConfig.avatarUrl` (fallback: initials or generic bot icon, NOT FlameMark which is ChatForge brand)
+4. Confirm the "Powered by" text is **opt-in** via `tenantConfig.showPoweredBy: boolean` (default false for white-label)
+   - When true: small "Powered by ChatForge" link in the widget footer
+   - When false: nothing
+5. Check `WidgetConfigPage.tsx` in the dashboard — does it expose all these tenant config fields? If not, add them
+6. Extend `tenant.schema.ts` widget config schema if fields are missing (with Zod validation)
+
+**Backend work required:**
+If the `WidgetConfig` Prisma model doesn't support these fields, add them. This is legitimate new backend — white-label requires it.
+
+**Verification:**
+- Set `showPoweredBy: false` in tenant config → widget renders with zero ChatForge mentions
+- Change `botName`, `headerTitle`, `welcomeMessage` → widget reflects changes after refresh
+- Check the widget on a test page with a custom color → matches
+
+**Commit:** `"feat(white-label): full tenant-configurable branding for widget, no ChatForge leaks"`
+
+---
+
+## TODO-107 — Audit email templates for ChatForge brand leaks
+
+**Status:** `[ ]`
+**Effort:** 2 hours
+**Type:** Backend work required (new template system)
+
+**Problem:**
+Emails sent on behalf of tenants (lead notifications, OOS back-in-stock, password resets sent from tenant-scoped flows) likely have ChatForge branding baked in.
+
+**What to do:**
+
+1. Find all email templates: `grep -r "sendMail\|Nodemailer\|email template" packages/server/src/`
+2. For each template, audit:
+   - Sender name — should be `tenantConfig.emailSenderName` (not "ChatForge")
+   - Sender address — should be `tenantConfig.emailSenderAddress` (not "noreply@chatforge.io")
+   - Reply-to — should be `tenantConfig.emailReplyTo` (tenant's support inbox)
+   - Logo — should be `tenantConfig.logoUrl` (not ChatForge flame)
+   - Footer — should include tenant address/branding, not ChatForge
+   - Unsubscribe link — should go to tenant's unsubscribe mechanism
+3. Audit emails that are LEGITIMATELY ChatForge-branded (for the tenant admin, not end users):
+   - Tenant admin password reset
+   - Tenant admin login security alerts
+   - ChatForge platform announcements
+   These can stay ChatForge-branded.
+4. Audit emails that MUST be tenant-branded (end users see them):
+   - Lead confirmation sent to the end user
+   - OOS back-in-stock notification
+   - Any future email-in ingestion replies
+5. Extend tenant config schema to support email branding:
+   - `emailSenderName`, `emailSenderAddress`, `emailReplyTo`, `logoUrl`, `unsubscribeUrl`
+6. Use a proper template engine (handlebars, or existing if one is used) with tenant vars injected
+7. If using external email provider (SES, Postmark), use tenant-specific sender verification per tenant in v1.1. For v1.0, use a shared ChatForge sender with From header overridden to tenant.
+
+**Backend work required:**
+Yes — template system refactor. Legitimate.
+
+**Commit:** `"feat(white-label): tenant-branded email templates for end-user-facing mail"`
+
+---
+
+## TODO-108 — Audit webhook payloads for ChatForge references
+
+**Status:** `[ ]`
+**Effort:** 30 minutes
+**Type:** Audit, likely frontend/payload-shape fixes
+
+**Problem:**
+Webhook payloads sent to tenant's CRM/Slack/webhook URL might include ChatForge-specific field names or meta.
+
+**What to do:**
+
+1. Find webhook dispatch code: `packages/server/src/modules/webhook/` or similar
+2. Review the payload shape
+3. Ensure no `source: "chatforge"` fields
+4. Instead: `source: tenant.slug` or `source: tenant.config.integrationSourceName` (tenant-configurable, default to tenant slug)
+5. Headers: `X-ChatForge-Signature` is acceptable (tenant admin sees this, they know it's from ChatForge) — but the payload body itself should be tenant-neutral
+
+**Commit:** `"fix(white-label): webhook payloads use tenant-configured source name"`
+
+---
+
+## TODO-109 — Audit WhatsApp handoff links for ChatForge mentions
+
+**Status:** `[ ]`
+**Effort:** 20 minutes
+**Type:** Frontend-only
+
+**What to do:**
+
+1. Find WhatsApp link generation: `grep -r "wa.me\|whatsapp" packages/server/src/modules/chat/`
+2. The handoff link text in the chat flow ("Continue this conversation on WhatsApp") should be tenant-configured:
+   - `tenantConfig.handoffMessage` (default: "Would you like to continue this on WhatsApp? Our team is available to help.")
+   - `tenantConfig.handoffButtonText` (default: "Chat on WhatsApp")
+3. Verify the WhatsApp number itself comes from `tenantConfig.whatsappNumber` — this is probably already the case
+4. The URL built with UTM params already uses tenant's domain — verify
+
+**Commit:** `"fix(white-label): tenant-configured WhatsApp handoff copy"`
+
+---
+
+## TODO-110 — Remove any "surgicalshoppe" hardcoding
+
+**Status:** `[ ]`
+**Effort:** 15 minutes
+**Type:** Audit + cleanup
+
+**What to do:**
+
+1. Grep: `grep -ri "surgicalshoppe\|surgical_shoppe\|surgicshoppe" packages/ docs/`
+2. For every non-test, non-documentation match, replace with tenant-lookup logic
+3. Tests and fixtures can keep surgicalshoppe as example data — that's fine
+4. Documentation referencing it as "tenant #1" is fine — also fine
+5. Any runtime code that assumes surgicalshoppe → remove
+
+**Commit:** `"chore(white-label): remove surgicalshoppe hardcoding from runtime code"` (or note "none found — clean" in commit)
+
+---
+
+# Priority 3 — Complete the broken pipelines
+
+These are the modals whose UIs were built during the redesign but whose backends don't exist. Each is a complete feature that needs both ends.
+
+## TODO-201 — API key origins + expiry enforcement
+
+**Status:** `[ ]`
+**Effort:** 2 hours
+**Type:** Backend extension + frontend wiring
+**Context:** `CreateApiKeyModal` collects `allowedOrigins[]` and `expiry` fields. Backend accepts and ignores them.
+
+**Backend work required (legitimate):**
+
+1. Extend `ApiKey` Prisma model:
+   - `allowedOrigins String[] @default([])` (Postgres array)
+   - `expiresAt DateTime?` (nullable, indexed)
+2. Migration: `add-api-key-origins-expiry`
+3. Extend `CreateApiKeySchema` in `admin.schema.ts`:
+   - `allowedOrigins: z.array(z.string().url()).default([])`
+   - `expiry: z.enum(['never', '30d', '90d', '1y']).default('never')`
+4. Update `admin.service.ts createApiKey()`:
+   - Compute `expiresAt` from `expiry` enum
+   - Store `allowedOrigins` as array
+5. Update tenant resolver middleware:
+   - Reject if `key.expiresAt < now` with 401 "API key expired"
+   - For publishable keys (`pk_*`), validate Origin/Referer against `allowedOrigins` if array is non-empty → 403 if mismatch
+   - Empty `allowedOrigins` = permissive (backward compat for existing keys)
+6. Update `CreateApiKeyModal` to send these fields (they're already collected, just verify submit includes them)
+7. Update `ApiKeysPage` key row to show:
+   - Expiry badge: "Expires in 23 days" (relative), or "Never expires", or "Expired" (red)
+   - Origins count: "3 origins" with tooltip listing them, or "Any origin"
+
+**Tests:**
+- Key created with `expiry: "30d"` has correct `expiresAt`
+- Expired key returns 401
+- Publishable key with wrong origin returns 403
+- Publishable key with empty `allowedOrigins` works from any origin (backward compat)
+
+**Commit:** `"feat(api-keys): enforce allowedOrigins and expiry configured in CreateApiKeyModal"`
+
+---
+
+## TODO-202 — Team invites (POST /admin/members)
+
+**Status:** `[ ]`
+**Effort:** 3 hours
+**Type:** New module — legitimate new backend
+**Context:** `InviteTeammateModal` collects emails/role/note. Nothing happens server-side.
+
+**What to do:**
+
+1. New Prisma models:
+   ```
+   model Member {
+     id         String    @id @default(uuid())
+     tenantId   String    @map("tenant_id")
+     userId     String?   @map("user_id")  // null until invite accepted
+     email      String
+     role       MemberRole
+     invitedBy  String    @map("invited_by")
+     invitedAt  DateTime  @default(now()) @map("invited_at")
+     joinedAt   DateTime? @map("joined_at")
+     tenant     Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+     @@unique([tenantId, email])
+     @@map("members")
+   }
+
+   model MemberInvite {
+     id         String    @id @default(uuid())
+     memberId   String    @map("member_id")
+     tokenHash  String    @unique @map("token_hash")
+     expiresAt  DateTime  @map("expires_at")
+     acceptedAt DateTime? @map("accepted_at")
+     createdAt  DateTime  @default(now())
+     member     Member    @relation(fields: [memberId], references: [id], onDelete: Cascade)
+     @@map("member_invites")
+   }
+
+   enum MemberRole { OWNER ADMIN MEMBER VIEWER }
+   ```
+2. Migration: `add-members-and-invites`
+3. New module `packages/server/src/modules/members/`:
+   - `members.service.ts` — invite, list, accept, remove, updateRole
+   - `members.router.ts` — `POST /admin/members`, `GET /admin/members`, `DELETE /admin/members/:id`, `PATCH /admin/members/:id/role`, `POST /auth/accept-invite` (public)
+   - `members.schema.ts` — Zod schemas for each input
+4. Signed token: `crypto.randomBytes(32).toString('hex')`, hash with SHA-256 for storage, compare on accept
+5. Email delivery using tenant-branded template (see TODO-107) — invite email contains signed URL
+6. Invite URL: `https://dashboard.chatforge.io/accept-invite?token=xxx` — route renders a form for accepting user to set password if they don't have an account
+7. Permission enforcement:
+   - Only OWNER and ADMIN can invite
+   - Only OWNER can invite as ADMIN
+   - Only OWNER can remove OWNER (and there must be at least one OWNER at all times)
+8. Wire `InviteTeammateModal` to the new endpoint
+9. Add a "Members" section to `SettingsPage`:
+   - Table: email, role chip, invited/joined timestamp, actions (change role, remove)
+   - Empty state for tenants with only the owner
+
+**Tests:**
+- Happy path: invite → email received → accept → Member.joinedAt set
+- Expired token rejection
+- Permission enforcement (VIEWER can't invite, etc.)
+- Can't remove last OWNER
+
+**Commit:** `"feat(members): team invite and acceptance flow with role-based permissions"`
+
+---
+
+## TODO-203 — Workspace deletion with 7-day soft delete
+
+**Status:** `[ ]`
+**Effort:** 2 hours
+**Type:** New endpoint + BullMQ job — legitimate new backend
+**Context:** `DeleteWorkspaceModal` has typed-slug confirmation. Does nothing.
+
+**What to do:**
+
+1. Extend `Tenant` Prisma model: `deletedAt DateTime? @map("deleted_at")`, indexed
+2. Migration: `add-tenant-soft-delete`
+3. New endpoint `DELETE /admin/workspace`:
+   - Requires OWNER role
+   - Body must include `confirmSlug` matching `tenant.slug` exactly
+   - Sets `tenant.deletedAt = now()`
+   - Revokes all API keys (cascade logical, not physical)
+   - Closes all active SSE streams for this tenant
+   - Clears Redis cache entries
+   - Sends confirmation email to owner with "Undo within 7 days" link
+4. All tenant-scoped queries must filter `deletedAt IS NULL` — audit and update
+5. New route `POST /admin/workspace/undo-delete` that clears `deletedAt` if within 7 days
+6. New BullMQ scheduled job (daily):
+   - For tenants with `deletedAt > 7 days ago`, perform hard delete
+   - Cascading delete via foreign key `onDelete: Cascade` removes: conversations, messages, leads, knowledge docs, products, members, api_keys, analytics, usage, webhook_queue entries
+7. Before hard delete: snapshot tenant data to S3 `deleted-tenants/<id>/<timestamp>.json.gz` for 90-day recovery
+8. Wire `DeleteWorkspaceModal` to `DELETE /admin/workspace`
+
+**Security:**
+- Audit log entry with actor user ID and tenant snapshot pre-soft-delete
+- Owner confirmation email must be sent synchronously (not queued) so if email fails, delete is aborted
+
+**Tests:**
+- Owner can delete, admin cannot (403)
+- Wrong slug rejection (400)
+- Queries after soft-delete return empty (can't see own tenant)
+- Undo works within 7 days
+- BullMQ hard-delete job processes correctly after 7 days
+
+**Commit:** `"feat(tenants): safe soft-delete with 7-day undo window and S3 snapshot"`
+
+---
+
+## TODO-204 — Async conversation export
+
+**Status:** `[ ]`
+**Effort:** 2 hours
+**Type:** New module — legitimate new backend
+**Context:** `ExportConversationsModal` collects format/date range/includes. Shows toast only.
+
+**What to do:**
+
+1. New Prisma model:
+   ```
+   model Export {
+     id           String      @id @default(uuid())
+     tenantId     String      @map("tenant_id")
+     userId       String      @map("user_id")
+     format       String      // 'csv' | 'json' | 'jsonl'
+     status       ExportStatus
+     downloadUrl  String?     @map("download_url")
+     expiresAt    DateTime?   @map("expires_at")
+     errorMessage String?     @map("error_message")
+     createdAt    DateTime    @default(now())
+     completedAt  DateTime?   @map("completed_at")
+     @@index([tenantId, createdAt])
+     @@map("exports")
+   }
+
+   enum ExportStatus { QUEUED RUNNING COMPLETED FAILED }
+   ```
+2. Migration: `add-exports`
+3. New module `packages/server/src/modules/export/`:
+   - Controller accepts `POST /admin/conversations/export` with body `{ format, from, to, include: {...} }`
+   - Creates `Export` row with status `QUEUED`, enqueues BullMQ job, returns `202` with `{ exportId }`
+   - Worker streams conversations (cursor-based pagination, never load all in memory), formats per `format`, uploads to S3 with 7-day signed URL, updates Export row
+   - Sends email with download link (tenant-branded per TODO-107)
+4. Endpoint `GET /admin/exports` — list exports for the current tenant
+5. Add optional Exports section to `SettingsPage` showing past exports with download links
+6. Wire `ExportConversationsModal` to call the endpoint, show toast "Export started — we'll email you when ready"
+
+**Tests:**
+- CSV format produces correct columns
+- JSONL format produces one conversation per line, newline-separated
+- Date filters apply correctly
+- Memory footprint stays constant for a 10K-conversation export (stream, don't load)
+- Signed URL expires after 7 days
+
+**Commit:** `"feat(exports): async conversation export with S3 delivery and tenant-branded email"`
+
+---
+
+## TODO-205 — Scheduler config persistence
+
+**Status:** `[ ]`
+**Effort:** 1.5 hours
+**Type:** New model + endpoints — legitimate new backend
+**Context:** `EditSchedulerModal` has full form. Nothing saves.
+
+**What to do:**
+
+1. New Prisma model:
+   ```
+   model SchedulerConfig {
+     id          String   @id @default(uuid())
+     tenantId    String   @map("tenant_id")
+     jobName     String   @map("job_name")
+     cadence     String   // 'every-5-min' | 'hourly' | 'every-6h' | 'daily' | 'weekly' | cron expr
+     queue       String
+     maxRetries  Int      @default(3) @map("max_retries")
+     backoff     String   @default("exponential")
+     timeoutMs   Int      @default(30000) @map("timeout_ms")
+     alertOnFail Boolean  @default(false) @map("alert_on_fail")
+     paused      Boolean  @default(false)
+     tenant      Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+     @@unique([tenantId, jobName])
+     @@map("scheduler_configs")
+   }
+   ```
+2. Migration: `add-scheduler-configs`
+3. Endpoints in existing schedulers module (or new if doesn't exist):
+   - `GET /admin/schedulers` — list configs for tenant (merged with defaults for jobs without custom config)
+   - `PATCH /admin/schedulers/:id` — update config
+   - `POST /admin/schedulers/:id/pause` — toggle paused
+   - `POST /admin/schedulers/:id/run` — run now (may already exist, preserve)
+4. BullMQ scheduler initialization reads from `scheduler_configs` on startup and on every hour (for config changes to take effect within an hour without restart)
+5. If `paused: true`, scheduler skips the next run
+6. Wire `EditSchedulerModal` save button to `PATCH`
+7. Wire "Pause job" button in modal footer to `POST /pause`
+8. Defaults for known jobs (seed on tenant create):
+   - `product-sync`: every-6-hours, max retries 3, 30s timeout
+   - `content-sync`: daily, max retries 3, 60s timeout
+   - `analytics-agg`: hourly, max retries 2, 20s timeout
+   - `webhook-delivery`: immediate, max retries 5, 10s timeout, exponential backoff
+   - `lead-decay`: daily, max retries 1, 60s timeout
+
+**Tests:**
+- Config persists
+- Cadence change reflects in next scheduler cycle
+- Pause actually stops job execution
+- Alert email fires when `alertOnFail: true` and job fails 3x
+
+**Commit:** `"feat(schedulers): persistent per-tenant scheduler configuration"`
+
+---
+
+## TODO-206 — Shopify adapter (unblocks multi-platform ambition)
+
+**Status:** `[ ]`
+**Effort:** 4 hours
+**Type:** New adapter — legitimate new backend
+**Context:** `ConnectIntegrationModal` supports Shopify form. Adapter throws `NotImplementedError`.
+
+**What to do:**
+
+1. Implement `ShopifyAdapter` in `packages/server/src/modules/integration/shopify.adapter.ts`
+2. Must implement same `PlatformAdapter` interface as `WooCommerceAdapter`:
+   - `testConnection(config)` — GET `/admin/api/2024-10/shop.json`
+   - `getProducts({ page, perPage })` — REST Admin API
+   - `getProduct(id)`
+   - `searchProducts(query)` — use `title=<query>` filter
+   - `getCategories()` — use custom_collections endpoint
+   - `getOrder(orderId)`
+   - `syncProducts()` — full sync with diff tracking, reuse `products` table pattern
+3. Auth header: `X-Shopify-Access-Token: <token>`
+4. Map Shopify schema:
+   - `variants[]` → internal variable product concept (take first variant for price/stock, or sum quantities)
+   - `vendor` → map to category/brand
+   - `product_type` → map to primary category
+5. Rate limiting: respect `X-Shopify-Shop-Api-Call-Limit` header, back off when near limit (2 req/s standard)
+6. New Zod schema `ShopifyConfigSchema`:
+   - `storeUrl: z.string().regex(/\.myshopify\.com$|\.shopify\.com$/)` 
+   - `adminApiToken: z.string().startsWith("shpat_")`
+7. Add to tenant config integration config union
+8. Update `testConnection` endpoint to route to correct adapter based on `platform` field in request
+9. Remove "Coming Soon" / "Planned" badge from Shopify in `IntegrationsPage`
+
+**Credentials:**
+Apply encryption from TODO-303 to shopify admin token.
+
+**Tests:**
+Mock Shopify API responses for:
+- Successful product fetch
+- Rate limit response (429)
+- Invalid token (401)
+- Wrong store URL (404)
+
+**Commit:** `"feat(shopify): full adapter implementation — unblocks Shopify tenant onboarding"`
+
+---
+
+## TODO-207 — Side-channel integrations (HubSpot, Slack, Zendesk)
+
+**Status:** `[ ]`
+**Effort:** 6 hours
+**Type:** New handler pattern — legitimate new backend
+**Context:** `ConnectIntegrationModal` supports these. All throw `NotImplementedError`.
+
+**What to do:**
+
+1. New pattern: `IntegrationHandler` (simpler than `PlatformAdapter` — these aren't e-commerce platforms, they're side channels)
+   ```ts
+   interface IntegrationHandler {
+     testConnection(config): Promise<TestConnectionResult>;
+     onLeadCaptured(lead, conversation, tenantConfig): Promise<void>;
+     onConversationHandoff(conversation, tenantConfig): Promise<void>;
+     onConversationEnded?(conversation, tenantConfig): Promise<void>;
+   }
+   ```
+2. Implementations in `packages/server/src/modules/integration/handlers/`:
+   - `hubspot.handler.ts`:
+     - On lead capture: `POST /crm/v3/objects/contacts` with email/phone/name/company/score
+     - Map ChatForge fields to HubSpot properties
+     - Config: `privateAppToken`, `portalId`
+     - One-way for v1 (push, don't read)
+   - `slack.handler.ts`:
+     - On lead capture where `priority >= high` or `score >= 60`: post to Slack channel via incoming webhook
+     - Block Kit message with lead name, email, score, "View in dashboard" button
+     - Config: `webhookUrl`, `defaultChannel`
+   - `zendesk.handler.ts`:
+     - On conversation handoff or `needs_human` tag: create Zendesk ticket
+     - Subject: `"ChatForge handoff from <visitor>"`, description: conversation excerpt
+     - Config: `subdomain`, `apiToken`
+     - One-way for v1
+3. Register handlers in integration dispatcher — when events fire, iterate over tenant's configured handlers and invoke matching event methods
+4. Add Zod schemas for each config, apply encryption (TODO-303)
+5. Wire `testConnection` endpoint for each type
+6. Update `ConnectIntegrationModal` "Test connection" button to work for each type
+7. Remove "Coming Soon" / "Planned" badges for these in `IntegrationsPage`
+
+**Commit:** `"feat(integrations): HubSpot, Slack, Zendesk side-channel handlers"`
+
+---
+
+## TODO-208 — Real Knowledge per-document metrics
+
+**Status:** `[ ]`
+**Effort:** 2 hours
+**Type:** New tracking + rollup job — legitimate new backend
+**Context:** KnowledgePage shows hardcoded "Hits" and "Confidence" per document.
+
+**What to do:**
+
+1. New Prisma model:
+   ```
+   model KnowledgeHit {
+     id              String   @id @default(uuid())
+     tenantId        String   @map("tenant_id")
+     documentId      String   @map("document_id")
+     conversationId  String   @map("conversation_id")
+     messageId       String   @map("message_id")
+     similarityScore Float    @map("similarity_score")
+     createdAt       DateTime @default(now())
+     @@index([documentId, createdAt])
+     @@index([tenantId, createdAt])
+     @@map("knowledge_hits")
+   }
+   ```
+2. Migration: `add-knowledge-hits`
+3. Instrument `KnowledgeService.retrieveContext()` — every time chunks are retrieved, log which documents contributed and their similarity scores to `KnowledgeHit`
+4. New BullMQ daily job:
+   - For each document, compute `hits_7d` (count of hits in last 7 days) and `avg_confidence` (mean similarity score)
+   - Store on `KnowledgeDocument` as denormalized fields: `hits7d Int`, `avgConfidence7d Float?`
+   - Or in a separate `knowledge_metrics_daily` table
+5. 90-day retention job for `knowledge_hits` — this table grows fast
+6. Update `GET /admin/knowledge` to return real `hits7d` and `avgConfidence7d` per document
+7. Remove placeholder logic from `KnowledgePage`
+8. Bonus — Knowledge Gaps card real data:
+   - Query conversations where no chunk scored > 0.7 similarity in the last 30 days
+   - Group by extracted question theme (use LLM to cluster once a week)
+   - Return top 10 gaps
+
+**Tests:**
+- Hit logged on each retrieval
+- Daily rollup produces correct counts
+- 90-day retention actually prunes
+
+**Commit:** `"feat(knowledge): real per-document hit tracking and confidence metrics"`
+
+---
+
+## TODO-209 — Real Analytics deltas, Usage token split, webhook heatmap
+
+**Status:** `[ ]`
+**Effort:** 3 hours (bundled)
+**Type:** Backend extensions — legitimate new data
+
+**What to do:**
+
+Three separate placeholder replacements, bundled because they're all "extend existing endpoints with real data":
+
+### TODO-209a — Analytics deltas
+- Extend `GET /admin/analytics` response to include previous-period comparison
+- Compute deltas client-side OR server-side (prefer server so logic is centralized)
+- Format: `{ current: {...}, previous: {...}, deltas: { totalChats: { pct, absolute }, ... } }`
+- Handle zero-previous edge case: return `null` or `"new"` flag, frontend shows "new" badge
+- Update `AnalyticsPage` KPI cells to render real signed deltas
+
+### TODO-209b — Usage token split
+- Update `UsageService` to record `promptTokens` and `completionTokens` separately (OpenAI and Anthropic both return these)
+- Extend `TenantUsage` Prisma model: add `inputTokens Int`, `outputTokens Int` columns (deprecate or keep `totalTokens` as computed sum)
+- Backfill existing rows with 70/30 estimate (industry average for chat)
+- Extend `GET /admin/usage` response
+- Update `UsagePage` stacked bar chart
+- Fix cost calculation: input tokens cost `~$0.15/1M` on gpt-4o-mini, output tokens `~$0.60/1M` — separate rates, not a single blended rate
+
+### TODO-209c — Webhook delivery heatmap
+- Endpoint `GET /admin/integrations/webhook-stats?hours=24`
+- Query existing `WebhookQueue` or `Lead.webhookStatus` tracking
+- Return 48 cells (30-min buckets over 24h), each `{ bucket: Date, success: number, fail: number }`
+- Update `IntegrationsPage` heatmap to render real data with hover tooltip
+
+**Commit:** `"feat(dashboard): real data replacing placeholder analytics/usage/webhook metrics"`
+
+---
+
+# Priority 4 — Security hardening before any public deployment
+
+## TODO-301 — Encrypt integration credentials at rest
+
+**Status:** `[ ]`
+**Effort:** 2 hours
+**Type:** New security primitive + migration — legitimate new backend
+**Context:** Deferred during the integrations rebuild. Currently `tenant.config.woocommerce.consumerSecret` is plaintext in Postgres.
+
+**What to do:**
+
+1. Add env var `ENCRYPTION_KEY` (32 bytes, generate with `openssl rand -base64 32`). Startup must fail-fast if missing.
+2. New utility `packages/server/src/lib/encryption.ts`:
+   - `encrypt(plaintext: string): string` — AES-256-GCM, returns `base64(iv:12 + authTag:16 + ciphertext)`
+   - `decrypt(ciphertext: string): string` — parses format, validates auth tag, returns plaintext
+   - `isEncrypted(value: string): boolean` — helper to check if value looks like encrypted format (for idempotent migration)
+3. Instrument `TenantService.updateTenant()`:
+   - When `config.woocommerce.consumerSecret` is present in input, encrypt before save
+   - Same for Shopify `adminApiToken`, Slack `webhookUrl` (has token in URL), Zendesk `apiToken`, HubSpot `privateAppToken`
+   - `consumerKey` for WooCommerce stays plaintext (needed in Basic auth format, less sensitive)
+4. Instrument adapter constructors:
+   - `WooCommerceAdapter`, `ShopifyAdapter`, handlers — decrypt credentials in constructor before use
+5. One-time migration script `packages/server/scripts/encrypt-existing-credentials.ts`:
+   - Iterate all tenants with integration configs
+   - For each credential field: if not already encrypted, encrypt it
+   - Idempotent (safe to run twice)
+6. Tests:
+   - Round-trip: encrypt(decrypt(x)) === x
+   - Auth tag tampering detection: modifying ciphertext fails decryption
+   - Startup fails if `ENCRYPTION_KEY` is missing
+   - Missing key length (not 32 bytes) fails startup with clear error
+
+**Commit:** `"feat(security): AES-256-GCM encryption for integration credentials at rest"`
+
+---
+
+## TODO-302 — Rate limiting audit and hardening
+
+**Status:** `[ ]`
+**Effort:** 1.5 hours
+**Type:** Audit + existing middleware tuning
+
+**What to do:**
+
+1. Review existing rate limiting middleware in `packages/server/src/middleware/`
+2. Verify per-endpoint limits make sense:
+   - Auth endpoints (login, forgot-password): strict, e.g. 5/min per IP
+   - Widget chat endpoint: moderate, e.g. 60/min per visitor ID
+   - Admin endpoints: lenient, e.g. 200/min per user
+   - Export endpoint: very strict, e.g. 3/hour per tenant (exports are expensive)
+   - Test-connection endpoint: 10/min per tenant (existing)
+3. Ensure rate limit responses include `Retry-After` header
+4. Add global rate limit fallback: `1000/min per IP` as last defense
+5. Tests for each limit
+
+**Commit:** `"feat(security): per-endpoint rate limit audit and hardening"`
+
+---
+
+## TODO-303 — OpenAPI spec generation
+
+**Status:** `[ ]`
+**Effort:** 2 hours
+**Type:** Docs generation — legitimate new backend work (dev experience)
+
+**What to do:**
+
+1. `pnpm add zod-to-openapi @asteasolutions/zod-to-openapi --filter @chatforge/server`
+2. For each router, register routes with OpenAPIRegistry using existing Zod schemas (minimal code change — schemas are already defined)
+3. Output `packages/server/docs/openapi.yaml`
+4. Mount Swagger UI at `/api/docs` (no auth — it's just docs)
+5. Tag endpoints by module: auth, chat, tenant, integration, knowledge, analytics, admin, widget, leads, usage
+6. Document auth schemes:
+   - Bearer JWT for admin routes
+   - API key header for widget routes
+7. Add CI check that fails if new routes don't register with OpenAPI registry
+
+**Commit:** `"feat(api): OpenAPI 3.0 spec and Swagger UI at /api/docs"`
+
+---
+
+# Priority 5 — Tech debt and polish
+
+## TODO-401 — Migrate legacy UI primitives to design tokens
+
+**Status:** `[ ]`
+**Effort:** 3 hours
+**Type:** Frontend cleanup
+
+**Problem:**
+10 UI primitives still use raw Tailwind gray/red/amber classes instead of design tokens. Dark mode looks wrong on these components.
+
+**Files:**
+- `packages/dashboard/src/components/ui/Button.tsx`
+- `Toast.tsx`
+- `ImpactRow.tsx`
+- `EmptyState.tsx`
+- `Modal.tsx` (legacy, still imported somewhere)
+- `Table.tsx`
+- `Pagination.tsx`
+- `TrendIndicator.tsx`
+- `Breadcrumbs.tsx`
+- `PageHeader.tsx`
+
+**Color map:**
+- `bg-white` → `bg-bg-elev`
+- `bg-gray-50/100` → `bg-bg-sunken`
+- `border-gray-200/300` → `border-line` / `border-line-strong`
+- `text-gray-400/600/900` → `text-fg-subtle` / `text-fg-muted` / `text-fg`
+- `text-red-*` → `text-danger`, `bg-red-50` → `bg-danger-weak`
+- `text-green-*` → `text-success`, `bg-green-50` → `bg-success-weak`
+- `text-amber-*` → `text-warning`, `bg-amber-50` → `bg-warning-weak`
+
+**After:**
+- `grep -r "text-gray\|bg-gray\|border-gray" packages/dashboard/src/components/ui/` returns empty
+- Toggle dark mode, spot-check each redesigned page — all surfaces correct
+- Delete `PageHeader.tsx` if zero imports (verify with grep)
+
+**Commit:** `"refactor(ui): migrate legacy primitives from raw Tailwind to design tokens"`
+
+---
+
+## TODO-402 — Settings IntersectionObserver scroll-spy
+
+**Status:** `[ ]`
+**Effort:** 30 minutes
+**Type:** Frontend polish
+
+**What to do:**
+
+1. In `SettingsPage.tsx`, wrap each section (Workspace, Account, Password, Danger zone) with a ref + ID
+2. `useEffect` sets up `IntersectionObserver`:
+   - Observe each section with `threshold: [0.1, 0.5]`
+   - Track which section has highest visibility ratio
+   - Update active nav item state when it changes
+3. Clicking a nav item still scrolls smoothly to the section
+4. Cleanup: disconnect observer on unmount
+
+**Commit:** `"feat(settings): scroll-linked left nav via IntersectionObserver"`
+
+---
+
+## TODO-403 — Custom KeyOff icon
+
+**Status:** `[ ]`
+**Effort:** 15 minutes
+**Type:** Frontend polish
+
+**Problem:** `RevokeKeyModal` uses `KeySquare` as placeholder — lucide-react doesn't ship `KeyOff`.
+
+**What to do:**
+
+1. Create `packages/dashboard/src/components/icons/KeyOff.tsx`
+2. Lucide-style 24x24 SVG: Key icon with diagonal strikethrough
+3. 1.5px stroke, rounded joins, `currentColor`
+4. Replace import in `RevokeKeyModal.tsx`
+
+**Commit:** `"chore(icons): custom KeyOff SVG for RevokeKeyModal"`
+
+---
+
+## TODO-404 — Reply endpoint implementation (eventual TODO-103 follow-up)
+
+**Status:** `[ ]`
+**Effort:** 2.5 hours
+**Type:** New endpoint + streaming logic — legitimate new backend
+**Depends on:** TODO-103 (honest disabled state first)
+
+**What to do:**
+
+1. New endpoint `POST /admin/conversations/:id/reply`:
+   - Body: `{ content: string }`
+   - Creates `ChatMessage` with role `assistant` and `metadata.source = "human_reply"`
+   - Attaches admin user ID for audit
+2. If conversation's SSE stream is still open (visitor is still on the site), push the message to the stream in real-time
+3. If conversation is closed but visitor has `email`, send email (tenant-branded per TODO-107) with reply content
+4. If conversation is closed and no email, mark message as "delivery pending" — visitor sees it when they return
+5. Update `ConversationDetailPage.tsx`:
+   - Remove disabled state from TODO-103
+   - Wire composer to new endpoint
+   - Optimistically append the message to the transcript
+   - Show delivery status chip next to the message: "Delivered" (green) / "Pending" (yellow) / "Emailed" (blue)
+6. Tests: all three delivery paths
+
+**Commit:** `"feat(conversations): human reply endpoint with stream/email/pending delivery"`
+
+---
+
+## TODO-405 — LeadReview embedded transcript excerpt
+
+**Status:** `[ ]`
+**Effort:** 1.5 hours
+**Type:** New endpoint — legitimate new backend
+**Depends on:** TODO-104 (honest fallback first)
+
+**What to do:**
+
+1. New endpoint `GET /admin/conversations/:id/excerpt?around=<messageId>&context=2`
+2. Returns 2 messages before + 1 target + 2 messages after = 5-message window
+3. Target message determined by:
+   - `lead.capturedMessageId` if stored on lead (add this field to Lead model)
+   - Otherwise: the assistant message closest to `lead.createdAt`
+4. Update `LeadReviewPage` transcript excerpt card:
+   - Remove the fallback link UI from TODO-104
+   - Render 5 messages as bubbles using same styling as `ConversationDetailPage`
+5. Keep fallback for when no conversation is linked (manual leads)
+
+**Commit:** `"feat(lead-review): embedded 5-message transcript excerpt"`
+
+---
+
+# Execution order recommendation
+
+## Week 1 — Trust and white-label (foundation for any external use)
+
+Order matters — don't skip:
+1. **TODO-101** (30m) — password validation alignment
+2. **TODO-102** (2h) — full form audit
+3. **TODO-103** (30m) — honest reply composer
+4. **TODO-104** (15m) — honest transcript excerpt
+5. **TODO-105** (1h) — honest disabled states on all unfinished modals
+6. **TODO-110** (15m) — remove surgicalshoppe hardcoding
+7. **TODO-106** (2h) — widget white-label audit
+8. **TODO-109** (20m) — WhatsApp copy tenant-configured
+
+Total ~6.5 hours. End of week 1: ChatForge has zero lies in its UI and zero ChatForge-brand leaks to end users.
+
+## Week 2 — Core backend completion
+
+9. **TODO-107** (2h) — email template white-label
+10. **TODO-108** (30m) — webhook payload white-label
+11. **TODO-201** (2h) — API key origins + expiry
+12. **TODO-203** (2h) — workspace deletion
+13. **TODO-205** (1.5h) — scheduler config
+14. **TODO-301** (2h) — credential encryption
+
+Total ~10 hours. End of week 2: Every destructive action works safely, core security in place.
+
+## Week 3 — Complete the broken pipelines
+
+15. **TODO-202** (3h) — team invites
+16. **TODO-204** (2h) — async export
+17. **TODO-208** (2h) — knowledge metrics
+18. **TODO-209** (3h) — analytics/usage/webhook real data
+19. **TODO-303** (2h) — OpenAPI spec
+
+Total ~12 hours. End of week 3: Dashboard shows real data everywhere, full API documented.
+
+## Week 4 — Integrations expansion and polish
+
+20. **TODO-206** (4h) — Shopify adapter
+21. **TODO-207** (6h) — HubSpot/Slack/Zendesk
+22. **TODO-302** (1.5h) — rate limit audit
+23. **TODO-401** (3h) — legacy primitive migration
+24. **TODO-402**, **TODO-403** (45m) — polish
+
+Total ~15 hours. End of week 4: Shopify tenants can onboard, full integration ecosystem.
+
+## Later (when needed)
+
+- **TODO-404** — reply endpoint (only if customers actually want to reply from dashboard)
+- **TODO-405** — embedded excerpt (polish)
+
+---
+
+# How to use this document
+
+1. Pick a TODO
+2. Check out a branch: `git checkout -b todo-101-password-validation`
+3. Open a fresh Claude Code session
+4. Tell Claude Code:
+   > Read docs/design/REDESIGN-BRANCH-GAP-CLOSURE.md. Read the "Ground rules for Claude Code" section at the top — they apply to this session. Then execute TODO-101 exactly as specified.
+5. Let Claude Code work through the TODO
+6. Verify end-to-end on localhost:5173
+7. Commit with the exact commit message from the TODO
+8. Update status in this file: `[ ]` → `[x] commit-hash`
+9. Move to next TODO
+
+**Update this file as you go.** Every TODO completed is a step closer to merging the redesign branch to main. By the time every `[ ]` is `[x]`, you have a production-ready white-label SaaS — not a "redesigned dashboard that sometimes lies."
+
+---
+
+## Final reminder for Claude Code
+
+- **The backend is solid.** Don't second-guess its validators, schemas, or business logic. Read them, match them.
+- **White-label everywhere.** End users must never see "ChatForge."
+- **No new backend code unless the feature genuinely requires it.** Extend before you create.
+- **Verify end-to-end.** Static checks aren't enough. Open the page. Click the button. Confirm the backend agrees.
+
+You're hardening a product, not rebuilding one. Act accordingly.

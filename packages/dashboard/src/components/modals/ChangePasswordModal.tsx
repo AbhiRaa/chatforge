@@ -3,6 +3,11 @@ import { useMutation } from '@tanstack/react-query';
 import { Lock, Check } from 'lucide-react';
 import { api } from '../../api/client.js';
 import {
+  allRulesPass,
+  checkPasswordRules,
+  PASSWORD_RULE_LABELS,
+} from '../../lib/password-rules.js';
+import {
   ModalShell,
   ModalHeader,
   ModalBody,
@@ -23,14 +28,6 @@ interface ApiError {
 function extractError(err: unknown, fallback: string): string {
   const e = err as ApiError;
   return e?.response?.data?.error ?? e?.response?.data?.message ?? e?.message ?? fallback;
-}
-
-function passwordRules(value: string) {
-  return {
-    length: value.length >= 10,
-    number: /\d/.test(value),
-    symbol: /[^A-Za-z0-9]/.test(value),
-  };
 }
 
 export function ChangePasswordModal({ open, onClose }: ChangePasswordModalProps) {
@@ -64,13 +61,11 @@ export function ChangePasswordModal({ open, onClose }: ChangePasswordModalProps)
     },
   });
 
-  const rules = passwordRules(newPassword);
-  // Symbol is a soft/recommended rule — not required to submit.
+  const rules = checkPasswordRules(newPassword);
   const matches = newPassword.length > 0 && newPassword === confirmPassword;
   const canSubmit =
     currentPassword.length > 0 &&
-    rules.length &&
-    rules.number &&
+    allRulesPass(rules) &&
     matches &&
     newPassword !== currentPassword;
 
@@ -125,16 +120,17 @@ export function ChangePasswordModal({ open, onClose }: ChangePasswordModalProps)
               className="input"
             />
             <ul className="mt-2 space-y-1">
-              <PasswordRule met={rules.length} required>
-                at least 10 characters
-              </PasswordRule>
-              <PasswordRule met={rules.number} required>
-                one number
-              </PasswordRule>
-              <PasswordRule met={rules.symbol} required={false}>
-                one symbol recommended
-              </PasswordRule>
+              <PasswordRule met={rules.length}>{PASSWORD_RULE_LABELS.length}</PasswordRule>
+              <PasswordRule met={rules.lower}>{PASSWORD_RULE_LABELS.lower}</PasswordRule>
+              <PasswordRule met={rules.upper}>{PASSWORD_RULE_LABELS.upper}</PasswordRule>
+              <PasswordRule met={rules.number}>{PASSWORD_RULE_LABELS.number}</PasswordRule>
+              <PasswordRule met={rules.symbol}>{PASSWORD_RULE_LABELS.symbol}</PasswordRule>
             </ul>
+            {newPassword.length > 0 && newPassword === currentPassword && (
+              <div className="hint" style={{ color: 'var(--danger)' }}>
+                New password must be different from current password
+              </div>
+            )}
           </div>
 
           <div className="field">
@@ -180,14 +176,11 @@ export function ChangePasswordModal({ open, onClose }: ChangePasswordModalProps)
 
 function PasswordRule({
   met,
-  required: _required,
   children,
 }: {
   met: boolean;
-  required: boolean;
   children: React.ReactNode;
 }) {
-  // Neutral dot → green check. No red X (no aggressive invalidation).
   return (
     <li
       className="mono flex items-center gap-2 text-[11.5px]"

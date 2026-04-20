@@ -233,6 +233,14 @@ export class AuthService {
       throw new AppError('Current password is incorrect', 401, 'INVALID_PASSWORD');
     }
 
+    if (input.newPassword === input.currentPassword) {
+      throw new AppError(
+        'New password must be different from current password',
+        400,
+        'SAME_AS_CURRENT',
+      );
+    }
+
     const hashedPassword = await bcrypt.hash(input.newPassword, SALT_ROUNDS);
 
     await db.$transaction([

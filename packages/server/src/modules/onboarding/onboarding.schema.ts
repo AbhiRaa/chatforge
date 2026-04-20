@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { strongPasswordSchema } from '../auth/auth.schema.js';
 
 export const OnboardTenantSchema = z.object({
   name: z.string().min(1),
@@ -11,7 +12,7 @@ export const OnboardTenantSchema = z.object({
   siteUrl: z.string().url().optional(),
   adminEmail: z.string().email(),
   adminName: z.string().min(1),
-  adminPassword: z.string().min(8).optional(),
+  adminPassword: strongPasswordSchema.optional(),
   config: z.record(z.unknown()).optional(),
 });
 

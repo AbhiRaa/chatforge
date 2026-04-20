@@ -70,15 +70,32 @@ describe('AuthController', () => {
       await expect(controller.login(req as Request, res as Response)).rejects.toThrow();
     });
 
-    it('should throw ZodError when password is too short', async () => {
+    it('should throw ZodError when password is empty', async () => {
       const req = createMockReq({
         email: 'test@test.com',
-        password: 'short',
+        password: '',
         tenantSlug: 'test',
       });
       const res = createMockRes();
 
       await expect(controller.login(req as Request, res as Response)).rejects.toThrow();
+    });
+
+    it('should accept any non-empty password at login so legacy/short-password accounts can still sign in', async () => {
+      const tokens = { accessToken: 'at', refreshToken: 'rt', user: { email: 'legacy@test.com' } };
+      mockLogin.mockResolvedValue(tokens);
+
+      const req = createMockReq({
+        email: 'legacy@test.com',
+        password: 'short',
+        tenantSlug: 'test-tenant',
+      });
+      const res = createMockRes();
+
+      await controller.login(req as Request, res as Response);
+
+      expect(mockLogin).toHaveBeenCalled();
+      expect(res.status).toHaveBeenCalledWith(200);
     });
 
     it('should throw ZodError when tenantSlug is missing', async () => {
@@ -93,13 +110,15 @@ describe('AuthController', () => {
   });
 
   describe('register', () => {
+    const STRONG_PASSWORD = 'StrongPass1!aa';
+
     it('should return 201 with tokens on valid registration', async () => {
       const result = { accessToken: 'at', refreshToken: 'rt', user: { email: 'new@test.com' } };
       mockRegister.mockResolvedValue(result);
 
       const req = createMockReq({
         email: 'new@test.com',
-        password: 'password123',
+        password: STRONG_PASSWORD,
         name: 'New User',
         tenantSlug: 'test-tenant',
       });
@@ -109,7 +128,7 @@ describe('AuthController', () => {
 
       expect(mockRegister).toHaveBeenCalledWith({
         email: 'new@test.com',
-        password: 'password123',
+        password: STRONG_PASSWORD,
         name: 'New User',
         tenantSlug: 'test-tenant',
       });
@@ -117,10 +136,46 @@ describe('AuthController', () => {
       expect(res.json).toHaveBeenCalledWith(result);
     });
 
+    it('should throw ZodError when password is under 12 chars', async () => {
+      const req = createMockReq({
+        email: 'new@test.com',
+        password: 'Short1!',
+        name: 'New User',
+        tenantSlug: 'test-tenant',
+      });
+      const res = createMockRes();
+
+      await expect(controller.register(req as Request, res as Response)).rejects.toThrow();
+    });
+
+    it('should throw ZodError when password lacks a symbol', async () => {
+      const req = createMockReq({
+        email: 'new@test.com',
+        password: 'NoSymbolsHere1',
+        name: 'New User',
+        tenantSlug: 'test-tenant',
+      });
+      const res = createMockRes();
+
+      await expect(controller.register(req as Request, res as Response)).rejects.toThrow();
+    });
+
+    it('should throw ZodError when password lacks an uppercase letter', async () => {
+      const req = createMockReq({
+        email: 'new@test.com',
+        password: 'nouppercase1!',
+        name: 'New User',
+        tenantSlug: 'test-tenant',
+      });
+      const res = createMockRes();
+
+      await expect(controller.register(req as Request, res as Response)).rejects.toThrow();
+    });
+
     it('should throw ZodError when name is missing', async () => {
       const req = createMockReq({
         email: 'new@test.com',
-        password: 'password123',
+        password: STRONG_PASSWORD,
         tenantSlug: 'test-tenant',
       });
       const res = createMockRes();
