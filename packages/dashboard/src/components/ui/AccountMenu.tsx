@@ -134,7 +134,7 @@ export function AccountMenu({
           aria-label="Account"
           onKeyDown={onMenuKey}
           className="absolute right-0 top-full mt-2 w-[248px] bg-bg-elev border border-line rounded-[10px] shadow-2xl z-50 overflow-hidden"
-          style={{ animation: 'modalIn 0.2s cubic-bezier(0.2, 0.7, 0.3, 1)' }}
+          style={{ animation: 'popoverIn 0.15s cubic-bezier(0.2, 0.7, 0.3, 1)', transformOrigin: 'top right' }}
         >
           <div className="px-3 py-2.5">
             <div className="flex items-center gap-2 min-w-0">

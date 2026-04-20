@@ -311,6 +311,12 @@ html.dark .modal-scrim { background: rgba(0, 0, 0, 0.7); }
   to   { opacity: 1; transform: translate(-50%, 0)    scale(1);    }
 }
 
+/* Anchored popovers (AccountMenu) — right-aligned under the trigger. */
+@keyframes popoverIn {
+  from { opacity: 0; transform: translateY(-2px); }
+  to   { opacity: 1; transform: translateY(0);    }
+}
+
 .modal-head {
   display: flex;
   align-items: flex-start;
