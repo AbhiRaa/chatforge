@@ -404,6 +404,12 @@ Extend existing TopBar test or create if missing:
 
 **Commit message:** `"fix(auth): restore signout — avatar dropdown + Settings fallback, matching redesign aesthetic"`
 
+### What shipped
+
+- [`549a01f`](../../commit/549a01f) — primary TODO-103b implementation: AccountMenu dropdown, Settings Sign out button, TopBar wiring, prototype sync.
+- [`8f2e27d`](../../commit/8f2e27d) — polish: swap `modalIn` keyframe for a dedicated `popoverIn` so the right-anchored dropdown stops sliding in from the left.
+- polish: stack the role chip on its own row inside the AccountMenu header so long names (e.g. "Dr. Priyanka Ramachandran") ellipsize cleanly at the right edge instead of being cut mid-word by the chip. Prototype synced.
+
 ---
 
 ## TODO-104 — Replace fake LeadReview transcript excerpt with honest link

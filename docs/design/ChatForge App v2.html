@@ -181,12 +181,15 @@
         <div id="acctMenuWrap" class="relative">
           <button id="acctTrigger" class="ml-1 h-8 w-8 rounded-full bg-sunken border border-line grid place-items-center text-[12px] font-medium" onclick="toggleAcctMenu()" aria-haspopup="menu" aria-expanded="false" aria-label="Open account menu">AC</button>
           <div id="acctMenu" class="hidden absolute right-0 top-full mt-2 w-[248px] bg-elev border border-line rounded-[10px] shadow-2xl z-50 overflow-hidden" role="menu" aria-label="Account">
+            <!-- Updated 2026-04-20 via TODO-103b followup: role chip moved to its own row so long names aren't truncated. -->
             <div class="px-3 py-2.5">
-              <div class="flex items-center gap-2 min-w-0">
-                <div class="text-[13.5px] font-medium truncate flex-1">Avery Chen</div>
-                <span class="chip chip-accent uppercase shrink-0">owner</span>
+              <div class="min-w-0">
+                <div class="text-[13.5px] font-medium truncate">Avery Chen</div>
+                <div class="flex items-center gap-2 min-w-0" style="margin-top:2px">
+                  <span class="chip chip-accent uppercase shrink-0">owner</span>
+                </div>
+                <div class="text-[12px] text-muted mono truncate" style="margin-top:2px">avery@acme-supply.com</div>
               </div>
-              <div class="text-[12px] text-muted mono truncate" style="margin-top:2px">avery@acme-supply.com</div>
             </div>
             <div class="border-t border-line"></div>
             <div class="py-1">

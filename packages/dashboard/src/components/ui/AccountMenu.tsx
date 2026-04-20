@@ -137,16 +137,18 @@ export function AccountMenu({
           style={{ animation: 'popoverIn 0.15s cubic-bezier(0.2, 0.7, 0.3, 1)', transformOrigin: 'top right' }}
         >
           <div className="px-3 py-2.5">
-            <div className="flex items-center gap-2 min-w-0">
-              <div className="text-[13.5px] font-medium text-fg truncate flex-1">
+            <div className="min-w-0">
+              <div className="text-[13.5px] font-medium text-fg truncate">
                 {name || '—'}
               </div>
               {role && (
-                <span className="chip chip-accent uppercase shrink-0">{role}</span>
+                <div className="mt-0.5 flex items-center gap-2 min-w-0">
+                  <span className="chip chip-accent uppercase shrink-0">{role}</span>
+                </div>
               )}
-            </div>
-            <div className="text-[12px] text-fg-muted mono truncate mt-0.5">
-              {email}
+              <div className="text-[12px] text-fg-muted mono truncate mt-0.5">
+                {email}
+              </div>
             </div>
           </div>
 
