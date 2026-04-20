@@ -1654,11 +1654,13 @@ MODALS.rejectLead = { size:'modal-sm', render(ctx){
 }};
 
 // ---- 7. Invite teammate (User)
+// Updated 2026-04-20 via TODO-105: honest disabled state until POST /admin/members ships in v1.1 (TODO-202).
 MODALS.invite = { render(){
   return modalHead(
     '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/><path d="M19 16v6M22 19h-6"/></svg>',
     'accent','Invite teammates','They’ll receive an email with a magic link. Expires in 7 days.') + `
     <div class="modal-body">
+      <div class="callout accent mb-4"><span>ⓘ</span><div class="flex items-start gap-2 flex-wrap"><span class="chip chip-accent shrink-0">Shipping in v1.1</span><span>Team invites ship in v1.1. You can still draft an invite — the form stays usable so you can preview the flow and tell us which roles to prioritize.</span></div></div>
       <div class="field"><label>Emails</label>
         <textarea rows="3" class="input" style="height:auto;padding:10px 12px;font-family:'Geist Mono',monospace;font-size:12.5px" placeholder="one per line…&#10;alex@acme.com&#10;sam@acme.com" autofocus></textarea>
         <div class="hint">Comma or newline separated · max 20</div>
@@ -1673,7 +1675,11 @@ MODALS.invite = { render(){
       <div class="field"><label>Personal note <span class="text-subtle">· optional</span></label>
         <textarea rows="2" class="input" style="height:auto;padding:10px 12px" placeholder="Welcome to ChatForge!"></textarea>
       </div>
-    </div>` + footBtn('primary','Send invites');
+    </div>
+    <div class="modal-foot">
+      <button class="btn btn-ghost" onclick="closeModal()">Cancel</button>
+      <button class="btn btn-primary" disabled title="POST /admin/members ships in v1.1" style="opacity:.6;cursor:not-allowed">Send invites</button>
+    </div>`;
 }};
 
 // ---- 8. Change password
@@ -1699,6 +1705,7 @@ MODALS.changePassword = { size:'modal-sm', render(){
 }};
 
 // ---- 9. Connect integration (generic)
+// Updated 2026-04-20 via TODO-105: honest disabled state for non-WooCommerce adapters (TODO-206/207). WooCommerce is wired elsewhere and stays enabled.
 MODALS.connectIntegration = { size:'modal-lg', render(ctx){
   const name = ctx.name || 'Shopify';
   const fields = ({
@@ -1713,7 +1720,7 @@ MODALS.connectIntegration = { size:'modal-lg', render(ctx){
     '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>',
     'accent',`Connect ${name}`,`Authenticate so ChatForge can read and write on your behalf.`) + `
     <div class="modal-body">
-      <div class="callout accent mb-4"><span>ⓘ</span><div>ChatForge never stores raw credentials — they’re encrypted at rest with your tenant key.</div></div>
+      <div class="callout accent mb-4"><span>ⓘ</span><div class="flex items-start gap-2 flex-wrap"><span class="chip chip-accent shrink-0">Shipping in v1.1</span><span>${name} adapter ships in v1.1. Enter your credentials below to preview the flow — nothing is persisted until the adapter lands. WooCommerce is available today from the Integrations page.</span></div></div>
       ${fields.map(([l,p])=>`<div class="field"><label>${l}</label><input class="input" placeholder="${p}"/></div>`).join('')}
       <div class="field"><label>Events to sync</label>
         <div class="space-y-1.5">
@@ -1722,8 +1729,8 @@ MODALS.connectIntegration = { size:'modal-lg', render(ctx){
       </div>
     </div>
     <div class="modal-foot modal-foot-split">
-      <button class="btn btn-ghost">Test connection</button>
-      <div class="flex gap-2"><button class="btn btn-ghost" onclick="closeModal()">Cancel</button><button class="btn btn-primary" onclick="closeModal()">Connect ${name}</button></div>
+      <button class="btn btn-ghost" disabled title="${name} adapter ships in v1.1" style="opacity:.6;cursor:not-allowed">Test connection</button>
+      <div class="flex gap-2"><button class="btn btn-ghost" onclick="closeModal()">Cancel</button><button class="btn btn-primary" disabled title="${name} adapter ships in v1.1" style="opacity:.6;cursor:not-allowed">Connect ${name}</button></div>
     </div>`;
 }};
 
@@ -1744,11 +1751,13 @@ MODALS.disconnectIntegration = { size:'modal-sm', render(ctx){
 }};
 
 // ---- 11. Run / edit scheduler job
+// Updated 2026-04-20 via TODO-105: honest disabled state until scheduler PATCH endpoint ships in v1.1 (TODO-205).
 MODALS.editScheduler = { render(ctx){
   return modalHead(
     '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2 2M9 2h6"/></svg>',
     null,ctx.job||'lead-webhook-retry','Background job · edit cadence and retry policy') + `
     <div class="modal-body">
+      <div class="callout accent mb-4"><span>ⓘ</span><div class="flex items-start gap-2 flex-wrap"><span class="chip chip-accent shrink-0">Shipping in v1.1</span><span>Scheduler edits ship in v1.1. The form below lets you preview cadence, queue, retry, and backoff options so you can tell us which controls you need first.</span></div></div>
       <div class="field-row">
         <div><label>Cadence</label><select class="input"><option>every 5 minutes</option><option>every 15 minutes</option><option>hourly</option><option>nightly 03:00</option><option>weekly Sun 02:00</option><option>Custom cron…</option></select></div>
         <div><label>Queue</label><select class="input"><option>webhooks</option><option>sync</option><option>knowledge</option><option>analytics</option><option>archive</option></select></div>
@@ -1766,17 +1775,19 @@ MODALS.editScheduler = { render(ctx){
       <label class="flex items-center gap-2 text-[12.5px] text-muted"><input type="checkbox" checked/> Alert on 3+ consecutive failures</label>
     </div>
     <div class="modal-foot modal-foot-split">
-      <button class="btn btn-ghost" style="color:var(--warning)">⏸ Pause job</button>
-      <div class="flex gap-2"><button class="btn btn-ghost" onclick="closeModal()">Cancel</button><button class="btn btn-primary" onclick="closeModal()">Save & run now</button></div>
+      <button class="btn btn-ghost" disabled title="Pause/resume endpoint ships in v1.1" style="color:var(--warning);opacity:.6;cursor:not-allowed">⏸ Pause job</button>
+      <div class="flex gap-2"><button class="btn btn-ghost" onclick="closeModal()">Cancel</button><button class="btn btn-primary" disabled title="Scheduler PATCH endpoint ships in v1.1" style="opacity:.6;cursor:not-allowed">Save & run now</button></div>
     </div>`;
 }};
 
 // ---- 12. Delete workspace (danger)
+// Updated 2026-04-20 via TODO-105: honest disabled state until owner-only tenant-self-delete ships in v1.1 (TODO-203). Typed-slug UI stays visible to preview the guardrail.
 MODALS.deleteWorkspace = { size:'modal-sm', render(){
   return modalHead(
     '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>',
     'danger','Delete workspace','This is permanent — there is no restore.') + `
     <div class="modal-body">
+      <div class="callout accent mb-4"><span>ⓘ</span><div class="flex items-start gap-2 flex-wrap"><span class="chip chip-accent shrink-0">Shipping in v1.1</span><span>Tenant self-delete ships in v1.1. The confirmation flow below stays live so you can validate the guardrails (typed-slug, impact list), but the actual delete won't fire until the owner-only backend endpoint lands.</span></div></div>
       <p class="text-[13px] text-muted">Deleting <strong class="text-fg mono">acme</strong> will remove:</p>
       <ul class="text-[13px] text-muted space-y-1.5 mt-3 leading-relaxed">
         <li class="flex gap-2"><span>•</span><span>1,284 conversations and transcripts</span></li>
@@ -1785,15 +1796,21 @@ MODALS.deleteWorkspace = { size:'modal-sm', render(){
         <li class="flex gap-2"><span>•</span><span>All API keys, webhooks, and integrations</span></li>
       </ul>
       <div class="field mt-4"><label>Type the workspace slug <span class="mono text-accent-ink">acme</span> to confirm</label><input class="input mono" placeholder="acme"/></div>
-    </div>` + footBtn('danger','Delete workspace forever');
+    </div>
+    <div class="modal-foot">
+      <button class="btn btn-ghost" onclick="closeModal()">Cancel</button>
+      <button class="btn" disabled title="Tenant self-delete endpoint ships in v1.1" style="background:var(--danger);color:#fff;opacity:.6;cursor:not-allowed">Delete workspace forever</button>
+    </div>`;
 }};
 
 // ---- 13. Export conversations
+// Updated 2026-04-20 via TODO-105: honest disabled state for the server-side conversation export (TODO-204). Client-side analytics CSV still ships from AnalyticsPage via a separate trigger.
 MODALS.exportConvs = { render(){
   return modalHead(
     '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg>',
     null,'Export conversations','Generate a CSV, JSON, or JSONL of your transcripts.') + `
     <div class="modal-body">
+      <div class="callout accent mb-4"><span>ⓘ</span><div class="flex items-start gap-2 flex-wrap"><span class="chip chip-accent shrink-0">Shipping in v1.1</span><span>Server-side conversation export ships in v1.1. You can still set your preferred format and range — your selections help us decide which pipeline to build first.</span></div></div>
       <div class="field"><label>Format</label>
         <div class="space-y-2">
           <div class="radio-card is-sel" onclick="selectRadio(this,'fmt','csv')"><div class="dot"></div><div class="flex-1"><div class="text-[13.5px] font-medium">CSV <span class="text-subtle text-[11.5px] mono ml-1">· one row per message</span></div></div></div>
@@ -1811,10 +1828,15 @@ MODALS.exportConvs = { render(){
         </div>
       </div>
       <div class="callout mt-2"><span>📦</span><div><strong>1,284 conversations</strong> · ~2.4 MB · we’ll email you the download link.</div></div>
-    </div>` + footBtn('primary','Generate export');
+    </div>
+    <div class="modal-foot">
+      <button class="btn btn-ghost" onclick="closeModal()">Cancel</button>
+      <button class="btn btn-primary" disabled title="Server-side conversation export ships in v1.1" style="opacity:.6;cursor:not-allowed">Generate export</button>
+    </div>`;
 }};
 
 // ---- 14. Upgrade plan
+// Updated 2026-04-20 via TODO-105: honest disabled state until billing ships in v1.2. Workspaces stay on the free beta tier with no usage limits.
 MODALS.upgradePlan = { size:'modal-xl', render(){
   const plans = [
     {n:'Starter',p:'$49',m:'/mo',sub:'up to 2,000 chats',feats:['1 workspace','Email support','30-day retention']},
@@ -1826,6 +1848,7 @@ MODALS.upgradePlan = { size:'modal-xl', render(){
     '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5"/></svg>',
     'accent','Upgrade plan','Scale up — or pay less if you’re using less than expected.') + `
     <div class="modal-body">
+      <div class="callout accent mb-4"><span>ⓘ</span><div class="flex items-start gap-2 flex-wrap"><span class="chip chip-accent shrink-0">Shipping in v1.2</span><span>Billing and plan upgrades ship in v1.2. Your workspace is on the free tier today with no usage limits during the beta — the plan cards below preview the ladder we're building.</span></div></div>
       <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
         ${plans.map(pl=>`
           <div class="card p-4 relative ${pl.rec?'':''}" style="${pl.rec?'border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)':''}">
@@ -1837,7 +1860,7 @@ MODALS.upgradePlan = { size:'modal-xl', render(){
             <ul class="mt-3 text-[12.5px] text-muted space-y-1.5 min-h-[110px]">
               ${pl.feats.map(f=>`<li class="flex gap-1.5"><span class="text-success">✓</span>${f}</li>`).join('')}
             </ul>
-            <button class="btn ${pl.current?'btn-ghost':'btn-primary'} w-full justify-center mt-3">${pl.current?'Current plan':'Choose '+pl.n}</button>
+            <button class="btn ${pl.current?'btn-ghost':'btn-primary'} w-full justify-center mt-3" disabled title="${pl.current?'':'Billing and plan upgrades ship in v1.2'}" style="opacity:${pl.current?'0.5':'0.6'};cursor:not-allowed">${pl.current?'Current plan':'Choose '+pl.n}</button>
           </div>`).join('')}
       </div>
       <div class="callout mt-4"><span>ⓘ</span><div>Changes prorate to the current billing cycle. Downgrades take effect at renewal.</div></div>
