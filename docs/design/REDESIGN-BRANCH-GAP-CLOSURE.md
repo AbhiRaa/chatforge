@@ -623,7 +623,7 @@ Webhook payloads sent to tenant's CRM/Slack/webhook URL might include ChatForge-
 
 ## TODO-110 — Remove any "surgicalshoppe" hardcoding
 
-**Status:** `[x]` pending-commit
+**Status:** `[x]` 8277cab
 **Effort:** 15 minutes (actual ~20m)
 **Type:** Audit + cleanup
 
