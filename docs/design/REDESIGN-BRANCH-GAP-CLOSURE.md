@@ -650,6 +650,26 @@ Post-change grep: zero runtime/ops-script references to surgicalshoppe anywhere.
 
 ---
 
+## TODO-111 — Sync UserRole enum with InviteTeammateModal role options
+
+**Status:** `[ ]`
+**Effort:** 15 minutes
+**Type:** Schema alignment (blocked on TODO-202 priority)
+**Discovered:** 2026-04-20 during schema review
+
+**Problem:**
+`UserRole` enum in schema.prisma currently has `owner | admin | member`. `InviteTeammateModal` offers `Admin | Member | Viewer`. When TODO-202 (team invites) ships and writes a new `User` with role `viewer`, Prisma will throw a runtime error.
+
+**Fix (pick one when TODO-202 lands):**
+- Option A: Add `viewer` to the `UserRole` enum. Migration: `add-viewer-role`. Update any role-check logic to treat viewer as read-only.
+- Option B: Remove Viewer from `InviteTeammateModal` RadioCards. Document that v1.1 only supports Admin and Member; Viewer ships in v1.2.
+
+Recommended Option A — Viewer is a standard SaaS tier. Better to bake it into the schema now even if the permission checks are minimal in v1.1.
+
+**This TODO blocks TODO-202.** Close it in the same session as TODO-202, not as standalone work.
+
+---
+
 # Priority 3 — Complete the broken pipelines
 
 These are the modals whose UIs were built during the redesign but whose backends don't exist. Each is a complete feature that needs both ends.
@@ -1280,6 +1300,36 @@ Three separate placeholder replacements, bundled because they're all "extend exi
 5. Keep fallback for when no conversation is linked (manual leads)
 
 **Commit:** `"feat(lead-review): embedded 5-message transcript excerpt"`
+
+---
+
+## TODO-500 — Consider promoting Tenant.config subsections to first-class models
+
+**Status:** `[ ]` (Backlog — not before client #3)
+**Effort:** 8-12 hours
+**Type:** Architectural refactor
+**Discovered:** 2026-04-20 during schema review
+
+**Problem:**
+`Tenant.config` is currently a flexible JSON blob holding widget config, integration credentials, handoff copy, UTM config, and future white-label fields. Easy to write, but awkward to query, migrate, and keep typed.
+
+**When to revisit:**
+- Before onboarding client #3 (scale inflection point)
+- If you need to query config fields directly (e.g. "all tenants with `showPoweredBy: false`")
+- If encryption (TODO-301) becomes painful to apply selectively to JSON subpaths
+
+**Deferred because:**
+- Weeks 1-4 TODOs can all ship without this refactor
+- JSON blob flexibility is a genuine asset during rapid development
+- Premature structuring is more expensive than deferred structuring
+
+**What it would look like:**
+- `WidgetConfig` table linked 1-1 to Tenant
+- `IntegrationConfig` table keyed by `(tenantId, platform)` — already anticipated by TODO-301 credential encryption
+- `HandoffConfig` table linked 1-1 to Tenant
+- `Tenant.config` becomes "misc/experimental" only
+
+**Do not do this during the redesign branch work.** It's a standalone architectural project.
 
 ---
 
