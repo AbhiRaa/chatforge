@@ -62,12 +62,14 @@ export function ChangePasswordModal({ open, onClose }: ChangePasswordModalProps)
   });
 
   const rules = checkPasswordRules(newPassword);
+  const differentFromCurrent =
+    newPassword.length > 0 && newPassword !== currentPassword;
   const matches = newPassword.length > 0 && newPassword === confirmPassword;
   const canSubmit =
     currentPassword.length > 0 &&
     allRulesPass(rules) &&
     matches &&
-    newPassword !== currentPassword;
+    differentFromCurrent;
 
   const submit = () => {
     if (!canSubmit || mutation.isPending) return;
@@ -125,12 +127,10 @@ export function ChangePasswordModal({ open, onClose }: ChangePasswordModalProps)
               <PasswordRule met={rules.upper}>{PASSWORD_RULE_LABELS.upper}</PasswordRule>
               <PasswordRule met={rules.number}>{PASSWORD_RULE_LABELS.number}</PasswordRule>
               <PasswordRule met={rules.symbol}>{PASSWORD_RULE_LABELS.symbol}</PasswordRule>
+              <PasswordRule met={differentFromCurrent}>
+                different from current password
+              </PasswordRule>
             </ul>
-            {newPassword.length > 0 && newPassword === currentPassword && (
-              <div className="hint" style={{ color: 'var(--danger)' }}>
-                New password must be different from current password
-              </div>
-            )}
           </div>
 
           <div className="field">
