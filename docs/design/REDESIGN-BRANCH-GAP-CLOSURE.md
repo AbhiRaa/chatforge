@@ -59,6 +59,38 @@ Every TODO ends with:
 - Manual browser check in both light and dark mode on localhost:5173
 - Relevant page / modal actually works end-to-end with real backend (not toast-only)
 
+### Rule 6 — Keep the design prototype in sync when backend/business rules change
+
+`docs/design/ChatForge-App-v2.html` is the visual source of truth referenced across sessions. When a TODO results in a backend rule change, business logic change, or validation rule change that's visually represented in the prototype, **the prototype must be updated in the same commit** — otherwise future sessions will read outdated rules from the HTML and silently re-introduce the drift.
+
+**Before marking any TODO done, check:**
+
+1. Does this TODO change validation rules shown in any modal or form in the prototype?
+   - Password rules, email rules, field limits, required vs optional fields, error messages, help text
+2. Does it change copy that's rendered visibly to users?
+   - Subtitles, callouts, button labels, placeholders
+3. Does it change field composition of a form?
+   - Added, removed, or renamed fields
+4. Does it change business logic that has UI feedback?
+   - New status states, new badges, new chip variants
+
+If the answer to any is yes:
+- **Update `docs/design/ChatForge-App-v2.html`** in the SAME commit (or a follow-up commit on the same branch before closing the TODO)
+- Edit the relevant PAGES.<id> template block OR the modal template block
+- Match copy, rules, and field composition exactly to what the code now enforces
+- Add a comment above the changed block: `<!-- Updated <YYYY-MM-DD> via TODO-XXX: <brief reason> -->`
+
+**If the prototype change is significant** (entire form restructure, new page, etc.), ALSO note it in the session summary under a "Design prototype changes" section so future sessions know the HTML has evolved from its original state.
+
+**If unsure whether to update the prototype:** err on the side of updating it. The prototype going slightly out of date is far more dangerous than updating it too often, because outdated prototype copy flows straight back into re-introduced drift the next time Claude Code reads it as source of truth.
+
+**Do not update the prototype for:**
+- Backend-only changes with no user-visible effect (new indexes, query optimizations, internal service refactors)
+- Dev tool / CI / build changes
+- Test additions
+
+**Legacy note:** `docs/design/ChatForge-App-v2.html` was generated before the redesign work started. Some rules in it (e.g. the original "at least 10 characters" password rule) were based on incorrect premises. If you find a contradiction between the prototype and an existing backend rule, the backend wins (per Ground Rule 1) and the prototype must be updated to match the backend — not the other way around.
+
 ---
 
 ## How Claude Code should approach each TODO
@@ -81,7 +113,7 @@ These are items where the dashboard tells the user things are working when they 
 
 ## TODO-101 — Align password validation rules frontend ↔ backend
 
-**Status:** `[x]` 8193767
+**Status:** `[x]` 8193767 + 6fb44ba
 **Effort:** 30 minutes (actual ~1h — scope grew once backend was read)
 **Type:** Backend hardening + frontend alignment
 
@@ -117,6 +149,37 @@ The frontend `ChangePasswordModal` currently matches the design (10 chars, soft 
 - Try to submit "Password1234" (12 chars, number, no symbol) → frontend disables button
 
 **Commit:** `"fix(frontend): align password validation with backend rules (12 chars, number, symbol all required)"`
+
+### Follow-up required — prototype sync (2026-04-20)
+
+The TODO's core work is shipped (8193767), but per Rule 6 the design prototype at `docs/design/ChatForge-App-v2.html` still shows the original incorrect password rules (10 chars, one symbol recommended). This must be synced before TODO-101 is fully closed, otherwise future sessions will re-introduce the drift.
+
+**What Claude Code needs to do:**
+
+1. Open `docs/design/ChatForge-App-v2.html`
+2. Search for all occurrences of the password rules:
+   - `at least 10 characters`
+   - `one symbol recommended`
+   - Any related copy in modal templates (`PAGES.modalGallery`, ChangePassword modal block) and auth pages (`PAGES.reset`)
+3. Replace with the final enforced rules:
+   - `At least 12 characters`
+   - `Contains a lowercase letter`
+   - `Contains an uppercase letter`
+   - `Contains a number`
+   - `Contains a symbol`
+   - (For ChangePasswordModal only) `Different from current password`
+4. Update the validation hint DOM structure if it only renders 3 hints — expand to show all 5 (or 6 for ChangePassword)
+5. Add a comment above each updated block:
+   `<!-- Updated 2026-04-20 via TODO-101: backend enforces 12 chars + 4 composition rules + SAME_AS_CURRENT. See commit 8193767. -->`
+6. Verify visually by opening the HTML file in a browser:
+   - Open the modal gallery
+   - Confirm ChangePassword and Reset modals show the updated hints
+7. Commit as a fix-up commit:
+   `"docs(design): sync ChatForge-App-v2.html password rules with backend (TODO-101 follow-up)"`
+
+Do not change any other part of the prototype. This is a narrow copy sync, not a design update.
+
+**After this commit, TODO-101 is fully closed.** Status can move from `[x] 8193767` to `[x] 8193767 + <prototype-sync-hash>`.
 
 ---
 
