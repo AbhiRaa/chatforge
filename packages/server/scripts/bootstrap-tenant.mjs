@@ -16,6 +16,19 @@
 //   WOOCOMMERCE_STORE_URL=... WOOCOMMERCE_CONSUMER_KEY=... WOOCOMMERCE_CONSUMER_SECRET=... \
 //   node packages/server/scripts/bootstrap-tenant.mjs
 
+import { fileURLToPath } from 'node:url';
+import { dirname, resolve } from 'node:path';
+import { existsSync } from 'node:fs';
+
+// Load the repo-root .env so DATABASE_URL / JWT_SECRET / etc. are populated
+// when the script is invoked directly with `node`. Mirrors how the dev
+// server gets them implicitly. Uses Node 20.12+ `process.loadEnvFile`.
+const scriptDir = dirname(fileURLToPath(import.meta.url));
+const envPath = resolve(scriptDir, '../../../.env');
+if (existsSync(envPath) && typeof process.loadEnvFile === 'function') {
+  process.loadEnvFile(envPath);
+}
+
 import { OnboardingService } from '../dist/modules/onboarding/onboarding.service.js';
 
 const REQUIRED_ENV = [
