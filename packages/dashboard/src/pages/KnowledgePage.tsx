@@ -141,8 +141,12 @@ export function KnowledgePage() {
   });
 
   const addMutation = useMutation({
-    mutationFn: (doc: { title: string; content: string; type: DocType }) =>
-      api.post('/admin/knowledge', doc),
+    mutationFn: (doc: {
+      title: string;
+      content: string;
+      type: DocType;
+      sourceUrl?: string;
+    }) => api.post('/admin/knowledge', doc),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['knowledge-documents'] });
       setShowAdd(false);
@@ -468,6 +472,7 @@ export function KnowledgePage() {
             title: payload.title,
             content: payload.content,
             type: payload.type,
+            ...(payload.sourceUrl ? { sourceUrl: payload.sourceUrl } : {}),
           });
         }}
       />
