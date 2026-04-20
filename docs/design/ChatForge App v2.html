@@ -1241,7 +1241,8 @@ PAGES.login = () => authShell('Sign in', 'Manage your chatbot, knowledge base, a
   <form class="space-y-3" onsubmit="event.preventDefault();showPage('overview')">
     <div><label class="text-[12.5px] text-muted">Workspace</label><input class="input mt-1" placeholder="e.g. acme" autofocus></div>
     <div><label class="text-[12.5px] text-muted">Email</label><input class="input mt-1" type="email" placeholder="you@company.com"></div>
-    <div><label class="text-[12.5px] text-muted flex justify-between">Password<button type="button" onclick="showPage('forgot')" class="text-fg hover:underline">Forgot?</button></label><input class="input mt-1" type="password" placeholder="••••••••"></div>
+    <!-- Updated 2026-04-20 via TODO-103b followup: "Forgot?" → "Forgot password?", muted to match label weight. -->
+    <div><label class="text-[12.5px] text-muted flex justify-between gap-2"><span>Password</span><button type="button" onclick="showPage('forgot')" class="text-[12.5px] text-muted hover:text-fg hover:underline">Forgot password?</button></label><input class="input mt-1" type="password" placeholder="••••••••"></div>
     <button class="btn btn-primary w-full justify-center h-10">Sign in →</button>
     <div class="flex items-center gap-2 my-3"><div class="flex-1 h-px bg-line"></div><span class="text-[11px] mono text-subtle">or</span><div class="flex-1 h-px bg-line"></div></div>
     <button class="btn btn-ghost w-full justify-center h-10">Continue with SSO</button>

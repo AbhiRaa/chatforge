@@ -129,14 +129,14 @@ export function LoginPage() {
         </div>
 
         <div>
-          <label className="text-[12.5px] text-fg-muted flex items-center justify-between">
-            Password
+          <label className="text-[12.5px] text-fg-muted flex items-center justify-between gap-2">
+            <span>Password</span>
             {!isRegister && (
               <Link
                 to="/forgot-password"
-                className="text-fg hover:underline text-[11.5px]"
+                className="text-[12.5px] text-fg-muted hover:text-fg hover:underline"
               >
-                Forgot?
+                Forgot password?
               </Link>
             )}
           </label>
