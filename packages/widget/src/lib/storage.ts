@@ -1,4 +1,4 @@
-const PREFIX = 'chatforge_';
+const PREFIX = 'cf_';
 
 export const storage = {
   get(key: string): string | null {

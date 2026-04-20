@@ -11,12 +11,14 @@ export interface WidgetConfig {
 export interface TenantWidgetConfig {
   tenantName: string;
   botName?: string;
+  headerTitle?: string;
   theme: WidgetTheme;
   avatar?: string;
   welcomeMessage: string;
   quickActions: string[];
   proactiveTrigger?: ProactiveTriggerConfig;
   darkMode?: 'auto' | 'light' | 'dark';
+  showPoweredBy?: boolean;
 }
 
 export interface WidgetTheme {

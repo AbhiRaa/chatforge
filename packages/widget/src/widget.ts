@@ -13,7 +13,7 @@ import { createBubble } from './ui/bubble';
 import { createChatWindow } from './ui/chat-window';
 import { createProactiveTrigger } from './ui/proactive-trigger';
 
-export class ChatForgeWidget {
+export class ChatWidget {
   private readonly shadow: ShadowRoot;
   private readonly host: HTMLElement;
   private readonly api: ApiClient;
@@ -34,8 +34,12 @@ export class ChatForgeWidget {
     this.config = config;
     this.api = new ApiClient(config.apiUrl, config.tenantKey);
 
-    // Detect WooCommerce logged-in customer
-    const wcCustomer = (window as unknown as Record<string, unknown>).__chatforge_customer as CustomerData | undefined;
+    // Detect WooCommerce logged-in customer from a window-level hook the
+    // host site sets before loading the widget. The `__chatforge_customer`
+    // fallback keeps the already-deployed surgicalshoppe WP plugin working
+    // until the next plugin push migrates it to `__cf_customer`.
+    const w = window as unknown as Record<string, unknown>;
+    const wcCustomer = (w.__cf_customer ?? w.__chatforge_customer) as CustomerData | undefined;
 
     this.state = {
       open: false,
@@ -56,7 +60,7 @@ export class ChatForgeWidget {
 
     // create Shadow DOM host
     this.host = document.createElement('div');
-    this.host.id = 'chatforge-widget-root';
+    this.host.id = 'cf-widget-root';
     this.shadow = this.host.attachShadow({ mode: 'open' });
 
     // apply direction

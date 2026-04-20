@@ -24,6 +24,7 @@ type DarkMode = 'auto' | 'light' | 'dark';
 
 interface WidgetConfig {
   botName?: string;
+  headerTitle?: string;
   companyName?: string;
   darkMode?: DarkMode;
   theme?: {
@@ -39,6 +40,7 @@ interface WidgetConfig {
     message: string;
     delayMs: number;
   };
+  showPoweredBy?: boolean;
 }
 
 interface ApiKeyRecord {
@@ -51,6 +53,7 @@ interface ApiKeyRecord {
 
 const DEFAULTS = {
   botName: '',
+  headerTitle: '',
   companyName: '',
   darkMode: 'auto' as DarkMode,
   theme: {
@@ -61,6 +64,7 @@ const DEFAULTS = {
   },
   welcomeMessage: 'Hi! How can I help you today?',
   quickActions: [] as string[],
+  showPoweredBy: false,
 } satisfies WidgetConfig;
 
 const PRIMARY_PRESETS = [
@@ -203,8 +207,10 @@ export function WidgetConfigPage() {
   const secondaryColor = form.theme?.secondaryColor ?? DEFAULTS.theme.secondaryColor;
   const fontFamily = form.theme?.fontFamily ?? DEFAULTS.theme.fontFamily;
   const borderRadius = form.theme?.borderRadius ?? DEFAULTS.theme.borderRadius;
-  const headerName = form.botName?.trim() || form.companyName?.trim() || 'Assistant';
+  const botDisplayName = form.botName?.trim() || form.companyName?.trim() || 'Assistant';
+  const headerName = form.headerTitle?.trim() || botDisplayName;
   const welcome = form.welcomeMessage ?? DEFAULTS.welcomeMessage;
+  const showPoweredBy = form.showPoweredBy === true;
   const publishableKey = apiKeys?.find((k) => k.type === 'publishable');
   const mode: DarkMode = form.darkMode ?? 'auto';
 
@@ -255,6 +261,7 @@ export function WidgetConfigPage() {
                   value={form.botName ?? ''}
                   onChange={(e) => setForm({ ...form, botName: e.target.value })}
                   placeholder="Assistant"
+                  maxLength={60}
                 />
               </div>
               <div>
@@ -265,6 +272,20 @@ export function WidgetConfigPage() {
                   onChange={(e) => setForm({ ...form, companyName: e.target.value })}
                   placeholder="Your Brand"
                 />
+              </div>
+              <div className="col-span-2">
+                <label className="text-[12.5px] text-fg-muted">Header Title</label>
+                <input
+                  className="input mt-1"
+                  value={form.headerTitle ?? ''}
+                  onChange={(e) => setForm({ ...form, headerTitle: e.target.value })}
+                  placeholder="Leave blank to use Bot Name"
+                  maxLength={60}
+                />
+                <div className="text-[11.5px] text-fg-subtle mt-1">
+                  Shown in the widget header. Override if you want a different title
+                  than the bot's name (e.g. &ldquo;Support&rdquo;).
+                </div>
               </div>
               <div className="col-span-2">
                 <div className="flex items-center justify-between">
@@ -544,6 +565,43 @@ export function WidgetConfigPage() {
             </div>
           </section>
 
+          {/* Attribution */}
+          <section className="cf-card p-6">
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <div className="lbl">Attribution</div>
+                <div className="text-[13px] mt-1 text-fg-muted">
+                  Show &ldquo;Powered by ChatForge&rdquo; in the widget footer.
+                </div>
+                <div className="text-[11.5px] text-fg-subtle mt-1">
+                  Off by default for full white-label. Enable if you want to
+                  credit ChatForge in your widget.
+                </div>
+              </div>
+              <label className="inline-flex items-center gap-2 cursor-pointer shrink-0">
+                <input
+                  type="checkbox"
+                  className="sr-only"
+                  checked={showPoweredBy}
+                  onChange={(e) =>
+                    setForm({ ...form, showPoweredBy: e.target.checked })
+                  }
+                />
+                <span
+                  className={`relative inline-block w-9 h-5 rounded-full transition-colors ${
+                    showPoweredBy ? 'bg-accent' : 'bg-bg-sunken border border-line'
+                  }`}
+                >
+                  <span
+                    className={`absolute top-0.5 w-4 h-4 rounded-full bg-bg-elev border border-line transition-all ${
+                      showPoweredBy ? 'left-[18px]' : 'left-0.5'
+                    }`}
+                  />
+                </span>
+              </label>
+            </div>
+          </section>
+
           {/* Embed snippet */}
           <section className="cf-card p-6">
             <div className="lbl mb-3">Embed Snippet</div>
@@ -666,7 +724,7 @@ export function WidgetConfigPage() {
                 <div className="p-2 border-t border-line flex items-center gap-2">
                   <input
                     className="flex-1 bg-transparent text-[13px] outline-none px-2 text-fg"
-                    placeholder={`Message ${headerName}…`}
+                    placeholder={`Message ${botDisplayName}…`}
                     disabled
                   />
                   <button
@@ -679,6 +737,12 @@ export function WidgetConfigPage() {
                     <Send size={13} />
                   </button>
                 </div>
+                {showPoweredBy && (
+                  <div className="px-3 py-1.5 border-t border-line text-center text-[10.5px] text-fg-subtle bg-bg-elev">
+                    Powered by{' '}
+                    <span className="text-fg-muted font-medium">ChatForge</span>
+                  </div>
+                )}
               </div>
             </div>
 
@@ -729,7 +793,7 @@ function EmbedSnippet({
     'https://api.chatforge.io';
   const cleanApi = apiBase.replace(/\/api\/?$/, '').replace(/\/$/, '');
   const placeholder = `${publishableKeyPrefix}_REPLACE_WITH_FULL_KEY`;
-  const snippet = `<!-- ChatForge widget -->
+  const snippet = `<!-- Chat widget -->
 <script async
   src="${widgetSrc}"
   data-tenant="${placeholder}"

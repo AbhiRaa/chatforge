@@ -751,6 +751,27 @@ export function getStyles(): string {
   margin-bottom: 8px;
 }
 
+/* ===== Powered by footer (opt-in only) ===== */
+.cf-powered-by {
+  padding: 6px 12px;
+  text-align: center;
+  font-size: 10.5px;
+  color: var(--cf-text-secondary);
+  background: var(--cf-bg);
+  border-top: 1px solid var(--cf-border);
+  flex-shrink: 0;
+}
+
+.cf-powered-by a {
+  color: inherit;
+  text-decoration: none;
+  font-weight: 500;
+}
+
+.cf-powered-by a:hover {
+  text-decoration: underline;
+}
+
 /* ===== Error Banner ===== */
 .cf-error {
   padding: 8px 16px;

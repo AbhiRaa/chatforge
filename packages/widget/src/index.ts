@@ -1,8 +1,8 @@
-import { ChatForgeWidget } from './widget';
+import { ChatWidget } from './widget';
 import type { WidgetConfig } from './types';
 
 export type { WidgetConfig, TenantWidgetConfig, ChatMessage, ProductCard, HistoryResponse, HistoryMessage } from './types';
-export { ChatForgeWidget } from './widget';
+export { ChatWidget } from './widget';
 
 function autoInit(): void {
   const script = document.currentScript as HTMLScriptElement | null;
@@ -26,13 +26,13 @@ function autoInit(): void {
     persistSession,
   };
 
-  const widget = new ChatForgeWidget(config);
+  const widget = new ChatWidget(config);
   widget.mount().catch((err) => {
-    console.error('[ChatForge] Failed to initialize widget:', err);
+    console.error('[chat-widget] Failed to initialize widget:', err);
   });
 
   // expose on window for programmatic control
-  (window as unknown as Record<string, unknown>)['ChatForge'] = widget;
+  (window as unknown as Record<string, unknown>)['cfWidget'] = widget;
 }
 
 function deriveApiUrl(scriptSrc: string): string {

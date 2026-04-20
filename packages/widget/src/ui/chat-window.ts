@@ -31,7 +31,9 @@ export function createChatWindow(
   container.setAttribute('role', 'dialog');
   container.setAttribute('aria-label', `Chat with ${tenantConfig.tenantName}`);
 
-  let header = createHeader(tenantConfig.botName ?? tenantConfig.tenantName, tenantConfig.avatar, onClose);
+  const botLabel = tenantConfig.botName ?? tenantConfig.tenantName;
+  const headerLabel = tenantConfig.headerTitle ?? botLabel;
+  let header = createHeader(headerLabel, tenantConfig.avatar, onClose);
   const messageList = createMessageList();
   const inputArea = createInputArea(onSend);
 
@@ -39,8 +41,14 @@ export function createChatWindow(
   container.appendChild(messageList.element);
   container.appendChild(inputArea.element);
 
+  let footer: HTMLElement | null = null;
+  if (tenantConfig.showPoweredBy) {
+    footer = createPoweredByFooter();
+    container.appendChild(footer);
+  }
+
   if (tenantConfig.welcomeMessage) {
-    messageList.showWelcome(tenantConfig.tenantName, tenantConfig.welcomeMessage);
+    messageList.showWelcome(botLabel, tenantConfig.welcomeMessage);
   }
 
   let quickActionsEl: HTMLElement | null = null;
@@ -88,11 +96,32 @@ export function createChatWindow(
     updateConfig(cfg: TenantWidgetConfig) {
       container.setAttribute('aria-label', `Chat with ${cfg.tenantName}`);
 
-      const newHeader = createHeader(cfg.botName ?? cfg.tenantName, cfg.avatar, onClose);
+      const newHeaderLabel = cfg.headerTitle ?? cfg.botName ?? cfg.tenantName;
+      const newHeader = createHeader(newHeaderLabel, cfg.avatar, onClose);
       container.replaceChild(newHeader, header);
       header = newHeader;
+
+      if (cfg.showPoweredBy) {
+        if (!footer) {
+          footer = createPoweredByFooter();
+          container.appendChild(footer);
+        }
+      } else if (footer) {
+        footer.remove();
+        footer = null;
+      }
 
       renderQuickActions(cfg.quickActions);
     },
   };
+}
+
+function createPoweredByFooter(): HTMLElement {
+  const el = document.createElement('div');
+  el.className = 'cf-powered-by';
+  // Small unobtrusive attribution. Only rendered when the tenant has
+  // explicitly opted in via `showPoweredBy: true`.
+  el.innerHTML =
+    'Powered by <a href="https://chatforge.io" target="_blank" rel="noopener noreferrer">ChatForge</a>';
+  return el;
 }
