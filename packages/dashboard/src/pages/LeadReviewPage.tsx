@@ -370,26 +370,30 @@ function ReviewMain({
 
       {/* Transcript excerpt */}
       <div className="cf-card p-6">
-        <div className="flex items-center justify-between mb-3">
-          <div className="lbl">Relevant exchange</div>
-          {lead.conversationId && (
+        <div className="lbl mb-3">Relevant exchange</div>
+        {lead.conversationId ? (
+          <div className="flex items-start justify-between gap-4 flex-wrap">
+            <div className="min-w-0">
+              <div className="text-[15px] font-medium text-fg">Full conversation available</div>
+              <p className="text-[13px] text-fg-muted mt-1 max-w-[60ch]">
+                Open the full conversation to see the exchange that led to this lead capture.
+              </p>
+            </div>
             <button
               type="button"
               onClick={onOpenConversation}
-              className="inline-flex items-center gap-1 text-[12px] text-fg-muted hover:text-fg"
+              className="btn btn-ghost inline-flex items-center gap-1.5"
             >
               Open conversation <ExternalLink size={12} />
             </button>
-          )}
-        </div>
-        {lead.conversationId ? (
-          <p className="text-[13px] text-fg-subtle">
-            Full transcript is available on the conversation detail page.
-          </p>
+          </div>
         ) : (
-          <p className="text-[13px] text-fg-subtle">
-            No conversation linked to this lead.
-          </p>
+          <div>
+            <div className="text-[15px] font-medium text-fg">No conversation linked</div>
+            <p className="text-[13px] text-fg-muted mt-1 max-w-[60ch]">
+              This lead was captured manually or the conversation is no longer available.
+            </p>
+          </div>
         )}
       </div>
     </>
