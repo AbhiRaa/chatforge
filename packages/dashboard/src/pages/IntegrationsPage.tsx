@@ -46,6 +46,64 @@ interface WooForm {
 
 const EMPTY_FORM: WooForm = { siteUrl: '', consumerKey: '', consumerSecret: '' };
 
+// Backend tenant.schema WooCommerceConfigSchema enforces min(10) on both
+// consumerKey and consumerSecret, and url() on the site URL. Gate the
+// primary button locally so Test & Save only fires with plausibly-valid
+// credentials — avoids a noisy 400 round-trip.
+const WC_SECRET_MIN = 10;
+
+function isValidUrl(value: string): boolean {
+  try {
+    new URL(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function wooFormError(form: WooForm): {
+  urlError?: string;
+  keyError?: string;
+  secretError?: string;
+  canSubmit: boolean;
+} {
+  const siteUrl = form.siteUrl.trim();
+  const consumerKey = form.consumerKey.trim();
+  const consumerSecret = form.consumerSecret.trim();
+
+  const urlError =
+    siteUrl.length === 0
+      ? undefined
+      : isValidUrl(siteUrl)
+        ? undefined
+        : 'Enter a full URL like https://yourstore.com';
+  const keyError =
+    consumerKey.length === 0
+      ? undefined
+      : consumerKey.length < WC_SECRET_MIN
+        ? `Consumer key must be at least ${WC_SECRET_MIN} characters`
+        : undefined;
+  const secretError =
+    consumerSecret.length === 0
+      ? undefined
+      : consumerSecret.length < WC_SECRET_MIN
+        ? `Consumer secret must be at least ${WC_SECRET_MIN} characters`
+        : undefined;
+
+  const canSubmit =
+    siteUrl.length > 0 &&
+    consumerKey.length >= WC_SECRET_MIN &&
+    consumerSecret.length >= WC_SECRET_MIN &&
+    isValidUrl(siteUrl);
+
+  return {
+    ...(urlError !== undefined ? { urlError } : {}),
+    ...(keyError !== undefined ? { keyError } : {}),
+    ...(secretError !== undefined ? { secretError } : {}),
+    canSubmit,
+  };
+}
+
 interface JobSummary {
   id?: string | null;
   name: string;
@@ -328,6 +386,8 @@ export function IntegrationsPage() {
 
   const connected = !!status?.woocommerce.connected;
   const canSync = connected && jobStatus.status !== 'running';
+  const connectValidation = wooFormError(wooForm);
+  const rotateValidation = wooFormError(rotateForm);
 
   return (
     <div className="cf-page">
@@ -445,6 +505,9 @@ export function IntegrationsPage() {
                     value={rotateForm.siteUrl}
                     onChange={(e) => setRotateForm({ ...rotateForm, siteUrl: e.target.value })}
                     placeholder={status?.siteUrl ?? 'https://yourstore.com'}
+                    {...(rotateValidation.urlError
+                      ? { error: rotateValidation.urlError }
+                      : {})}
                   />
                   <Input
                     label="New Consumer Key"
@@ -452,6 +515,9 @@ export function IntegrationsPage() {
                     value={rotateForm.consumerKey}
                     onChange={(e) => setRotateForm({ ...rotateForm, consumerKey: e.target.value })}
                     placeholder="ck_..."
+                    {...(rotateValidation.keyError
+                      ? { error: rotateValidation.keyError }
+                      : {})}
                   />
                   <Input
                     label="New Consumer Secret"
@@ -461,6 +527,9 @@ export function IntegrationsPage() {
                       setRotateForm({ ...rotateForm, consumerSecret: e.target.value })
                     }
                     placeholder="cs_..."
+                    {...(rotateValidation.secretError
+                      ? { error: rotateValidation.secretError }
+                      : {})}
                   />
                   <TestResultBanner result={rotateTestResult} />
                   <div className="flex justify-end">
@@ -468,9 +537,7 @@ export function IntegrationsPage() {
                       size="sm"
                       onClick={handleTestAndRotate}
                       disabled={
-                        !rotateForm.siteUrl ||
-                        !rotateForm.consumerKey ||
-                        !rotateForm.consumerSecret ||
+                        !rotateValidation.canSubmit ||
                         rotateTesting ||
                         saveMutation.isPending
                       }
@@ -512,12 +579,18 @@ export function IntegrationsPage() {
                     value={wooForm.siteUrl}
                     onChange={(e) => setWooForm({ ...wooForm, siteUrl: e.target.value })}
                     placeholder="https://yourstore.com"
+                    {...(connectValidation.urlError
+                      ? { error: connectValidation.urlError }
+                      : {})}
                   />
                   <Input
                     label="Consumer Key"
                     value={wooForm.consumerKey}
                     onChange={(e) => setWooForm({ ...wooForm, consumerKey: e.target.value })}
                     placeholder="ck_..."
+                    {...(connectValidation.keyError
+                      ? { error: connectValidation.keyError }
+                      : {})}
                   />
                   <Input
                     label="Consumer Secret"
@@ -525,6 +598,9 @@ export function IntegrationsPage() {
                     value={wooForm.consumerSecret}
                     onChange={(e) => setWooForm({ ...wooForm, consumerSecret: e.target.value })}
                     placeholder="cs_..."
+                    {...(connectValidation.secretError
+                      ? { error: connectValidation.secretError }
+                      : {})}
                   />
                   <TestResultBanner result={testResult} />
                   <div className="flex items-center justify-between gap-3">
@@ -540,9 +616,7 @@ export function IntegrationsPage() {
                     <Button
                       onClick={handleTestAndConnect}
                       disabled={
-                        !wooForm.siteUrl ||
-                        !wooForm.consumerKey ||
-                        !wooForm.consumerSecret ||
+                        !connectValidation.canSubmit ||
                         testing ||
                         saveMutation.isPending
                       }
