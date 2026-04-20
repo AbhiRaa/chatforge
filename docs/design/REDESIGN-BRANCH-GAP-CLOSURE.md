@@ -623,8 +623,8 @@ Webhook payloads sent to tenant's CRM/Slack/webhook URL might include ChatForge-
 
 ## TODO-110 — Remove any "surgicalshoppe" hardcoding
 
-**Status:** `[ ]`
-**Effort:** 15 minutes
+**Status:** `[x]` pending-commit
+**Effort:** 15 minutes (actual ~20m)
 **Type:** Audit + cleanup
 
 **What to do:**
@@ -636,6 +636,17 @@ Webhook payloads sent to tenant's CRM/Slack/webhook URL might include ChatForge-
 5. Any runtime code that assumes surgicalshoppe → remove
 
 **Commit:** `"chore(white-label): remove surgicalshoppe hardcoding from runtime code"` (or note "none found — clean" in commit)
+
+### Audit results
+
+35 matches across 8 files. Breakdown:
+
+- **Runtime code (server modules, middleware, adapters, services, schemas, migrations): 0 matches.** Every request-path code surface flows through `req.tenant` / `tenant.config` already. Clean.
+- **Test fixtures / example URLs: 33 matches** across 5 files — `packages/widget/src/__tests__/product-search-integration.test.ts`, `packages/server/src/modules/integration/__tests__/fixtures/woocommerce.ts`, `packages/server/src/modules/integration/__tests__/sync.service.test.ts`, `packages/server/src/modules/chat/__tests__/productSearch.service.test.ts`, `packages/server/src/modules/chat/__tests__/productSearch.integration.test.ts`. Per step 3, fine to keep as example data.
+- **Docs: 2 files** (`CLAUDE.md`, this tracker) referencing it as tenant #1 or as audit subject. Per step 4, fine.
+- **Ops script — the one thing to fix: `packages/server/scripts/bootstrap-tenant.mjs`.** One-shot first-tenant bootstrap (needed because `/api/admin/onboard` requires auth, so the chicken-and-egg first tenant can't go through the API). It hardcoded slug/name/domain/siteUrl/adminEmail to surgicalshoppe values. Not runtime, but also not test data — a human invokes it once per deployment. Rewrote to take every tenant field from env vars (`BOOTSTRAP_TENANT_SLUG`, `BOOTSTRAP_TENANT_NAME`, `BOOTSTRAP_TENANT_DOMAIN`, `BOOTSTRAP_TENANT_SITE_URL`, `BOOTSTRAP_ADMIN_EMAIL`, `BOOTSTRAP_ADMIN_NAME`, optional `BOOTSTRAP_TENANT_PLATFORM`) so any future deployment can bootstrap its own first tenant without hand-editing the file. All required vars checked up-front — script errors out rather than defaulting to surgicalshoppe.
+
+Post-change grep: zero runtime/ops-script references to surgicalshoppe anywhere. Only test fixtures + docs remain, both explicitly permitted by step 3 and step 4 above.
 
 ---
 

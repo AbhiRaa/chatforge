@@ -1,19 +1,49 @@
-// One-shot bootstrap script to create the first tenant.
+// One-shot bootstrap script to create the first tenant on a fresh deployment.
 // The /api/admin/onboard endpoint requires auth, but there's no user yet.
 // This script calls OnboardingService directly to bypass that chicken-and-egg.
 //
-// Usage: node packages/server/scripts/bootstrap-tenant.mjs
+// All tenant fields come from env vars so the script isn't tied to any
+// specific tenant — every deployment bootstraps its own first tenant with
+// its own values.
+//
+// Usage:
+//   BOOTSTRAP_TENANT_SLUG=acme \
+//   BOOTSTRAP_TENANT_NAME="Acme Supply" \
+//   BOOTSTRAP_TENANT_DOMAIN=acme.example \
+//   BOOTSTRAP_TENANT_SITE_URL=https://acme.example \
+//   BOOTSTRAP_ADMIN_EMAIL=owner@acme.example \
+//   BOOTSTRAP_ADMIN_NAME="Owner Name" \
+//   WOOCOMMERCE_STORE_URL=... WOOCOMMERCE_CONSUMER_KEY=... WOOCOMMERCE_CONSUMER_SECRET=... \
+//   node packages/server/scripts/bootstrap-tenant.mjs
 
 import { OnboardingService } from '../dist/modules/onboarding/onboarding.service.js';
 
+const REQUIRED_ENV = [
+  'BOOTSTRAP_TENANT_SLUG',
+  'BOOTSTRAP_TENANT_NAME',
+  'BOOTSTRAP_TENANT_DOMAIN',
+  'BOOTSTRAP_TENANT_SITE_URL',
+  'BOOTSTRAP_ADMIN_EMAIL',
+  'BOOTSTRAP_ADMIN_NAME',
+  'WOOCOMMERCE_STORE_URL',
+  'WOOCOMMERCE_CONSUMER_KEY',
+  'WOOCOMMERCE_CONSUMER_SECRET',
+];
+
+const missing = REQUIRED_ENV.filter((name) => !process.env[name]);
+if (missing.length > 0) {
+  console.error(`Missing required env vars: ${missing.join(', ')}`);
+  process.exit(1);
+}
+
 const input = {
-  name: 'Surgical Shoppe',
-  slug: 'surgicalshoppe',
-  domain: 'surgicalshoppe.co.in',
-  siteUrl: 'https://surgicalshoppe.co.in',
-  platform: 'WOOCOMMERCE',
-  adminEmail: 'abhinav@surgicalshoppe.co.in',
-  adminName: 'Abhinav',
+  name: process.env.BOOTSTRAP_TENANT_NAME,
+  slug: process.env.BOOTSTRAP_TENANT_SLUG,
+  domain: process.env.BOOTSTRAP_TENANT_DOMAIN,
+  siteUrl: process.env.BOOTSTRAP_TENANT_SITE_URL,
+  platform: process.env.BOOTSTRAP_TENANT_PLATFORM ?? 'WOOCOMMERCE',
+  adminEmail: process.env.BOOTSTRAP_ADMIN_EMAIL,
+  adminName: process.env.BOOTSTRAP_ADMIN_NAME,
   config: {
     woocommerce: {
       url: process.env.WOOCOMMERCE_STORE_URL,
@@ -22,11 +52,6 @@ const input = {
     },
   },
 };
-
-if (!input.config.woocommerce.url || !input.config.woocommerce.consumerKey) {
-  console.error('Missing WOOCOMMERCE_STORE_URL / WOOCOMMERCE_CONSUMER_KEY in env');
-  process.exit(1);
-}
 
 const service = new OnboardingService();
 const result = await service.onboard(input);
