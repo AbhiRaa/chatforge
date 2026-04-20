@@ -1303,6 +1303,88 @@ Three separate placeholder replacements, bundled because they're all "extend exi
 
 ---
 
+## TODO-501 — WhatsApp Business API + Brevo SMS: two-way messaging integration
+
+**Status:** `[ ]` (Backlog — separate feature track, not part of redesign closure)
+**Effort:** 3-5 days (adapter + webhook ingestion + dashboard inbox + reply composer) + compliance setup
+**Type:** New backend module + dashboard surface + external vendor onboarding
+**Discovered:** 2026-04-21 during TODO-109 work
+
+**Problem:**
+Today WhatsApp is referenced in three places but there is no real WhatsApp integration — the bot can only *offer* the tenant's WhatsApp number as a deep link, and the tenant's human team replies manually from their own WhatsApp Business app. Incoming WhatsApp messages never land on the ChatForge dashboard, so leads captured off-widget are invisible to the tenant's analytics, lead review queue, and handoff audit log.
+
+**Goal:**
+Close the loop — bot can proactively send outbound WhatsApp messages (templated or free-form within the 24h window), and incoming WhatsApp messages arrive in the dashboard's conversation inbox alongside widget conversations. Brevo SMS as a fallback / alternate channel (cheaper in some geos, works where WhatsApp doesn't).
+
+**Scope:**
+
+1. **Outbound messaging (WhatsApp)**
+   - New `MessagingProvider` interface (similar pattern to `LLMProvider` / `PlatformAdapter`): `sendMessage({ to, type: 'template'|'text', templateName?, variables?, body? })`.
+   - `WhatsAppBusinessAdapter` implementing it against Meta WhatsApp Business Cloud API (`graph.facebook.com/v19.0/{phone_number_id}/messages`).
+   - Template registration flow — 24h rule requires templates for any proactive message outside the window; tenant submits templates in Meta Business Manager and references them by name in ChatForge.
+   - Queue-backed delivery via BullMQ (respects Meta rate limits, retry-on-429 with exponential backoff, dead-letter after N retries — reuse the existing webhook dead-letter pattern).
+   - Delivery receipts (sent/delivered/read) recorded on a new `OutboundMessage` Prisma model.
+
+2. **Outbound messaging (Brevo SMS fallback)**
+   - `BrevoSmsAdapter` implementing the same `MessagingProvider` interface. Uses `api.brevo.com/v3/transactionalSMS/sms`.
+   - Per-tenant routing policy in `tenant.config.messaging`: `whatsapp`, `sms`, or `whatsapp_fallback_sms` (try WA, fall back to SMS on failure/opt-out).
+   - Cost/sender-id configuration per tenant.
+
+3. **Inbound ingestion (WhatsApp webhook)**
+   - `POST /api/webhooks/whatsapp` endpoint. HMAC-SHA256 signature validation per Meta's `x-hub-signature-256` header (reuse the SSRF/`validateOutboundUrl` pattern for inbound HMAC).
+   - Idempotency by Meta message id — deduplicate re-deliveries during Meta retry storms.
+   - Map incoming phone number → existing visitor/lead (match on `toE164(phone, tenant.defaultCountryCode)`). Create a new `Conversation` with `channel: 'whatsapp'` if no prior match.
+   - Dispatch the incoming message through the same RAG + lead-signal pipeline as widget messages so scoring, reducer, golden-set tests apply uniformly.
+   - Emit an SSE event on a per-tenant channel so the dashboard conversation list updates in real time.
+
+4. **Dashboard surface**
+   - `ConversationsPage` gains a `channel` chip on each row (widget / whatsapp / sms).
+   - `ConversationDetailPage` reply composer: when `conversation.channel === 'whatsapp'`, the composer sends via `WhatsAppBusinessAdapter` rather than the widget SSE path. 24h-window indicator; if outside the window, force template-select UI.
+   - New Integrations card: "WhatsApp Business" with phone-number-id + access-token fields + template-list view + webhook-verify-token display (tenant pastes into Meta webhook config).
+   - Brevo card alongside: API key + default sender id.
+
+5. **Lead capture**
+   - Incoming WhatsApp first message triggers the lead reducer with `channel: 'whatsapp'` signal (confidence 0.95 — stronger than inferred widget contact because the phone is already verified).
+   - `whatsappNumber` on the `Lead` model (already indirectly supported via the `phone` column, but worth promoting to a dedicated field so WA-only leads without a form phone are queryable).
+   - Handoff flow inversion: when a widget visitor sends their WhatsApp number, the tenant's human team can push a `sendMessage({ to, templateName: 'first-contact' })` from the dashboard to seed the WhatsApp conversation — no more "copy the number, open WhatsApp, paste" for agents.
+
+**New Prisma models:**
+- `OutboundMessage` — id, tenantId, conversationId, provider (`whatsapp` | `sms`), externalMessageId, to, templateName?, body?, status (`queued` | `sent` | `delivered` | `read` | `failed`), error?, cost?, createdAt.
+- `InboundMessage` — id, tenantId, conversationId, provider, externalMessageId (unique per provider for dedup), from, body, mediaUrls?, receivedAt.
+- Add `channel: Channel` enum on `Conversation` (`widget` | `whatsapp` | `sms`), default `widget`.
+
+**New tenant config:**
+- `tenant.config.messaging.whatsapp`: `{ phoneNumberId, accessToken, webhookVerifyToken, appSecret, defaultTemplate? }`
+- `tenant.config.messaging.brevo`: `{ apiKey, senderId, defaultCountry }`
+- `tenant.config.messaging.routing`: `'whatsapp' | 'sms' | 'whatsapp_fallback_sms' | 'off'`
+
+**Compliance + ops requirements (not optional):**
+- Meta WhatsApp Business account + verified display name per tenant (tenant-side work; ChatForge provides a setup checklist in the Integrations card).
+- Per-tenant opt-in records for messaging (`MessagingOptIn` model: source, tenantId, phone, optedInAt, revokedAt?) — required for WhatsApp Business policy and DND compliance in India for SMS.
+- Rate-limit tiers and message-quality monitoring (Meta throttles senders with low quality scores). Surface quality score in the Integrations card.
+- Data-retention: inbound message bodies fall under the same retention policy as widget messages.
+
+**Dependencies:**
+- TODO-107 (tenant-branded email templates) — similar templating pattern; share the template-variable substitution helper.
+- TODO-108 (webhook payload white-label) — outbound webhook dispatches should reference the channel.
+- TODO-301 (credential encryption) — WA access tokens and Brevo API keys MUST be encrypted at rest; do not ship this TODO before TODO-301.
+
+**Out of scope for v1:**
+- Voice / WhatsApp Calls
+- WhatsApp Flows (interactive multi-step forms)
+- Carousel / catalog messages
+- Group messaging
+- Multi-agent inbox (conversation assignment, typing indicators across agents)
+
+**Reference docs to link when starting:**
+- Meta WhatsApp Business Cloud API — `developers.facebook.com/docs/whatsapp/cloud-api`
+- Brevo SMS API — `developers.brevo.com/reference/sendtransacsms`
+
+**Commit strategy when it lands:**
+Split into at least 4 PRs — schema + adapter, webhook ingestion, dashboard inbox, template management. Don't land it as one mega-commit.
+
+---
+
 ## TODO-500 — Consider promoting Tenant.config subsections to first-class models
 
 **Status:** `[ ]` (Backlog — not before client #3)
