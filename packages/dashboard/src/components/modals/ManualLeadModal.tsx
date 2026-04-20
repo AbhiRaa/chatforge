@@ -46,6 +46,11 @@ const EMPTY: ManualLeadPayload = {
   fireWebhook: false,
 };
 
+// Matches z.string().email() shape closely enough to catch typos client-side.
+// The backend still re-validates with Zod — this is a UX guard to avoid a 400
+// round-trip on obviously malformed addresses.
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
 export function ManualLeadModal({
   open,
   onClose,
@@ -59,8 +64,12 @@ export function ManualLeadModal({
     if (!open) setForm(EMPTY);
   }, [open]);
 
+  const trimmedEmail = form.email.trim();
+  const emailInvalid = trimmedEmail.length > 0 && !EMAIL_RE.test(trimmedEmail);
   const canSubmit =
-    !loading && (form.name.trim().length > 0 || form.email.trim().length > 0);
+    !loading &&
+    !emailInvalid &&
+    (form.name.trim().length > 0 || trimmedEmail.length > 0);
 
   return (
     <ModalShell open={open} onClose={onClose} size="lg" labelledBy="manual-lead-title">
@@ -92,6 +101,11 @@ export function ManualLeadModal({
               onChange={(e) => setForm({ ...form, email: e.target.value })}
               placeholder="name@company.com"
             />
+            {emailInvalid && (
+              <div className="hint" style={{ color: 'var(--danger)' }}>
+                Enter a valid email like name@company.com
+              </div>
+            )}
           </div>
         </div>
 

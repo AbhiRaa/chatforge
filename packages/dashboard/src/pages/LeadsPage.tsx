@@ -198,16 +198,14 @@ export function LeadsPage() {
   const manualLeadMutation = useMutation({
     mutationFn: (payload: ManualLeadPayload) =>
       api.post('/chat/leads', {
-        name: payload.name || undefined,
-        email: payload.email || undefined,
-        phone: payload.phone || undefined,
-        organization: payload.organization || undefined,
-        interest: payload.interest || undefined,
-        source: payload.source || 'manual',
+        // Only keys CaptureLeadSchema accepts — the rest of the modal
+        // fields (organization, source, priority, notes, fireWebhook)
+        // have no backend field yet and are tracked by a separate TODO.
+        name: payload.name.trim() || undefined,
+        email: payload.email.trim() || undefined,
+        phone: payload.phone.trim() || undefined,
+        interestedProduct: payload.interest.trim() || undefined,
         type: payload.type,
-        priority: payload.priority,
-        notes: payload.notes || undefined,
-        fireWebhook: payload.fireWebhook,
       }).then((r) => r.data),
     onSuccess: () => {
       toast.success('Lead created');
