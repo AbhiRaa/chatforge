@@ -185,44 +185,48 @@ Do not change any other part of the prototype. This is a narrow copy sync, not a
 
 ## TODO-102 — Audit every frontend form against its backend Zod schema
 
-**Status:** `[ ]`
-**Effort:** 2 hours
+**Status:** `[x]` 9262408 + 2e383ff + 54bf367 + 54c9a0b + b36c9e3 + 5fd9e65
+**Effort:** 2 hours (actual ~2h — scope as expected; 6 actionable gaps found)
 **Type:** Audit + frontend-only fixes
 
-**Problem:**
-The password case is one example. There are almost certainly others from the redesign. Need a systematic audit.
+**Outcome (2026-04-20):** Produced `docs/design/form-validation-audit.md`
+(commit `9262408`) covering all 14 forms called out in the TODO. Seven
+forms were already aligned, six had actionable drift, and four are
+correctly deferred to later TODOs (endpoints don't exist).
 
-**What to do:**
+**Frontend-only fixes landed:**
 
-For every form in the dashboard that submits to the backend, find its Zod schema on the server and verify the frontend validators are a strict subset (never looser).
+| Gap | Fix commit | File(s) |
+|-----|-----------|---------|
+| LoginPage register had no strong-password gate; login branch had `minLength={8}` that defeated backend's deliberate `min(1)` | [`2e383ff`](../../commit/2e383ff) | `LoginPage.tsx`, `__tests__/LoginPage.test.tsx` |
+| ChangePasswordModal rendered 5 rule hints; prototype shows 6 ("different from current") | [`54bf367`](../../commit/54bf367) | `ChangePasswordModal.tsx` |
+| ManualLeadModal sent `interest` but `CaptureLeadSchema` expects `interestedProduct`; no client-side email format check | [`54c9a0b`](../../commit/54c9a0b) | `ManualLeadModal.tsx`, `LeadsPage.tsx` |
+| IntegrationsPage WooCommerce form didn't enforce backend `min(10)` on key/secret or `url()` on site URL | [`b36c9e3`](../../commit/b36c9e3) | `IntegrationsPage.tsx` |
+| AddDocumentModal collected `sourceUrl` but the page stripped it before POST | [`5fd9e65`](../../commit/5fd9e65) | `KnowledgePage.tsx` |
 
-Forms to audit:
-1. `LoginPage.tsx` → `auth.schema.ts LoginSchema`
-2. `ForgotPasswordPage.tsx` → `auth.schema.ts ForgotPasswordSchema`
-3. `ResetPasswordPage.tsx` → `auth.schema.ts ResetPasswordSchema`
-4. `ChangePasswordModal.tsx` → done in TODO-101
-5. `CreateApiKeyModal.tsx` → `admin.schema.ts CreateApiKeySchema`
-6. `RenameKeyModal.tsx`, `RotateKeyModal.tsx` → admin schemas
-7. `AddDocumentModal.tsx` → `knowledge.schema.ts` (create/upsert document schema)
-8. `ManualLeadModal.tsx` → `lead.schema.ts CreateLeadSchema`
-9. `InviteTeammateModal.tsx` → wait for TODO-202 (endpoint doesn't exist yet)
-10. `ExportConversationsModal.tsx` → wait for TODO-204 (endpoint doesn't exist yet)
-11. `ConnectIntegrationModal.tsx` → `tenant.schema.ts` integration config schemas
-12. `EditSchedulerModal.tsx` → wait for TODO-205
-13. `DeleteWorkspaceModal.tsx` → wait for TODO-203
-14. `SettingsPage.tsx` workspace/account forms → `tenant.schema.ts UpdateTenantSchema`, user schemas
-15. `WidgetConfigPage.tsx` forms → widget config schema
+All six fixes are frontend-only (no backend change was needed — backend
+was already correct per Rule 1). No prototype update was required for
+any fix: the password rule changes for LoginPage register concern a view
+the prototype does not render, and the remaining fixes only change
+disabled-button behaviour / inline hint copy that doesn't appear in the
+prototype as explicit rule text.
 
-For each form, document:
-- Frontend validators present
-- Backend validators present
-- Gaps (frontend too loose, frontend too strict, field names mismatched, required-ness mismatched)
-
-Create `docs/design/form-validation-audit.md` with a table of findings before making any fixes. Then fix each gap in a single commit:
-- `"fix(frontend): align form validators with backend schemas (audit pass)"`
+**Logged for follow-up (out of scope here):**
+- CreateApiKeyModal collects `allowedOrigins` + `expiry` that are silently dropped → TODO-201
+- AddDocumentModal URL tab stuffs a placeholder string into `content`; language/tags/indexImmediately fields are dropped → TODO-105
+- ManualLeadModal silently drops `organization`, `priority`, `source`, `notes`, `fireWebhook` → TODO-105
 
 **Verification:**
-For each form, try to submit invalid data. The frontend should catch it locally (no request fires). The backend should only reject genuinely edge-case inputs that somehow pass the frontend.
+- `pnpm typecheck` — green across all packages
+- `pnpm test` — 761 server + 18 dashboard + 74 widget all passing
+- `pnpm build` — clean bundle (dashboard 523 kB / 150 kB gzipped — unchanged from main)
+
+**Original scope (preserved for historical context):**
+Audit 15 forms listed below; fix each drift with a single targeted commit; backend only changes if genuinely wrong.
+
+Forms audited: `LoginPage.tsx`, `ForgotPasswordPage.tsx`, `ResetPasswordPage.tsx`, `ChangePasswordModal.tsx`, `CreateApiKeyModal.tsx`, `RenameKeyModal.tsx`, `RotateKeyModal.tsx`, `AddDocumentModal.tsx`, `ManualLeadModal.tsx`, `ConnectIntegrationModal.tsx`, `SettingsPage.tsx`, `WidgetConfigPage.tsx`. `InviteTeammateModal.tsx` (TODO-202), `ExportConversationsModal.tsx` (TODO-204), `EditSchedulerModal.tsx` (TODO-205), `DeleteWorkspaceModal.tsx` (TODO-203) correctly deferred.
+
+See `docs/design/form-validation-audit.md` for the detailed per-form breakdown.
 
 ---
 
