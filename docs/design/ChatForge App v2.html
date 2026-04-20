@@ -1202,12 +1202,17 @@ PAGES.forgot = () => authShell('Reset your password',`Enter your email and works
   </form>
 `,`<button onclick="showPage('login')" class="text-fg hover:underline">← Back to sign in</button>`);
 
+// Updated 2026-04-20 via TODO-101: backend enforces 12 chars + 4 composition rules + SAME_AS_CURRENT. See commit 8193767.
 PAGES.reset = () => authShell('Choose a new password','Your reset link was verified. Pick something only you would guess.',`
   <form class="space-y-3" onsubmit="event.preventDefault();showPage('login')">
     <div><label class="text-[12.5px] text-muted">New password</label><input class="input mt-1" type="password"></div>
     <div><label class="text-[12.5px] text-muted">Confirm</label><input class="input mt-1" type="password"></div>
     <ul class="text-[11.5px] mono text-subtle space-y-1 mt-2">
-      <li>✓ at least 10 characters</li><li>✓ one number</li><li class="text-muted">• one symbol</li>
+      <li>✓ at least 12 characters</li>
+      <li>✓ a lowercase letter</li>
+      <li>✓ a number</li>
+      <li class="text-muted">• an uppercase letter</li>
+      <li class="text-muted">• a symbol</li>
     </ul>
     <button class="btn btn-primary w-full justify-center h-10 mt-2">Update password</button>
   </form>
@@ -1607,6 +1612,7 @@ MODALS.invite = { render(){
 }};
 
 // ---- 8. Change password
+// Updated 2026-04-20 via TODO-101: backend enforces 12 chars + 4 composition rules + SAME_AS_CURRENT. See commit 8193767.
 MODALS.changePassword = { size:'modal-sm', render(){
   return modalHead(
     '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>',
@@ -1615,9 +1621,12 @@ MODALS.changePassword = { size:'modal-sm', render(){
       <div class="field"><label>Current password</label><input type="password" class="input" autofocus/></div>
       <div class="field"><label>New password</label><input type="password" class="input"/>
         <div class="mt-2 space-y-1 text-[11.5px] mono text-subtle">
-          <div>✓ at least 10 characters</div>
-          <div>✓ one number</div>
-          <div class="text-muted">• one symbol recommended</div>
+          <div>✓ at least 12 characters</div>
+          <div>✓ a lowercase letter</div>
+          <div>✓ an uppercase letter</div>
+          <div>✓ a number</div>
+          <div class="text-muted">• a symbol</div>
+          <div class="text-muted">• different from current password</div>
         </div>
       </div>
       <div class="field"><label>Confirm new password</label><input type="password" class="input"/></div>
