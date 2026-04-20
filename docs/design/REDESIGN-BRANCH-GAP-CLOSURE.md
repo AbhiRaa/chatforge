@@ -246,7 +246,7 @@ See `docs/design/form-validation-audit.md` for the detailed per-form breakdown.
 
 ## TODO-103 — Replace fake reply composer with honest disabled state
 
-**Status:** `[ ]`
+**Status:** `[x]` 36f7522
 **Effort:** 30 minutes
 **Type:** Frontend-only, no backend work
 
@@ -414,7 +414,7 @@ Extend existing TopBar test or create if missing:
 
 ## TODO-104 — Replace fake LeadReview transcript excerpt with honest link
 
-**Status:** `[ ]`
+**Status:** `[x]` aa10539
 **Effort:** 15 minutes
 **Type:** Already acceptable, just improve copy
 
@@ -439,8 +439,8 @@ No backend work. Embedded excerpt is TODO-211 (future).
 
 ## TODO-105 — Wire every "Coming Soon" button honestly
 
-**Status:** `[ ]`
-**Effort:** 1 hour
+**Status:** `[x]` 2430e1e + 713f58e
+**Effort:** 1 hour (actual ~1h)
 **Type:** Audit + frontend fixes
 
 **Problem:**
@@ -469,6 +469,35 @@ For each of these, confirm whether the backend endpoint exists:
 - Wire it properly. Don't leave it as toast-only.
 
 **Commit:** `"fix(ux): honest disabled states for modals whose backends ship in v1.1"`
+
+### What shipped
+
+Two commits, Option A from the task brief (one code commit + one prototype sync commit).
+
+- [`2430e1e`](../../commit/2430e1e) — `fix(ux): honest disabled states for modals whose backends ship in v1.1`
+- [`713f58e`](../../commit/713f58e) — `docs(design): sync prototype with honest-disabled modals (TODO-105)`
+
+New primitive: `FeaturePreviewCallout` (in `components/ui/ModalShell.tsx`, re-exported from `components/ui/index.ts`) — accent Callout + `Shipping in v{version}` chip + descriptive copy. Reusable for any future modal whose backend is v1.1/v1.2-bound.
+
+Modal audit results:
+
+| Modal | Backend endpoint | Verdict | Action |
+| --- | --- | --- | --- |
+| ManualLeadModal | POST /chat/leads | wired to real endpoint | **already honest** — no change |
+| InviteTeammateModal | POST /admin/members (TODO-202) | none | honest pattern applied |
+| DeleteWorkspaceModal | tenant self-delete (TODO-203) | none | honest pattern applied, typed-slug UI preserved |
+| ExportConversationsModal | server-side export (TODO-204) | none | honest pattern via opt-in `featurePreview` prop. ConversationsPage passes it; AnalyticsPage keeps its working client-side CSV |
+| EditSchedulerModal | PATCH /admin/schedulers/:id (TODO-205) | none | honest pattern applied, Pause/Resume also disabled |
+| ConnectIntegrationModal | non-WooCommerce adapters (TODO-206/207) | none | honest pattern applied. WooCommerce uses a separate flow on IntegrationsPage and stays enabled |
+| UpgradePlanModal | billing (v1.2) | none | honest pattern with v1.2 copy; every plan button disabled |
+| Settings "Reset all conversations" | bulk reset (v1.1) | none | button flipped to disabled with title tooltip + `Reset · v1.1` label. Removed the unreachable ConfirmModal |
+| Settings "Delete workspace" | opens DeleteWorkspaceModal | delegated | modal carries the honesty; the opener button is fine |
+
+Prototype sync: `docs/design/ChatForge App v2.html` — `MODALS.invite`, `MODALS.connectIntegration`, `MODALS.editScheduler`, `MODALS.deleteWorkspace`, `MODALS.exportConvs`, `MODALS.upgradePlan` all carry a Shipping-in-v{1.1|1.2} Callout + chip and disabled primaries. Each MODALS.* block has a sync-marker comment citing TODO-105.
+
+Not in scope for TODO-105 (noted for follow-up, not fixed here):
+- ConversationDetailPage header `Export` / `Assign` / `Reply in chat` buttons have no onClick — already noted in TODO-103's commit message.
+- AnalyticsPage still uses ExportConversationsModal to trigger a client-side analytics CSV (unrelated to the modal's conversation-oriented form fields). Cosmetic mismatch — log a follow-up before wiring the real export endpoint.
 
 ---
 
