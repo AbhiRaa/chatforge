@@ -507,7 +507,7 @@ ChatForge is meant to be white-label. Any ChatForge branding that leaks to end u
 
 ## TODO-106 — Audit widget for ChatForge brand leaks
 
-**Status:** `[ ]`
+**Status:** `[x]` 7548579 + 064ac91
 **Effort:** 2 hours
 **Type:** Audit + frontend/widget fixes
 
@@ -604,8 +604,8 @@ Webhook payloads sent to tenant's CRM/Slack/webhook URL might include ChatForge-
 
 ## TODO-109 — Audit WhatsApp handoff links for ChatForge mentions
 
-**Status:** `[ ]`
-**Effort:** 20 minutes
+**Status:** `[x]` f38a90e
+**Effort:** 20 minutes (actual ~45m — included schema + dashboard + prototype + tests)
 **Type:** Frontend-only
 
 **What to do:**
