@@ -29,6 +29,7 @@ function extractTenantConfig(res: Response): { tenantId: string; tenantConfig: T
     name: tenant.name,
     contactInfo: tenant.config.contactInfo as string | undefined,
     handoffContact: tenant.config.handoffContact as string | undefined,
+    handoff: tenant.config['handoff'] as TenantConfig['handoff'],
     webhookUrl: tenant.config.webhookUrl as string | undefined,
   };
 

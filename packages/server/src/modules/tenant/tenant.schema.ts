@@ -50,6 +50,16 @@ export const WidgetConfigSchema = z.object({
     delayMs: z.number(),
   }).optional(),
   showPoweredBy: z.boolean().optional(),
+  handoff: z.object({
+    enabled: z.boolean().optional(),
+    whatsappNumber: z.string().max(32).optional(),
+    message: z.string().max(500).optional(),
+    buttonText: z.string().max(30).optional(),
+  }).optional(),
 });
+
+export const DEFAULT_HANDOFF_MESSAGE =
+  'Would you like to continue this conversation on WhatsApp? Our team is available to help.';
+export const DEFAULT_HANDOFF_BUTTON_TEXT = 'Chat on WhatsApp';
 
 export type WidgetConfigInput = z.infer<typeof WidgetConfigSchema>;

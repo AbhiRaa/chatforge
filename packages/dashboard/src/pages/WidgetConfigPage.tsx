@@ -41,6 +41,12 @@ interface WidgetConfig {
     delayMs: number;
   };
   showPoweredBy?: boolean;
+  handoff?: {
+    enabled?: boolean;
+    whatsappNumber?: string;
+    message?: string;
+    buttonText?: string;
+  };
 }
 
 interface ApiKeyRecord {
@@ -99,6 +105,11 @@ const DELAY_OPTIONS: Array<{ label: string; value: number }> = [
 ];
 
 const WELCOME_MAX = 200;
+const HANDOFF_MESSAGE_MAX = 500;
+const HANDOFF_BUTTON_MAX = 30;
+const DEFAULT_HANDOFF_MESSAGE =
+  'Would you like to continue this conversation on WhatsApp? Our team is available to help.';
+const DEFAULT_HANDOFF_BUTTON_TEXT = 'Chat on WhatsApp';
 
 const MODE_OPTS = [
   { id: 'light' as DarkMode, label: 'Light' },
@@ -211,6 +222,9 @@ export function WidgetConfigPage() {
   const headerName = form.headerTitle?.trim() || botDisplayName;
   const welcome = form.welcomeMessage ?? DEFAULTS.welcomeMessage;
   const showPoweredBy = form.showPoweredBy === true;
+  const handoffEnabled = form.handoff?.enabled === true;
+  const handoffMessageValue = form.handoff?.message ?? '';
+  const handoffButtonValue = form.handoff?.buttonText ?? '';
   const publishableKey = apiKeys?.find((k) => k.type === 'publishable');
   const mode: DarkMode = form.darkMode ?? 'auto';
 
@@ -561,6 +575,128 @@ export function WidgetConfigPage() {
                     </option>
                   ))}
                 </select>
+              </div>
+            </div>
+          </section>
+
+          {/* WhatsApp Handoff */}
+          <section className="cf-card p-6">
+            <div className="flex items-center justify-between mb-3">
+              <div>
+                <div className="lbl">WhatsApp Handoff</div>
+                <div className="text-[13px] mt-1 text-fg-muted">
+                  Offer visitors to continue with your human team on WhatsApp
+                  when the bot hits its limits.
+                </div>
+              </div>
+              <label className="inline-flex items-center gap-2 cursor-pointer shrink-0">
+                <input
+                  type="checkbox"
+                  className="sr-only"
+                  checked={handoffEnabled}
+                  onChange={(e) =>
+                    setForm({
+                      ...form,
+                      handoff: { ...(form.handoff ?? {}), enabled: e.target.checked },
+                    })
+                  }
+                />
+                <span
+                  className={`relative inline-block w-9 h-5 rounded-full transition-colors ${
+                    handoffEnabled ? 'bg-accent' : 'bg-bg-sunken border border-line'
+                  }`}
+                >
+                  <span
+                    className={`absolute top-0.5 w-4 h-4 rounded-full bg-bg-elev border border-line transition-all ${
+                      handoffEnabled ? 'left-[18px]' : 'left-0.5'
+                    }`}
+                  />
+                </span>
+              </label>
+            </div>
+            <div
+              className={`space-y-3 ${handoffEnabled ? '' : 'opacity-50 pointer-events-none'}`}
+            >
+              <div>
+                <label className="text-[12.5px] text-fg-muted">
+                  WhatsApp Business Number
+                </label>
+                <input
+                  className="input mono mt-1"
+                  value={form.handoff?.whatsappNumber ?? ''}
+                  onChange={(e) =>
+                    setForm({
+                      ...form,
+                      handoff: {
+                        ...(form.handoff ?? {}),
+                        whatsappNumber: e.target.value,
+                      },
+                    })
+                  }
+                  placeholder="+91xxxxxxxxxx"
+                />
+                <div className="text-[11.5px] text-fg-subtle mt-1">
+                  International format preferred (E.164): + followed by country
+                  code and number.
+                </div>
+              </div>
+              <div>
+                <div className="flex items-center justify-between">
+                  <label className="text-[12.5px] text-fg-muted">
+                    Handoff offer message
+                  </label>
+                  <span
+                    className={`text-[11px] mono ${
+                      handoffMessageValue.length > HANDOFF_MESSAGE_MAX
+                        ? 'text-[color:var(--warning)]'
+                        : 'text-fg-subtle'
+                    }`}
+                  >
+                    {handoffMessageValue.length} / {HANDOFF_MESSAGE_MAX}
+                  </span>
+                </div>
+                <textarea
+                  rows={3}
+                  className="input mt-1"
+                  maxLength={HANDOFF_MESSAGE_MAX}
+                  value={handoffMessageValue}
+                  onChange={(e) =>
+                    setForm({
+                      ...form,
+                      handoff: { ...(form.handoff ?? {}), message: e.target.value },
+                    })
+                  }
+                  placeholder={DEFAULT_HANDOFF_MESSAGE}
+                />
+              </div>
+              <div>
+                <div className="flex items-center justify-between">
+                  <label className="text-[12.5px] text-fg-muted">Button text</label>
+                  <span
+                    className={`text-[11px] mono ${
+                      handoffButtonValue.length > HANDOFF_BUTTON_MAX
+                        ? 'text-[color:var(--warning)]'
+                        : 'text-fg-subtle'
+                    }`}
+                  >
+                    {handoffButtonValue.length} / {HANDOFF_BUTTON_MAX}
+                  </span>
+                </div>
+                <input
+                  className="input mt-1"
+                  maxLength={HANDOFF_BUTTON_MAX}
+                  value={handoffButtonValue}
+                  onChange={(e) =>
+                    setForm({
+                      ...form,
+                      handoff: {
+                        ...(form.handoff ?? {}),
+                        buttonText: e.target.value,
+                      },
+                    })
+                  }
+                  placeholder={DEFAULT_HANDOFF_BUTTON_TEXT}
+                />
               </div>
             </div>
           </section>

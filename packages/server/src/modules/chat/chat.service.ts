@@ -30,14 +30,51 @@ import {
   validateOrganization,
   validatePhone,
 } from './lead-intel.validators.js';
+import {
+  DEFAULT_HANDOFF_BUTTON_TEXT,
+  DEFAULT_HANDOFF_MESSAGE,
+} from '../tenant/tenant.schema.js';
 
 const logger = pino({ name: 'chat-service' });
+
+/**
+ * Collapse the legacy `handoffContact` free-text field and the canonical
+ * `handoff.*` block into one resolved handoff spec, or `undefined` if the
+ * tenant has no WhatsApp number configured / has opted out.
+ */
+export function resolveHandoff(
+  tenantConfig: TenantConfig,
+):
+  | { whatsappNumber: string; message: string; buttonText: string }
+  | undefined {
+  const cfg = tenantConfig.handoff;
+  if (cfg?.enabled === false) return undefined;
+
+  const number =
+    cfg?.whatsappNumber ?? tenantConfig.handoffContact ?? tenantConfig.contactInfo;
+  if (!number) return undefined;
+
+  return {
+    whatsappNumber: number,
+    message: cfg?.message ?? DEFAULT_HANDOFF_MESSAGE,
+    buttonText: cfg?.buttonText ?? DEFAULT_HANDOFF_BUTTON_TEXT,
+  };
+}
+
+export interface HandoffConfig {
+  enabled?: boolean;
+  whatsappNumber?: string;
+  message?: string;
+  buttonText?: string;
+}
 
 export interface TenantConfig {
   name: string;
   contactInfo?: string;
   orderTracking?: OrderTrackingConfig;
+  /** Legacy free-text contact string still read by some flows. Prefer `handoff.whatsappNumber`. */
   handoffContact?: string;
+  handoff?: HandoffConfig;
   webhookUrl?: string;
 }
 
@@ -952,7 +989,7 @@ export class ChatService {
       tenantName: tenantConfig.name,
       context,
       contactInfo: tenantConfig.contactInfo,
-      handoffContact: tenantConfig.handoffContact,
+      handoffContact: resolveHandoff(tenantConfig)?.whatsappNumber,
       productContext,
       failedAttempts,
       detectedLanguage,
@@ -989,7 +1026,7 @@ export class ChatService {
 
     const llmStream = this.llmProvider.chatStream(messages);
     const conversationId = conversation.id;
-    const handoffContact = tenantConfig.handoffContact ?? tenantConfig.contactInfo;
+    const resolvedHandoff = resolveHandoff(tenantConfig);
     const currentFailedAttempts = failedAttempts;
     const usageService = this.usageService;
     const visitorId = input.visitorId;
@@ -1053,9 +1090,8 @@ export class ChatService {
       // user without waiting on the extractor's LLM call. The metadata write
       // here is merged via fresh-read so it doesn't clobber flags set by any
       // prior background work.
-      if (isUncertain && currentFailedAttempts >= 1 && handoffContact) {
-        const handoffMsg =
-          `\n\nI'll connect you with our team. You can reach them on WhatsApp: ${handoffContact}`;
+      if (isUncertain && currentFailedAttempts >= 1 && resolvedHandoff) {
+        const handoffMsg = `\n\n${resolvedHandoff.message} (${resolvedHandoff.whatsappNumber})`;
         yield handoffMsg;
 
         try {
@@ -1555,11 +1591,13 @@ export class ChatService {
     tenantConfig: TenantConfig,
   ): Promise<SendMessageStreamResult> {
     const db = getDatabase();
-    const contact = tenantConfig.handoffContact ?? tenantConfig.contactInfo ?? 'our support team';
+    const resolved = resolveHandoff(tenantConfig);
 
-    const content =
-      `I'll connect you with our team right away. You can reach them on WhatsApp: ${contact}\n\n` +
-      `Alternatively, share your email and question here, and our team will get back to you.`;
+    const content = resolved
+      ? `${resolved.message} (${resolved.whatsappNumber})\n\n` +
+        `Alternatively, share your email and question here, and our team will get back to you.`
+      : `I'll connect you with our team right away. ` +
+        `Please share your email and question here, and our team will get back to you.`;
 
     await db.chatMessage.create({
       data: {

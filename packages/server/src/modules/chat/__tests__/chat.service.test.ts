@@ -314,7 +314,8 @@ describe('ChatService', () => {
         tokens.push(token);
       }
 
-      expect(tokens.join('')).toContain('connect you with our team');
+      expect(tokens.join('')).toContain('WhatsApp');
+      expect(tokens.join('')).toContain('+91-8588855749');
     });
 
     it('marks conversation as needs_human', async () => {
@@ -346,6 +347,50 @@ describe('ChatService', () => {
       }
 
       expect(tokens.join('')).toContain('+91-9999999999');
+    });
+
+    it('uses tenant-configured handoff message when provided', async () => {
+      const result = await service.sendMessageStream(
+        'tenant-1',
+        { message: 'talk to a human', visitorId: 'v-1' },
+        {
+          ...tenantConfig,
+          handoff: {
+            enabled: true,
+            whatsappNumber: '+91-1111111111',
+            message: 'Acme Support is online — ping us on WhatsApp!',
+          },
+        },
+      );
+
+      const tokens: string[] = [];
+      for await (const token of result.stream) {
+        tokens.push(token);
+      }
+
+      const body = tokens.join('');
+      expect(body).toContain('Acme Support is online');
+      expect(body).toContain('+91-1111111111');
+    });
+
+    it('skips handoff when tenant sets handoff.enabled=false even with legacy handoffContact', async () => {
+      const result = await service.sendMessageStream(
+        'tenant-1',
+        { message: 'talk to a human', visitorId: 'v-1' },
+        {
+          ...tenantConfig,
+          handoffContact: '+91-8588855749',
+          handoff: { enabled: false },
+        },
+      );
+
+      const tokens: string[] = [];
+      for await (const token of result.stream) {
+        tokens.push(token);
+      }
+
+      expect(tokens.join('')).not.toContain('+91-8588855749');
+      expect(tokens.join('')).not.toContain('WhatsApp');
     });
   });
 
