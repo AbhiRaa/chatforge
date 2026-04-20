@@ -1,9 +1,9 @@
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
-import { ChevronRight, ChevronDown, Sun, Moon, Menu } from 'lucide-react';
+import { ChevronRight, ChevronDown, Menu } from 'lucide-react';
 import { useAuth } from '../../hooks/use-auth.js';
-import { useTheme } from '../../hooks/use-theme.js';
 import { AccountMenu } from '../ui/AccountMenu.js';
+import { ThemeToggle } from '../ui/ThemeToggle.js';
 import { useToast } from '../ui/Toast.js';
 import { getBreadcrumbFor } from './nav-config.js';
 
@@ -13,7 +13,6 @@ interface TopBarProps {
 
 export function TopBar({ onOpenMobileSidebar }: TopBarProps) {
   const { user, logout } = useAuth();
-  const { resolved, setMode } = useTheme();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { toast } = useToast();
@@ -68,15 +67,7 @@ export function TopBar({ onOpenMobileSidebar }: TopBarProps) {
           <ChevronDown size={12} className="text-fg-subtle" />
         </button>
 
-        <button
-          type="button"
-          onClick={() => setMode(resolved === 'dark' ? 'light' : 'dark')}
-          className="h-8 w-8 grid place-items-center rounded-md border border-line text-fg-muted hover:text-fg"
-          aria-label="Toggle theme"
-          title={resolved === 'dark' ? 'Switch to light' : 'Switch to dark'}
-        >
-          {resolved === 'dark' ? <Moon size={15} /> : <Sun size={15} />}
-        </button>
+        <ThemeToggle />
 
         <AccountMenu
           name={user?.name ?? ''}
