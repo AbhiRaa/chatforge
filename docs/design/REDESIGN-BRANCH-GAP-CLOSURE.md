@@ -81,7 +81,7 @@ These are items where the dashboard tells the user things are working when they 
 
 ## TODO-101 — Align password validation rules frontend ↔ backend
 
-**Status:** `[x]` (commit pending)
+**Status:** `[x]` 8193767
 **Effort:** 30 minutes (actual ~1h — scope grew once backend was read)
 **Type:** Backend hardening + frontend alignment
 
