@@ -32,6 +32,7 @@ describe('WidgetService.getConfigByApiKey', () => {
       config: {
         companyName: 'Acme Brand',
         botName: 'AcmeBot',
+        headerTitle: 'Support',
         avatar: 'https://example.com/a.png',
         welcomeMessage: 'Welcome!',
         theme: {
@@ -42,6 +43,7 @@ describe('WidgetService.getConfigByApiKey', () => {
         },
         quickActions: ['Hours', 'Pricing', 'Contact'],
         proactiveTrigger: { message: 'Need help?', delayMs: 5000 },
+        showPoweredBy: true,
       },
     });
 
@@ -50,6 +52,7 @@ describe('WidgetService.getConfigByApiKey', () => {
     expect(result).toMatchObject({
       tenantName: 'Acme Brand',
       botName: 'AcmeBot',
+      headerTitle: 'Support',
       avatar: 'https://example.com/a.png',
       welcomeMessage: 'Welcome!',
       theme: {
@@ -60,7 +63,18 @@ describe('WidgetService.getConfigByApiKey', () => {
       },
       quickActions: ['Hours', 'Pricing', 'Contact'],
       proactiveTrigger: { message: 'Need help?', delayMs: 5000 },
+      showPoweredBy: true,
     });
+  });
+
+  it('defaults showPoweredBy to false and omits headerTitle when unset', async () => {
+    mockDb.apiKey.findUnique.mockResolvedValue(null);
+    mockDb.tenant.findUnique.mockResolvedValue({ ...baseTenant, config: {} });
+
+    const result = await service.getConfigByApiKey('pk_test');
+
+    expect(result.showPoweredBy).toBe(false);
+    expect(result.headerTitle).toBeUndefined();
   });
 
   it('falls back tenantName/botName to tenant.name when companyName/botName missing', async () => {

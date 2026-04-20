@@ -5,6 +5,7 @@ import { AppError } from '../../lib/errors.js';
 export interface WidgetConfigResponse {
   tenantName: string;
   botName: string;
+  headerTitle?: string;
   theme: {
     primaryColor: string;
     secondaryColor: string;
@@ -19,6 +20,7 @@ export interface WidgetConfigResponse {
     delayMs: number;
   };
   darkMode?: 'auto' | 'light' | 'dark';
+  showPoweredBy?: boolean;
 }
 
 export class WidgetService {
@@ -60,7 +62,13 @@ export class WidgetService {
       avatar: config['avatar'] as string | undefined,
       welcomeMessage: (config['welcomeMessage'] as string) ?? 'Hi! How can I help you today?',
       quickActions: (config['quickActions'] as string[]) ?? [],
+      showPoweredBy: (config['showPoweredBy'] as boolean | undefined) ?? false,
     };
+
+    const headerTitle = config['headerTitle'];
+    if (typeof headerTitle === 'string' && headerTitle.length > 0) {
+      response.headerTitle = headerTitle;
+    }
 
     const proactive = config['proactiveTrigger'] as
       | { message: string; delayMs: number }

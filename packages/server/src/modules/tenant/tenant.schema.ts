@@ -32,7 +32,8 @@ export type WooCommerceConfigInput = z.infer<typeof WooCommerceConfigSchema>;
 
 export const WidgetConfigSchema = z.object({
   tenantName: z.string().optional(),
-  botName: z.string().optional(),
+  botName: z.string().max(60).optional(),
+  headerTitle: z.string().max(60).optional(),
   companyName: z.string().optional(),
   darkMode: z.union([z.boolean(), z.enum(['auto', 'light', 'dark'])]).optional(),
   theme: z.object({
@@ -48,6 +49,7 @@ export const WidgetConfigSchema = z.object({
     message: z.string(),
     delayMs: z.number(),
   }).optional(),
+  showPoweredBy: z.boolean().optional(),
 });
 
 export type WidgetConfigInput = z.infer<typeof WidgetConfigSchema>;
