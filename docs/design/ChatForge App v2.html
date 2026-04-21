@@ -994,18 +994,16 @@ PAGES.integrations = () => `
     </section>
     <!-- Updated 2026-04-21 via TODO-108: tenant-configured source name stamped on outbound webhook payloads. See commit c8feef9. -->
     <section class="card p-5">
-      <div class="flex items-start justify-between gap-4 mb-3">
-        <div>
-          <div class="lbl">Webhook payload source</div>
-          <div class="text-[13px] text-muted mt-1 max-w-xl">Stamps a <span class="mono">source</span> field onto every outbound lead webhook (<span class="mono">lead_captured</span> event). Pick a short identifier your receiver can switch on — e.g. your brand slug. Leave blank to send payloads without a <span class="mono">source</span> field (current behaviour for new tenants).</div>
-        </div>
+      <div class="lbl mb-1">Webhook payload source</div>
+      <div class="text-[13px] text-muted max-w-xl">Stamps a <span class="mono">source</span> field onto every outbound lead webhook (<span class="mono">lead_captured</span> event). Pick a short identifier your receiver can switch on — e.g. your brand slug. Leave blank to send payloads without a <span class="mono">source</span> field (current behaviour for new tenants).</div>
+      <div class="mt-4 max-w-xl">
+        <label class="text-[12.5px] text-muted">Source name</label>
+        <input class="input mt-1" value="acme" placeholder="acme" />
+        <div class="text-[11.5px] text-subtle mt-1">Lowercase letters, digits, underscore, dash. Max 64 chars.</div>
       </div>
-      <div class="grid grid-cols-1 md:grid-cols-[1fr_auto] gap-3 items-start">
-        <div>
-          <input class="input" value="acme" placeholder="acme" />
-          <div class="text-[11.5px] text-subtle mt-1">Lowercase letters, digits, underscore, dash. Max 64 chars.</div>
-        </div>
-        <button class="btn btn-primary" disabled>Save</button>
+      <div class="mt-5 flex justify-end gap-2">
+        <button class="btn btn-ghost" disabled>Cancel</button>
+        <button class="btn btn-primary" disabled>Save changes</button>
       </div>
     </section>
     <section class="card p-5">

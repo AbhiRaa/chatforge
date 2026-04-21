@@ -741,20 +741,18 @@ export function IntegrationsPage() {
 
         {/* Webhook payload source name — tenant branding for outbound webhook `source` field. */}
         <section className="cf-card p-5">
-          <div className="flex items-start justify-between gap-4 mb-3">
-            <div>
-              <div className="lbl">Webhook payload source</div>
-              <div className="text-[13px] text-fg-muted mt-1 max-w-xl">
-                Stamps a <span className="mono">source</span> field onto every outbound
-                lead webhook (<span className="mono">lead_captured</span> event). Pick a short
-                identifier your receiver can switch on — e.g. your brand slug.
-                Leave blank to send payloads without a <span className="mono">source</span> field
-                (current behaviour for new tenants).
-              </div>
-            </div>
+          <div className="lbl mb-1">Webhook payload source</div>
+          <div className="text-[13px] text-fg-muted max-w-xl">
+            Stamps a <span className="mono">source</span> field onto every outbound
+            lead webhook (<span className="mono">lead_captured</span> event). Pick a short
+            identifier your receiver can switch on — e.g. your brand slug.
+            Leave blank to send payloads without a <span className="mono">source</span> field
+            (current behaviour for new tenants).
           </div>
-          <div className="grid grid-cols-1 md:grid-cols-[1fr_auto] gap-3 items-start">
-            <Input
+          <div className="mt-4 max-w-xl">
+            <label className="text-[12.5px] text-fg-muted">Source name</label>
+            <input
+              className="input mt-1"
               value={webhookSource}
               maxLength={WEBHOOK_SOURCE_MAX + 10}
               placeholder="acme"
@@ -762,14 +760,32 @@ export function IntegrationsPage() {
                 setWebhookSource(e.target.value);
                 setWebhookSourceDirty(true);
               }}
-              {...(webhookSourceValidation
-                ? { error: webhookSourceValidation }
-                : {
-                    hint: `Lowercase letters, digits, underscore, dash. Max ${WEBHOOK_SOURCE_MAX} chars.`,
-                  })}
             />
-            <Button
-              variant="primary"
+            {webhookSourceValidation ? (
+              <p className="text-[11.5px] mt-1" style={{ color: 'var(--danger)' }}>
+                {webhookSourceValidation}
+              </p>
+            ) : (
+              <p className="text-[11.5px] text-fg-subtle mt-1">
+                Lowercase letters, digits, underscore, dash. Max {WEBHOOK_SOURCE_MAX} chars.
+              </p>
+            )}
+          </div>
+          <div className="mt-5 flex justify-end gap-2">
+            <button
+              type="button"
+              className="btn btn-ghost"
+              disabled={!webhookSourceDirty || saveWebhookSourceMutation.isPending}
+              onClick={() => {
+                setWebhookSource(currentWebhookSource);
+                setWebhookSourceDirty(false);
+              }}
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="btn btn-primary"
               disabled={
                 !webhookSourceDirty ||
                 !!webhookSourceValidation ||
@@ -777,8 +793,8 @@ export function IntegrationsPage() {
               }
               onClick={() => saveWebhookSourceMutation.mutate(webhookSource)}
             >
-              {saveWebhookSourceMutation.isPending ? 'Saving…' : 'Save'}
-            </Button>
+              {saveWebhookSourceMutation.isPending ? 'Saving…' : 'Save changes'}
+            </button>
           </div>
         </section>
 
