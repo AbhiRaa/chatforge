@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { getDatabase } from '../../config/database.js';
 import { AppError } from '../../lib/errors.js';
+import { originMatches } from '../api-key/origin-matcher.js';
 
 export interface WidgetConfigResponse {
   tenantName: string;
@@ -30,7 +31,10 @@ export interface WidgetConfigResponse {
 }
 
 export class WidgetService {
-  async getConfigByApiKey(apiKey: string): Promise<WidgetConfigResponse> {
+  async getConfigByApiKey(
+    apiKey: string,
+    origin?: string,
+  ): Promise<WidgetConfigResponse> {
     const prisma = getDatabase();
     const keyHash = crypto.createHash('sha256').update(apiKey).digest('hex');
 
@@ -43,6 +47,23 @@ export class WidgetService {
     });
 
     if (apiKeyRecord && !apiKeyRecord.revokedAt) {
+      // Expiry + origin enforcement. Returning AppError gives the controller a
+      // shaped error code the widget embed can surface distinctly from a
+      // generic 404.
+      if (apiKeyRecord.expiresAt && apiKeyRecord.expiresAt.getTime() <= Date.now()) {
+        throw new AppError('API key expired', 401, 'API_KEY_EXPIRED');
+      }
+      if (
+        apiKeyRecord.type === 'publishable' &&
+        apiKeyRecord.allowedOrigins.length > 0 &&
+        !originMatches(origin, apiKeyRecord.allowedOrigins)
+      ) {
+        throw new AppError(
+          'Origin not allowed for this API key',
+          401,
+          'ORIGIN_NOT_ALLOWED',
+        );
+      }
       tenant = apiKeyRecord.tenant as unknown as Record<string, unknown>;
     } else {
       // Fall back to legacy Tenant.apiKey

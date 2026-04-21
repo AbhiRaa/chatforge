@@ -8,7 +8,7 @@ import {
   CreateApiKeySchema,
   RevokeApiKeySchema,
   RotateApiKeySchema,
-  RenameApiKeySchema,
+  UpdateApiKeySchema,
 } from '../api-key/api-key.schema.js';
 
 export class OnboardingController {
@@ -32,19 +32,16 @@ export class OnboardingController {
   async createApiKey(req: Request, res: Response): Promise<void> {
     const tenantId = getAuthUser(req).tenantId;
     const input = CreateApiKeySchema.parse({ ...req.body, tenantId });
-    const { type, label } = input;
 
-    const result = await this.apiKeyService.create({
-      tenantId,
-      type,
-      label,
-    });
+    const result = await this.apiKeyService.create(input);
 
     res.status(HTTP_STATUS.CREATED).json({
       id: result.key.id,
       type: result.key.type,
       keyPrefix: result.key.keyPrefix,
       label: result.key.label,
+      allowedOrigins: result.key.allowedOrigins,
+      expiresAt: result.key.expiresAt,
       key: result.plaintext,
     });
   }
@@ -60,9 +57,9 @@ export class OnboardingController {
   async renameApiKey(req: Request, res: Response): Promise<void> {
     const tenantId = getAuthUser(req).tenantId;
     const { keyId } = RotateApiKeySchema.parse({ keyId: req.params['id'] });
-    const { label } = RenameApiKeySchema.parse(req.body);
+    const input = UpdateApiKeySchema.parse(req.body);
 
-    const updated = await this.apiKeyService.updateLabel(tenantId, keyId, label);
+    const updated = await this.apiKeyService.update(tenantId, keyId, input);
     res.status(HTTP_STATUS.OK).json(updated);
   }
 
@@ -76,6 +73,8 @@ export class OnboardingController {
       type: result.key.type,
       keyPrefix: result.key.keyPrefix,
       label: result.key.label,
+      allowedOrigins: result.key.allowedOrigins,
+      expiresAt: result.key.expiresAt,
       key: result.plaintext,
     });
   }

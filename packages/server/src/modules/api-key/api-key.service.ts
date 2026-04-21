@@ -3,7 +3,12 @@ import { generateId } from '@chatforge/core';
 
 import { getDatabase } from '../../config/database.js';
 import { AppError } from '../../lib/errors.js';
-import type { CreateApiKeyInput } from './api-key.schema.js';
+import {
+  computeExpiresAt,
+  type CreateApiKeyInput,
+  type ExpiryPreset,
+  type UpdateApiKeyInput,
+} from './api-key.schema.js';
 
 export interface ApiKeyRecord {
   id: string;
@@ -11,6 +16,8 @@ export interface ApiKeyRecord {
   type: 'publishable' | 'secret';
   keyPrefix: string;
   label: string | null;
+  allowedOrigins: string[];
+  expiresAt: Date | null;
   lastUsedAt: Date | null;
   createdAt: Date;
 }
@@ -34,6 +41,12 @@ export class ApiKeyService {
     const db = getDatabase();
     const { plaintext, keyPrefix, keyHash } = this.generateKey(input.type);
 
+    // Secret keys are server-to-server — origin header isn't a meaningful guard
+    // (curl/SDK calls don't send one we can trust). Silently drop any supplied
+    // origins for sk_ keys so misconfig doesn't soft-brick them.
+    const allowedOrigins = input.type === 'publishable' ? (input.allowedOrigins ?? []) : [];
+    const expiresAt = computeExpiresAt(input.expiry ?? 'never');
+
     const record = await db.apiKey.create({
       data: {
         id: generateId(),
@@ -42,19 +55,13 @@ export class ApiKeyService {
         keyPrefix,
         keyHash,
         label: input.label ?? null,
+        allowedOrigins,
+        expiresAt,
       },
     });
 
     return {
-      key: {
-        id: record.id,
-        tenantId: record.tenantId,
-        type: record.type as 'publishable' | 'secret',
-        keyPrefix: record.keyPrefix,
-        label: record.label,
-        lastUsedAt: record.lastUsedAt,
-        createdAt: record.createdAt,
-      },
+      key: toRecord(record),
       plaintext,
     };
   }
@@ -62,19 +69,11 @@ export class ApiKeyService {
   async listByTenant(tenantId: string): Promise<ApiKeyRecord[]> {
     const db = getDatabase();
 
-    return db.apiKey.findMany({
+    const rows = await db.apiKey.findMany({
       where: { tenantId, revokedAt: null },
-      select: {
-        id: true,
-        tenantId: true,
-        type: true,
-        keyPrefix: true,
-        label: true,
-        lastUsedAt: true,
-        createdAt: true,
-      },
       orderBy: { createdAt: 'desc' },
-    }) as Promise<ApiKeyRecord[]>;
+    });
+    return rows.map(toRecord);
   }
 
   async revoke(tenantId: string, keyId: string): Promise<void> {
@@ -99,6 +98,14 @@ export class ApiKeyService {
     keyId: string,
     label: string | null,
   ): Promise<ApiKeyRecord> {
+    return this.update(tenantId, keyId, { label });
+  }
+
+  async update(
+    tenantId: string,
+    keyId: string,
+    input: UpdateApiKeyInput,
+  ): Promise<ApiKeyRecord> {
     const db = getDatabase();
 
     const key = await db.apiKey.findFirst({
@@ -109,21 +116,29 @@ export class ApiKeyService {
       throw new AppError('API key not found', 404, 'API_KEY_NOT_FOUND');
     }
 
+    const data: {
+      label?: string | null;
+      allowedOrigins?: string[];
+      expiresAt?: Date | null;
+    } = {};
+
+    if (input.label !== undefined) {
+      data.label = input.label && input.label.length > 0 ? input.label : null;
+    }
+    if (input.allowedOrigins !== undefined) {
+      // sk_ keys never carry origin restrictions.
+      data.allowedOrigins = key.type === 'publishable' ? input.allowedOrigins : [];
+    }
+    if (input.expiry !== undefined) {
+      data.expiresAt = computeExpiresAt(input.expiry as ExpiryPreset);
+    }
+
     const updated = await db.apiKey.update({
       where: { id: keyId },
-      data: { label: label && label.length > 0 ? label : null },
-      select: {
-        id: true,
-        tenantId: true,
-        type: true,
-        keyPrefix: true,
-        label: true,
-        lastUsedAt: true,
-        createdAt: true,
-      },
+      data,
     });
 
-    return updated as ApiKeyRecord;
+    return toRecord(updated);
   }
 
   async rotate(tenantId: string, keyId: string): Promise<CreateApiKeyResult> {
@@ -142,11 +157,28 @@ export class ApiKeyService {
       data: { revokedAt: new Date() },
     });
 
-    return this.create({
-      tenantId,
-      type: oldKey.type as 'publishable' | 'secret',
-      label: oldKey.label ?? undefined,
+    // Rotation preserves origin restrictions and expiry semantics by default:
+    // expiresAt resets from "now + original window" — a rotated 90-day key
+    // gets another 90 days. Origins carry over verbatim.
+    const expiryPreset = derivePresetFromInterval(oldKey.createdAt, oldKey.expiresAt);
+
+    const { plaintext, keyPrefix, keyHash } = this.generateKey(
+      oldKey.type as 'publishable' | 'secret',
+    );
+    const record = await db.apiKey.create({
+      data: {
+        id: generateId(),
+        tenantId,
+        type: oldKey.type,
+        keyPrefix,
+        keyHash,
+        label: oldKey.label ?? null,
+        allowedOrigins: oldKey.allowedOrigins ?? [],
+        expiresAt: computeExpiresAt(expiryPreset),
+      },
     });
+
+    return { key: toRecord(record), plaintext };
   }
 
   async resolveByHash(
@@ -178,4 +210,41 @@ export class ApiKeyService {
   static hashKey(plaintext: string): string {
     return crypto.createHash('sha256').update(plaintext).digest('hex');
   }
+}
+
+function toRecord(row: {
+  id: string;
+  tenantId: string;
+  type: string;
+  keyPrefix: string;
+  label: string | null;
+  allowedOrigins: string[];
+  expiresAt: Date | null;
+  lastUsedAt: Date | null;
+  createdAt: Date;
+}): ApiKeyRecord {
+  return {
+    id: row.id,
+    tenantId: row.tenantId,
+    type: row.type as 'publishable' | 'secret',
+    keyPrefix: row.keyPrefix,
+    label: row.label,
+    allowedOrigins: row.allowedOrigins ?? [],
+    expiresAt: row.expiresAt,
+    lastUsedAt: row.lastUsedAt,
+    createdAt: row.createdAt,
+  };
+}
+
+function derivePresetFromInterval(
+  createdAt: Date,
+  expiresAt: Date | null,
+): ExpiryPreset {
+  if (!expiresAt) return 'never';
+  const days = Math.round(
+    (expiresAt.getTime() - createdAt.getTime()) / (24 * 60 * 60 * 1000),
+  );
+  if (days <= 45) return '30d';
+  if (days <= 180) return '90d';
+  return '1y';
 }

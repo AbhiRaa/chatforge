@@ -122,15 +122,17 @@ describe('ApiKeyService', () => {
   });
 
   describe('listByTenant', () => {
-    it('should return only non-revoked keys without hashes', async () => {
+    it('returns non-revoked keys normalized to the public record shape', async () => {
       const keys = [
         {
           id: 'key-1',
           tenantId: 'tenant-1',
           type: 'publishable',
           keyPrefix: 'pk_abc123',
-          keyHash: 'should-not-be-returned',
+          keyHash: 'sha256-goes-here',
           label: null,
+          allowedOrigins: ['https://acme.com'],
+          expiresAt: null,
           lastUsedAt: null,
           revokedAt: null,
           createdAt: new Date(),
@@ -141,18 +143,15 @@ describe('ApiKeyService', () => {
       const result = await service.listByTenant('tenant-1');
 
       expect(result).toHaveLength(1);
-      expect(result[0]!.keyPrefix).toBe('pk_abc123');
+      expect(result[0]!).toMatchObject({
+        keyPrefix: 'pk_abc123',
+        allowedOrigins: ['https://acme.com'],
+        expiresAt: null,
+      });
+      // Hash is stripped by the normalizer even though the DB row carries it.
+      expect((result[0] as unknown as { keyHash?: string }).keyHash).toBeUndefined();
       expect(mockDb.apiKey.findMany).toHaveBeenCalledWith({
         where: { tenantId: 'tenant-1', revokedAt: null },
-        select: {
-          id: true,
-          tenantId: true,
-          type: true,
-          keyPrefix: true,
-          label: true,
-          lastUsedAt: true,
-          createdAt: true,
-        },
         orderBy: { createdAt: 'desc' },
       });
     });

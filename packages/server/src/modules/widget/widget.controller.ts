@@ -1,5 +1,6 @@
 import type { Request, Response } from 'express';
 import { HTTP_STATUS } from '@chatforge/core';
+import { AppError } from '../../lib/errors.js';
 import { WidgetService } from './widget.service.js';
 
 export class WidgetController {
@@ -13,11 +14,24 @@ export class WidgetController {
       return;
     }
 
-    const config = await this.widgetService.getConfigByApiKey(apiKey);
+    const origin =
+      typeof req.headers.origin === 'string' ? req.headers.origin : undefined;
 
-    // short cache + revalidation so dashboard saves are picked up on next page load
-    res.setHeader('Cache-Control', 'public, max-age=10, must-revalidate');
-    res.setHeader('Access-Control-Allow-Origin', '*');
-    res.status(HTTP_STATUS.OK).json(config);
+    try {
+      const config = await this.widgetService.getConfigByApiKey(apiKey, origin);
+
+      // short cache + revalidation so dashboard saves are picked up on next page load
+      res.setHeader('Cache-Control', 'public, max-age=10, must-revalidate');
+      res.setHeader('Access-Control-Allow-Origin', '*');
+      res.status(HTTP_STATUS.OK).json(config);
+    } catch (err) {
+      if (err instanceof AppError) {
+        res
+          .status(err.statusCode)
+          .json({ error: err.message, code: err.code });
+        return;
+      }
+      throw err;
+    }
   }
 }

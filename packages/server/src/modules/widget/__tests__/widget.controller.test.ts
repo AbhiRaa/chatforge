@@ -12,8 +12,11 @@ vi.mock('../widget.service.js', () => ({
 import { WidgetController } from '../widget.controller.js';
 import { WidgetService } from '../widget.service.js';
 
-function createMockReq(query: Record<string, unknown> = {}): Partial<Request> {
-  return { query } as Partial<Request>;
+function createMockReq(
+  query: Record<string, unknown> = {},
+  headers: Record<string, string> = {},
+): Partial<Request> {
+  return { query, headers } as Partial<Request>;
 }
 
 function createMockRes(): Partial<Response> {
@@ -49,7 +52,7 @@ describe('WidgetController', () => {
 
       await controller.getConfig(req as Request, res as Response);
 
-      expect(mockGetConfigByApiKey).toHaveBeenCalledWith('pk_test_key');
+      expect(mockGetConfigByApiKey).toHaveBeenCalledWith('pk_test_key', undefined);
       expect(res.setHeader).toHaveBeenCalledWith('Cache-Control', 'public, max-age=10, must-revalidate');
       expect(res.setHeader).toHaveBeenCalledWith('Access-Control-Allow-Origin', '*');
       expect(res.status).toHaveBeenCalledWith(200);
@@ -103,6 +106,54 @@ describe('WidgetController', () => {
       const res = createMockRes();
 
       await expect(controller.getConfig(req as Request, res as Response)).rejects.toThrow('Tenant not found');
+    });
+
+    it('returns 401 API_KEY_EXPIRED when service throws AppError for expiry', async () => {
+      const { AppError } = await import('../../../lib/errors.js');
+      mockGetConfigByApiKey.mockRejectedValue(
+        new AppError('API key expired', 401, 'API_KEY_EXPIRED'),
+      );
+
+      const req = createMockReq({ key: 'pk_stale' }, { origin: 'https://acme.com' });
+      const res = createMockRes();
+      await controller.getConfig(req as Request, res as Response);
+
+      expect(res.status).toHaveBeenCalledWith(401);
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'API key expired',
+        code: 'API_KEY_EXPIRED',
+      });
+    });
+
+    it('returns 401 ORIGIN_NOT_ALLOWED when service throws AppError for origin', async () => {
+      const { AppError } = await import('../../../lib/errors.js');
+      mockGetConfigByApiKey.mockRejectedValue(
+        new AppError('Origin not allowed for this API key', 401, 'ORIGIN_NOT_ALLOWED'),
+      );
+
+      const req = createMockReq({ key: 'pk_pinned' }, { origin: 'https://evil.com' });
+      const res = createMockRes();
+      await controller.getConfig(req as Request, res as Response);
+
+      expect(res.status).toHaveBeenCalledWith(401);
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Origin not allowed for this API key',
+        code: 'ORIGIN_NOT_ALLOWED',
+      });
+    });
+
+    it('forwards the origin header to the service', async () => {
+      mockGetConfigByApiKey.mockResolvedValue({
+        tenantName: 't',
+        botName: 'b',
+        theme: { primaryColor: '#000', secondaryColor: '#fff', fontFamily: 'x', borderRadius: '8px' },
+        welcomeMessage: 'hi',
+        quickActions: [],
+      });
+      const req = createMockReq({ key: 'pk_x' }, { origin: 'https://allowed.com' });
+      const res = createMockRes();
+      await controller.getConfig(req as Request, res as Response);
+      expect(mockGetConfigByApiKey).toHaveBeenCalledWith('pk_x', 'https://allowed.com');
     });
   });
 });
