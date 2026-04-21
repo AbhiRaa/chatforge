@@ -876,39 +876,42 @@ No backend changes. No new Zod schema (`webhookUrl` is already in `tenant.config
 
 ## TODO-201 — API key origins + expiry enforcement
 
-**Status:** `[ ]`
-**Effort:** 2 hours
+**Status:** `[x]` 9aa48ee + b2e7512 + ae36155 + 996a601 + c309e86
+**Effort:** 2 hours (actual ~2h)
 **Type:** Backend extension + frontend wiring
-**Context:** `CreateApiKeyModal` collects `allowedOrigins[]` and `expiry` fields. Backend accepts and ignores them.
 
-**Backend work required (legitimate):**
+**Rule 8 check:** Confirmed ApiKeysPage exists on main (2 commits) with the same data model (no origins/expiry). `CreateApiKeyModal.tsx` is redesign-added; it already collected the two fields but `ApiKeysPage` dropped them in the create mutation. No conflict — extending, not rewriting.
 
-1. Extend `ApiKey` Prisma model:
-   - `allowedOrigins String[] @default([])` (Postgres array)
-   - `expiresAt DateTime?` (nullable, indexed)
-2. Migration: `add-api-key-origins-expiry`
-3. Extend `CreateApiKeySchema` in `admin.schema.ts`:
-   - `allowedOrigins: z.array(z.string().url()).default([])`
-   - `expiry: z.enum(['never', '30d', '90d', '1y']).default('never')`
-4. Update `admin.service.ts createApiKey()`:
-   - Compute `expiresAt` from `expiry` enum
-   - Store `allowedOrigins` as array
-5. Update tenant resolver middleware:
-   - Reject if `key.expiresAt < now` with 401 "API key expired"
-   - For publishable keys (`pk_*`), validate Origin/Referer against `allowedOrigins` if array is non-empty → 403 if mismatch
-   - Empty `allowedOrigins` = permissive (backward compat for existing keys)
-6. Update `CreateApiKeyModal` to send these fields (they're already collected, just verify submit includes them)
-7. Update `ApiKeysPage` key row to show:
-   - Expiry badge: "Expires in 23 days" (relative), or "Never expires", or "Expired" (red)
-   - Origins count: "3 origins" with tooltip listing them, or "Any origin"
+### What shipped
 
-**Tests:**
-- Key created with `expiry: "30d"` has correct `expiresAt`
-- Expired key returns 401
-- Publishable key with wrong origin returns 403
-- Publishable key with empty `allowedOrigins` works from any origin (backward compat)
+- **Prisma schema** (`9aa48ee`) — `ApiKey.allowedOrigins String[] @default([])` and `ApiKey.expiresAt DateTime?`, both indexed where useful. Backward-compat: empty array = unrestricted, null expiresAt = never expires.
+- **originMatches helper** (`b2e7512`) — `originMatches(origin, patterns)` does exact match + `https://*.suffix` wildcard match. 28 tests cover every TODO-201 spec case plus scheme mismatch, multi-level subdomains, port literality, missing origin header, the suffix-match trap (`evilexample.com` correctly rejected by `*.example.com`), bare-domain rejection by wildcard, and local-dev `http://localhost:5173`. `isValidOriginPattern` backs the Zod schema — requires http(s), no path/query, no overly-broad wildcards (requires a dot in suffix).
+- **Enforcement** (`ae36155`) — `tenant-resolver` middleware rejects expired keys (`code: "API_KEY_EXPIRED"`) and origin-restricted publishable keys (`code: "ORIGIN_NOT_ALLOWED"`); cache payload carries the new fields so both cache-hit and DB paths enforce. `widget.service` throws AppError with the same codes; `widget.controller` translates them to 401 responses preserving the code. Secret keys bypass origin enforcement (origin header isn't a meaningful S2S guard). `api-key.service.create` / `rotate` / `update` handle origins + expiry uniformly. PATCH `/admin/api-keys/:id` now accepts partial `{ label, allowedOrigins, expiry }` via `UpdateApiKeySchema`. 24 new server tests.
+- **ApiKeysPage UI** (`996a601`) — Two new table columns (Origins / Expires). Origins cell: "Any origin" chip (unrestricted), truncated mono for single, "N origins" chip for multiple (tooltip lists all); "n/a" for secret keys. Expires cell: "Never" / "in Nd" / "in Nd" (warn if ≤7 days) / "Expired" (danger). New ShieldCheck row action per publishable key opens `EditRestrictionsModal` — chip-based multi-origin input (Enter/comma to add, × to remove, backspace-to-delete-last, paste-many, inline validation mirroring server) + expiry preset select. Create flow now threads `allowedOrigins` + `expiry` through the mutation (previously dropped).
+- **Prototype sync** (`c309e86`) — `docs/design/ChatForge App v2.html` PAGES.apiKeys gains Origins + Expires columns driven off new KEYS fixture fields (`origins`, `expiryDays`) with all four display states shown in the demo rows. Sync-marker cites TODO-201.
 
-**Commit:** `"feat(api-keys): enforce allowedOrigins and expiry configured in CreateApiKeyModal"`
+### Verification
+
+- `pnpm --filter @chatforge/server test` — 870 pass (up from 826 pre-205; ~44 new across 205+201)
+- Origin-matcher suite: 28 cases including every critical security test in the spec
+- tenant-resolver: 16 tests (8 new)
+- widget.service + widget.controller: 7 new tests for enforcement
+- `pnpm --filter @chatforge/dashboard typecheck` / `test` / `build` — clean
+- Manual Acme verification deferred to the trio session's end-to-end pass
+
+### Design decisions worth flagging
+
+- **Ports compared literally.** `https://x.com` ≠ `https://x.com:443`. Admins list each exact origin they serve from. Keeps matching deterministic; matches browser `Origin` header behavior.
+- **Secret keys silently drop `allowedOrigins` on write.** Origin header isn't trusted for S2S calls — if an admin accidentally sets it on a secret key, we don't want to lock themselves out later.
+- **Rotation resets the expiry clock from the original preset.** A 90-day key rotated gets another 90 days. Origins carry over verbatim.
+- **`UpdateApiKeySchema` supersedes `RenameApiKeySchema`** — the old label-only schema is deprecated but kept for any external callers. `updateLabel()` now delegates to `update()`.
+
+### Deferred / out of scope
+
+- Widget-side graceful handling of a mid-session `API_KEY_EXPIRED` — it'll currently 401 the next request; ideally the widget drops to a neutral "chat unavailable" state. Widget-side concern, not backend.
+- No sweep job yet for expired keys — the `@@index([expiresAt])` is in place for a future maintenance TODO (e.g., auto-revoke keys expired >30 days).
+
+**Commit summary:** `9aa48ee` + `b2e7512` + `ae36155` + `996a601` + `c309e86`
 
 ---
 
