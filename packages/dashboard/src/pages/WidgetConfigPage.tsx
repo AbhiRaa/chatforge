@@ -1046,16 +1046,14 @@ function WidgetPreview({
 
   return (
     <div
-      className={`rounded-xl border overflow-hidden relative transition-colors ${
-        isDark ? 'bg-gray-800 border-gray-700' : 'bg-gray-100 border-gray-200'
-      }`}
-      style={{ fontFamily }}
+      className="cf-card overflow-hidden relative"
+      style={{
+        background: 'linear-gradient(180deg, var(--bg-sunken), var(--bg))',
+        fontFamily,
+      }}
     >
-      <div
-        className={`absolute top-3 left-3 text-[11px] mono z-10 ${
-          isDark ? 'text-gray-400' : 'text-gray-500'
-        }`}
-      >
+      <div className="stripes absolute inset-0 opacity-30" aria-hidden />
+      <div className="absolute top-3 left-3 text-[11px] mono text-fg-subtle z-10">
         {form.companyName
           ? `${slugForUrl(form.companyName)}.com/cart`
           : 'yourbrand.com/cart'}
