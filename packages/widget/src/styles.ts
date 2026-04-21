@@ -639,7 +639,12 @@ export function getStyles(): string {
   resize: none;
   outline: none;
   transition: border-color var(--cf-transition);
-  overflow-y: auto;
+  /* Hide the scrollbar track until content actually exceeds max-height.
+     autoResize() in input-area.ts flips this to auto at runtime when
+     needed. Without this, macOS always-show-scrollbars and transient
+     reflow (e.g. when the handoff button renders) paint a stray track
+     in the empty composer. */
+  overflow-y: hidden;
 }
 
 .cf-input:focus {

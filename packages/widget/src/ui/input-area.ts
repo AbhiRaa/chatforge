@@ -34,7 +34,12 @@ export function createInputArea(onSend: (message: string) => void): {
 
   function autoResize() {
     textarea.style.height = 'auto';
-    textarea.style.height = Math.min(textarea.scrollHeight, 120) + 'px';
+    const next = Math.min(textarea.scrollHeight, 120);
+    textarea.style.height = next + 'px';
+    // Only show the scrollbar once content genuinely overflows the cap.
+    // CSS defaults overflow-y to hidden to stop the track rendering on
+    // an empty composer (see .cf-input in styles.ts).
+    textarea.style.overflowY = textarea.scrollHeight > 120 ? 'auto' : 'hidden';
   }
 
   textarea.addEventListener('input', autoResize);
