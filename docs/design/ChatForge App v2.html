@@ -1185,33 +1185,37 @@ PAGES.settings = () => `
           </button>
         </div>
       </div>
-      <!-- Updated 2026-04-21 via TODO-205: Bot operating hours (BotSchedule) — tenant-scoped schedule for when the bot answers; out-of-hours behavior is message-only / WhatsApp handoff / lead capture. SchedulersPage is separate (BullMQ observability). -->
+      <!-- Updated 2026-04-21 via TODO-205: Bot operating hours (BotSchedule) — tenant-scoped schedule for when the bot answers; out-of-hours behavior is message-only / WhatsApp handoff / lead capture. SchedulersPage is separate (BullMQ observability). Typography + toggle + time-select styling brought in line with WidgetConfig page. -->
       <div class="card p-6">
         <div class="flex items-start justify-between gap-4 mb-4">
           <div>
             <div class="lbl">Bot schedule</div>
-            <div class="text-[13.5px] mt-1 text-muted">Control when the bot answers visitors. Outside these hours, your out-of-hours behavior runs instead of the LLM.</div>
+            <div class="text-[13px] mt-1 text-muted">Control when the bot answers visitors. Outside these hours, your out-of-hours behavior runs instead of the LLM.</div>
           </div>
-          <label class="inline-flex items-center gap-2 text-[12.5px] text-muted shrink-0"><input type="checkbox" checked> <span>Enabled</span></label>
+          <button type="button" role="switch" aria-checked="true" class="relative inline-block w-9 h-5 rounded-full shrink-0" style="background:var(--accent)"><span class="absolute top-0.5 left-[18px] w-4 h-4 rounded-full bg-elev border border-line"></span></button>
         </div>
         <div class="grid grid-cols-2 gap-4 mb-5">
-          <div><label class="text-[12.5px] text-muted">Timezone</label><select class="input mt-1"><option>Asia/Kolkata</option><option>UTC</option><option>America/New_York</option></select></div>
+          <div><label class="text-[12.5px] text-muted">Timezone</label><select class="input mt-1"><option>Asia/Kolkata</option><option>UTC</option><option>America/New_York</option></select><div class="text-[11.5px] text-subtle mt-1">Start/end times are interpreted in this timezone.</div></div>
         </div>
-        <div class="text-[12.5px] text-muted mb-2">Operating hours (max 3 windows per day)</div>
-        <div class="rounded-md border border-line divide-y divide-line mb-5">
+        <div class="flex items-center justify-between mb-2">
+          <label class="text-[12.5px] text-muted">Operating hours</label>
+          <span class="text-[11px] mono text-subtle">max 3 windows per day</span>
+        </div>
+        <div class="rounded-md border border-line divide-y divide-line bg-bg mb-2">
           ${['Sun','Mon','Tue','Wed','Thu','Fri','Sat'].map((d,i)=>`
-            <div class="flex items-center gap-3 p-3">
-              <div class="w-12 text-[13px] font-medium shrink-0">${d}</div>
-              <div class="flex-1">${i>=1&&i<=5?`<div class="flex items-center gap-2"><input type="time" class="input mono" style="width:110px" value="09:00"><span class="text-subtle">→</span><input type="time" class="input mono" style="width:110px" value="18:00"></div>`:`<div class="text-[12px] text-subtle italic">Closed</div>`}</div>
-              <button class="btn btn-ghost shrink-0"><span>+ Window</span></button>
+            <div class="flex items-start gap-3 px-4 py-3">
+              <div class="w-10 pt-1.5 text-[12px] mono uppercase tracking-wider text-muted shrink-0">${d}</div>
+              <div class="flex-1 flex flex-wrap items-center gap-2">${i>=1&&i<=5?`<div class="inline-flex items-center gap-1.5 rounded-md border border-line bg-elev px-2 py-1.5"><span class="mono tnum text-[12.5px]">09:00</span><span class="text-subtle text-[12px] mono">→</span><span class="mono tnum text-[12.5px]">18:00</span><button class="ml-0.5 p-1 rounded text-subtle hover:bg-sunken" style="color:var(--danger)">×</button></div>`:`<span class="text-[12.5px] text-subtle italic">Closed</span>`}</div>
+              <button class="btn btn-ghost shrink-0">+ Add</button>
             </div>`).join('')}
         </div>
-        <div class="mb-5"><label class="text-[12.5px] text-muted">Out-of-hours message</label><textarea class="input mt-1" rows="3" placeholder="e.g. &quot;We're closed right now — we'll get back to you Monday at 9am.&quot;"></textarea><div class="hint text-right mono tnum">0/500</div></div>
-        <div class="text-[12.5px] text-muted mb-2">Out-of-hours behavior</div>
-        <div class="space-y-2">
-          <label class="flex items-start gap-2 p-3 rounded-md border" style="border-color:var(--accent);background:var(--accent-weak)"><input type="radio" class="mt-1" name="ooh" checked><div class="flex-1"><div class="text-[13.5px] font-medium">Show message only</div><div class="text-[12.5px] text-muted">Visitors see your out-of-hours message. No further action.</div></div></label>
-          <label class="flex items-start gap-2 p-3 rounded-md border border-line"><input type="radio" class="mt-1" name="ooh"><div class="flex-1"><div class="text-[13.5px] font-medium">Offer WhatsApp handoff</div><div class="text-[12.5px] text-muted">Shows the message plus your tenant's WhatsApp button.</div></div></label>
-          <label class="flex items-start gap-2 p-3 rounded-md border border-line"><input type="radio" class="mt-1" name="ooh"><div class="flex-1"><div class="text-[13.5px] font-medium">Capture lead</div><div class="text-[12.5px] text-muted">Appends a prompt asking for the visitor's email or phone.</div></div></label>
+        <div class="text-[11.5px] text-subtle mb-5">Times are in 15-minute increments. Windows within a day cannot overlap midnight — to cover late-evening + early-morning hours, add a window on each side.</div>
+        <div class="mb-5"><div class="flex items-center justify-between"><label class="text-[12.5px] text-muted">Out-of-hours message</label><span class="text-[11px] mono text-subtle">0 / 500</span></div><textarea class="input mt-1" rows="3" placeholder="e.g. &quot;We're closed right now — we'll get back to you Monday at 9am.&quot;"></textarea></div>
+        <label class="text-[12.5px] text-muted">Out-of-hours behavior</label>
+        <div class="mt-2 space-y-2">
+          <label class="flex items-start gap-3 p-3 rounded-md border cursor-pointer" style="border-color:var(--accent);background:var(--accent-weak)"><input type="radio" class="mt-1" name="ooh" checked><div class="flex-1"><div class="text-[13px] font-medium">Show message only</div><div class="text-[12.5px] text-muted mt-0.5">Visitors see your out-of-hours message. No further action.</div></div></label>
+          <label class="flex items-start gap-3 p-3 rounded-md border border-line cursor-pointer"><input type="radio" class="mt-1" name="ooh"><div class="flex-1"><div class="text-[13px] font-medium">Offer WhatsApp handoff</div><div class="text-[12.5px] text-muted mt-0.5">Shows the message plus your tenant's WhatsApp button.</div></div></label>
+          <label class="flex items-start gap-3 p-3 rounded-md border border-line cursor-pointer"><input type="radio" class="mt-1" name="ooh"><div class="flex-1"><div class="text-[13px] font-medium">Capture lead</div><div class="text-[12.5px] text-muted mt-0.5">Appends a prompt asking for the visitor's email or phone.</div></div></label>
         </div>
         <div class="mt-5 flex justify-end gap-2"><button class="btn btn-ghost">Cancel</button><button class="btn btn-primary">Save changes</button></div>
       </div>

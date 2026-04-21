@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { Plus, Trash2 } from 'lucide-react';
+import { Plus, X } from 'lucide-react';
 import { api } from '../../api/client.js';
-import { useToast } from '../ui/index.js';
+import { useToast, ToggleSwitch } from '../ui/index.js';
 
 export interface HourWindow {
   day: number;
@@ -61,6 +61,9 @@ const BEHAVIORS: Array<{ id: OutOfHoursBehavior; label: string; description: str
 
 const MESSAGE_MAX = 500;
 
+const HOUR_OPTIONS = Array.from({ length: 24 }, (_, h) => h.toString().padStart(2, '0'));
+const MINUTE_OPTIONS = ['00', '15', '30', '45'];
+
 interface DraftState {
   enabled: boolean;
   timezone: string;
@@ -88,12 +91,16 @@ function toDraft(schedule: BotSchedule | null | undefined): DraftState {
   };
 }
 
-function isValidTime(t: string): boolean {
-  return /^([01]\d|2[0-3]):[0-5]\d$/.test(t);
+function parseHHmm(t: string): { hour: string; minute: string } {
+  const [h, m] = t.split(':');
+  return { hour: h ?? '09', minute: m ?? '00' };
+}
+
+function joinHHmm(hour: string, minute: string): string {
+  return `${hour}:${minute}`;
 }
 
 function windowValidationError(w: HourWindow): string | undefined {
-  if (!isValidTime(w.start) || !isValidTime(w.end)) return 'Use HH:mm (24-hour)';
   if (w.start >= w.end) return 'End must be after start';
   return undefined;
 }
@@ -172,22 +179,19 @@ export function BotScheduleSection() {
       <div className="flex items-start justify-between gap-4 mb-4">
         <div>
           <div className="lbl">Bot schedule</div>
-          <div className="text-[13.5px] mt-1 text-fg-muted">
+          <div className="text-[13px] mt-1 text-fg-muted">
             Control when the bot answers visitors. Outside these hours, your out-of-hours
             behavior runs instead of the LLM.
           </div>
         </div>
-        <label className="inline-flex items-center gap-2 text-[12.5px] text-fg-muted shrink-0">
-          <input
-            type="checkbox"
-            checked={draft.enabled}
-            onChange={(e) => {
-              setDraft((d) => ({ ...d, enabled: e.target.checked }));
-              setIsDirty(true);
-            }}
-          />
-          <span>{draft.enabled ? 'Enabled' : 'Disabled'}</span>
-        </label>
+        <ToggleSwitch
+          on={draft.enabled}
+          ariaLabel="Enable bot operating hours"
+          onChange={(enabled) => {
+            setDraft((d) => ({ ...d, enabled }));
+            setIsDirty(true);
+          }}
+        />
       </div>
 
       {isLoading ? (
@@ -212,82 +216,79 @@ export function BotScheduleSection() {
                   </option>
                 ))}
               </select>
-              <p className="hint mt-1">
+              <div className="text-[11.5px] text-fg-subtle mt-1">
                 Start/end times are interpreted in this timezone.
-              </p>
+              </div>
             </div>
           </div>
 
-          <div className="space-y-2 mb-5">
-            <div className="text-[12.5px] text-fg-muted">Operating hours (max 3 windows per day)</div>
-            <div className="rounded-md border border-line divide-y divide-line">
+          <div className="mb-5">
+            <div className="flex items-center justify-between mb-2">
+              <label className="text-[12.5px] text-fg-muted">Operating hours</label>
+              <span className="text-[11px] mono text-fg-subtle">max 3 windows per day</span>
+            </div>
+            <div className="rounded-md border border-line divide-y divide-line bg-bg">
               {DAY_LABELS.map((label, dayIdx) => {
                 const dayWindows = draft.hoursOfOperation
                   .map((w, i) => ({ window: w, index: i }))
                   .filter((x) => x.window.day === dayIdx);
+                const atMax = dayWindows.length >= 3;
                 return (
-                  <div key={dayIdx} className="flex items-start gap-3 p-3">
-                    <div className="w-12 text-[13px] font-medium text-fg shrink-0 pt-1">
+                  <div key={dayIdx} className="flex items-start gap-3 px-4 py-3">
+                    <div className="w-10 pt-1.5 text-[12px] mono uppercase tracking-wider text-fg-muted shrink-0">
                       {label}
                     </div>
-                    <div className="flex-1 space-y-2">
-                      {dayWindows.length === 0 && (
-                        <div className="text-[12px] text-fg-subtle italic">Closed</div>
+                    <div className="flex-1 flex flex-wrap items-center gap-2">
+                      {dayWindows.length === 0 ? (
+                        <span className="text-[12.5px] text-fg-subtle italic">Closed</span>
+                      ) : (
+                        dayWindows.map(({ window: w, index }) => (
+                          <WindowPill
+                            key={index}
+                            window={w}
+                            onChange={(patch) => updateWindow(index, patch)}
+                            onRemove={() => removeWindow(index)}
+                            error={windowErrors[index]}
+                            disabled={disabled}
+                          />
+                        ))
                       )}
-                      {dayWindows.map(({ window: w, index }) => (
-                        <div key={index} className="flex items-center gap-2">
-                          <input
-                            type="time"
-                            className="input mono"
-                            style={{ width: 110 }}
-                            value={w.start}
-                            onChange={(e) => updateWindow(index, { start: e.target.value })}
-                            disabled={disabled}
-                          />
-                          <span className="text-fg-subtle">→</span>
-                          <input
-                            type="time"
-                            className="input mono"
-                            style={{ width: 110 }}
-                            value={w.end}
-                            onChange={(e) => updateWindow(index, { end: e.target.value })}
-                            disabled={disabled}
-                          />
-                          <button
-                            type="button"
-                            className="p-1.5 text-fg-subtle hover:text-[color:var(--danger)]"
-                            onClick={() => removeWindow(index)}
-                            aria-label={`Remove window for ${label}`}
-                            disabled={disabled}
-                          >
-                            <Trash2 size={14} />
-                          </button>
-                          {windowErrors[index] && (
-                            <span className="text-[11.5px] text-[color:var(--danger)]">
-                              {windowErrors[index]}
-                            </span>
-                          )}
-                        </div>
-                      ))}
                     </div>
                     <button
                       type="button"
                       className="btn btn-ghost shrink-0"
                       onClick={() => addWindow(dayIdx)}
-                      disabled={disabled || dayWindows.length >= 3}
+                      disabled={disabled || atMax}
+                      title={atMax ? 'Max 3 windows per day' : `Add window for ${label}`}
                     >
-                      <Plus size={12} /> Window
+                      <Plus size={12} /> Add
                     </button>
                   </div>
                 );
               })}
             </div>
+            <div className="text-[11.5px] text-fg-subtle mt-2">
+              Times are in 15-minute increments. Windows within a day cannot overlap
+              midnight — to cover late-evening + early-morning hours, add a window on each
+              side.
+            </div>
           </div>
 
           <div className="mb-5">
-            <label className="text-[12.5px] text-fg-muted" htmlFor="bot-schedule-msg">
-              Out-of-hours message
-            </label>
+            <div className="flex items-center justify-between">
+              <label className="text-[12.5px] text-fg-muted" htmlFor="bot-schedule-msg">
+                Out-of-hours message
+              </label>
+              <span
+                className={`text-[11px] mono ${
+                  draft.outOfHoursMessage.length > MESSAGE_MAX
+                    ? 'text-[color:var(--warning)]'
+                    : 'text-fg-subtle'
+                }`}
+              >
+                {draft.outOfHoursMessage.length} / {MESSAGE_MAX}
+              </span>
+            </div>
             <textarea
               id="bot-schedule-msg"
               className="input mt-1"
@@ -301,41 +302,44 @@ export function BotScheduleSection() {
               }}
               disabled={disabled}
             />
-            <div className="hint text-right mono tnum">
-              {draft.outOfHoursMessage.length}/{MESSAGE_MAX}
-            </div>
           </div>
 
-          <div className="mb-2">
-            <div className="text-[12.5px] text-fg-muted mb-2">Out-of-hours behavior</div>
-            <div className="space-y-2">
-              {BEHAVIORS.map((b) => (
-                <label
-                  key={b.id}
-                  className="flex items-start gap-2 p-3 rounded-md border border-line cursor-pointer hover:bg-bg-sunken"
-                  style={
-                    draft.outOfHoursBehavior === b.id
-                      ? { borderColor: 'var(--accent)', background: 'var(--accent-weak)' }
-                      : undefined
-                  }
-                >
-                  <input
-                    type="radio"
-                    className="mt-1"
-                    name="out-of-hours-behavior"
-                    checked={draft.outOfHoursBehavior === b.id}
-                    onChange={() => {
-                      setDraft((d) => ({ ...d, outOfHoursBehavior: b.id }));
-                      setIsDirty(true);
-                    }}
-                    disabled={disabled}
-                  />
-                  <div className="flex-1 min-w-0">
-                    <div className="text-[13.5px] font-medium text-fg">{b.label}</div>
-                    <div className="text-[12.5px] text-fg-muted">{b.description}</div>
-                  </div>
-                </label>
-              ))}
+          <div>
+            <label className="text-[12.5px] text-fg-muted">Out-of-hours behavior</label>
+            <div className="mt-2 space-y-2">
+              {BEHAVIORS.map((b) => {
+                const selected = draft.outOfHoursBehavior === b.id;
+                return (
+                  <label
+                    key={b.id}
+                    className="flex items-start gap-3 p-3 rounded-md border cursor-pointer transition-colors"
+                    style={
+                      selected
+                        ? {
+                            borderColor: 'var(--accent)',
+                            background: 'var(--accent-weak)',
+                          }
+                        : { borderColor: 'var(--line)' }
+                    }
+                  >
+                    <input
+                      type="radio"
+                      className="mt-1 accent-[color:var(--accent)]"
+                      name="out-of-hours-behavior"
+                      checked={selected}
+                      onChange={() => {
+                        setDraft((d) => ({ ...d, outOfHoursBehavior: b.id }));
+                        setIsDirty(true);
+                      }}
+                      disabled={disabled}
+                    />
+                    <div className="flex-1 min-w-0">
+                      <div className="text-[13px] font-medium text-fg">{b.label}</div>
+                      <div className="text-[12.5px] text-fg-muted mt-0.5">{b.description}</div>
+                    </div>
+                  </label>
+                );
+              })}
             </div>
           </div>
         </div>
@@ -363,5 +367,106 @@ export function BotScheduleSection() {
         </button>
       </div>
     </section>
+  );
+}
+
+interface WindowPillProps {
+  window: HourWindow;
+  onChange: (patch: Partial<HourWindow>) => void;
+  onRemove: () => void;
+  error?: string;
+  disabled: boolean;
+}
+
+/**
+ * One editable HH:mm → HH:mm range rendered as a pill-card with two
+ * hour/minute select pairs. Mono typography matches the rest of the
+ * numeric UI in the app.
+ */
+function WindowPill({ window: w, onChange, onRemove, error, disabled }: WindowPillProps) {
+  const start = parseHHmm(w.start);
+  const end = parseHHmm(w.end);
+  const errorStyle: React.CSSProperties | undefined = error
+    ? { borderColor: 'var(--danger)' }
+    : undefined;
+
+  return (
+    <div
+      className="inline-flex items-center gap-1.5 rounded-md border bg-bg-elev px-2 py-1.5"
+      style={errorStyle ?? { borderColor: 'var(--line)' }}
+      title={error}
+    >
+      <TimeSelectPair
+        hour={start.hour}
+        minute={start.minute}
+        onHour={(hour) => onChange({ start: joinHHmm(hour, start.minute) })}
+        onMinute={(minute) => onChange({ start: joinHHmm(start.hour, minute) })}
+        disabled={disabled}
+      />
+      <span className="text-fg-subtle text-[12px] mono">→</span>
+      <TimeSelectPair
+        hour={end.hour}
+        minute={end.minute}
+        onHour={(hour) => onChange({ end: joinHHmm(hour, end.minute) })}
+        onMinute={(minute) => onChange({ end: joinHHmm(end.hour, minute) })}
+        disabled={disabled}
+      />
+      <button
+        type="button"
+        className="ml-0.5 p-1 rounded text-fg-subtle hover:text-[color:var(--danger)] hover:bg-bg-sunken"
+        onClick={onRemove}
+        aria-label="Remove window"
+        disabled={disabled}
+      >
+        <X size={12} />
+      </button>
+    </div>
+  );
+}
+
+interface TimeSelectPairProps {
+  hour: string;
+  minute: string;
+  onHour: (h: string) => void;
+  onMinute: (m: string) => void;
+  disabled: boolean;
+}
+
+/**
+ * Two inline `<select>`s (HH and MM) styled to match the app's `.input`
+ * token — consistent rendering across Chrome/Safari/Firefox and replaces
+ * the native `<input type="time">` OS chrome.
+ */
+function TimeSelectPair({ hour, minute, onHour, onMinute, disabled }: TimeSelectPairProps) {
+  return (
+    <span className="inline-flex items-center">
+      <select
+        className="mono tnum text-[12.5px] bg-transparent border-0 outline-none px-1 py-0.5 rounded hover:bg-bg-sunken focus:bg-bg-sunken cursor-pointer"
+        value={hour}
+        onChange={(e) => onHour(e.target.value)}
+        disabled={disabled}
+        aria-label="Hour"
+      >
+        {HOUR_OPTIONS.map((h) => (
+          <option key={h} value={h}>
+            {h}
+          </option>
+        ))}
+      </select>
+      <span className="text-fg-subtle mono text-[12.5px]">:</span>
+      <select
+        className="mono tnum text-[12.5px] bg-transparent border-0 outline-none px-1 py-0.5 rounded hover:bg-bg-sunken focus:bg-bg-sunken cursor-pointer"
+        value={minute}
+        onChange={(e) => onMinute(e.target.value)}
+        disabled={disabled}
+        aria-label="Minute"
+      >
+        {MINUTE_OPTIONS.map((m) => (
+          <option key={m} value={m}>
+            {m}
+          </option>
+        ))}
+      </select>
+    </span>
   );
 }
