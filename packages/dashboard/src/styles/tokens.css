@@ -288,9 +288,13 @@ html.dark .modal-scrim { background: rgba(0, 0, 0, 0.7); }
 
 .modal-shell {
   position: fixed;
+  /* Vertically + horizontally centered in the viewport. Previously `top: 10vh`
+     anchored the top of the modal 10% down the screen, which left a very
+     visible bottom gap on short modals (Rename / Rotate / Edit / Revoke).
+     Centering distributes whitespace evenly top/bottom. */
   left: 50%;
-  top: 10vh;
-  transform: translateX(-50%);
+  top: 50%;
+  transform: translate(-50%, -50%);
   z-index: 61;
   width: min(640px, 92vw);
   max-height: 82vh;
@@ -307,8 +311,8 @@ html.dark .modal-scrim { background: rgba(0, 0, 0, 0.7); }
 .modal-shell.size-lg { width: min(860px, 94vw); }
 .modal-shell.size-xl { width: min(1040px, 96vw); }
 @keyframes modalIn {
-  from { opacity: 0; transform: translate(-50%, -4px) scale(0.98); }
-  to   { opacity: 1; transform: translate(-50%, 0)    scale(1);    }
+  from { opacity: 0; transform: translate(-50%, calc(-50% - 4px)) scale(0.98); }
+  to   { opacity: 1; transform: translate(-50%, -50%)               scale(1);    }
 }
 
 /* Anchored popovers (AccountMenu) — right-aligned under the trigger. */
