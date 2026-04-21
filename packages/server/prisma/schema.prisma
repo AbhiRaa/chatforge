@@ -35,6 +35,7 @@ model Tenant {
   usage          TenantUsage[]
   products       Product[]
   botSchedule    BotSchedule?
+  memberInvites  MemberInvite[]
 
   @@index([deletedAt])
   @@map("tenants")
@@ -75,6 +76,7 @@ model User {
   tenant         Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   refreshTokens  RefreshToken[]
   passwordResets PasswordReset[]
+  sentInvites    MemberInvite[]  @relation("InvitedBy")
 
   @@unique([email, tenantId])
   @@map("users")
@@ -100,6 +102,28 @@ enum UserRole {
   admin
   member
   viewer
+}
+
+model MemberInvite {
+  id          String    @id @default(uuid())
+  tenantId    String    @map("tenant_id")
+  email       String
+  role        UserRole
+  invitedById String    @map("invited_by_id")
+  tokenHash   String    @unique @map("token_hash")
+  expiresAt   DateTime  @map("expires_at")
+  acceptedAt  DateTime? @map("accepted_at")
+  revokedAt   DateTime? @map("revoked_at")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+
+  tenant    Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  invitedBy User   @relation("InvitedBy", fields: [invitedById], references: [id])
+
+  @@index([tenantId])
+  @@index([tokenHash])
+  @@index([tenantId, email])
+  @@map("member_invites")
 }
 
 model Conversation {
