@@ -1,6 +1,10 @@
 import { Router } from 'express';
 
-import { requireAuth, requireAdminOrAbove } from '../../middleware/index.js';
+import {
+  requireAuth,
+  requireAdminOrAbove,
+  requireViewerOrAbove,
+} from '../../middleware/index.js';
 import { IntegrationController } from './integration.controller.js';
 
 export function createIntegrationRouter(): Router {
@@ -19,7 +23,7 @@ export function createIntegrationRouter(): Router {
     controller.triggerContentSync(req, res).catch(next);
   });
 
-  router.get('/jobs', requireAuth, requireAdminOrAbove, (req, res, next) => {
+  router.get('/jobs', requireAuth, requireViewerOrAbove, (req, res, next) => {
     controller.getJobs(req, res).catch(next);
   });
 

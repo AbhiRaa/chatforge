@@ -3,6 +3,7 @@ import {
   requireAuth,
   requireAdminOrAbove,
   requireOwnerOrAbove,
+  requireViewerOrAbove,
   requireActiveTenant,
 } from '../../middleware/index.js';
 import { AdminController } from './admin.controller.js';
@@ -15,10 +16,11 @@ export function createAdminRouter(): Router {
   const service = new AdminService();
   const controller = new AdminController(service);
 
-  router.use(requireAuth, requireAdminOrAbove);
-  // Every /api/admin/* route is for active tenants only. Restoration /
-  // deletion-status endpoints live under /api/tenants/:id/... to keep this
-  // router uniformly guarded.
+  // Read routes under /api/admin/* are viewer-accessible (owner/admin/viewer);
+  // every write route explicitly carries requireAdminOrAbove or higher so
+  // viewer cannot mutate. Member role is intentionally excluded from admin —
+  // it predates the role-hierarchy rework and has no UI surface.
+  router.use(requireAuth, requireViewerOrAbove);
   router.use(requireActiveTenant);
 
   router.use('/schedulers', createSchedulersRouter());
@@ -52,7 +54,7 @@ export function createAdminRouter(): Router {
     controller.getKnowledgeDocuments(req, res).catch(next);
   });
 
-  router.post('/knowledge', (req, res, next) => {
+  router.post('/knowledge', requireAdminOrAbove, (req, res, next) => {
     controller.addKnowledgeDocument(req, res).catch(next);
   });
 
@@ -60,11 +62,11 @@ export function createAdminRouter(): Router {
     controller.getKnowledgeDocument(req, res).catch(next);
   });
 
-  router.put('/knowledge/:id', (req, res, next) => {
+  router.put('/knowledge/:id', requireAdminOrAbove, (req, res, next) => {
     controller.updateKnowledgeDocument(req, res).catch(next);
   });
 
-  router.delete('/knowledge/:id', (req, res, next) => {
+  router.delete('/knowledge/:id', requireAdminOrAbove, (req, res, next) => {
     controller.deleteKnowledgeDocument(req, res).catch(next);
   });
 
@@ -80,11 +82,11 @@ export function createAdminRouter(): Router {
     controller.listLeadsForReview(req, res).catch(next);
   });
 
-  router.patch('/leads/:id/review', (req, res, next) => {
+  router.patch('/leads/:id/review', requireAdminOrAbove, (req, res, next) => {
     controller.reviewLead(req, res).catch(next);
   });
 
-  router.post('/leads/:id/webhook/retry', (req, res, next) => {
+  router.post('/leads/:id/webhook/retry', requireAdminOrAbove, (req, res, next) => {
     controller.retryLeadWebhook(req, res).catch(next);
   });
 

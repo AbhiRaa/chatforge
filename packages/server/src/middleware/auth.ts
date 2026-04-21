@@ -53,3 +53,6 @@ export const requireRole = (...roles: string[]): RequestHandler => {
 
 export const requireOwnerOrAbove: RequestHandler = requireRole('owner');
 export const requireAdminOrAbove: RequestHandler = requireRole('owner', 'admin');
+// viewer is read-only: allow on GET endpoints alongside admin+owner, reject on
+// writes. Writes must still carry requireAdminOrAbove or higher.
+export const requireViewerOrAbove: RequestHandler = requireRole('owner', 'admin', 'viewer');

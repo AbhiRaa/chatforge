@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { resolveTenant, requireAuth, requireAdminOrAbove } from '../../middleware/index.js';
+import { resolveTenant, requireAuth, requireViewerOrAbove } from '../../middleware/index.js';
 import { AnalyticsController } from './analytics.controller.js';
 import { AnalyticsService } from './analytics.service.js';
 
@@ -12,7 +12,7 @@ export function createAnalyticsRouter(): Router {
     controller.track(req, res).catch(next);
   });
 
-  router.get('/', requireAuth, requireAdminOrAbove, (req, res, next) => {
+  router.get('/', requireAuth, requireViewerOrAbove, (req, res, next) => {
     controller.query(req, res).catch(next);
   });
 

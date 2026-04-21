@@ -8,7 +8,7 @@ vi.mock('../../config/env.js', () => ({
 }));
 
 import jwt from 'jsonwebtoken';
-import { requireAuth, requireRole, requireOwnerOrAbove, requireAdminOrAbove } from '../auth.js';
+import { requireAuth, requireRole, requireOwnerOrAbove, requireAdminOrAbove, requireViewerOrAbove } from '../auth.js';
 
 function createMockReq(authHeader?: string, user?: { userId: string; tenantId: string; role: string }): Request {
   const req = {
@@ -212,6 +212,63 @@ describe('requireAdminOrAbove', () => {
     const res = createMockRes();
 
     requireAdminOrAbove(req, res, next);
+
+    expect(res.status).toHaveBeenCalledWith(403);
+  });
+
+  it('should reject viewer role', () => {
+    const req = createMockReq(undefined, { userId: 'user-1', tenantId: 'tenant-1', role: 'viewer' });
+    const res = createMockRes();
+
+    requireAdminOrAbove(req, res, next);
+
+    expect(res.status).toHaveBeenCalledWith(403);
+  });
+});
+
+describe('requireViewerOrAbove', () => {
+  let next: NextFunction;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    next = vi.fn();
+  });
+
+  it('should allow owner role', () => {
+    const req = createMockReq(undefined, { userId: 'user-1', tenantId: 'tenant-1', role: 'owner' });
+    const res = createMockRes();
+
+    requireViewerOrAbove(req, res, next);
+
+    expect(next).toHaveBeenCalled();
+  });
+
+  it('should allow admin role', () => {
+    const req = createMockReq(undefined, { userId: 'user-1', tenantId: 'tenant-1', role: 'admin' });
+    const res = createMockRes();
+
+    requireViewerOrAbove(req, res, next);
+
+    expect(next).toHaveBeenCalled();
+  });
+
+  it('should allow viewer role', () => {
+    const req = createMockReq(undefined, { userId: 'user-1', tenantId: 'tenant-1', role: 'viewer' });
+    const res = createMockRes();
+
+    requireViewerOrAbove(req, res, next);
+
+    expect(next).toHaveBeenCalled();
+  });
+
+  it('should reject member role', () => {
+    // Member predates the role-hierarchy rework; it has no admin UI surface.
+    // Keeping it rejected documents that viewer is an explicit new tier rather
+    // than "anyone signed in."
+    const req = createMockReq(undefined, { userId: 'user-1', tenantId: 'tenant-1', role: 'member' });
+    const res = createMockRes();
+
+    requireViewerOrAbove(req, res, next);
 
     expect(res.status).toHaveBeenCalledWith(403);
   });

@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { requireAdminOrAbove } from '../../middleware/index.js';
 import { SchedulersController } from './schedulers.controller.js';
 import { SchedulersService } from './schedulers.service.js';
 
@@ -14,15 +15,15 @@ export function createSchedulersRouter(): Router {
     controller.deadLetters(req, res).catch(next);
   });
 
-  router.post('/dead-letters/:leadId/replay', (req, res, next) => {
+  router.post('/dead-letters/:leadId/replay', requireAdminOrAbove, (req, res, next) => {
     controller.replayDeadLetter(req, res).catch(next);
   });
 
-  router.post('/:id/run', (req, res, next) => {
+  router.post('/:id/run', requireAdminOrAbove, (req, res, next) => {
     controller.runNow(req, res).catch(next);
   });
 
-  router.post('/:id/retry-failed', (req, res, next) => {
+  router.post('/:id/retry-failed', requireAdminOrAbove, (req, res, next) => {
     controller.retryFailed(req, res).catch(next);
   });
 
