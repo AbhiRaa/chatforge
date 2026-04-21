@@ -10,6 +10,7 @@ import { AdminController } from './admin.controller.js';
 import { AdminService } from './admin.service.js';
 import { createSchedulersRouter } from '../schedulers/schedulers.router.js';
 import { createBotScheduleRouter } from '../bot-schedule/bot-schedule.router.js';
+import { createMembersRouter } from '../members/members.router.js';
 
 export function createAdminRouter(): Router {
   const router = Router();
@@ -25,6 +26,7 @@ export function createAdminRouter(): Router {
 
   router.use('/schedulers', createSchedulersRouter());
   router.use('/bot-schedule', createBotScheduleRouter());
+  router.use('/members', createMembersRouter());
 
   router.get('/dashboard', (req, res, next) => {
     controller.getDashboardMetrics(req, res).catch(next);
