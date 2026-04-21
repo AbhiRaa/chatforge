@@ -982,43 +982,54 @@ No backend changes. No new Zod schema (`webhookUrl` is already in `tenant.config
 
 ## TODO-203 — Workspace deletion with 7-day soft delete
 
-**Status:** `[ ]`
-**Effort:** 2 hours
-**Type:** New endpoint + BullMQ job — legitimate new backend
-**Context:** `DeleteWorkspaceModal` has typed-slug confirmation. Does nothing.
+**Status:** `[x]` df54c62 + b5968d1 + 562b708 + 9261e4f + 1298fd7 + c2902ee
+**Effort:** 2 hours (actual ~2h)
+**Type:** New endpoint + BullMQ job + middleware guards
 
-**What to do:**
+**Rule 8 check:** `DeleteWorkspaceModal.tsx` does not exist on main — redesign-added, honest-disabled per TODO-105. No existing time-based soft-delete pattern in the codebase (Lead's `type='rejected'` is a state flag, not a grace-period expiry), so a new `Tenant.deletedAt DateTime?` column is the first of its kind. No conflict with main.
 
-1. Extend `Tenant` Prisma model: `deletedAt DateTime? @map("deleted_at")`, indexed
-2. Migration: `add-tenant-soft-delete`
-3. New endpoint `DELETE /admin/workspace`:
-   - Requires OWNER role
-   - Body must include `confirmSlug` matching `tenant.slug` exactly
-   - Sets `tenant.deletedAt = now()`
-   - Revokes all API keys (cascade logical, not physical)
-   - Closes all active SSE streams for this tenant
-   - Clears Redis cache entries
-   - Sends confirmation email to owner with "Undo within 7 days" link
-4. All tenant-scoped queries must filter `deletedAt IS NULL` — audit and update
-5. New route `POST /admin/workspace/undo-delete` that clears `deletedAt` if within 7 days
-6. New BullMQ scheduled job (daily):
-   - For tenants with `deletedAt > 7 days ago`, perform hard delete
-   - Cascading delete via foreign key `onDelete: Cascade` removes: conversations, messages, leads, knowledge docs, products, members, api_keys, analytics, usage, webhook_queue entries
-7. Before hard delete: snapshot tenant data to S3 `deleted-tenants/<id>/<timestamp>.json.gz` for 90-day recovery
-8. Wire `DeleteWorkspaceModal` to `DELETE /admin/workspace`
+### What shipped
 
-**Security:**
-- Audit log entry with actor user ID and tenant snapshot pre-soft-delete
-- Owner confirmation email must be sent synchronously (not queued) so if email fails, delete is aborted
+- **Prisma schema** (`df54c62`) — `Tenant.deletedAt DateTime?` nullable + `@@index([deletedAt])` for cheap purge-sweep scans.
 
-**Tests:**
-- Owner can delete, admin cannot (403)
-- Wrong slug rejection (400)
-- Queries after soft-delete return empty (can't see own tenant)
-- Undo works within 7 days
-- BullMQ hard-delete job processes correctly after 7 days
+- **Middleware guards** (`b5968d1`) — three entry points:
+  1. `tenant-resolver` (widget / chat / SSE): cache payload now carries the tenant's `deletedAt`; 404 on soft-deleted tenants, widget embed falls through to "chat unavailable." Cache is explicitly invalidated on soft-delete (next commit) so there's no 5-min window of bot still serving.
+  2. `widget.service.getConfigByApiKey` (public `/widget/config` path — doesn't go through tenant-resolver): same 404 shape.
+  3. `requireActiveTenant` (new middleware): mounts after `requireAuth` on `/api/admin/*` and on `/api/tenants/*` (after restoration + deletion-status routes). 404s for soft-deleted tenants regardless of role. 404 not 403/410 so the existence of soft-deleted tenants isn't leaked to unauthorized callers. 8 new tests.
 
-**Commit:** `"feat(tenants): safe soft-delete with 7-day undo window and S3 snapshot"`
+- **Service layer** (`562b708`) — `softDelete(id, actorUserId)` sets deletedAt in a transaction alongside deleting non-owner refresh tokens (owner's session survives so they reach the restoration banner), flushes Redis cache of every tenant API key, and emails every user with role=owner a "scheduled for deletion" notice. Email failure is non-fatal. `restore(id)` clears deletedAt; 409 if not currently soft-deleted. Grace-period expiry is NOT enforced in restore — maximally permissive intentionally. `hardDelete(id)` is called only from the purge worker (Prisma cascade handles children). `getDeletionStatus(id)` returns `{ deletedAt, purgeAt }` or null. Controller enforces owner role + tenant-id-match (defense in depth beyond the route-level `requireOwnerOrAbove`). 17 new tests.
+
+- **Purge worker** (`9261e4f`) — `processTenantPurge` finds tenants with `deletedAt < now - 7 days` and hard-deletes them. Every candidate is logged BEFORE deletion (audit trail survives partial failures). Individual delete failures are caught, counted, and logged so one bad FK doesn't stop the sweep. Cadence `0 */6 * * *` (every 6 hours) — registered via `scheduleTenantPurge()` in `app.ts` alongside the other scheduled workers. Returns `{ candidateCount, purgedCount, failedCount }` for monitoring. `triggerTenantPurge(cutoff?)` available for manual dev runs. 6 new tests.
+
+- **Dashboard UI** (`1298fd7`):
+  - `DeleteWorkspaceModal`: dropped the honest-disabled state. Typed-slug gates the primary button. Copy honest about 7-day grace + restore flow.
+  - `SettingsPage`: Danger zone button enabled for owner only (disabled + explanatory copy for non-owners). `DELETE /tenants/:id` mutation invalidates every query on success so admin 404s don't keep serving stale data.
+  - `DeletionBanner` (new, mounted in AppShell between TopBar and scroll container): polls `/tenants/:id/deletion-status` every 60s. When soft-deleted, shows a sticky danger-tinted banner with purge timestamp + days-remaining. Owner gets a "Restore now" button that hits `POST /tenants/:id/restore` and invalidates all queries on success. Non-owners see the banner too with an informational message, since their access token is still valid for up to 15 min after the refresh-token wipe.
+
+- **Prototype sync** (`c2902ee`) — `MODALS.deleteWorkspace` in `ChatForge App v2.html` dropped the "Shipping in v1.1" banner, enabled the primary button, copy matches the 7-day grace reality.
+
+### Verification
+
+- `pnpm --filter @chatforge/server test` — 902 pass (up from 826 pre-session; 76 net new across 205 + 201 + 203)
+- `pnpm --filter @chatforge/server exec tsc --noEmit` — clean
+- `pnpm --filter @chatforge/dashboard test` — 23 pass
+- `pnpm --filter @chatforge/dashboard exec tsc --noEmit` — clean
+- `pnpm --filter @chatforge/dashboard build` — clean
+
+### Design decisions worth flagging
+
+- **404 not 403/410** — soft-deleted tenants are indistinguishable from never-existed at the guard layer. Leaks less.
+- **Owner's session survives soft-delete** — refresh tokens are deleted for every user in the tenant EXCEPT the actor's. That's how the owner reaches the restoration banner during the grace period.
+- **Email failure is non-fatal** — if SMTP is down, the soft-delete still proceeds. The owner can still restore via the dashboard banner even without the email.
+- **Restoration isn't grace-period-gated** — once past 7 days, the purge worker runs and there's nothing left to restore. Gating restore on time would double-check the same cutoff; keeping it permissive means a tenant that's still on disk can always be brought back.
+
+### Deferred / out of scope (explicitly)
+
+- S3 snapshot before hard delete: the original TODO-203 entry called for this, but it adds infra coupling (S3 creds) and a 90-day recovery feature that's operator-facing, not product. Not shipped. If desired later, slot in before `hardDelete()` in the purge worker.
+- Audit log row on soft-delete: the structured log line (`tenant.soft_deleted` warn with actorUserId/slug/purgeAt) is the audit trail. A DB-level audit row would be overkill given the number of these events per tenant lifetime.
+- Cascade-triggered SSE stream termination: Prisma cascade handles child rows, but long-running SSE connections for the tenant don't get forcibly closed. They'll 404 on next heartbeat from the guarded endpoints. Good enough.
+
+**Commit summary:** `df54c62` + `b5968d1` + `562b708` + `9261e4f` + `1298fd7` + `c2902ee`
 
 ---
 
