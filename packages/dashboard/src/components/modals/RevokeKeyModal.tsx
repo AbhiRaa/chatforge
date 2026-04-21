@@ -36,13 +36,7 @@ export function RevokeKeyModal({
   const subtitle = keyPrefix ? `${keyLabel} · ${keyPrefix}…` : keyLabel;
 
   return (
-    <ModalShell
-      open={open}
-      onClose={onClose}
-      size="sm"
-      labelledBy="revoke-key-title"
-      style={{ left: '50%', transform: 'translateX(-50%)' }}
-    >
+    <ModalShell open={open} onClose={onClose} size="sm" labelledBy="revoke-key-title">
       <ModalHeader
         icon={<KeySquare size={16} />}
         kind="danger"
