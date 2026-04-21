@@ -47,6 +47,29 @@ function webhookSourceError(value: string): string | undefined {
   return undefined;
 }
 
+// Lead payloads carry PII; require HTTPS so they never transit in the clear.
+// 2048 is a pragmatic max URL length across servers and browsers; the server's
+// validateOutboundUrl SSRF guard will re-check at dispatch regardless.
+const WEBHOOK_URL_MAX = 2048;
+
+function webhookUrlError(value: string): string | undefined {
+  const trimmed = value.trim();
+  if (trimmed.length === 0) return undefined; // empty clears the URL
+  if (trimmed.length > WEBHOOK_URL_MAX) {
+    return `Must be ${WEBHOOK_URL_MAX} characters or fewer`;
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return 'Enter a valid URL like https://hooks.example.com/chatforge';
+  }
+  if (parsed.protocol !== 'https:') {
+    return 'Webhook URL must start with https:// — lead payloads carry PII';
+  }
+  return undefined;
+}
+
 interface TenantConfigData {
   id: string;
   config: Record<string, unknown>;
@@ -326,6 +349,19 @@ export function IntegrationsPage() {
   }, [currentWebhookSource, webhookSourceDirty]);
   const webhookSourceValidation = webhookSourceError(webhookSource);
 
+  // Webhook URL: controlled input hydrated from tenant.config.webhookUrl.
+  // Empty string disables dispatch (webhook worker short-circuits on !url).
+  const currentWebhookUrl = useMemo(() => {
+    const v = tenant?.config?.['webhookUrl'];
+    return typeof v === 'string' ? v : '';
+  }, [tenant]);
+  const [webhookUrl, setWebhookUrl] = useState<string>('');
+  const [webhookUrlDirty, setWebhookUrlDirty] = useState(false);
+  useEffect(() => {
+    if (!webhookUrlDirty) setWebhookUrl(currentWebhookUrl);
+  }, [currentWebhookUrl, webhookUrlDirty]);
+  const webhookUrlValidation = webhookUrlError(webhookUrl);
+
   const saveMutation = useMutation({
     mutationFn: (data: WooForm) =>
       api.patch(`/tenants/${user?.tenantId}`, {
@@ -394,6 +430,26 @@ export function IntegrationsPage() {
       const msg =
         (err as { response?: { data?: { error?: string } } })?.response?.data?.error ??
         'Failed to save webhook source';
+      toast.error(msg);
+    },
+  });
+
+  const saveWebhookUrlMutation = useMutation({
+    mutationFn: (value: string) =>
+      api.patch(`/tenants/${user?.tenantId}`, {
+        // Empty string disables dispatch; webhook.worker short-circuits when
+        // the URL is falsy. Deep-merge preserves sibling config keys.
+        config: { webhookUrl: value.trim() },
+      }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['tenant', user?.tenantId] });
+      setWebhookUrlDirty(false);
+      toast.success('Webhook URL saved');
+    },
+    onError: (err: unknown) => {
+      const msg =
+        (err as { response?: { data?: { error?: string } } })?.response?.data?.error ??
+        'Failed to save webhook URL';
       toast.error(msg);
     },
   });
@@ -736,6 +792,73 @@ export function IntegrationsPage() {
                 </button>
               </div>
             ))}
+          </div>
+        </section>
+
+        {/* Webhook URL — outbound lead webhook endpoint. Backend dispatch already
+            works (BullMQ worker + SSRF guard + retries + dead-letter); this card
+            is the tenant-facing surface for it. Full integration adapter with
+            events-to-sync and signing secrets ships later in v1.1 via the
+            ConnectIntegrationModal — this stays as the lightweight "paste a URL"
+            affordance. */}
+        <section className="cf-card p-5">
+          <div className="grid grid-cols-1 md:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)] gap-6 md:gap-10">
+            <div>
+              <div className="lbl mb-1">Webhook URL</div>
+              <div className="text-[13px] text-fg-muted">
+                Captured leads (<span className="mono">lead_captured</span> event) are
+                POSTed to this endpoint. Leave blank to disable webhook dispatch.
+              </div>
+            </div>
+            <div>
+              <label className="text-[12.5px] text-fg-muted">Endpoint</label>
+              <input
+                className="input mt-1 mono"
+                type="url"
+                value={webhookUrl}
+                maxLength={WEBHOOK_URL_MAX}
+                placeholder="https://hooks.example.com/chatforge"
+                onChange={(e) => {
+                  setWebhookUrl(e.target.value);
+                  setWebhookUrlDirty(true);
+                }}
+              />
+              {webhookUrlValidation ? (
+                <p className="text-[11.5px] mt-1" style={{ color: 'var(--danger)' }}>
+                  {webhookUrlValidation}
+                </p>
+              ) : (
+                <p className="text-[11.5px] text-fg-subtle mt-1">
+                  Must start with <span className="mono">https://</span>. Max{' '}
+                  {WEBHOOK_URL_MAX.toLocaleString()} chars.
+                </p>
+              )}
+            </div>
+          </div>
+          <div className="mt-5 pt-4 border-t border-line flex justify-end gap-2">
+            <button
+              type="button"
+              className="btn btn-ghost"
+              disabled={!webhookUrlDirty || saveWebhookUrlMutation.isPending}
+              onClick={() => {
+                setWebhookUrl(currentWebhookUrl);
+                setWebhookUrlDirty(false);
+              }}
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={
+                !webhookUrlDirty ||
+                !!webhookUrlValidation ||
+                saveWebhookUrlMutation.isPending
+              }
+              onClick={() => saveWebhookUrlMutation.mutate(webhookUrl)}
+            >
+              {saveWebhookUrlMutation.isPending ? 'Saving…' : 'Save changes'}
+            </button>
           </div>
         </section>
 
