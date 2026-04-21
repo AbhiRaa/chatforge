@@ -1156,7 +1156,7 @@ PAGES.settings = () => `
   ${pageHeader('Admin','Settings','Tenant, account, and workspace preferences')}
   <div class="px-8 py-6 grid grid-cols-12 gap-6">
     <aside class="col-span-12 lg:col-span-3"><ul class="card p-1">
-      ${['Workspace','Account','Bot schedule','Password','Danger zone'].map((l,i)=>`<li><a class="nav-item ${i===0?'is-active':''}" style="margin:0">${l}</a></li>`).join('')}
+      ${['Workspace','Account','Members','Bot schedule','Password','Danger zone'].map((l,i)=>`<li><a class="nav-item ${i===0?'is-active':''}" style="margin:0">${l}</a></li>`).join('')}
     </ul></aside>
     <div class="col-span-12 lg:col-span-9 space-y-4">
       <div class="card p-6">
@@ -1183,6 +1183,45 @@ PAGES.settings = () => `
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
             Sign out
           </button>
+        </div>
+      </div>
+      <!-- Updated 2026-04-22 via TODO-202: live Members section — active users table + pending invites with resend/revoke/role-change. Owner/admin only see the Invite button; admin cannot touch other admins per the role-hierarchy rules. -->
+      <div class="card p-6">
+        <div class="flex items-start justify-between gap-4 mb-5">
+          <div>
+            <div class="lbl">Members</div>
+            <div class="text-[13.5px] mt-1 text-muted">Invite teammates and manage their access to this workspace.</div>
+          </div>
+          <button class="btn btn-ghost" onclick="openModal('invite')">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/><path d="M19 16v6M22 19h-6"/></svg>
+            Invite teammate
+          </button>
+        </div>
+        <div class="text-[11px] uppercase tracking-wider mono text-subtle mb-2">Active · 3</div>
+        <div class="divide-y divide-line rounded-md border border-line mb-5">
+          <div class="flex items-center gap-4 px-4 py-3">
+            <div class="flex-1 min-w-0"><div class="text-[13.5px] font-medium">Avery Chen <span class="text-subtle">· you</span></div><div class="text-[12px] text-muted mono truncate">avery@acme-supply.com</div></div>
+            <span class="chip">owner</span>
+          </div>
+          <div class="flex items-center gap-4 px-4 py-3">
+            <div class="flex-1 min-w-0"><div class="text-[13.5px] font-medium">Sam Rivera</div><div class="text-[12px] text-muted mono truncate">sam@acme-supply.com</div></div>
+            <select class="input text-[12.5px] h-8 py-0" style="width:110px"><option selected>admin</option><option>member</option><option>viewer</option></select>
+            <button class="btn btn-ghost" style="color:var(--danger);border-color:var(--danger)">Remove</button>
+          </div>
+          <div class="flex items-center gap-4 px-4 py-3">
+            <div class="flex-1 min-w-0"><div class="text-[13.5px] font-medium">Jules Okoye</div><div class="text-[12px] text-muted mono truncate">jules@acme-supply.com</div></div>
+            <select class="input text-[12.5px] h-8 py-0" style="width:110px"><option>admin</option><option selected>member</option><option>viewer</option></select>
+            <button class="btn btn-ghost" style="color:var(--danger);border-color:var(--danger)">Remove</button>
+          </div>
+        </div>
+        <div class="text-[11px] uppercase tracking-wider mono text-subtle mb-2">Pending invites · 1</div>
+        <div class="divide-y divide-line rounded-md border border-line">
+          <div class="flex items-center gap-3 px-4 py-3 flex-wrap">
+            <div class="flex-1 min-w-0"><div class="text-[13.5px] font-medium">priya@acme-supply.com</div><div class="text-[11.5px] text-subtle">invited by Avery Chen · expires in 6 days</div></div>
+            <select class="input text-[12.5px] h-8 py-0" style="width:110px"><option>admin</option><option selected>member</option><option>viewer</option></select>
+            <button class="btn btn-ghost">↻ Resend</button>
+            <button class="btn btn-ghost" style="color:var(--danger);border-color:var(--danger)">× Revoke</button>
+          </div>
         </div>
       </div>
       <!-- Updated 2026-04-21 via TODO-205: Bot operating hours (BotSchedule) — tenant-scoped schedule for when the bot answers; out-of-hours behavior is message-only / WhatsApp handoff / lead capture. SchedulersPage is separate (BullMQ observability). Typography + toggle + time-select styling brought in line with WidgetConfig page. -->
@@ -1776,31 +1815,27 @@ MODALS.rejectLead = { size:'modal-sm', render(ctx){
 }};
 
 // ---- 7. Invite teammate (User)
-// Updated 2026-04-20 via TODO-105: honest disabled state until POST /admin/members ships in v1.1 (TODO-202).
+// Updated 2026-04-22 via TODO-202: POST /admin/members/invite is live. One email per invite,
+// admin radio disabled for non-owners, no personal-note field (not in the backend schema).
 MODALS.invite = { render(){
   return modalHead(
     '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/><path d="M19 16v6M22 19h-6"/></svg>',
-    'accent','Invite teammates','They’ll receive an email with a magic link. Expires in 7 days.') + `
+    null,'Invite teammate','They’ll receive an email with a link to set their password. Expires in 7 days.') + `
     <div class="modal-body">
-      <div class="callout accent mb-4"><span>ⓘ</span><div class="flex items-start gap-2 flex-wrap"><span class="chip chip-accent shrink-0">Shipping in v1.1</span><span>Team invites ship in v1.1. You can still draft an invite — the form stays usable so you can preview the flow and tell us which roles to prioritize.</span></div></div>
-      <div class="field"><label>Emails</label>
-        <textarea rows="3" class="input" style="height:auto;padding:10px 12px;font-family:'Geist Mono',monospace;font-size:12.5px" placeholder="one per line…&#10;alex@acme.com&#10;sam@acme.com" autofocus></textarea>
-        <div class="hint">Comma or newline separated · max 20</div>
+      <div class="field"><label>Email address</label>
+        <input type="email" class="input" placeholder="teammate@example.com" autofocus/>
       </div>
       <div class="field"><label>Role</label>
         <div class="space-y-2">
-          <div class="radio-card is-sel" onclick="selectRadio(this,'role','admin')"><div class="dot"></div><div class="flex-1"><div class="text-[13.5px] font-medium">Admin</div><div class="text-[12px] text-muted mt-0.5">Manage billing, integrations, keys, members</div></div></div>
-          <div class="radio-card" onclick="selectRadio(this,'role','member')"><div class="dot"></div><div class="flex-1"><div class="text-[13.5px] font-medium">Member</div><div class="text-[12px] text-muted mt-0.5">Read conversations, manage knowledge, edit widget</div></div></div>
-          <div class="radio-card" onclick="selectRadio(this,'role','viewer')"><div class="dot"></div><div class="flex-1"><div class="text-[13.5px] font-medium">Viewer</div><div class="text-[12px] text-muted mt-0.5">Read-only — analytics, conversations, leads</div></div></div>
+          <div class="radio-card" onclick="selectRadio(this,'role','admin')"><div class="dot"></div><div class="flex-1"><div class="text-[13.5px] font-medium">Admin</div><div class="text-[12px] text-muted mt-0.5">Full access except billing and workspace deletion. Owner-only invite.</div></div></div>
+          <div class="radio-card is-sel" onclick="selectRadio(this,'role','member')"><div class="dot"></div><div class="flex-1"><div class="text-[13.5px] font-medium">Member</div><div class="text-[12px] text-muted mt-0.5">Manage knowledge, leads, and day-to-day operations.</div></div></div>
+          <div class="radio-card" onclick="selectRadio(this,'role','viewer')"><div class="dot"></div><div class="flex-1"><div class="text-[13.5px] font-medium">Viewer</div><div class="text-[12px] text-muted mt-0.5">Read-only access to dashboards and reports.</div></div></div>
         </div>
-      </div>
-      <div class="field"><label>Personal note <span class="text-subtle">· optional</span></label>
-        <textarea rows="2" class="input" style="height:auto;padding:10px 12px" placeholder="Welcome to ChatForge!"></textarea>
       </div>
     </div>
     <div class="modal-foot">
       <button class="btn btn-ghost" onclick="closeModal()">Cancel</button>
-      <button class="btn btn-primary" disabled title="POST /admin/members ships in v1.1" style="opacity:.6;cursor:not-allowed">Send invites</button>
+      <button class="btn btn-primary">Send invite</button>
     </div>`;
 }};
 
