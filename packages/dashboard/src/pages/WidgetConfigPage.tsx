@@ -1036,18 +1036,16 @@ function WidgetPreview({
           : 'yourbrand.com/cart'}
       </div>
 
-      {/* Scene that hosts the proactive popup + widget window. Give the
-          stage a generous min-height so the preview occupies a substantial
-          portion of the right column — matches main's ~520px target and
-          keeps the widget floating from the bottom-right like a real
-          embedded widget. Widget pushed to the bottom via `justify-end`;
-          proactive popup flows above it in the same column. */}
-      <div className="relative p-6 pt-12 flex flex-col items-end justify-end gap-3 min-h-[620px]">
+      {/* Scene that hosts the proactive popup + widget window. `min-h`
+          matches main's ~520px target so the stage is substantial but not
+          overwhelming. Widget pushed to the bottom via `justify-end`;
+          proactive popup flows above it. */}
+      <div className="relative p-6 pt-12 flex flex-col items-end justify-end gap-3 min-h-[520px]">
         {/* Proactive popup — rendered above the widget, right-aligned so the
             visual relationship mirrors the real widget's bottom-right stack. */}
         {proactiveEnabled && form.proactiveTrigger?.message?.trim() && (
           <div
-            className="max-w-[260px] cf-card px-3 py-2 text-[12.5px] text-fg shadow-sm"
+            className="max-w-[240px] cf-card px-3 py-2 text-[12.5px] text-fg shadow-sm"
             style={{ borderRadius }}
           >
             {form.proactiveTrigger.message}
@@ -1056,7 +1054,7 @@ function WidgetPreview({
 
         {/* Widget window */}
         <div
-          className="w-[360px] cf-card overflow-hidden"
+          className="w-[320px] cf-card overflow-hidden"
           style={{
             boxShadow: '0 20px 60px rgba(0,0,0,.12)',
             borderRadius,
