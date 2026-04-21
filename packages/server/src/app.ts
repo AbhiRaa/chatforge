@@ -28,6 +28,10 @@ import { startUsageWorker, scheduleUsageFlush } from './modules/usage/usage.work
 import { startWebhookWorker, setOnDeadHook } from './modules/lead/webhook.worker.js';
 import { webhookDeadAlertHandler } from './modules/lead/webhook-alerting.js';
 import { startLeadDecayWorker, scheduleLeadDecay } from './modules/lead/lead-decay.worker.js';
+import {
+  startTenantPurgeWorker,
+  scheduleTenantPurge,
+} from './modules/tenant/tenant-purge.worker.js';
 
 export function createApp(): { app: Express; logger: pino.Logger; env: Env } {
   const env = parseEnv();
@@ -126,6 +130,11 @@ const server = app.listen(env.PORT, () => {
     startLeadDecayWorker();
     scheduleLeadDecay().catch((err) => {
       logger.error({ error: err }, 'Failed to schedule lead decay job');
+    });
+
+    startTenantPurgeWorker();
+    scheduleTenantPurge().catch((err) => {
+      logger.error({ error: err }, 'Failed to schedule tenant purge job');
     });
   }
 });
