@@ -641,34 +641,19 @@ export function WidgetConfigPage() {
                   Open the widget after a delay with a custom message
                 </div>
               </div>
-              <label className="inline-flex items-center gap-2 cursor-pointer">
-                <input
-                  type="checkbox"
-                  className="sr-only"
-                  checked={proactiveEnabled}
-                  onChange={(e) => {
-                    const enabled = e.target.checked;
-                    setProactiveEnabled(enabled);
-                    if (enabled && !form.proactiveTrigger) {
-                      setForm({
-                        ...form,
-                        proactiveTrigger: { message: '', delayMs: 5000 },
-                      });
-                    }
-                  }}
-                />
-                <span
-                  className={`relative inline-block w-9 h-5 rounded-full transition-colors ${
-                    proactiveEnabled ? 'bg-accent' : 'bg-bg-sunken border border-line'
-                  }`}
-                >
-                  <span
-                    className={`absolute top-0.5 w-4 h-4 rounded-full bg-bg-elev border border-line transition-all ${
-                      proactiveEnabled ? 'left-[18px]' : 'left-0.5'
-                    }`}
-                  />
-                </span>
-              </label>
+              <ToggleSwitch
+                on={proactiveEnabled}
+                ariaLabel="Enable proactive message"
+                onChange={(enabled) => {
+                  setProactiveEnabled(enabled);
+                  if (enabled && !form.proactiveTrigger) {
+                    setForm({
+                      ...form,
+                      proactiveTrigger: { message: '', delayMs: 5000 },
+                    });
+                  }
+                }}
+              />
             </div>
             <div className={proactiveEnabled ? '' : 'opacity-50 pointer-events-none'}>
               <input
@@ -720,30 +705,16 @@ export function WidgetConfigPage() {
                   when the bot hits its limits.
                 </div>
               </div>
-              <label className="inline-flex items-center gap-2 cursor-pointer shrink-0">
-                <input
-                  type="checkbox"
-                  className="sr-only"
-                  checked={handoffEnabled}
-                  onChange={(e) =>
-                    setForm({
-                      ...form,
-                      handoff: { ...(form.handoff ?? {}), enabled: e.target.checked },
-                    })
-                  }
-                />
-                <span
-                  className={`relative inline-block w-9 h-5 rounded-full transition-colors ${
-                    handoffEnabled ? 'bg-accent' : 'bg-bg-sunken border border-line'
-                  }`}
-                >
-                  <span
-                    className={`absolute top-0.5 w-4 h-4 rounded-full bg-bg-elev border border-line transition-all ${
-                      handoffEnabled ? 'left-[18px]' : 'left-0.5'
-                    }`}
-                  />
-                </span>
-              </label>
+              <ToggleSwitch
+                on={handoffEnabled}
+                ariaLabel="Enable WhatsApp handoff"
+                onChange={(enabled) =>
+                  setForm({
+                    ...form,
+                    handoff: { ...(form.handoff ?? {}), enabled },
+                  })
+                }
+              />
             </div>
             <div
               className={`space-y-3 ${handoffEnabled ? '' : 'opacity-50 pointer-events-none'}`}
@@ -845,27 +816,11 @@ export function WidgetConfigPage() {
                   credit ChatForge in your widget.
                 </div>
               </div>
-              <label className="inline-flex items-center gap-2 cursor-pointer shrink-0">
-                <input
-                  type="checkbox"
-                  className="sr-only"
-                  checked={showPoweredBy}
-                  onChange={(e) =>
-                    setForm({ ...form, showPoweredBy: e.target.checked })
-                  }
-                />
-                <span
-                  className={`relative inline-block w-9 h-5 rounded-full transition-colors ${
-                    showPoweredBy ? 'bg-accent' : 'bg-bg-sunken border border-line'
-                  }`}
-                >
-                  <span
-                    className={`absolute top-0.5 w-4 h-4 rounded-full bg-bg-elev border border-line transition-all ${
-                      showPoweredBy ? 'left-[18px]' : 'left-0.5'
-                    }`}
-                  />
-                </span>
-              </label>
+              <ToggleSwitch
+                on={showPoweredBy}
+                ariaLabel="Show Powered by ChatForge attribution"
+                onChange={(enabled) => setForm({ ...form, showPoweredBy: enabled })}
+              />
             </div>
           </section>
 
@@ -943,6 +898,44 @@ export function WidgetConfigPage() {
         confirmLabel="Reset"
       />
     </div>
+  );
+}
+
+/**
+ * Accessible toggle switch rendered as a `<button role="switch">` rather
+ * than a hidden `<input type="checkbox">` + `<label>`. The label pattern
+ * caused the invisible `.sr-only` input to be focused on click and
+ * Chrome's "scroll focused element into view" behavior jumped the
+ * AppShell outlet to the top — making the page look like it flew
+ * upwards every time a user flipped any toggle.
+ */
+function ToggleSwitch({
+  on,
+  onChange,
+  ariaLabel,
+}: {
+  on: boolean;
+  onChange: (next: boolean) => void;
+  ariaLabel: string;
+}) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={on}
+      aria-label={ariaLabel}
+      onClick={() => onChange(!on)}
+      className={`relative inline-block w-9 h-5 rounded-full transition-colors shrink-0 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-offset-bg-elev ${
+        on ? 'bg-accent' : 'bg-bg-sunken border border-line'
+      }`}
+      style={{ ['--tw-ring-color' as string]: 'var(--accent)' } as React.CSSProperties}
+    >
+      <span
+        className={`absolute top-0.5 w-4 h-4 rounded-full bg-bg-elev border border-line transition-all ${
+          on ? 'left-[18px]' : 'left-0.5'
+        }`}
+      />
+    </button>
   );
 }
 
