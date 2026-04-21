@@ -8,6 +8,7 @@ import { ErrorBanner } from '../components/ErrorBanner.js';
 import { ChangePasswordModal } from '../components/modals/ChangePasswordModal.js';
 import { DeleteWorkspaceModal } from '../components/modals/DeleteWorkspaceModal.js';
 import { InviteTeammateModal } from '../components/modals/InviteTeammateModal.js';
+import { BotScheduleSection } from '../components/settings/BotScheduleSection.js';
 import {
   LoadingSkeleton,
   useToast,
@@ -30,6 +31,7 @@ const NAV_ITEMS = [
   { id: 'workspace', label: 'Workspace' },
   { id: 'account', label: 'Account' },
   { id: 'members', label: 'Members' },
+  { id: 'bot-schedule', label: 'Bot schedule' },
   { id: 'password', label: 'Password' },
   { id: 'danger', label: 'Danger zone' },
 ] as const;
@@ -351,6 +353,9 @@ export function SettingsPage() {
               </button>
             </div>
           </section>
+
+          {/* Bot schedule */}
+          <BotScheduleSection />
 
           {/* Password */}
           <section id="settings-password" className="cf-card p-6">
