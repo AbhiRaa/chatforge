@@ -11,6 +11,8 @@ import {
   AlertCircle,
   PauseCircle,
   KeyRound,
+  ShieldCheck,
+  X,
 } from 'lucide-react';
 import { api } from '../api/client.js';
 import {
@@ -34,6 +36,8 @@ interface ApiKeyRecord {
   type: 'publishable' | 'secret';
   keyPrefix: string;
   label: string | null;
+  allowedOrigins: string[];
+  expiresAt: string | null;
   lastUsedAt: string | null;
   createdAt: string;
 }
@@ -43,10 +47,20 @@ interface CreateKeyResponse {
   type: 'publishable' | 'secret';
   keyPrefix: string;
   label: string | null;
+  allowedOrigins: string[];
+  expiresAt: string | null;
   key: string;
 }
 
 type KeyType = 'publishable' | 'secret';
+type ExpiryPreset = 'never' | '30d' | '90d' | '1y';
+
+interface CreateKeyPayload {
+  type: KeyType;
+  label?: string;
+  allowedOrigins: string[];
+  expiry: ExpiryPreset;
+}
 
 interface RevealContext {
   plaintext: string;
@@ -90,6 +104,7 @@ export function ApiKeysPage() {
   const [rotateTarget, setRotateTarget] = useState<ApiKeyRecord | null>(null);
   const [revokeTarget, setRevokeTarget] = useState<ApiKeyRecord | null>(null);
   const [renameTarget, setRenameTarget] = useState<ApiKeyRecord | null>(null);
+  const [editRestrictionsTarget, setEditRestrictionsTarget] = useState<ApiKeyRecord | null>(null);
 
   const {
     data: apiKeys,
@@ -102,19 +117,31 @@ export function ApiKeysPage() {
     queryFn: () => api.get('/admin/api-keys').then((r) => r.data),
   });
 
-  const createMutation = useMutation<CreateKeyResponse, Error, { type: KeyType; label?: string }>(
-    {
-      mutationFn: (body) => api.post('/admin/api-keys', body).then((r) => r.data),
-      onSuccess: (data) => {
-        queryClient.invalidateQueries({ queryKey: ['api-keys'] });
-        setShowCreateModal(false);
-        setReveal({
-          plaintext: data.key,
-          label: data.label,
-        });
-      },
+  const createMutation = useMutation<CreateKeyResponse, Error, CreateKeyPayload>({
+    mutationFn: (body) => api.post('/admin/api-keys', body).then((r) => r.data),
+    onSuccess: (data) => {
+      queryClient.invalidateQueries({ queryKey: ['api-keys'] });
+      setShowCreateModal(false);
+      setReveal({
+        plaintext: data.key,
+        label: data.label,
+      });
     },
-  );
+  });
+
+  const editRestrictionsMutation = useMutation<
+    ApiKeyRecord,
+    Error,
+    { id: string; allowedOrigins?: string[]; expiry?: ExpiryPreset }
+  >({
+    mutationFn: ({ id, ...body }) =>
+      api.patch(`/admin/api-keys/${id}`, body).then((r) => r.data),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['api-keys'] });
+      setEditRestrictionsTarget(null);
+      toast.success('Restrictions updated');
+    },
+  });
 
   const rotateMutation = useMutation<CreateKeyResponse, Error, string>({
     mutationFn: (id) => api.post(`/admin/api-keys/${id}/rotate`).then((r) => r.data),
@@ -220,6 +247,8 @@ export function ApiKeysPage() {
                   <th className="text-left font-normal py-2.5">Key</th>
                   <th className="text-left font-normal py-2.5">Type</th>
                   <th className="text-left font-normal py-2.5">Status</th>
+                  <th className="text-left font-normal py-2.5">Origins</th>
+                  <th className="text-left font-normal py-2.5">Expires</th>
                   <th className="text-right font-normal py-2.5">Last used</th>
                   <th className="text-right font-normal px-5 py-2.5">Actions</th>
                 </tr>
@@ -228,6 +257,7 @@ export function ApiKeysPage() {
                 {apiKeys.map((apiKey) => {
                   const status = keyStatus(apiKey);
                   const type = typeChip(apiKey.type);
+                  const expiry = expiryDisplay(apiKey.expiresAt);
                   return (
                     <tr key={apiKey.id} className="hover:bg-bg-sunken">
                       <td className="px-5 py-3 text-fg">
@@ -248,6 +278,21 @@ export function ApiKeysPage() {
                           {status.label}
                         </span>
                       </td>
+                      <td className="py-3">
+                        <OriginsCell
+                          type={apiKey.type}
+                          origins={apiKey.allowedOrigins}
+                        />
+                      </td>
+                      <td className="py-3">
+                        <span
+                          className={expiry.chip}
+                          title={expiry.tooltip}
+                          style={expiry.style}
+                        >
+                          {expiry.label}
+                        </span>
+                      </td>
                       <td className="py-3 text-right mono tnum text-[11.5px] text-fg-subtle whitespace-nowrap">
                         {apiKey.lastUsedAt ? formatRelative(apiKey.lastUsedAt) : 'Never'}
                       </td>
@@ -259,6 +304,14 @@ export function ApiKeysPage() {
                           >
                             <Pencil size={14} />
                           </IconButton>
+                          {apiKey.type === 'publishable' && (
+                            <IconButton
+                              onClick={() => setEditRestrictionsTarget(apiKey)}
+                              label="Edit restrictions"
+                            >
+                              <ShieldCheck size={14} />
+                            </IconButton>
+                          )}
                           <IconButton
                             onClick={() => setRotateTarget(apiKey)}
                             label="Rotate"
@@ -294,7 +347,12 @@ export function ApiKeysPage() {
           createMutation.reset();
         }}
         onSubmit={(payload) => {
-          createMutation.mutate({ type: payload.type, label: payload.label });
+          createMutation.mutate({
+            type: payload.type,
+            label: payload.label,
+            allowedOrigins: payload.allowedOrigins,
+            expiry: payload.expiry,
+          });
         }}
         loading={createMutation.isPending}
         error={extractErrorMessage(createMutation.error)}
@@ -341,6 +399,23 @@ export function ApiKeysPage() {
         keyLabel={revokeTarget?.label ?? 'Untitled'}
         keyPrefix={revokeTarget?.keyPrefix ?? ''}
         loading={revokeMutation.isPending}
+      />
+
+      <EditRestrictionsModal
+        target={editRestrictionsTarget}
+        onClose={() => {
+          setEditRestrictionsTarget(null);
+          editRestrictionsMutation.reset();
+        }}
+        onSubmit={(body) =>
+          editRestrictionsTarget &&
+          editRestrictionsMutation.mutate({
+            id: editRestrictionsTarget.id,
+            ...body,
+          })
+        }
+        submitting={editRestrictionsMutation.isPending}
+        error={editRestrictionsMutation.error}
       />
     </div>
   );
@@ -542,6 +617,272 @@ function RotateKeyModal({ target, onClose, onConfirm, submitting, error }: Rotat
       )}
     </Modal>
   );
+}
+
+function OriginsCell({ type, origins }: { type: KeyType; origins: string[] }) {
+  if (type === 'secret') {
+    return <span className="text-[11.5px] text-fg-subtle italic">n/a</span>;
+  }
+  if (origins.length === 0) {
+    return (
+      <span className="chip" title="Any origin can use this key">
+        Any origin
+      </span>
+    );
+  }
+  if (origins.length === 1) {
+    return (
+      <span className="mono text-[11.5px] text-fg-muted" title={origins[0]}>
+        {truncateOrigin(origins[0]!)}
+      </span>
+    );
+  }
+  return (
+    <span
+      className="chip"
+      title={origins.join('\n')}
+    >
+      {origins.length} origins
+    </span>
+  );
+}
+
+function truncateOrigin(origin: string): string {
+  if (origin.length <= 28) return origin;
+  return origin.slice(0, 25) + '…';
+}
+
+interface ExpiryDisplay {
+  label: string;
+  chip: string;
+  tooltip?: string;
+  style?: React.CSSProperties;
+}
+
+function expiryDisplay(expiresAt: string | null): ExpiryDisplay {
+  if (!expiresAt) {
+    return { label: 'Never', chip: 'chip', tooltip: 'This key never expires' };
+  }
+  const target = new Date(expiresAt);
+  const diffMs = target.getTime() - Date.now();
+  const days = Math.floor(diffMs / 86_400_000);
+  if (diffMs <= 0) {
+    return {
+      label: 'Expired',
+      chip: 'chip chip-danger',
+      tooltip: `Expired ${formatDate(expiresAt)}`,
+    };
+  }
+  if (days <= 7) {
+    return {
+      label: `in ${Math.max(1, days)}d`,
+      chip: 'chip chip-warn',
+      tooltip: `Expires ${formatDate(expiresAt)}`,
+    };
+  }
+  return {
+    label: `in ${days}d`,
+    chip: 'chip',
+    tooltip: `Expires ${formatDate(expiresAt)}`,
+  };
+}
+
+const EXPIRY_OPTIONS: Array<{ id: ExpiryPreset; label: string }> = [
+  { id: 'never', label: 'Never' },
+  { id: '30d', label: '30 days from now' },
+  { id: '90d', label: '90 days from now' },
+  { id: '1y', label: '1 year from now' },
+];
+
+interface EditRestrictionsModalProps {
+  target: ApiKeyRecord | null;
+  onClose: () => void;
+  onSubmit: (body: { allowedOrigins?: string[]; expiry?: ExpiryPreset }) => void;
+  submitting: boolean;
+  error: Error | null;
+}
+
+function EditRestrictionsModal({
+  target,
+  onClose,
+  onSubmit,
+  submitting,
+  error,
+}: EditRestrictionsModalProps) {
+  const [origins, setOrigins] = useState<string[]>([]);
+  const [draft, setDraft] = useState('');
+  const [expiry, setExpiry] = useState<ExpiryPreset>('never');
+  const [invalidDraft, setInvalidDraft] = useState(false);
+
+  useEffect(() => {
+    if (!target) return;
+    setOrigins(target.allowedOrigins);
+    setDraft('');
+    setInvalidDraft(false);
+    setExpiry('never');
+  }, [target]);
+
+  if (!target) {
+    return <Modal open={false} onClose={onClose} title="Edit restrictions" children={null} />;
+  }
+
+  const commitDraft = () => {
+    const parts = draft
+      .split(/[\n,]/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (parts.length === 0) return;
+    const invalid = parts.filter((p) => !isLikelyOrigin(p));
+    if (invalid.length > 0) {
+      setInvalidDraft(true);
+      return;
+    }
+    setOrigins((existing) => {
+      const merged = new Set([...existing, ...parts]);
+      return Array.from(merged);
+    });
+    setDraft('');
+    setInvalidDraft(false);
+  };
+
+  const removeOrigin = (origin: string) => {
+    setOrigins((existing) => existing.filter((o) => o !== origin));
+  };
+
+  const handleSubmit = () => {
+    onSubmit({ allowedOrigins: origins, expiry });
+  };
+
+  return (
+    <Modal
+      open={!!target}
+      onClose={onClose}
+      title="Edit restrictions"
+      footer={
+        <div className="flex items-center justify-end gap-3">
+          <Button variant="secondary" onClick={onClose} disabled={submitting}>
+            Cancel
+          </Button>
+          <Button onClick={handleSubmit} loading={submitting}>
+            Save
+          </Button>
+        </div>
+      }
+    >
+      <div className="space-y-4">
+        <div className="text-xs text-fg-muted">
+          Key prefix:{' '}
+          <code className="bg-bg-sunken border border-line px-1.5 py-0.5 rounded text-fg mono">
+            {target.keyPrefix}…
+          </code>
+        </div>
+
+        <div className="field">
+          <label htmlFor="origin-draft">Allowed origins</label>
+          <div className="flex flex-wrap items-center gap-1.5 p-2 border border-line rounded-md bg-bg">
+            {origins.map((o) => (
+              <span
+                key={o}
+                className="inline-flex items-center gap-1 mono text-[11.5px] bg-bg-sunken border border-line rounded px-1.5 py-0.5"
+              >
+                <span className="text-fg-muted">{o}</span>
+                <button
+                  type="button"
+                  className="text-fg-subtle hover:text-[color:var(--danger)]"
+                  onClick={() => removeOrigin(o)}
+                  aria-label={`Remove ${o}`}
+                >
+                  <X size={11} />
+                </button>
+              </span>
+            ))}
+            <input
+              id="origin-draft"
+              className="flex-1 min-w-[180px] bg-transparent outline-none mono text-[12px]"
+              placeholder={
+                origins.length === 0
+                  ? 'https://example.com — press Enter to add'
+                  : 'Add another…'
+              }
+              value={draft}
+              onChange={(e) => {
+                setDraft(e.target.value);
+                setInvalidDraft(false);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ',') {
+                  e.preventDefault();
+                  commitDraft();
+                } else if (e.key === 'Backspace' && draft === '' && origins.length > 0) {
+                  setOrigins((existing) => existing.slice(0, -1));
+                }
+              }}
+              onBlur={() => draft.trim() && commitDraft()}
+              onPaste={(e) => {
+                const text = e.clipboardData.getData('text');
+                if (/[\n,]/.test(text)) {
+                  e.preventDefault();
+                  setDraft((d) => d + text);
+                  // Defer commit so state update lands first
+                  setTimeout(commitDraft, 0);
+                }
+              }}
+            />
+          </div>
+          <div className="hint mt-1">
+            {origins.length === 0
+              ? 'Leave empty to allow any origin (current behavior for legacy keys).'
+              : `${origins.length} origin${origins.length === 1 ? '' : 's'} pinned.`}
+          </div>
+          {invalidDraft && (
+            <div className="text-[11.5px] text-[color:var(--danger)] mt-1">
+              Must be an origin like <code className="mono">https://example.com</code> or{' '}
+              <code className="mono">https://*.example.com</code> — no trailing slash, no path.
+            </div>
+          )}
+        </div>
+
+        <div className="field">
+          <label htmlFor="expiry-select">Expiry</label>
+          <select
+            id="expiry-select"
+            className="input"
+            value={expiry}
+            onChange={(e) => setExpiry(e.target.value as ExpiryPreset)}
+          >
+            {EXPIRY_OPTIONS.map((opt) => (
+              <option key={opt.id} value={opt.id}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
+          <div className="hint mt-1">
+            Saving resets the expiry clock from now. Current expiry:{' '}
+            {target.expiresAt ? formatDate(target.expiresAt) : 'Never'}.
+          </div>
+        </div>
+
+        <InlineError error={error} fallback="Failed to update restrictions" />
+      </div>
+    </Modal>
+  );
+}
+
+function isLikelyOrigin(raw: string): boolean {
+  // Mirror the server's isValidOriginPattern at a high level; server has the
+  // authoritative validator (this is just UX feedback before submit).
+  if (!/^https?:\/\//.test(raw)) return false;
+  if (raw.endsWith('/')) return false;
+  if (raw.includes(' ')) return false;
+  const afterScheme = raw.slice(raw.indexOf('://') + 3);
+  if (afterScheme.includes('/') || afterScheme.includes('?') || afterScheme.includes('#')) {
+    return false;
+  }
+  if (afterScheme.startsWith('*.')) {
+    return afterScheme.slice(2).includes('.');
+  }
+  // Non-wildcard host: require dot OR port (matches server rule).
+  return afterScheme.includes('.') || /:\d+$/.test(afterScheme);
 }
 
 function InlineError({ error, fallback }: { error: Error | null; fallback: string }) {
