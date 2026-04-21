@@ -526,16 +526,12 @@ function RenameKeyModal({ target, onClose, onSubmit, submitting, error }: Rename
   const noop = trimmed === currentLabel.trim();
 
   return (
-    <ModalShell open={open} onClose={onClose} size="default" labelledBy="rename-key-title">
+    <ModalShell open={open} onClose={onClose} size="sm" labelledBy="rename-key-title">
       <ModalHeader
         kind={null}
         icon={<Pencil size={16} />}
         title="Rename key"
-        subtitle={
-          target
-            ? `Update the label on ${target.keyPrefix}…`
-            : 'Update the label on this key.'
-        }
+        subtitle={target ? `${target.keyPrefix}…` : undefined}
         titleId="rename-key-title"
       />
       <ModalBody>
@@ -585,8 +581,8 @@ function RotateKeyModal({ target, onClose, onConfirm, submitting, error }: Rotat
         title="Rotate API key"
         subtitle={
           target
-            ? `Generate a new plaintext for ${target.keyPrefix}… and retire the old.`
-            : 'Generate a new plaintext and retire the old.'
+            ? `${target.label ?? 'Untitled'} · ${target.keyPrefix}…`
+            : 'Rotate this key'
         }
         titleId="rotate-key-title"
       />
@@ -785,11 +781,7 @@ function EditRestrictionsModal({
         kind={null}
         icon={<ShieldCheck size={16} />}
         title="Edit restrictions"
-        subtitle={
-          target
-            ? `Configure allowed origins and expiry for ${target.keyPrefix}…`
-            : 'Configure allowed origins and expiry for this key.'
-        }
+        subtitle={target ? `${target.keyPrefix}…` : undefined}
         titleId="edit-restrictions-title"
       />
       <ModalBody>

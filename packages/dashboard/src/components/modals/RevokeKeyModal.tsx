@@ -33,12 +33,10 @@ export function RevokeKeyModal({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
-  const subtitle = keyPrefix
-    ? `Immediately invalidate ${keyLabel} (${keyPrefix}…) everywhere it's used.`
-    : `Immediately invalidate ${keyLabel} everywhere it's used.`;
+  const subtitle = keyPrefix ? `${keyLabel} · ${keyPrefix}…` : keyLabel;
 
   return (
-    <ModalShell open={open} onClose={onClose} size="default" labelledBy="revoke-key-title">
+    <ModalShell open={open} onClose={onClose} size="sm" labelledBy="revoke-key-title">
       <ModalHeader
         icon={<KeySquare size={16} />}
         kind="danger"
