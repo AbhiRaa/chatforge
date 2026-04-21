@@ -1274,10 +1274,37 @@ Three separate placeholder replacements, bundled because they're all "extend exi
 
 ## TODO-301 — Encrypt integration credentials at rest
 
-**Status:** `[ ]`
-**Effort:** 2 hours
+**Status:** `[x]` 2db0048 + eb1de2e + 6c2e4e8 + 3a41b75 (2026-04-21)
+**Effort:** 2 hours (actual ~1.5h)
 **Type:** New security primitive + migration — legitimate new backend
 **Context:** Deferred during the integrations rebuild. Currently `tenant.config.woocommerce.consumerSecret` is plaintext in Postgres.
+
+### Shipped scope (2026-04-21)
+
+- **Library** (`packages/server/src/lib/encryption.ts`): `encrypt` / `decrypt` / `isEncrypted` backed by AES-256-GCM; ciphertext format is base64(iv:12 || authTag:16 || body). Key loaded lazily from `ENCRYPTION_KEY` env var, validated to be exactly 32 decoded bytes. 17 unit tests cover round-trip, tamper detection (body/IV/authTag/length), unicode, empty string, the `isEncrypted` heuristic's false positives, and key-validation failure modes.
+- **Startup fail-fast** (`packages/server/src/config/env.ts`): `ENCRYPTION_KEY` added to `EnvSchema` as required with a `refine()` that checks base64 decodes to 32 bytes. `.env.example` updated. `.env` (gitignored) seeded with a dev key.
+- **Service layer** (`TenantService.update`): inbound `config` patch runs through `encryptIntegrationSecrets` before the deep-merge, encrypting plaintext `woocommerce.consumerSecret` and leaving already-encrypted values alone (idempotent via `isEncrypted`). `consumerKey` stays plaintext per spec. Shopify/HubSpot/Slack/Zendesk fields will plug into the same helper as their schemas land.
+- **Adapter layer** (`WooCommerceAdapter` constructor): decrypts the secret when `isEncrypted` returns true, passes plaintext through otherwise. Backward-compatible during rollout so tenants whose creds haven't been migrated keep working. All WooCommerce call sites funnel through this constructor.
+- **Migration script** (`packages/server/scripts/encrypt-existing-credentials.ts`): iterates `db.tenant.findMany`, rewrites plaintext `woocommerce.consumerSecret` in-place, supports `--dry-run`. Verified against dev DB: 1 tenant (surgicalshoppe) migrated on first run, second run reports `skipped 1 already-encrypted`. Stored secret prefix changed from `cs_` (43 chars) to random base64 (96 chars).
+- **End-to-end proof**: adapter reconstructed from the encrypted DB row decrypts back to the original 43-char plaintext in its Basic auth header (verified locally without hitting the live WooCommerce API per project safety rule).
+
+### What's NOT in scope (explicit deferrals)
+
+- `tenant.apiKey` / `tenant.apiKeyHash` / refresh-token hashes — different credential types (one-way hashes / rotation story), handled separately.
+- Master-key rotation / re-encryption — follow-up TODO if/when the key is rotated.
+- Secrets-manager integration (AWS Secrets Manager / Vault) — overkill for current scale.
+- Pino/log/metric redaction of existing secrets — separate concern, log as follow-up if any plaintext leaks are found.
+- `config.webhookUrl` (tenant lead-delivery destination) — generic tenant-owned URL, not a platform-issued credential. Slack-style token-in-URL enters scope only when `slack.webhookUrl` lands as its own integration (TODO-207).
+
+### Unblocks
+
+- TODO-107b (Brevo API key at rest)
+- TODO-108b (HMAC signing secret at rest)
+- TODO-206 (Shopify admin API token)
+- TODO-207 (HubSpot/Slack/Zendesk tokens)
+- TODO-501 (WhatsApp Business API token + Brevo SMS key)
+
+For each: add the new field to `encryptIntegrationSecrets` in `tenant.service.ts` and decrypt at the adapter/client boundary; extend `rewriteConfig` in the migration script.
 
 **What to do:**
 
