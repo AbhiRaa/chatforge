@@ -289,6 +289,11 @@ export function WidgetConfigPage() {
   const handoffButtonValue = form.handoff?.buttonText ?? '';
   const publishableKey = apiKeys?.find((k) => k.type === 'publishable');
   const mode: DarkMode = form.darkMode ?? 'auto';
+  // Preview light/dark rendering is driven purely by the `darkMode` form
+  // field (same as main). The preview subtree is wrapped in
+  // `.theme-light-scope` so a dark *dashboard* never forces the preview
+  // into its own dark palette — the tenant's choice is the source of truth.
+  const isDark = form.darkMode === 'dark';
 
   return (
     <div className="cf-page">
@@ -884,13 +889,17 @@ export function WidgetConfigPage() {
             sticky's containing block is the grid row (which IS tall because
             of the left column); `self-start` prevents the grid from
             stretching this column to match, so the sticky element can slide
-            with the scroll. If the two classes are nested on different
-            elements, the inner sticky has no room to stick. */}
-        <div className="col-span-12 lg:col-span-5 lg:sticky lg:top-6 lg:self-start">
+            with the scroll. `.theme-light-scope` forces the Tailwind gray
+            tokens to light-mode values inside the preview subtree so the
+            preview always renders on a neutral canvas regardless of the
+            dashboard's own theme — the preview's own light/dark switches
+            are driven by `form.darkMode` via the `isDark` flag. */}
+        <div className="col-span-12 lg:col-span-5 lg:sticky lg:top-6 lg:self-start theme-light-scope">
           <div className="lbl mb-2">Live Preview</div>
           <WidgetPreview
             form={form}
             primaryColor={primaryColor}
+            secondaryColor={secondaryColor}
             fontFamily={fontFamily}
             borderRadius={borderRadius}
             headerName={headerName}
@@ -902,6 +911,7 @@ export function WidgetConfigPage() {
               handoffButtonValue.trim() || DEFAULT_HANDOFF_BUTTON_TEXT
             }
             proactiveEnabled={proactiveEnabled}
+            isDark={isDark}
           />
           <p className="text-[11.5px] text-fg-subtle mt-3 text-center">
             Preview is approximate. Test on a real page for final fidelity.
@@ -999,6 +1009,7 @@ function PreviewAvatar({ url, fallback }: { url?: string; fallback: string }) {
 function WidgetPreview({
   form,
   primaryColor,
+  secondaryColor,
   fontFamily,
   borderRadius,
   headerName,
@@ -1008,9 +1019,11 @@ function WidgetPreview({
   handoffEnabled,
   handoffButtonText,
   proactiveEnabled,
+  isDark,
 }: {
   form: WidgetConfig;
   primaryColor: string;
+  secondaryColor: string;
   fontFamily: string;
   borderRadius: string;
   headerName: string;
@@ -1020,32 +1033,49 @@ function WidgetPreview({
   handoffEnabled: boolean;
   handoffButtonText: string;
   proactiveEnabled: boolean;
+  isDark: boolean;
 }) {
+  // `isDark` reflects the tenant's `darkMode` form choice — NOT the
+  // dashboard's own theme. The enclosing `.theme-light-scope` wrapper
+  // forces the Tailwind gray-* tokens to their light-palette values, so
+  // `bg-gray-100` stays "light host surface" and `bg-gray-800` stays
+  // "dark host surface" no matter what the dashboard itself is doing.
+  // Hex literals (`#374151`, `#f9fafb`) match main's preview exactly so
+  // pixel parity with the pre-redesign branch holds.
+  const welcomeHeading = form.companyName || form.botName || 'Assistant';
+
   return (
     <div
-      className="cf-card overflow-hidden relative"
-      style={{
-        background: 'linear-gradient(180deg, var(--bg-sunken), var(--bg))',
-        fontFamily,
-      }}
+      className={`rounded-xl border overflow-hidden relative transition-colors ${
+        isDark ? 'bg-gray-800 border-gray-700' : 'bg-gray-100 border-gray-200'
+      }`}
+      style={{ fontFamily }}
     >
-      <div className="stripes absolute inset-0 opacity-30" aria-hidden />
-      <div className="absolute top-3 left-3 text-[11px] mono text-fg-subtle z-10">
+      <div
+        className={`absolute top-3 left-3 text-[11px] mono z-10 ${
+          isDark ? 'text-gray-400' : 'text-gray-500'
+        }`}
+      >
         {form.companyName
           ? `${slugForUrl(form.companyName)}.com/cart`
           : 'yourbrand.com/cart'}
       </div>
 
       {/* Scene that hosts the proactive popup + widget window. `min-h`
-          matches main's ~520px target so the stage is substantial but not
-          overwhelming. Widget pushed to the bottom via `justify-end`;
+          matches main's ~520px target so the stage has substantial
+          presence. Widget pushed to the bottom via `justify-end`;
           proactive popup flows above it. */}
       <div className="relative p-6 pt-12 flex flex-col items-end justify-end gap-3 min-h-[520px]">
-        {/* Proactive popup — rendered above the widget, right-aligned so the
-            visual relationship mirrors the real widget's bottom-right stack. */}
+        {/* Proactive popup — rendered above the widget, right-aligned so
+            the visual relationship mirrors the real widget's bottom-right
+            stack. Flips on `isDark` so it reads on either stage. */}
         {proactiveEnabled && form.proactiveTrigger?.message?.trim() && (
           <div
-            className="max-w-[240px] cf-card px-3 py-2 text-[12.5px] text-fg shadow-sm"
+            className={`max-w-[240px] px-3 py-2 text-[12.5px] shadow-sm border ${
+              isDark
+                ? 'bg-gray-900 border-gray-700 text-gray-100'
+                : 'bg-white border-gray-200 text-gray-700'
+            }`}
             style={{ borderRadius }}
           >
             {form.proactiveTrigger.message}
@@ -1054,14 +1084,16 @@ function WidgetPreview({
 
         {/* Widget window */}
         <div
-          className="w-[320px] cf-card overflow-hidden"
+          className={`w-[320px] overflow-hidden border ${
+            isDark ? 'bg-gray-900 border-gray-700' : 'bg-white border-gray-200'
+          }`}
           style={{
             boxShadow: '0 20px 60px rgba(0,0,0,.12)',
             borderRadius,
           }}
         >
           <div
-            className="flex items-center gap-2 p-3 border-b border-line"
+            className="flex items-center gap-2 p-3"
             style={{ background: primaryColor, color: '#fff' }}
           >
             <PreviewAvatar url={form.avatar} fallback={botDisplayName} />
@@ -1085,22 +1117,30 @@ function WidgetPreview({
             </button>
           </div>
           <div
-            className="p-3 space-y-2.5 text-[13px]"
-            style={{ background: 'var(--bg-elev)' }}
+            className={`p-3 space-y-2.5 text-[13px] ${
+              isDark ? 'bg-gray-900' : 'bg-white'
+            }`}
           >
-            {/* Welcome bubble — bound to form.welcomeMessage. */}
-            <div
-              className="max-w-[80%] px-3 py-2 bubble-bot"
-              style={{
-                borderRadius: `${borderRadius} ${borderRadius} ${borderRadius} 4px`,
-              }}
-            >
-              {welcome}
+            {/* Welcome banner — main-style centered heading + muted body
+                paragraph. Bound to form fields so it updates live. */}
+            <div className="text-center py-4 px-2">
+              <div
+                className={`text-base font-semibold mb-2 ${
+                  isDark ? 'text-gray-100' : 'text-gray-900'
+                }`}
+              >
+                {welcomeHeading}
+              </div>
+              <div
+                className={`text-sm ${isDark ? 'text-gray-400' : 'text-gray-500'}`}
+              >
+                {welcome}
+              </div>
             </div>
 
-            {/* Quick actions. */}
+            {/* Quick actions — centered to mirror main's layout. */}
             {(form.quickActions?.length ?? 0) > 0 && (
-              <div className="flex flex-wrap gap-1.5">
+              <div className="flex flex-wrap gap-1.5 justify-center pt-1">
                 {form.quickActions?.slice(0, 3).map((action, i) => (
                   <span
                     key={i}
@@ -1119,7 +1159,7 @@ function WidgetPreview({
 
             {/* Sample user turn. */}
             <div
-              className="max-w-[80%] px-3 py-2 ml-auto text-white"
+              className="max-w-[80%] px-3 py-2 ml-auto text-sm text-white"
               style={{
                 background: primaryColor,
                 borderRadius: `${borderRadius} ${borderRadius} 4px ${borderRadius}`,
@@ -1128,10 +1168,15 @@ function WidgetPreview({
               Hi, I have a question
             </div>
 
-            {/* Sample bot reply — token bubble color so dark mode flips clean. */}
+            {/* Sample bot reply — paints tenant's `secondaryColor` in
+                light mode so the picker actually has a visible effect;
+                hard-wired dark-surface hex in dark mode for contrast. */}
             <div
-              className="max-w-[80%] px-3 py-2 bubble-bot"
+              className={`max-w-[80%] px-3 py-2 text-sm ${
+                isDark ? 'text-gray-100' : 'text-gray-700'
+              }`}
               style={{
+                background: isDark ? '#374151' : secondaryColor,
                 borderRadius: `${borderRadius} ${borderRadius} ${borderRadius} 4px`,
               }}
             >
@@ -1155,9 +1200,15 @@ function WidgetPreview({
               </div>
             )}
           </div>
-          <div className="p-2 border-t border-line flex items-center gap-2">
+          <div
+            className={`p-2 border-t flex items-center gap-2 ${
+              isDark ? 'border-gray-700' : 'border-gray-200'
+            }`}
+          >
             <input
-              className="flex-1 bg-transparent text-[13px] outline-none px-2 text-fg"
+              className={`flex-1 bg-transparent text-[13px] outline-none px-2 ${
+                isDark ? 'text-gray-500' : 'text-gray-400'
+              }`}
               placeholder={`Message ${botDisplayName}…`}
               disabled
             />
@@ -1172,14 +1223,25 @@ function WidgetPreview({
             </button>
           </div>
           {showPoweredBy && (
-            <div className="px-3 py-1.5 border-t border-line text-center text-[10.5px] text-fg-subtle bg-bg-elev">
+            <div
+              className={`px-3 py-1.5 border-t text-center text-[10.5px] ${
+                isDark
+                  ? 'border-gray-700 bg-gray-900 text-gray-500'
+                  : 'border-gray-200 bg-white text-gray-500'
+              }`}
+            >
               Powered by{' '}
-              <span className="text-fg-muted font-medium">ChatForge</span>
+              <span
+                className={`font-medium ${
+                  isDark ? 'text-gray-300' : 'text-gray-700'
+                }`}
+              >
+                ChatForge
+              </span>
             </div>
           )}
         </div>
       </div>
-
     </div>
   );
 }
