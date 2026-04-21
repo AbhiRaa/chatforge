@@ -53,6 +53,13 @@ vi.mock('../../usage/usage.service.js', () => ({
   },
 }));
 
+const mockBotScheduleGet = vi.fn();
+vi.mock('../../bot-schedule/bot-schedule.service.js', () => ({
+  BotScheduleService: class {
+    get = mockBotScheduleGet;
+  },
+}));
+
 const mockLeadCapture = vi.fn().mockResolvedValue({ id: 'lead-1' });
 vi.mock('../../lead/lead.service.js', () => ({
   LeadService: class {
@@ -103,6 +110,8 @@ describe('ChatService', () => {
     // Default: extractor fails → regex fallback runs (preserves pre-Phase-C behavior).
     // Individual tests can override with mockCompleteStructured.mockResolvedValueOnce(...)
     mockCompleteStructured.mockRejectedValue(new Error('extractor disabled in test'));
+    // Default: bot schedule not configured → normal flow.
+    mockBotScheduleGet.mockResolvedValue(null);
   });
 
   describe('sendMessage', () => {
@@ -410,6 +419,177 @@ describe('ChatService', () => {
 
       expect(tokens.join('')).not.toContain('+91-8588855749');
       expect(tokens.join('')).not.toContain('WhatsApp');
+    });
+  });
+
+  describe('bot schedule (out-of-hours)', () => {
+    beforeEach(() => {
+      mockConversationFindFirst.mockResolvedValue(null);
+      mockConversationCreate.mockResolvedValue({
+        id: 'conv-1',
+        tenantId: 'tenant-1',
+        visitorId: 'v-1',
+        metadata: {},
+        startedAt: new Date(),
+        endedAt: null,
+      });
+      mockMessageCreate.mockResolvedValue({ id: 'msg-1' });
+      mockConversationUpdate.mockResolvedValue({});
+      mockMessageFindMany.mockResolvedValue([]);
+      mockBuildContext.mockResolvedValue({ context: 'context', sources: [] });
+      async function* fakeStream() {
+        yield 'normal llm response';
+      }
+      mockChatStream.mockReturnValue(fakeStream());
+    });
+
+    it('short-circuits with the configured out-of-hours message when closed', async () => {
+      // Sat 14:00 IST (Sat 08:30 UTC) — weekend, no windows configured → closed.
+      vi.setSystemTime(new Date('2026-04-18T08:30:00Z'));
+      mockBotScheduleGet.mockResolvedValueOnce({
+        id: 'bs-1',
+        tenantId: 'tenant-1',
+        enabled: true,
+        timezone: 'Asia/Kolkata',
+        hoursOfOperation: [{ day: 1, start: '09:00', end: '18:00' }],
+        outOfHoursMessage: "We're closed — reopens Monday!",
+        outOfHoursBehavior: 'message_only',
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      });
+
+      const result = await service.sendMessageStream(
+        'tenant-1',
+        { message: 'hello', visitorId: 'v-1' },
+        tenantConfig,
+      );
+
+      const tokens: string[] = [];
+      for await (const token of result.stream) {
+        tokens.push(token);
+      }
+
+      expect(tokens.join('')).toContain("We're closed");
+      // LLM was never invoked → no token stream from the provider
+      expect(mockChatStream).not.toHaveBeenCalled();
+      vi.useRealTimers();
+    });
+
+    it('skips the short-circuit when schedule is disabled', async () => {
+      mockBotScheduleGet.mockResolvedValueOnce({
+        id: 'bs-1',
+        tenantId: 'tenant-1',
+        enabled: false,
+        timezone: 'Asia/Kolkata',
+        hoursOfOperation: [],
+        outOfHoursMessage: null,
+        outOfHoursBehavior: 'message_only',
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      });
+
+      const result = await service.sendMessageStream(
+        'tenant-1',
+        { message: 'hi', visitorId: 'v-1' },
+        tenantConfig,
+      );
+
+      const tokens: string[] = [];
+      for await (const token of result.stream) {
+        tokens.push(token);
+      }
+
+      expect(tokens.join('')).toBe('normal llm response');
+      expect(mockChatStream).toHaveBeenCalled();
+    });
+
+    it('skips the short-circuit when currently within hours', async () => {
+      // Wed 14:00 IST = Wed 08:30 UTC, inside 09:00-18:00 window (day 3)
+      vi.setSystemTime(new Date('2026-04-15T08:30:00Z'));
+      mockBotScheduleGet.mockResolvedValueOnce({
+        id: 'bs-1',
+        tenantId: 'tenant-1',
+        enabled: true,
+        timezone: 'Asia/Kolkata',
+        hoursOfOperation: [{ day: 3, start: '09:00', end: '18:00' }],
+        outOfHoursMessage: null,
+        outOfHoursBehavior: 'message_only',
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      });
+
+      const result = await service.sendMessageStream(
+        'tenant-1',
+        { message: 'hi', visitorId: 'v-1' },
+        tenantConfig,
+      );
+
+      const tokens: string[] = [];
+      for await (const token of result.stream) {
+        tokens.push(token);
+      }
+
+      expect(tokens.join('')).toBe('normal llm response');
+      expect(mockChatStream).toHaveBeenCalled();
+      vi.useRealTimers();
+    });
+
+    it('offer_handoff surfaces needsHandoff when tenant handoff is configured', async () => {
+      vi.setSystemTime(new Date('2026-04-18T08:30:00Z'));
+      mockBotScheduleGet.mockResolvedValueOnce({
+        id: 'bs-1',
+        tenantId: 'tenant-1',
+        enabled: true,
+        timezone: 'Asia/Kolkata',
+        hoursOfOperation: [],
+        outOfHoursMessage: null,
+        outOfHoursBehavior: 'offer_handoff',
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      });
+
+      const result = await service.sendMessageStream(
+        'tenant-1',
+        { message: 'hi', visitorId: 'v-1' },
+        {
+          ...tenantConfig,
+          handoff: { enabled: true, whatsappNumber: '+911234567890', message: 'Ping us!' },
+        },
+      );
+
+      expect(result.needsHandoff).toBe(true);
+      vi.useRealTimers();
+    });
+
+    it('capture_lead appends a contact-ask to the out-of-hours message', async () => {
+      vi.setSystemTime(new Date('2026-04-18T08:30:00Z'));
+      mockBotScheduleGet.mockResolvedValueOnce({
+        id: 'bs-1',
+        tenantId: 'tenant-1',
+        enabled: true,
+        timezone: 'Asia/Kolkata',
+        hoursOfOperation: [],
+        outOfHoursMessage: 'Closed for the weekend.',
+        outOfHoursBehavior: 'capture_lead',
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      });
+
+      const result = await service.sendMessageStream(
+        'tenant-1',
+        { message: 'hi', visitorId: 'v-1' },
+        tenantConfig,
+      );
+
+      const tokens: string[] = [];
+      for await (const token of result.stream) {
+        tokens.push(token);
+      }
+
+      const body = tokens.join('');
+      expect(body).toContain('Closed for the weekend.');
+      expect(body.toLowerCase()).toMatch(/email|phone/);
+      vi.useRealTimers();
     });
   });
 

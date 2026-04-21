@@ -13,6 +13,8 @@ import {
 import type { ProductSearchResult } from './productSearch.service.js';
 import type { SendMessageInput } from './chat.schema.js';
 import { UsageService } from '../usage/usage.service.js';
+import { BotScheduleService } from '../bot-schedule/bot-schedule.service.js';
+import { isWithinHours } from '../bot-schedule/is-within-hours.js';
 import { LeadReducer } from '../lead/lead-reducer.js';
 import { recordMismatches } from '../lead/shadow-extractor.js';
 import {
@@ -740,6 +742,7 @@ export class ChatService {
   private readonly knowledgeService: KnowledgeService;
   private readonly orderTrackingService: OrderTrackingService;
   private readonly usageService: UsageService;
+  private readonly botScheduleService: BotScheduleService;
   private readonly leadReducer: LeadReducer;
   private readonly leadIntelExtractor: LeadIntelExtractor;
   private productSearchService: {
@@ -761,6 +764,7 @@ export class ChatService {
     this.knowledgeService = new KnowledgeService();
     this.orderTrackingService = new OrderTrackingService();
     this.usageService = new UsageService();
+    this.botScheduleService = new BotScheduleService();
     this.leadReducer = new LeadReducer();
     this.leadIntelExtractor = new LeadIntelExtractor(this.llmProvider);
   }
@@ -897,6 +901,16 @@ export class ChatService {
     if (detectHandoffRequest(input.message)) {
       return this.handleHandoff(conversation.id, tenantConfig);
     }
+
+    // Out-of-hours short-circuit. Runs before RAG/LLM so an off-hours message
+    // never spends tokens. `offer_handoff` still consults the tenant's
+    // WhatsApp config; if none is set, falls through to the canned message.
+    const botScheduleResult = await this.applyBotSchedule(
+      tenantId,
+      conversation.id,
+      tenantConfig,
+    );
+    if (botScheduleResult) return botScheduleResult;
 
     // Check for order tracking intent before going to RAG
     if (tenantConfig.orderTracking) {
@@ -1598,6 +1612,88 @@ export class ChatService {
     } catch (err) {
       logger.error({ err, conversationId }, 'Lead capture failed');
     }
+  }
+
+  /**
+   * Load the tenant's bot schedule and, if configured + outside hours, return a
+   * short-circuit stream response per the configured out-of-hours behavior.
+   * Returns null when the schedule is disabled or currently open → caller
+   * proceeds to normal RAG/LLM flow.
+   */
+  private async applyBotSchedule(
+    tenantId: string,
+    conversationId: string,
+    tenantConfig: TenantConfig,
+  ): Promise<SendMessageStreamResult | null> {
+    let schedule;
+    try {
+      schedule = await this.botScheduleService.get(tenantId);
+    } catch (err) {
+      logger.warn({ err, tenantId }, 'Failed to load bot schedule; proceeding as open');
+      return null;
+    }
+    if (!schedule || !schedule.enabled) return null;
+    if (isWithinHours(schedule, new Date())) return null;
+
+    const db = getDatabase();
+    const fallback = "We're currently closed. We'll respond when we're back.";
+    const baseMessage = schedule.outOfHoursMessage?.trim() || fallback;
+
+    if (schedule.outOfHoursBehavior === 'offer_handoff') {
+      const resolvedHandoff = resolveHandoff(tenantConfig);
+      if (resolvedHandoff) {
+        // Persist the canned message; the widget will render the WhatsApp
+        // button off the `needsHandoff: true` done-event flag.
+        const content = `${baseMessage}\n\n${resolvedHandoff.message}`;
+        await db.chatMessage.create({
+          data: {
+            id: generateId(),
+            conversationId,
+            role: 'assistant',
+            content,
+            metadata: { intent: 'out_of_hours_handoff' },
+          },
+        });
+        await db.conversation.update({
+          where: { id: conversationId },
+          data: { metadata: { needsHuman: true, outOfHours: true } },
+        });
+
+        async function* stream(): AsyncIterable<string> {
+          yield content;
+        }
+        return { conversationId, stream: stream(), needsHandoff: true };
+      }
+      // No handoff configured — fall through to message_only path.
+    }
+
+    const leadAsk =
+      schedule.outOfHoursBehavior === 'capture_lead'
+        ? ' If you share your email or phone, we will reach out as soon as we are open.'
+        : '';
+    const content = `${baseMessage}${leadAsk}`;
+
+    await db.chatMessage.create({
+      data: {
+        id: generateId(),
+        conversationId,
+        role: 'assistant',
+        content,
+        metadata: {
+          intent: 'out_of_hours',
+          behavior: schedule.outOfHoursBehavior,
+        },
+      },
+    });
+    await db.conversation.update({
+      where: { id: conversationId },
+      data: { metadata: { outOfHours: true } },
+    });
+
+    async function* stream(): AsyncIterable<string> {
+      yield content;
+    }
+    return { conversationId, stream: stream() };
   }
 
   private async handleHandoff(
