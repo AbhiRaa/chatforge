@@ -100,7 +100,7 @@ export class AuthService {
         email: input.email,
         name: input.name,
         password: hashedPassword,
-        role: role as 'owner' | 'admin' | 'member',
+        role: role as 'owner' | 'admin' | 'member' | 'viewer',
         tenantId: tenant.id,
       },
     });

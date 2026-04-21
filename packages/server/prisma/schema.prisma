@@ -99,6 +99,7 @@ enum UserRole {
   owner
   admin
   member
+  viewer
 }
 
 model Conversation {
