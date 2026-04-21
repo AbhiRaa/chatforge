@@ -94,7 +94,16 @@ function AppShellInner() {
 
       <main className="flex-1 flex flex-col min-w-0">
         <TopBar onOpenMobileSidebar={() => setMobileOpen(true)} />
-        <div className="flex-1 overflow-auto">
+        {/* id + scrollbar-gutter: stable keeps the scrollbar's space
+            reserved even when content doesn't overflow, so modal-open never
+            causes a horizontal layout shift. ModalShell also locks this
+            container (not body) so the right element stops scrolling when
+            modals are active. */}
+        <div
+          id="app-scroll"
+          className="flex-1 overflow-auto"
+          style={{ scrollbarGutter: 'stable' }}
+        >
           <Outlet />
         </div>
       </main>

@@ -31,10 +31,19 @@ export function ModalShell({ open, onClose, size = 'default', labelledBy, childr
 
   useEffect(() => {
     if (!open) return;
-    const prev = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
+    // The app scrolls inside AppShell's `#app-scroll` div, not on body. Lock
+    // that container's overflow while the modal is open — locking body
+    // instead was a no-op here (body never scrolled) and could race with
+    // the inner scrollbar appearing/disappearing mid-animation, which read
+    // as off-center on pages with tall content (e.g. ApiKeysPage). Falling
+    // back to body keeps modals functional on unusual routes that don't
+    // mount inside AppShell (auth pages).
+    const target =
+      document.getElementById('app-scroll') ?? document.body;
+    const prev = target.style.overflow;
+    target.style.overflow = 'hidden';
     return () => {
-      document.body.style.overflow = prev;
+      target.style.overflow = prev;
     };
   }, [open]);
 
