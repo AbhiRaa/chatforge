@@ -269,19 +269,22 @@ model AnalyticsDaily {
 }
 
 model ApiKey {
-  id         String     @id @default(uuid())
-  tenantId   String     @map("tenant_id")
-  type       ApiKeyType
-  keyPrefix  String     @map("key_prefix")
-  keyHash    String     @unique @map("key_hash")
-  label      String?
-  lastUsedAt DateTime?  @map("last_used_at")
-  revokedAt  DateTime?  @map("revoked_at")
-  createdAt  DateTime   @default(now()) @map("created_at")
+  id              String     @id @default(uuid())
+  tenantId        String     @map("tenant_id")
+  type            ApiKeyType
+  keyPrefix       String     @map("key_prefix")
+  keyHash         String     @unique @map("key_hash")
+  label           String?
+  allowedOrigins  String[]   @default([]) @map("allowed_origins")
+  expiresAt       DateTime?  @map("expires_at")
+  lastUsedAt      DateTime?  @map("last_used_at")
+  revokedAt       DateTime?  @map("revoked_at")
+  createdAt       DateTime   @default(now()) @map("created_at")
 
   tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
 
   @@index([tenantId])
+  @@index([expiresAt])
   @@map("api_keys")
 }
 
