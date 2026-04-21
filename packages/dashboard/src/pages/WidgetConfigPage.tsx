@@ -880,32 +880,32 @@ export function WidgetConfigPage() {
         </div>
 
         {/* Right column: live preview.
-            `lg:self-start` is critical — without it the column stretches to
-            match the tall left column and sticky breaks. We let the content
-            size naturally; no fixed heights, no inner overflow scrollers,
-            so the only scrollbar is AppShell's outer outlet. */}
-        <div className="col-span-12 lg:col-span-5 lg:self-start">
-          <div className="lg:sticky lg:top-6">
-            <div className="lbl mb-2">Live Preview</div>
-            <WidgetPreview
-              form={form}
-              primaryColor={primaryColor}
-              fontFamily={fontFamily}
-              borderRadius={borderRadius}
-              headerName={headerName}
-              botDisplayName={botDisplayName}
-              welcome={welcome}
-              showPoweredBy={showPoweredBy}
-              handoffEnabled={handoffEnabled}
-              handoffButtonText={
-                handoffButtonValue.trim() || DEFAULT_HANDOFF_BUTTON_TEXT
-              }
-              proactiveEnabled={proactiveEnabled}
-            />
-            <p className="text-[11.5px] text-fg-subtle mt-3 text-center">
-              Preview is approximate. Test on a real page for final fidelity.
-            </p>
-          </div>
+            `lg:sticky lg:top-6 lg:self-start` must be on the SAME element —
+            sticky's containing block is the grid row (which IS tall because
+            of the left column); `self-start` prevents the grid from
+            stretching this column to match, so the sticky element can slide
+            with the scroll. If the two classes are nested on different
+            elements, the inner sticky has no room to stick. */}
+        <div className="col-span-12 lg:col-span-5 lg:sticky lg:top-6 lg:self-start">
+          <div className="lbl mb-2">Live Preview</div>
+          <WidgetPreview
+            form={form}
+            primaryColor={primaryColor}
+            fontFamily={fontFamily}
+            borderRadius={borderRadius}
+            headerName={headerName}
+            botDisplayName={botDisplayName}
+            welcome={welcome}
+            showPoweredBy={showPoweredBy}
+            handoffEnabled={handoffEnabled}
+            handoffButtonText={
+              handoffButtonValue.trim() || DEFAULT_HANDOFF_BUTTON_TEXT
+            }
+            proactiveEnabled={proactiveEnabled}
+          />
+          <p className="text-[11.5px] text-fg-subtle mt-3 text-center">
+            Preview is approximate. Test on a real page for final fidelity.
+          </p>
         </div>
       </div>
 
