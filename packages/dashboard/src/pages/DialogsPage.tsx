@@ -7,7 +7,6 @@ import { RevealKeyModal } from '../components/modals/RevealKeyModal.js';
 import { RevokeKeyModal } from '../components/modals/RevokeKeyModal.js';
 import { AddDocumentModal } from '../components/modals/AddDocumentModal.js';
 import { ReindexKnowledgeModal } from '../components/modals/ReindexKnowledgeModal.js';
-import { ManualLeadModal } from '../components/modals/ManualLeadModal.js';
 import { ConnectIntegrationModal } from '../components/modals/ConnectIntegrationModal.js';
 import { DisconnectIntegrationModal } from '../components/modals/DisconnectIntegrationModal.js';
 import { EditSchedulerModal } from '../components/modals/EditSchedulerModal.js';
@@ -23,7 +22,6 @@ type ModalId =
   | 'changePassword'
   | 'addDoc'
   | 'reindex'
-  | 'manualLead'
   | 'rejectLead'
   | 'editScheduler'
   | 'exportConvs'
@@ -88,11 +86,6 @@ const GROUPS: ModalGroup[] = [
   {
     title: 'Pipeline',
     tiles: [
-      {
-        id: 'manualLead',
-        name: 'ManualLeadModal',
-        description: 'Create a lead manually outside of chat capture.',
-      },
       {
         id: 'rejectLead',
         name: 'RejectLeadModal',
@@ -220,12 +213,6 @@ export function DialogsPage() {
         onSubmit={() => logSubmit('ReindexKnowledgeModal')}
         docCount={42}
         failedCount={3}
-      />
-
-      <ManualLeadModal
-        open={open === 'manualLead'}
-        onClose={close}
-        onSubmit={() => logSubmit('ManualLeadModal')}
       />
 
       <ConnectIntegrationModal

@@ -11,10 +11,6 @@ import {
   SectionHeader,
   useToast,
 } from '../components/ui/index.js';
-import {
-  ManualLeadModal,
-  type ManualLeadPayload,
-} from '../components/modals/ManualLeadModal.js';
 import { formatNumber } from '../lib/format.js';
 import { useAuth } from '../hooks/use-auth.js';
 import { canWrite } from '../lib/role-helpers.js';
@@ -153,8 +149,6 @@ export function LeadsPage() {
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
   const [retryingId, setRetryingId] = useState<string | null>(null);
-  const [manualLeadOpen, setManualLeadOpen] = useState(false);
-  const [manualLeadError, setManualLeadError] = useState<string | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -198,34 +192,6 @@ export function LeadsPage() {
     onSettled: () => setRetryingId(null),
   });
 
-  const manualLeadMutation = useMutation({
-    mutationFn: (payload: ManualLeadPayload) =>
-      api.post('/chat/leads', {
-        // Only keys CaptureLeadSchema accepts — the rest of the modal
-        // fields (organization, source, priority, notes, fireWebhook)
-        // have no backend field yet and are tracked by a separate TODO.
-        name: payload.name.trim() || undefined,
-        email: payload.email.trim() || undefined,
-        phone: payload.phone.trim() || undefined,
-        interestedProduct: payload.interest.trim() || undefined,
-        type: payload.type,
-      }).then((r) => r.data),
-    onSuccess: () => {
-      toast.success('Lead created');
-      queryClient.invalidateQueries({ queryKey: ['leads'] });
-      setManualLeadOpen(false);
-      setManualLeadError(null);
-    },
-    onError: (err: { response?: { data?: { error?: string; message?: string } }; message?: string }) => {
-      const msg =
-        err?.response?.data?.error ??
-        err?.response?.data?.message ??
-        err?.message ??
-        'Failed to create lead';
-      setManualLeadError(msg);
-    },
-  });
-
   const counts = data?.counts ?? {
     total: 0,
     actionable: 0,
@@ -258,11 +224,6 @@ export function LeadsPage() {
     exportToCsv(rows, 'leads.csv');
   }
 
-  function handleManualLead() {
-    setManualLeadError(null);
-    setManualLeadOpen(true);
-  }
-
   return (
     <div className="cf-page">
       <SectionHeader
@@ -278,9 +239,6 @@ export function LeadsPage() {
               disabled={!data?.leads.length}
             >
               <Download size={14} /> Export CSV
-            </button>
-            <button type="button" className="btn btn-primary" onClick={handleManualLead}>
-              + Manual lead
             </button>
           </>
         }
@@ -522,17 +480,6 @@ export function LeadsPage() {
         </div>
       </div>
 
-      <ManualLeadModal
-        open={manualLeadOpen}
-        onClose={() => {
-          setManualLeadOpen(false);
-          setManualLeadError(null);
-          manualLeadMutation.reset();
-        }}
-        onSubmit={(payload) => manualLeadMutation.mutate(payload)}
-        loading={manualLeadMutation.isPending}
-        error={manualLeadError}
-      />
     </div>
   );
 }
