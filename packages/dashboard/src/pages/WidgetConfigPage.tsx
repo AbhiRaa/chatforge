@@ -287,6 +287,12 @@ export function WidgetConfigPage() {
   const handoffEnabled = form.handoff?.enabled === true;
   const handoffMessageValue = form.handoff?.message ?? '';
   const handoffButtonValue = form.handoff?.buttonText ?? '';
+  // wa.me URL with digits-only number; undefined when no number is set
+  // (button doesn't render). Preview and real widget use identical URL
+  // construction (see packages/widget/src/ui/message-list.ts buildWaUrl).
+  const handoffWaUrl = form.handoff?.whatsappNumber
+    ? `https://wa.me/${form.handoff.whatsappNumber.replace(/[^\d]/g, '')}`
+    : undefined;
   const publishableKey = apiKeys?.find((k) => k.type === 'publishable');
   const mode: DarkMode = form.darkMode ?? 'auto';
   // Preview light/dark rendering is driven purely by the `darkMode` form
@@ -516,6 +522,14 @@ export function WidgetConfigPage() {
                       aria-label={`Use ${c}`}
                     />
                   ))}
+                  <input
+                    type="color"
+                    value={secondaryColor}
+                    onChange={(e) => updateTheme({ secondaryColor: e.target.value })}
+                    className="w-8 h-8 rounded-md border border-line cursor-pointer bg-transparent"
+                    aria-label="Custom secondary color"
+                    title="Custom color"
+                  />
                   <input
                     className="input mono flex-1"
                     value={secondaryColor}
@@ -910,6 +924,7 @@ export function WidgetConfigPage() {
             handoffButtonText={
               handoffButtonValue.trim() || DEFAULT_HANDOFF_BUTTON_TEXT
             }
+            handoffWaUrl={handoffWaUrl}
             proactiveEnabled={proactiveEnabled}
             isDark={isDark}
           />
@@ -1018,6 +1033,7 @@ function WidgetPreview({
   showPoweredBy,
   handoffEnabled,
   handoffButtonText,
+  handoffWaUrl,
   proactiveEnabled,
   isDark,
 }: {
@@ -1032,6 +1048,7 @@ function WidgetPreview({
   showPoweredBy: boolean;
   handoffEnabled: boolean;
   handoffButtonText: string;
+  handoffWaUrl: string | undefined;
   proactiveEnabled: boolean;
   isDark: boolean;
 }) {
@@ -1042,7 +1059,12 @@ function WidgetPreview({
   // "dark host surface" no matter what the dashboard itself is doing.
   // Hex literals (`#374151`, `#f9fafb`) match main's preview exactly so
   // pixel parity with the pre-redesign branch holds.
-  const welcomeHeading = form.companyName || form.botName || 'Assistant';
+  //
+  // Welcome heading order mirrors the real widget: botName > companyName
+  // > generic fallback (see widget/src/ui/chat-window.ts:34 — `botLabel =
+  // botName ?? tenantName`, where tenantName already falls back to the
+  // brand/company name on the server side).
+  const welcomeHeading = form.botName || form.companyName || 'Assistant';
 
   return (
     <div
@@ -1181,20 +1203,27 @@ function WidgetPreview({
               Of course! What can I help with?
             </div>
 
-            {/* Handoff chip when enabled. */}
-            {handoffEnabled && (
+            {/* Handoff button — real <a> so it behaves in the preview the
+                same as in the shipped widget. Clicking opens wa.me in a
+                new tab. Colors kept in sync with `.cf-handoff-button` in
+                `packages/widget/src/styles.ts`. */}
+            {handoffEnabled && handoffWaUrl && (
               <div className="flex">
-                <span
-                  className="text-[11.5px] px-2.5 py-1 rounded-full border inline-flex items-center gap-1"
+                <a
+                  href={handoffWaUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-[12.5px] px-3 py-1.5 rounded-full border inline-flex items-center gap-1.5 font-medium transition-colors"
                   style={{
-                    background: 'var(--success-weak)',
-                    color: 'var(--success)',
-                    borderColor: 'var(--success)',
+                    background: isDark ? 'rgba(27, 127, 74, 0.18)' : '#e7f5ec',
+                    color: isDark ? '#6bd598' : '#1b7f4a',
+                    borderColor: isDark ? '#6bd598' : '#1b7f4a',
+                    textDecoration: 'none',
                   }}
                 >
-                  <MessageSquare size={11} />
+                  <MessageSquare size={12} />
                   {handoffButtonText}
-                </span>
+                </a>
               </div>
             )}
           </div>
