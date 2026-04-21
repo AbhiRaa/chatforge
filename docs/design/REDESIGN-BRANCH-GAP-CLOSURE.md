@@ -543,9 +543,9 @@ If the `WidgetConfig` Prisma model doesn't support these fields, add them. This 
 
 ## TODO-107 — Audit email templates for ChatForge brand leaks
 
-**Status:** `[ ]`
-**Effort:** 2 hours
-**Type:** Backend work required (new template system)
+**Status:** `[x]` 393f902 (audit only — implementation deferred to TODO-107b)
+**Effort:** 2 hours (actual ~1h — audit + decision)
+**Type:** Backend work required (new template system) → deferred per audit
 
 **Problem:**
 Emails sent on behalf of tenants (lead notifications, OOS back-in-stock, password resets sent from tenant-scoped flows) likely have ChatForge branding baked in.
@@ -579,13 +579,26 @@ Yes — template system refactor. Legitimate.
 
 **Commit:** `"feat(white-label): tenant-branded email templates for end-user-facing mail"`
 
+### Audit outcome — 2026-04-21
+
+Scenario **C** (partially implemented). Detailed findings in `docs/design/email-webhook-audit.md`.
+
+- Transport: `packages/server/src/lib/email.ts` — Nodemailer + generic SMTP. Vendor-agnostic today; defaults to `noreply@chatforge.dev` when `SMTP_FROM` is unset. Logs instead of sending when SMTP creds are missing.
+- Bucket A (end-user-facing): **zero email templates implemented.** Lead confirmation, OOS back-in-stock, ingestion replies — all referenced but not wired.
+- Bucket B (admin-facing, stays ChatForge-branded): two working senders — `auth.service.ts` password reset (tenant's own admin user) and `lead/webhook-alerting.ts` dead-letter alert (tenant's own owner). No ChatForge string in either body. No visitor exposure.
+- Prototype: no email templates are rendered in `ChatForge App v2.html` — no prototype sync needed.
+
+**Why the deferral.** Under Ground Rule 4, shipping `EmailConfigSchema` + `resolveEmail(tenant)` + a dashboard Settings card for a feature with zero callers would commit the shape before the first real end-user email template exists and before Brevo's API contract is known. Guaranteed migration when TODO-107b lands. Correct call: close TODO-107 with an explicit deferral, log TODO-107b with full scope.
+
+**Follow-up:** [TODO-107b](#todo-107b--build-brevo-backed-outbound-email-pipeline).
+
 ---
 
 ## TODO-108 — Audit webhook payloads for ChatForge references
 
-**Status:** `[ ]`
-**Effort:** 30 minutes
-**Type:** Audit, likely frontend/payload-shape fixes
+**Status:** `[x]` c8feef9 + 393f902 + 56622ba
+**Effort:** 30 minutes (actual ~90m — included schema + worker wiring + dashboard + tests + audit)
+**Type:** Audit + small server additive fix + dashboard form
 
 **Problem:**
 Webhook payloads sent to tenant's CRM/Slack/webhook URL might include ChatForge-specific field names or meta.
@@ -599,6 +612,26 @@ Webhook payloads sent to tenant's CRM/Slack/webhook URL might include ChatForge-
 5. Headers: `X-ChatForge-Signature` is acceptable (tenant admin sees this, they know it's from ChatForge) — but the payload body itself should be tenant-neutral
 
 **Commit:** `"fix(white-label): webhook payloads use tenant-configured source name"`
+
+### Audit outcome — 2026-04-21
+
+Scenario **D** (fully implemented, payload already brand-clean). Full findings in `docs/design/email-webhook-audit.md`.
+
+- Dispatcher: `packages/server/src/modules/lead/webhook.worker.ts` — BullMQ worker, 3 retries with exponential backoff, SSRF guard, `Idempotency-Key: lead-{id}-{attempt}` header, dead-letter → tenant-owner email alert.
+- Existing payload: `{ event: 'lead_captured', lead: {...} }` — no `source: "chatforge"` field, no ChatForge string in headers or body. Already white-label clean.
+- HMAC signing (`X-ChatForge-Signature`) is not implemented. Not a white-label leak — it's a security feature and belongs in TODO-108b.
+
+### What shipped (2026-04-21)
+
+Three commits on `dashboard-redesign-handoff`:
+
+- [`c8feef9`](../../commit/c8feef9) — `feat(webhook): tenant-configured source name in outbound payloads (TODO-108)`. Adds `IntegrationsConfigSchema.webhookSourceName` (Zod regex `^[a-z0-9][a-z0-9_-]*$`, max 64), `tenant.service.update` validation branch, `resolveWebhookSource(config)` helper (no slug fallback — see audit for rationale), webhook worker joins Lead→Tenant once upfront to resolve the source and feed metrics from the same lookup. Payload spreads `source: <name>` only when configured; backward compat preserved for all existing tenants. Dashboard IntegrationsPage gains a "Webhook payload source" card above the deliveries heatmap.
+- [`393f902`](../../commit/393f902) — `docs(audit): email + webhook white-label audit (TODO-107 + TODO-108)`. The `docs/design/email-webhook-audit.md` deliverable.
+- [`56622ba`](../../commit/56622ba) — `docs(design): sync prototype with webhook payload source card (TODO-108)`. Matches the dashboard card in `ChatForge App v2.html`'s `PAGES.integrations`.
+
+Tests: 8 new resolver unit tests + 4 new webhook-worker tests + 2 new tenant-service tests. Final run: 779 server + 23 dashboard + 74 widget passing.
+
+**Follow-up:** [TODO-108b](#todo-108b--hmac-signing-for-outbound-webhook-payloads).
 
 ---
 
@@ -1352,6 +1385,99 @@ Three separate placeholder replacements, bundled because they're all "extend exi
 
 ---
 
+## TODO-107b — Build Brevo-backed outbound email pipeline
+
+**Status:** `[ ]`
+**Effort:** 4-6 hours
+**Type:** New module — legitimate new backend
+**Discovered:** 2026-04-21 during TODO-107 audit
+**Depends on:** TODO-301 (credential encryption for the Brevo API key)
+**Blocks:** TODO-202 (team invites), TODO-204 (async export), TODO-404 (human reply delivery) — all three need an end-user-capable email pipeline
+
+**Problem:**
+The ChatForge server currently has `packages/server/src/lib/email.ts` — a thin Nodemailer + generic-SMTP wrapper used by exactly two admin-facing callers (password reset, webhook dead-letter alert). There is no `EmailProvider` abstraction, no template engine, no `EmailConfigSchema`, and no end-user-facing email template. Every feature that wants to email a visitor or an invited teammate is blocked on this module existing.
+
+**Vendor choice (decided 2026-04-21):** Brevo (formerly Sendinblue) for both transactional email and SMS. Brevo transactional email API: `https://api.brevo.com/v3/smtp/email`. Auth via single `api-key` header. Free tier 300 emails/day, good sandbox for staging.
+
+**Don't hardcode Brevo.** Build an `EmailProvider` interface (mirror the `LLMProvider` / `PlatformAdapter` pattern already in the codebase). Brevo becomes one implementation. Rationale:
+
+1. **Vendor independence** — Brevo has pricing changes, regional outages, or policy shifts; swapping to AWS SES / Postmark / Resend shouldn't force a rewrite.
+2. **Testing** — a `MockEmailProvider` makes unit + integration tests deterministic (no network, no rate limits).
+3. **Dev vs prod** — dev uses Mailpit (local SMTP trap) via an `SmtpEmailProvider`, staging uses Brevo sandbox, prod uses Brevo live. One env var (`EMAIL_PROVIDER=brevo | smtp | mock`) picks the implementation.
+
+**What to do:**
+
+1. **Interface + implementations** (`packages/server/src/lib/email/`)
+   - `EmailProvider` interface — `sendEmail({ to, from, replyTo?, subject, text, html?, templateName?, templateVars? }): Promise<{ messageId: string }>`.
+   - `BrevoEmailProvider` — HTTP POST to the Brevo transactional endpoint, maps the interface to Brevo's payload shape. Retry-on-429 with exponential backoff. Per-tenant sender via `sender.email` + `sender.name`. Reply-to header. HTML + text multipart.
+   - `SmtpEmailProvider` — wraps the existing Nodemailer transport so local Mailpit + generic SMTP still work for dev and for tenants who BYO SMTP. Migrates the two existing callers (`auth.service.ts`, `webhook-alerting.ts`) onto the new interface.
+   - `MockEmailProvider` — in-memory inbox for tests. Exposes `getSentEmails()` for assertions.
+   - `createEmailProvider()` factory reads `parseEnv()` and returns the right implementation at startup.
+2. **Template engine** — minimal handlebars-style `{{var}}` substitution is enough for v1.2; don't pull in a full engine if the first three templates don't need logic. Templates live in `packages/server/src/lib/email/templates/<name>.{html,txt}` with a `templateVars` shape typed per template. Reject unknown vars at render time so typos fail fast.
+3. **Tenant config + `resolveEmail` helper** — add `EmailConfigSchema` to `tenant.schema.ts` once Brevo's actual sender-verification flow is known (sender name + sender address must match a verified Brevo sender — may need per-tenant sender setup, may need a ChatForge-owned sending domain with tenant Reply-To). Design the schema to Brevo's reality, not to a guess.
+    ```ts
+    email: {
+      senderName: z.string().min(1).max(100).optional(),
+      senderAddress: z.string().email().optional(),
+      replyTo: z.string().email().optional(),
+      logoUrl: z.string().url().optional(),
+      unsubscribeUrl: z.string().url().optional(),
+      brandColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
+      footerText: z.string().max(500).optional(),
+    }
+    ```
+    `resolveEmail(tenant)` returns the tenant-scoped send config with fallbacks: `senderName → tenant.name`, `senderAddress → a ChatForge-hosted sender`, `footerText → tenant.name` (never "ChatForge").
+4. **First end-user-facing template** — `lead_confirmation.{html,txt}`. Rendered on the existing lead capture path when the lead has an email. Pulls tenant logo + brand color + footer from `resolveEmail(tenant)`.
+5. **Migrate the two existing callers** — `auth.service.ts` password reset + `lead/webhook-alerting.ts` dead-letter alert switch from the old `sendEmail()` helper to the new `EmailProvider`. Both remain admin-facing + ChatForge-branded. The old `lib/email.ts` becomes a thin SmtpEmailProvider implementation and the standalone function is deleted.
+6. **Dashboard Email config UI** — Settings page gains an Email section driven by `EmailConfigSchema`. Live preview of the resolved sender string and the footer. Save via `PATCH /tenants/:id`.
+7. **Env var hygiene** — `EMAIL_PROVIDER` enum, `BREVO_API_KEY` (encrypted at rest once TODO-301 lands), legacy `SMTP_*` vars still work under the `smtp` provider.
+8. **Tests**
+   - Unit tests for each provider (Brevo mocked against a recorded API response).
+   - Integration test: tenant configures email branding → lead capture → `MockEmailProvider` receives email with tenant sender/replyTo/footer.
+   - Golden-set addition if lead confirmation is expected output.
+
+**Verification:**
+- Log in as Acme admin, configure email branding (sender name, logo URL, footer text).
+- Trigger a lead capture on the Acme widget.
+- Receive the lead confirmation email in the Brevo sandbox inbox.
+- Verify headers: `From` = Acme Support, `Reply-To` = support@acme.local, footer = "Acme Support". Zero ChatForge strings in body.
+- Password reset for the Acme admin user still works (SmtpEmailProvider path).
+
+**Commit strategy:** split into at least three commits — (1) interface + providers + migrate old callers, (2) first end-user template + `EmailConfigSchema` + `resolveEmail` + dashboard UI, (3) prototype sync + tracker.
+
+---
+
+## TODO-108b — HMAC signing for outbound webhook payloads
+
+**Status:** `[ ]`
+**Effort:** ~1 hour
+**Type:** Security hardening on an existing dispatcher
+**Discovered:** 2026-04-21 during TODO-108 audit
+**Depends on:** TODO-301 (credential encryption so the signing secret can be stored safely)
+
+**Problem:**
+Outbound webhook receivers today have no way to verify a POST actually came from the tenant's ChatForge instance vs. a third party that guessed or leaked the URL. The original TODO-108 brief called out `X-ChatForge-Signature` as acceptable (admin-facing header, not a white-label leak), but signing was never implemented.
+
+**What to do:**
+
+1. Add `integrations.webhookSigningSecret` to `IntegrationsConfigSchema` (`packages/server/src/modules/tenant/tenant.schema.ts`). String, min 32, max 128. Store encrypted at rest once TODO-301 lands — until then, flag this TODO as blocked.
+2. Endpoint to generate + rotate the secret: `POST /api/admin/webhook/signing-secret/rotate`. Returns the plaintext once (display-once pattern, same as API keys). Audit log entry on rotate.
+3. In `webhook.worker.ts`, fetch the secret as part of the existing Lead→Tenant lookup (same join that resolves `webhookSourceName` today). If present, compute `X-Webhook-Signature: sha256=<hmac(body, secret)>` and include it in the POST headers. If absent, omit the header — backward compat for existing tenants.
+4. Also include `X-Webhook-Timestamp: <unix_ms>` to let receivers reject replays. HMAC is computed over `${timestamp}.${body}`, not the body alone, so the timestamp is bound into the signature.
+5. Dashboard: Settings → Integrations gains a "Webhook signing secret" card. Shows the secret is configured (with masked preview). Rotate button with a confirmation modal (typed-slug pattern). Copy-to-clipboard on the freshly-rotated value.
+6. Documentation: README snippet showing how a tenant's receiver verifies the signature (Node + Python example). Store under `docs/integrations/webhook-signatures.md`.
+7. Rename the header from the tracker's originally-proposed `X-ChatForge-Signature` to `X-Webhook-Signature` — the webhook payload is already white-label (TODO-108), and a ChatForge-branded header would re-introduce a leak when the tenant shares receiver logs with their own engineers.
+
+**Tests:**
+- Signed delivery round-trip (enqueue → worker signs → mock receiver verifies).
+- Unsigned delivery when no secret is configured (existing tests should pass unchanged).
+- Replay protection: old timestamp outside ±5min window rejected by the sample receiver.
+- Rotation: old secret no longer verifies, new secret does.
+
+**Commit:** `"feat(webhook): HMAC-SHA256 signing for outbound payloads (TODO-108b)"`
+
+---
+
 ## TODO-501 — WhatsApp Business API + Brevo SMS: two-way messaging integration
 
 **Status:** `[ ]` (Backlog — separate feature track, not part of redesign closure)
@@ -1539,22 +1665,24 @@ Total ~6.5 hours. End of week 1: ChatForge has zero lies in its UI and zero Chat
 
 ## Week 2 — Core backend completion
 
-9. **TODO-107** (2h) — email template white-label
-10. **TODO-108** (30m) — webhook payload white-label
+9. **TODO-107** (2h, ~1h actual) — email audit → closed with deferral to TODO-107b; see audit at `docs/design/email-webhook-audit.md`
+10. **TODO-108** (30m, ~90m actual) — webhook payload source name (c8feef9 + 393f902 + 56622ba)
 11. **TODO-201** (2h) — API key origins + expiry
 12. **TODO-203** (2h) — workspace deletion
 13. **TODO-205** (1.5h) — scheduler config
-14. **TODO-301** (2h) — credential encryption
+14. **TODO-301** (2h) — credential encryption — gates both TODO-107b (Brevo API key) and TODO-108b (webhook signing secret)
 
 Total ~10 hours. End of week 2: Every destructive action works safely, core security in place.
 
 ## Week 3 — Complete the broken pipelines
 
-15. **TODO-202** (3h) — team invites
-16. **TODO-204** (2h) — async export
-17. **TODO-208** (2h) — knowledge metrics
-18. **TODO-209** (3h) — analytics/usage/webhook real data
-19. **TODO-303** (2h) — OpenAPI spec
+15. **TODO-107b** (4-6h) — Brevo-backed outbound email pipeline (unblocks team invites, async export, human reply)
+16. **TODO-108b** (1h) — HMAC signing for outbound webhooks
+17. **TODO-202** (3h) — team invites
+18. **TODO-204** (2h) — async export
+19. **TODO-208** (2h) — knowledge metrics
+20. **TODO-209** (3h) — analytics/usage/webhook real data
+21. **TODO-303** (2h) — OpenAPI spec
 
 Total ~12 hours. End of week 3: Dashboard shows real data everywhere, full API documented.
 
