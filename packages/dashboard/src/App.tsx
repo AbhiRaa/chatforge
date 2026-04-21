@@ -22,6 +22,7 @@ import { SchedulersPage } from './pages/SchedulersPage.js';
 import { DialogsPage } from './pages/DialogsPage.js';
 import { ForgotPasswordPage } from './pages/ForgotPasswordPage.js';
 import { ResetPasswordPage } from './pages/ResetPasswordPage.js';
+import { AcceptInvitePage } from './pages/AcceptInvitePage.js';
 import { ToastProvider } from './components/ui/Toast.js';
 import { ThemeProvider } from './hooks/use-theme.js';
 
@@ -46,6 +47,7 @@ export function App() {
             <Route path="/login" element={<LoginPage />} />
             <Route path="/forgot-password" element={<ForgotPasswordPage />} />
             <Route path="/reset-password" element={<ResetPasswordPage />} />
+            <Route path="/accept-invite" element={<AcceptInvitePage />} />
             <Route
               element={
                 <ProtectedRoute>

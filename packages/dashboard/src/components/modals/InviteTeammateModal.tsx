@@ -6,15 +6,13 @@ import {
   ModalBody,
   ModalFooter,
   RadioCard,
-  FeaturePreviewCallout,
 } from '../ui/index.js';
 
 export type InviteRole = 'admin' | 'member' | 'viewer';
 
 export interface InvitePayload {
-  emails: string[];
+  email: string;
   role: InviteRole;
-  note: string;
 }
 
 interface InviteTeammateModalProps {
@@ -23,6 +21,9 @@ interface InviteTeammateModalProps {
   onSubmit: (payload: InvitePayload) => void;
   loading?: boolean;
   error?: string | null;
+  /** When owner isn't the actor, Admin cards get disabled with inline copy.
+   *  Owner is inviter-only for admins per the role-hierarchy rules. */
+  actorRole?: 'owner' | 'admin' | 'member' | 'viewer';
 }
 
 export function InviteTeammateModal({
@@ -31,98 +32,85 @@ export function InviteTeammateModal({
   onSubmit,
   loading = false,
   error = null,
+  actorRole = 'owner',
 }: InviteTeammateModalProps) {
-  const [emails, setEmails] = useState('');
+  const [email, setEmail] = useState('');
   const [role, setRole] = useState<InviteRole>('member');
-  const [note, setNote] = useState('');
 
   useEffect(() => {
     if (!open) {
-      setEmails('');
+      setEmail('');
       setRole('member');
-      setNote('');
     }
   }, [open]);
 
-  const parsedEmails = emails
-    .split(/[,\s\n]+/)
-    .map((e) => e.trim())
-    .filter((e) => /.+@.+\..+/.test(e));
-  // Backend endpoint for team invites (POST /admin/members) ships in v1.1 per
-  // TODO-202. Keep the form usable for demoing / prioritization, but block
-  // submit so no fake success can fire.
-  const canSubmit = false;
+  const trimmed = email.trim();
+  const emailError =
+    trimmed.length === 0
+      ? undefined
+      : /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed)
+        ? undefined
+        : 'Enter a valid email address';
+
+  const canInviteAdmin = actorRole === 'owner';
+  const canSubmit = trimmed.length > 0 && !emailError && !loading;
 
   return (
     <ModalShell open={open} onClose={onClose} size="default" labelledBy="invite-title">
       <ModalHeader
         icon={<UserPlus size={16} />}
         kind={null}
-        title="Invite teammates"
-        subtitle="Add people to this workspace."
+        title="Invite teammate"
+        subtitle="They'll receive an email with a link to set their password."
         titleId="invite-title"
       />
       <ModalBody>
-        <FeaturePreviewCallout>
-          Team invites ship in v1.1. You can still draft an invite — the form
-          stays usable so you can preview the flow and tell us which roles to
-          prioritize.
-        </FeaturePreviewCallout>
         <div className="field">
-          <label htmlFor="invite-emails">Email addresses</label>
-          <textarea
-            id="invite-emails"
+          <label htmlFor="invite-email">Email address</label>
+          <input
+            id="invite-email"
+            type="email"
             className="input"
-            rows={3}
-            value={emails}
-            onChange={(e) => setEmails(e.target.value)}
-            placeholder="one@example.com, two@example.com"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            placeholder="teammate@example.com"
             autoFocus
+            autoComplete="off"
           />
-          <div className="hint mono tnum">
-            {parsedEmails.length} valid email{parsedEmails.length === 1 ? '' : 's'} detected
-          </div>
+          {emailError && (
+            <p className="text-[11.5px] mt-1" style={{ color: 'var(--danger)' }}>
+              {emailError}
+            </p>
+          )}
         </div>
 
         <div className="field">
           <label>Role</label>
           <div className="flex flex-col gap-2">
             <RadioCard
-              selected={role === 'admin'}
-              onClick={() => setRole('admin')}
+              selected={role === 'admin' && canInviteAdmin}
+              onClick={() => canInviteAdmin && setRole('admin')}
               title="Admin"
-              subtitle="Full access including billing and danger zone"
+              subtitle={
+                canInviteAdmin
+                  ? 'Full access except billing and workspace deletion.'
+                  : 'Only the workspace owner can invite new admins.'
+              }
+              disabled={!canInviteAdmin}
             />
             <RadioCard
               selected={role === 'member'}
               onClick={() => setRole('member')}
               title="Member"
-              subtitle="Can manage content, leads, and integrations"
+              subtitle="Manage knowledge, leads, and day-to-day operations."
             />
             <RadioCard
               selected={role === 'viewer'}
               onClick={() => setRole('viewer')}
               title="Viewer"
-              subtitle="Read-only access"
+              subtitle="Read-only access to dashboards and reports."
             />
           </div>
-        </div>
-
-        <div className="field">
-          <label htmlFor="invite-note">
-            Personal note{' '}
-            <span className="text-[11.5px]" style={{ color: 'var(--fg-subtle)' }}>
-              · optional
-            </span>
-          </label>
-          <textarea
-            id="invite-note"
-            className="input"
-            rows={2}
-            value={note}
-            onChange={(e) => setNote(e.target.value)}
-            placeholder="Welcome the team with a short line…"
-          />
         </div>
 
         {error && (
@@ -136,8 +124,8 @@ export function InviteTeammateModal({
         )}
       </ModalBody>
       <ModalFooter
-        primaryLabel="Send invites"
-        onPrimary={() => onSubmit({ emails: parsedEmails, role, note })}
+        primaryLabel="Send invite"
+        onPrimary={() => onSubmit({ email: trimmed, role })}
         onCancel={onClose}
         primaryDisabled={!canSubmit}
         primaryLoading={loading}

@@ -1,14 +1,15 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { AlertCircle, LogOut, UserPlus } from 'lucide-react';
+import { AlertCircle, LogOut } from 'lucide-react';
 import { api } from '../api/client.js';
 import { useAuth } from '../hooks/use-auth.js';
 import { ErrorBanner } from '../components/ErrorBanner.js';
 import { ChangePasswordModal } from '../components/modals/ChangePasswordModal.js';
 import { DeleteWorkspaceModal } from '../components/modals/DeleteWorkspaceModal.js';
-import { InviteTeammateModal } from '../components/modals/InviteTeammateModal.js';
+import { InviteTeammateModal, type InvitePayload } from '../components/modals/InviteTeammateModal.js';
 import { BotScheduleSection } from '../components/settings/BotScheduleSection.js';
+import { MembersSection } from '../components/settings/MembersSection.js';
 import {
   LoadingSkeleton,
   useToast,
@@ -101,6 +102,16 @@ export function SettingsPage() {
     },
     onError: () => {
       toast.error('Failed to save workspace');
+    },
+  });
+
+  const inviteMutation = useMutation({
+    mutationFn: (payload: InvitePayload) =>
+      api.post('/admin/members/invite', payload).then((r) => r.data),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['members'] });
+      toast.success('Invite sent');
+      setInviteOpen(false);
     },
   });
 
@@ -354,23 +365,7 @@ export function SettingsPage() {
           </section>
 
           {/* Members */}
-          <section id="settings-members" className="cf-card p-6">
-            <div className="flex items-start justify-between gap-4">
-              <div>
-                <div className="lbl">Members</div>
-                <div className="text-[13.5px] mt-1 text-fg-muted">
-                  Invite teammates to collaborate on this workspace.
-                </div>
-              </div>
-              <button
-                type="button"
-                className="btn btn-ghost"
-                onClick={() => setInviteOpen(true)}
-              >
-                <UserPlus size={14} /> Invite teammates
-              </button>
-            </div>
-          </section>
+          <MembersSection onInvite={() => setInviteOpen(true)} />
 
           {/* Bot schedule */}
           <BotScheduleSection />
@@ -478,15 +473,22 @@ export function SettingsPage() {
       <InviteTeammateModal
         open={inviteOpen}
         onClose={() => setInviteOpen(false)}
-        onSubmit={(payload) => {
-          toast.success(
-            `Queued ${payload.emails.length} invite${payload.emails.length === 1 ? '' : 's'} · feature coming soon.`,
-          );
-          setInviteOpen(false);
-        }}
+        loading={inviteMutation.isPending}
+        error={inviteErrorMessage(inviteMutation.error)}
+        actorRole={role as 'owner' | 'admin' | 'member' | 'viewer'}
+        onSubmit={(payload) => inviteMutation.mutate(payload)}
       />
     </div>
   );
+}
+
+function inviteErrorMessage(err: unknown): string | null {
+  if (!err) return null;
+  const msg =
+    (err as { response?: { data?: { error?: string } } })?.response?.data?.error ??
+    (err as Error)?.message ??
+    'Failed to send invite';
+  return msg;
 }
 
 function SaveErrorBanner({ error }: { error: unknown }) {

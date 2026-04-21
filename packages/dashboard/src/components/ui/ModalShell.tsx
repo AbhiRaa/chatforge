@@ -158,15 +158,25 @@ interface RadioCardProps {
   title: string;
   subtitle?: string;
   chip?: ReactNode;
+  disabled?: boolean;
 }
 
-export function RadioCard({ selected, onClick, title, subtitle, chip }: RadioCardProps) {
+export function RadioCard({
+  selected,
+  onClick,
+  title,
+  subtitle,
+  chip,
+  disabled = false,
+}: RadioCardProps) {
   return (
     <button
       type="button"
       onClick={onClick}
+      disabled={disabled}
       className={`radio-card ${selected ? 'is-sel' : ''}`.trim()}
       aria-pressed={selected}
+      style={disabled ? { opacity: 0.55, cursor: 'not-allowed' } : undefined}
     >
       <span className="dot" aria-hidden />
       <div className="min-w-0 flex-1">
