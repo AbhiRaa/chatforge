@@ -8,7 +8,14 @@ vi.mock('../../config/env.js', () => ({
 }));
 
 import jwt from 'jsonwebtoken';
-import { requireAuth, requireRole, requireOwnerOrAbove, requireAdminOrAbove, requireViewerOrAbove } from '../auth.js';
+import {
+  requireAuth,
+  requireRole,
+  requireOwnerOrAbove,
+  requireAdminOrAbove,
+  requireMemberOrAbove,
+  requireViewerOrAbove,
+} from '../auth.js';
 
 function createMockReq(authHeader?: string, user?: { userId: string; tenantId: string; role: string }): Request {
   const req = {
@@ -261,15 +268,69 @@ describe('requireViewerOrAbove', () => {
     expect(next).toHaveBeenCalled();
   });
 
-  it('should reject member role', () => {
-    // Member predates the role-hierarchy rework; it has no admin UI surface.
-    // Keeping it rejected documents that viewer is an explicit new tier rather
-    // than "anyone signed in."
+  it('should allow member role', () => {
     const req = createMockReq(undefined, { userId: 'user-1', tenantId: 'tenant-1', role: 'member' });
     const res = createMockRes();
 
     requireViewerOrAbove(req, res, next);
 
+    expect(next).toHaveBeenCalled();
+  });
+});
+
+describe('requireMemberOrAbove', () => {
+  let next: NextFunction;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    next = vi.fn();
+  });
+
+  it('should allow owner role', () => {
+    const req = createMockReq(undefined, { userId: 'user-1', tenantId: 'tenant-1', role: 'owner' });
+    const res = createMockRes();
+
+    requireMemberOrAbove(req, res, next);
+
+    expect(next).toHaveBeenCalled();
+  });
+
+  it('should allow admin role', () => {
+    const req = createMockReq(undefined, { userId: 'user-1', tenantId: 'tenant-1', role: 'admin' });
+    const res = createMockRes();
+
+    requireMemberOrAbove(req, res, next);
+
+    expect(next).toHaveBeenCalled();
+  });
+
+  it('should allow member role', () => {
+    const req = createMockReq(undefined, { userId: 'user-1', tenantId: 'tenant-1', role: 'member' });
+    const res = createMockRes();
+
+    requireMemberOrAbove(req, res, next);
+
+    expect(next).toHaveBeenCalled();
+  });
+
+  it('should reject viewer role', () => {
+    // viewer is read-only; member is the lowest tier that can mutate.
+    const req = createMockReq(undefined, { userId: 'user-1', tenantId: 'tenant-1', role: 'viewer' });
+    const res = createMockRes();
+
+    requireMemberOrAbove(req, res, next);
+
     expect(res.status).toHaveBeenCalledWith(403);
+    expect(next).not.toHaveBeenCalled();
+  });
+
+  it('should return 401 when req.user is not set', () => {
+    const req = createMockReq();
+    const res = createMockRes();
+
+    requireMemberOrAbove(req, res, next);
+
+    expect(res.status).toHaveBeenCalledWith(401);
+    expect(next).not.toHaveBeenCalled();
   });
 });

@@ -1,5 +1,12 @@
 export { errorHandler } from './error-handler.js';
-export { requireAuth, requireRole, requireOwnerOrAbove, requireAdminOrAbove, requireViewerOrAbove } from './auth.js';
+export {
+  requireAuth,
+  requireRole,
+  requireOwnerOrAbove,
+  requireAdminOrAbove,
+  requireMemberOrAbove,
+  requireViewerOrAbove,
+} from './auth.js';
 export { createRateLimiter } from './rate-limit.js';
 export { resolveTenant } from './tenant-resolver.js';
 export { requireActiveTenant } from './active-tenant.js';

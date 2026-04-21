@@ -51,8 +51,14 @@ export const requireRole = (...roles: string[]): RequestHandler => {
   };
 };
 
+// Role hierarchy: owner > admin > member > viewer.
+// - Owner: workspace ownership (delete, billing, API keys).
+// - Admin: team management + sensitive infra (workspace name/domain, WooCommerce
+//   credentials, API keys).
+// - Member: day-to-day content/config writer (widget config, handoff, bot
+//   schedule, knowledge CRUD, lead review, webhook URL + source name).
+// - Viewer: read-only; mutates nothing.
 export const requireOwnerOrAbove: RequestHandler = requireRole('owner');
 export const requireAdminOrAbove: RequestHandler = requireRole('owner', 'admin');
-// viewer is read-only: allow on GET endpoints alongside admin+owner, reject on
-// writes. Writes must still carry requireAdminOrAbove or higher.
-export const requireViewerOrAbove: RequestHandler = requireRole('owner', 'admin', 'viewer');
+export const requireMemberOrAbove: RequestHandler = requireRole('owner', 'admin', 'member');
+export const requireViewerOrAbove: RequestHandler = requireRole('owner', 'admin', 'member', 'viewer');
