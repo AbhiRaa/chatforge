@@ -994,18 +994,28 @@ PAGES.integrations = () => `
     </section>
     <!-- Updated 2026-04-21 via TODO-108: tenant-configured source name stamped on outbound webhook payloads. See commit c8feef9. -->
     <section class="card p-5">
-      <div class="max-w-xl">
-        <div class="lbl mb-1">Webhook payload source</div>
-        <div class="text-[13px] text-muted">Stamps a <span class="mono">source</span> field onto every outbound lead webhook (<span class="mono">lead_captured</span> event). Pick a short identifier your receiver can switch on — e.g. your brand slug. Leave blank to send payloads without a <span class="mono">source</span> field (current behaviour for new tenants).</div>
-        <div class="mt-4">
+      <div class="grid grid-cols-1 md:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)] gap-6 md:gap-10">
+        <div>
+          <div class="lbl mb-1">Webhook payload source</div>
+          <div class="text-[13px] text-muted">Stamps a <span class="mono">source</span> field onto every outbound lead webhook (<span class="mono">lead_captured</span> event). Pick a short identifier your receiver can switch on — e.g. your brand slug. Leave blank to send payloads without a <span class="mono">source</span> field (current behaviour for new tenants).</div>
+        </div>
+        <div>
           <label class="text-[12.5px] text-muted">Source name</label>
           <input class="input mt-1" value="acme" placeholder="acme" />
           <div class="text-[11.5px] text-subtle mt-1">Lowercase letters, digits, underscore, dash. Max 64 chars.</div>
+          <div class="mt-4">
+            <div class="text-[11px] mono uppercase tracking-wider text-subtle mb-1">Example payload</div>
+            <pre class="mono text-[11.5px] leading-snug rounded-md border border-line p-3 overflow-x-auto" style="background:var(--bg-sunken)">{
+  "event": "lead_captured",
+  "source": "acme",
+  "lead": { "id": "...", "email": "...", ... }
+}</pre>
+          </div>
         </div>
-        <div class="mt-5 flex justify-end gap-2">
-          <button class="btn btn-ghost" disabled>Cancel</button>
-          <button class="btn btn-primary" disabled>Save changes</button>
-        </div>
+      </div>
+      <div class="mt-5 pt-4 border-t border-line flex justify-end gap-2">
+        <button class="btn btn-ghost" disabled>Cancel</button>
+        <button class="btn btn-primary" disabled>Save changes</button>
       </div>
     </section>
     <section class="card p-5">

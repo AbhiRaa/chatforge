@@ -741,16 +741,21 @@ export function IntegrationsPage() {
 
         {/* Webhook payload source name — tenant branding for outbound webhook `source` field. */}
         <section className="cf-card p-5">
-          <div className="max-w-xl">
-            <div className="lbl mb-1">Webhook payload source</div>
-            <div className="text-[13px] text-fg-muted">
-              Stamps a <span className="mono">source</span> field onto every outbound
-              lead webhook (<span className="mono">lead_captured</span> event). Pick a short
-              identifier your receiver can switch on — e.g. your brand slug.
-              Leave blank to send payloads without a <span className="mono">source</span> field
-              (current behaviour for new tenants).
+          <div className="grid grid-cols-1 md:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)] gap-6 md:gap-10">
+            {/* Left column — title + description */}
+            <div>
+              <div className="lbl mb-1">Webhook payload source</div>
+              <div className="text-[13px] text-fg-muted">
+                Stamps a <span className="mono">source</span> field onto every outbound
+                lead webhook (<span className="mono">lead_captured</span> event). Pick a short
+                identifier your receiver can switch on — e.g. your brand slug.
+                Leave blank to send payloads without a <span className="mono">source</span> field
+                (current behaviour for new tenants).
+              </div>
             </div>
-            <div className="mt-4">
+
+            {/* Right column — input + example payload preview */}
+            <div>
               <label className="text-[12.5px] text-fg-muted">Source name</label>
               <input
                 className="input mt-1"
@@ -771,32 +776,51 @@ export function IntegrationsPage() {
                   Lowercase letters, digits, underscore, dash. Max {WEBHOOK_SOURCE_MAX} chars.
                 </p>
               )}
+
+              {/* Live preview of the resulting POST body so the tenant sees exactly what
+                  their receiver will get. Keeps the right column visually weighted. */}
+              <div className="mt-4">
+                <div className="text-[11px] mono uppercase tracking-wider text-fg-subtle mb-1">
+                  Example payload
+                </div>
+                <pre
+                  className="mono text-[11.5px] leading-snug rounded-md border border-line p-3 overflow-x-auto"
+                  style={{ background: 'var(--bg-sunken)' }}
+                >
+{`{
+  "event": "lead_captured",${webhookSource.trim() && !webhookSourceValidation ? `\n  "source": "${webhookSource.trim()}",` : ''}
+  "lead": { "id": "...", "email": "...", ... }
+}`}
+                </pre>
+              </div>
             </div>
-            <div className="mt-5 flex justify-end gap-2">
-              <button
-                type="button"
-                className="btn btn-ghost"
-                disabled={!webhookSourceDirty || saveWebhookSourceMutation.isPending}
-                onClick={() => {
-                  setWebhookSource(currentWebhookSource);
-                  setWebhookSourceDirty(false);
-                }}
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                className="btn btn-primary"
-                disabled={
-                  !webhookSourceDirty ||
-                  !!webhookSourceValidation ||
-                  saveWebhookSourceMutation.isPending
-                }
-                onClick={() => saveWebhookSourceMutation.mutate(webhookSource)}
-              >
-                {saveWebhookSourceMutation.isPending ? 'Saving…' : 'Save changes'}
-              </button>
-            </div>
+          </div>
+
+          {/* Footer action row — spans the full card width, right-aligned. */}
+          <div className="mt-5 pt-4 border-t border-line flex justify-end gap-2">
+            <button
+              type="button"
+              className="btn btn-ghost"
+              disabled={!webhookSourceDirty || saveWebhookSourceMutation.isPending}
+              onClick={() => {
+                setWebhookSource(currentWebhookSource);
+                setWebhookSourceDirty(false);
+              }}
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={
+                !webhookSourceDirty ||
+                !!webhookSourceValidation ||
+                saveWebhookSourceMutation.isPending
+              }
+              onClick={() => saveWebhookSourceMutation.mutate(webhookSource)}
+            >
+              {saveWebhookSourceMutation.isPending ? 'Saving…' : 'Save changes'}
+            </button>
           </div>
         </section>
 
