@@ -33,8 +33,25 @@ model Tenant {
   apiKeys        ApiKey[]
   usage          TenantUsage[]
   products       Product[]
+  botSchedule    BotSchedule?
 
   @@map("tenants")
+}
+
+model BotSchedule {
+  id                 String   @id @default(uuid())
+  tenantId           String   @unique @map("tenant_id")
+  enabled            Boolean  @default(false)
+  timezone           String   @default("UTC")
+  hoursOfOperation   Json     @default("[]") @map("hours_of_operation")
+  outOfHoursMessage  String?  @map("out_of_hours_message")
+  outOfHoursBehavior String   @default("message_only") @map("out_of_hours_behavior")
+  createdAt          DateTime @default(now()) @map("created_at")
+  updatedAt          DateTime @updatedAt @map("updated_at")
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@map("bot_schedules")
 }
 
 enum Platform {
