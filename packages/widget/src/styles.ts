@@ -778,6 +778,15 @@ export function getStyles(): string {
   cursor: pointer;
   transition: background var(--cf-transition);
 }
+/* Icon-only variant — rendered when the tenant leaves handoff.buttonText
+   blank. Square pill so the glyph reads as a tappable affordance. */
+.cf-handoff-button.is-icon-only {
+  padding: 0;
+  width: 30px;
+  height: 30px;
+  justify-content: center;
+  gap: 0;
+}
 .cf-handoff-button:hover {
   background: #d4ecdd;
 }

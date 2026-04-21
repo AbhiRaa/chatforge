@@ -162,19 +162,24 @@ export function createMessageList(): {
       handoffEl.remove();
       handoffEl = null;
     }
-    const label = handoff.buttonText?.trim() || 'Chat on WhatsApp';
+    const label = handoff.buttonText?.trim() ?? '';
     const href = buildWaUrl(handoff.whatsappNumber);
 
     const row = document.createElement('div');
     row.className = 'cf-handoff-row';
 
     const link = document.createElement('a');
-    link.className = 'cf-handoff-button';
+    // When the tenant leaves the button text blank we render an
+    // icon-only pill (`is-icon-only` locks square dimensions in CSS).
+    // `aria-label` still carries a human label for screen readers.
+    link.className = label ? 'cf-handoff-button' : 'cf-handoff-button is-icon-only';
     link.href = href;
     link.target = '_blank';
     link.rel = 'noopener noreferrer';
-    link.setAttribute('aria-label', label);
-    link.innerHTML = `${ICON_WHATSAPP}<span>${escapeText(label)}</span>`;
+    link.setAttribute('aria-label', label || 'Chat on WhatsApp');
+    link.innerHTML = label
+      ? `${ICON_WHATSAPP}<span>${escapeText(label)}</span>`
+      : ICON_WHATSAPP;
 
     row.appendChild(link);
     container.insertBefore(row, typing.element);
