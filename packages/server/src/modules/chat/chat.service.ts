@@ -1101,7 +1101,11 @@ export class ChatService {
       // here is merged via fresh-read so it doesn't clobber flags set by any
       // prior background work.
       if (isUncertain && currentFailedAttempts >= 1 && resolvedHandoff) {
-        const handoffMsg = `\n\n${resolvedHandoff.message} (${resolvedHandoff.whatsappNumber})`;
+        // The widget renders a tenant-configured WhatsApp button on the
+        // done-event `needsHandoff: true` flag, so we no longer embed the
+        // raw number in the streamed text — keeps the copy clean and the
+        // number is a click away.
+        const handoffMsg = `\n\n${resolvedHandoff.message}`;
         yield handoffMsg;
 
         try {
@@ -1604,7 +1608,7 @@ export class ChatService {
     const resolved = resolveHandoff(tenantConfig);
 
     const content = resolved
-      ? `${resolved.message} (${resolved.whatsappNumber})\n\n` +
+      ? `${resolved.message}\n\n` +
         `Alternatively, share your email and question here, and our team will get back to you.`
       : `I'll connect you with our team right away. ` +
         `Please share your email and question here, and our team will get back to you.`;

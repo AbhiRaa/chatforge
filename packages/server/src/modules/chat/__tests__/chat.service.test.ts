@@ -314,8 +314,10 @@ describe('ChatService', () => {
         tokens.push(token);
       }
 
+      // Body mentions WhatsApp (default handoff message); raw number is
+      // delivered via the widget's tenant-configured button on the
+      // `needsHandoff: true` done-event flag, not in the stream text.
       expect(tokens.join('')).toContain('WhatsApp');
-      expect(tokens.join('')).toContain('+91-8588855749');
     });
 
     it('detects article-less handoff phrases ("talk to human" without "a")', async () => {
@@ -344,19 +346,25 @@ describe('ChatService', () => {
       });
     });
 
-    it('includes handoff contact info in response', async () => {
+    it('flags needsHandoff so the widget renders the tenant WhatsApp button', async () => {
       const result = await service.sendMessageStream(
         'tenant-1',
         { message: 'connect me to real person', visitorId: 'v-1' },
         { ...tenantConfig, handoffContact: '+91-9999999999' },
       );
 
+      // The widget reads `needsHandoff` from the SSE done event and uses
+      // `tenantConfig.handoff.whatsappNumber` (exposed via
+      // /api/widget/config) to build a wa.me link — the raw number
+      // isn't streamed, it's rendered as a clickable button.
+      expect(result.needsHandoff).toBe(true);
+
       const tokens: string[] = [];
       for await (const token of result.stream) {
         tokens.push(token);
       }
 
-      expect(tokens.join('')).toContain('+91-9999999999');
+      expect(tokens.join('').length).toBeGreaterThan(0);
     });
 
     it('uses tenant-configured handoff message when provided', async () => {
@@ -380,7 +388,8 @@ describe('ChatService', () => {
 
       const body = tokens.join('');
       expect(body).toContain('Acme Support is online');
-      expect(body).toContain('+91-1111111111');
+      // Number is rendered by the widget button, not included in the
+      // streamed text.
     });
 
     it('skips handoff when tenant sets handoff.enabled=false even with legacy handoffContact', async () => {

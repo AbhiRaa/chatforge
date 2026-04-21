@@ -19,6 +19,14 @@ export interface TenantWidgetConfig {
   proactiveTrigger?: ProactiveTriggerConfig;
   darkMode?: 'auto' | 'light' | 'dark';
   showPoweredBy?: boolean;
+  handoff?: HandoffConfig;
+}
+
+export interface HandoffConfig {
+  enabled: boolean;
+  whatsappNumber?: string;
+  message?: string;
+  buttonText?: string;
 }
 
 export interface WidgetTheme {
@@ -77,6 +85,7 @@ export interface SSEChunk {
   token?: string;
   done?: boolean;
   conversationId?: string;
+  needsHandoff?: boolean;
   error?: string;
 }
 

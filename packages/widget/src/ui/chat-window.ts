@@ -1,4 +1,4 @@
-import type { ChatMessage, TenantWidgetConfig } from '../types';
+import type { ChatMessage, HandoffConfig, TenantWidgetConfig } from '../types';
 import { createHeader } from './header';
 import { createMessageList } from './message-list';
 import { createInputArea } from './input-area';
@@ -24,6 +24,7 @@ export function createChatWindow(
   showError: (message: string) => void;
   hideError: () => void;
   focusInput: () => void;
+  showHandoffButton: (handoff: HandoffConfig) => void;
   updateConfig: (cfg: TenantWidgetConfig) => void;
 } {
   const container = document.createElement('div');
@@ -93,6 +94,7 @@ export function createChatWindow(
     showError: messageList.showError,
     hideError: messageList.hideError,
     focusInput: inputArea.focus,
+    showHandoffButton: messageList.addHandoffButton,
     updateConfig(cfg: TenantWidgetConfig) {
       container.setAttribute('aria-label', `Chat with ${cfg.tenantName}`);
 

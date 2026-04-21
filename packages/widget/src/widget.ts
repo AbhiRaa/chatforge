@@ -269,6 +269,15 @@ export class ChatWidget {
             if (this.config.persistSession !== false) {
               storage.set('conversation_id', chunk.conversationId);
             }
+            // Render the tenant's configured WhatsApp button after the
+            // final bot token. Server sets `needsHandoff: true` on the
+            // done event when the chat's canned handoff branch fires.
+            if (chunk.needsHandoff) {
+              const handoff = this.tenantConfig?.handoff;
+              if (handoff?.enabled && handoff.whatsappNumber) {
+                this.chatWindow?.showHandoffButton(handoff);
+              }
+            }
           }
         },
         this.abortController.signal,
@@ -308,13 +317,6 @@ export class ChatWidget {
   private applyTheme(theme: TenantWidgetConfig['theme']): void {
     const root = this.host;
     root.style.setProperty('--cf-primary', theme.primaryColor);
-    // Intentionally NOT setting `--cf-bg-secondary` from tenant config —
-    // inline styles win over the `:host(.cf-dark)` override, which would
-    // leave bot-bubble backgrounds painted the tenant's light
-    // `secondaryColor` in dark mode and destroy text contrast.
-    // `--cf-bg-secondary` is purely structural (bot bubble / typing
-    // indicator / product placeholder bg) and flips with light/dark mode
-    // via the CSS tokens in `styles.ts`.
     root.style.setProperty('--cf-radius', theme.borderRadius);
     if (theme.fontFamily !== 'inherit') {
       root.style.setProperty('--cf-font', theme.fontFamily);
@@ -322,6 +324,12 @@ export class ChatWidget {
     // derive hover color (darken primary slightly)
     root.style.setProperty('--cf-primary-hover', darkenColor(theme.primaryColor, 15));
     root.style.setProperty('--cf-primary-light', lightenColor(theme.primaryColor, 90));
+    // Bot-bubble bg is tenant-customizable via `secondaryColor` but must
+    // NOT stomp on dark-mode's built-in bubble value. `applyBubbleBg`
+    // reads the current host class to decide whether to inline-set
+    // `--cf-bubble-bot` (light) or remove any prior inline value so the
+    // dark-mode token wins (dark).
+    this.applyBubbleBg();
   }
 
   private applyDarkMode(): void {
@@ -338,10 +346,30 @@ export class ChatWidget {
       const mq = window.matchMedia('(prefers-color-scheme: dark)');
       this.host.classList.toggle('cf-dark', mq.matches);
       this.darkModeMq = mq;
-      this.darkModeHandler = (e) => this.host.classList.toggle('cf-dark', e.matches);
+      this.darkModeHandler = (e) => {
+        this.host.classList.toggle('cf-dark', e.matches);
+        this.applyBubbleBg();
+      };
       mq.addEventListener('change', this.darkModeHandler);
     } else {
       this.host.classList.remove('cf-dark');
+    }
+    this.applyBubbleBg();
+  }
+
+  /**
+   * Paint `--cf-bubble-bot` with the tenant's `secondaryColor` in light
+   * mode; remove any inline override in dark mode so the dark token wins.
+   * Called from both `applyTheme` (theme change) and `applyDarkMode`
+   * (mode change, including auto-follow-system transitions).
+   */
+  private applyBubbleBg(): void {
+    const isDark = this.host.classList.contains('cf-dark');
+    const secondary = this.tenantConfig?.theme.secondaryColor;
+    if (!isDark && secondary) {
+      this.host.style.setProperty('--cf-bubble-bot', secondary);
+    } else {
+      this.host.style.removeProperty('--cf-bubble-bot');
     }
   }
 

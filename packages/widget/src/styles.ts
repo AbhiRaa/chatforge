@@ -751,6 +751,43 @@ export function getStyles(): string {
   margin-bottom: 8px;
 }
 
+/* ===== Handoff (WhatsApp) button ===== */
+.cf-handoff-row {
+  display: flex;
+  justify-content: flex-start;
+  align-self: flex-start;
+  margin-top: 4px;
+}
+.cf-handoff-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: #1b7f4a;
+  background: #e7f5ec;
+  border: 1px solid #1b7f4a;
+  border-radius: 999px;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background var(--cf-transition);
+}
+.cf-handoff-button:hover {
+  background: #d4ecdd;
+}
+:host(.cf-dark) .cf-handoff-button {
+  color: #6bd598;
+  background: rgba(27, 127, 74, 0.18);
+  border-color: #6bd598;
+}
+:host(.cf-dark) .cf-handoff-button:hover {
+  background: rgba(27, 127, 74, 0.3);
+}
+.cf-handoff-button svg {
+  flex-shrink: 0;
+}
+
 /* ===== Powered by footer (opt-in only) ===== */
 .cf-powered-by {
   padding: 6px 12px;
