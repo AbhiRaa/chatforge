@@ -1,5 +1,10 @@
 import { Router } from 'express';
-import { requireAuth, requireOwnerOrAbove, requireAdminOrAbove } from '../../middleware/index.js';
+import {
+  requireAuth,
+  requireOwnerOrAbove,
+  requireAdminOrAbove,
+  requireActiveTenant,
+} from '../../middleware/index.js';
 import { TenantController } from './tenant.controller.js';
 import { TenantService } from './tenant.service.js';
 
@@ -9,6 +14,22 @@ export function createTenantRouter(): Router {
   const controller = new TenantController(service);
 
   router.use(requireAuth);
+
+  // Routes that MUST be reachable during the 7-day grace period — the owner
+  // needs to read the deletion status (banner) and call restore to undo a
+  // delete. Declared BEFORE requireActiveTenant so they bypass the guard.
+  router.get('/:id/deletion-status', requireAdminOrAbove, (req, res, next) => {
+    controller.deletionStatus(req, res).catch(next);
+  });
+
+  router.post('/:id/restore', requireOwnerOrAbove, (req, res, next) => {
+    controller.restore(req, res).catch(next);
+  });
+
+  // From here on, every tenant route requires an active (not soft-deleted)
+  // tenant. A soft-deleted tenant returns 404 at this layer — exposed as
+  // "not found" so the existence isn't leaked.
+  router.use(requireActiveTenant);
 
   router.get('/', requireAdminOrAbove, (req, res, next) => {
     controller.list(req, res).catch(next);

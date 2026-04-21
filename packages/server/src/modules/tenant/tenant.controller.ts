@@ -40,13 +40,64 @@ export class TenantController {
     res.status(HTTP_STATUS.OK).json(tenant);
   }
 
+  /**
+   * Soft-delete. Sets deletedAt, starts the 7-day grace period, invalidates
+   * non-owner sessions, emails owners. Owner role is enforced at the route
+   * layer (requireOwnerOrAbove). Tenant-match is enforced here so a route
+   * owner can't scope-escalate into another tenant's URL.
+   */
   async delete(req: Request, res: Response): Promise<void> {
+    const id = String(req.params['id']);
+    const auth = getAuthUser(req);
+    if (id !== auth.tenantId) {
+      res.status(HTTP_STATUS.FORBIDDEN).json({ error: 'Access denied' });
+      return;
+    }
+    if (auth.role !== 'owner') {
+      res
+        .status(HTTP_STATUS.FORBIDDEN)
+        .json({ error: 'Only the tenant owner can delete the workspace' });
+      return;
+    }
+    const result = await this.tenantService.softDelete(id, auth.userId);
+    res.status(HTTP_STATUS.OK).json({
+      id: result.id,
+      deletedAt: result.deletedAt.toISOString(),
+      purgeAt: result.purgeAt.toISOString(),
+    });
+  }
+
+  async restore(req: Request, res: Response): Promise<void> {
+    const id = String(req.params['id']);
+    const auth = getAuthUser(req);
+    if (id !== auth.tenantId) {
+      res.status(HTTP_STATUS.FORBIDDEN).json({ error: 'Access denied' });
+      return;
+    }
+    if (auth.role !== 'owner') {
+      res
+        .status(HTTP_STATUS.FORBIDDEN)
+        .json({ error: 'Only the tenant owner can restore the workspace' });
+      return;
+    }
+    await this.tenantService.restore(id);
+    res.status(HTTP_STATUS.OK).json({ id, deletedAt: null });
+  }
+
+  async deletionStatus(req: Request, res: Response): Promise<void> {
     const id = String(req.params['id']);
     if (id !== getAuthUser(req).tenantId) {
       res.status(HTTP_STATUS.FORBIDDEN).json({ error: 'Access denied' });
       return;
     }
-    await this.tenantService.delete(id);
-    res.status(HTTP_STATUS.NO_CONTENT).send();
+    const status = await this.tenantService.getDeletionStatus(id);
+    res.status(HTTP_STATUS.OK).json(
+      status
+        ? {
+            deletedAt: status.deletedAt.toISOString(),
+            purgeAt: status.purgeAt.toISOString(),
+          }
+        : { deletedAt: null, purgeAt: null },
+    );
   }
 }

@@ -10,6 +10,12 @@ const mockTenantFindUnique = vi.fn();
 const mockTenantFindMany = vi.fn();
 const mockTenantUpdate = vi.fn();
 const mockTenantDelete = vi.fn();
+const mockRefreshTokenDeleteMany = vi.fn();
+const mockApiKeyFindMany = vi.fn();
+const mockUserFindMany = vi.fn();
+const mockTransaction = vi.fn();
+const mockRedisDel = vi.fn();
+const mockSendEmail = vi.fn();
 
 vi.mock('../../../config/database.js', () => ({
   getDatabase: () => ({
@@ -20,7 +26,21 @@ vi.mock('../../../config/database.js', () => ({
       update: mockTenantUpdate,
       delete: mockTenantDelete,
     },
+    refreshToken: { deleteMany: mockRefreshTokenDeleteMany },
+    apiKey: { findMany: mockApiKeyFindMany },
+    user: { findMany: mockUserFindMany },
+    $transaction: mockTransaction,
   }),
+}));
+
+vi.mock('../../../config/redis.js', () => ({
+  getRedis: () => ({
+    del: mockRedisDel,
+  }),
+}));
+
+vi.mock('../../../lib/email.js', () => ({
+  sendEmail: (...args: unknown[]) => mockSendEmail(...args),
 }));
 
 vi.mock('@chatforge/core', async () => {
@@ -285,20 +305,206 @@ describe('TenantService', () => {
     });
   });
 
-  describe('delete', () => {
-    it('should delete tenant', async () => {
-      mockTenantFindUnique.mockResolvedValue({ id: 'tenant-1' });
-      mockTenantDelete.mockResolvedValue({});
-
-      await service.delete('tenant-1');
-
-      expect(mockTenantDelete).toHaveBeenCalledWith({ where: { id: 'tenant-1' } });
+  describe('softDelete', () => {
+    beforeEach(() => {
+      mockApiKeyFindMany.mockResolvedValue([]);
+      mockUserFindMany.mockResolvedValue([]);
+      mockRedisDel.mockResolvedValue(0);
+      mockSendEmail.mockResolvedValue(undefined);
+      mockTransaction.mockImplementation(async (ops: Promise<unknown>[]) =>
+        Promise.all(ops),
+      );
     });
 
-    it('should throw 404 when tenant not found', async () => {
-      mockTenantFindUnique.mockResolvedValue(null);
+    it('sets deletedAt and returns purgeAt 7 days out', async () => {
+      mockTenantFindUnique.mockResolvedValueOnce({ id: 't1', slug: 'acme', deletedAt: null });
+      mockTenantUpdate.mockResolvedValueOnce({
+        id: 't1',
+        name: 'Acme',
+        slug: 'acme',
+        deletedAt: new Date(),
+      });
+      mockRefreshTokenDeleteMany.mockResolvedValueOnce({ count: 2 });
 
-      await expect(service.delete('nonexistent')).rejects.toThrow('Tenant not found');
+      const result = await service.softDelete('t1', 'user-owner');
+      expect(result.id).toBe('t1');
+      expect(result.deletedAt).toBeInstanceOf(Date);
+      const diff = result.purgeAt.getTime() - result.deletedAt.getTime();
+      expect(diff).toBe(7 * 24 * 60 * 60 * 1000);
+    });
+
+    it('preserves the actor owner\'s session (deletes every OTHER user\'s refresh tokens)', async () => {
+      mockTenantFindUnique.mockResolvedValueOnce({ id: 't1', slug: 'acme', deletedAt: null });
+      mockTenantUpdate.mockResolvedValueOnce({
+        id: 't1',
+        name: 'Acme',
+        slug: 'acme',
+        deletedAt: new Date(),
+      });
+      mockRefreshTokenDeleteMany.mockResolvedValueOnce({ count: 3 });
+
+      await service.softDelete('t1', 'user-owner');
+
+      expect(mockRefreshTokenDeleteMany).toHaveBeenCalledWith({
+        where: {
+          user: { tenantId: 't1' },
+          userId: { not: 'user-owner' },
+        },
+      });
+    });
+
+    it('rejects soft-delete on an already-deleted tenant with 409', async () => {
+      mockTenantFindUnique.mockResolvedValueOnce({
+        id: 't1',
+        slug: 'acme',
+        deletedAt: new Date(),
+      });
+      await expect(service.softDelete('t1', 'u1')).rejects.toMatchObject({
+        statusCode: 409,
+        code: 'TENANT_ALREADY_DELETED',
+      });
+    });
+
+    it('throws 404 when tenant not found', async () => {
+      mockTenantFindUnique.mockResolvedValueOnce(null);
+      await expect(service.softDelete('nope', 'u1')).rejects.toMatchObject({
+        statusCode: 404,
+        code: 'TENANT_NOT_FOUND',
+      });
+    });
+
+    it('flushes Redis cache for every API key of the tenant', async () => {
+      mockTenantFindUnique.mockResolvedValueOnce({ id: 't1', slug: 'acme', deletedAt: null });
+      mockTenantUpdate.mockResolvedValueOnce({
+        id: 't1',
+        name: 'Acme',
+        slug: 'acme',
+        deletedAt: new Date(),
+      });
+      mockRefreshTokenDeleteMany.mockResolvedValueOnce({ count: 0 });
+      mockApiKeyFindMany.mockResolvedValueOnce([
+        { keyHash: 'hash1' },
+        { keyHash: 'hash2' },
+      ]);
+
+      await service.softDelete('t1', 'u1');
+
+      expect(mockRedisDel).toHaveBeenCalledWith(
+        'tenant:keyhash:hash1',
+        'tenant:keyhash:hash2',
+      );
+    });
+
+    it('sends a deletion email to every owner of the tenant', async () => {
+      mockTenantFindUnique.mockResolvedValueOnce({ id: 't1', slug: 'acme', deletedAt: null });
+      mockTenantUpdate.mockResolvedValueOnce({
+        id: 't1',
+        name: 'Acme',
+        slug: 'acme',
+        deletedAt: new Date(),
+      });
+      mockRefreshTokenDeleteMany.mockResolvedValueOnce({ count: 0 });
+      mockUserFindMany.mockResolvedValueOnce([
+        { email: 'a@acme.com', name: 'A' },
+        { email: 'b@acme.com', name: 'B' },
+      ]);
+
+      await service.softDelete('t1', 'u1');
+
+      expect(mockSendEmail).toHaveBeenCalledTimes(2);
+      expect(mockSendEmail.mock.calls[0]![0]).toMatchObject({
+        to: 'a@acme.com',
+        subject: expect.stringContaining('Acme'),
+      });
+    });
+
+    it('does not fail soft-delete when email delivery throws', async () => {
+      mockTenantFindUnique.mockResolvedValueOnce({ id: 't1', slug: 'acme', deletedAt: null });
+      mockTenantUpdate.mockResolvedValueOnce({
+        id: 't1',
+        name: 'Acme',
+        slug: 'acme',
+        deletedAt: new Date(),
+      });
+      mockRefreshTokenDeleteMany.mockResolvedValueOnce({ count: 0 });
+      mockUserFindMany.mockResolvedValueOnce([{ email: 'a@acme.com', name: 'A' }]);
+      mockSendEmail.mockRejectedValueOnce(new Error('smtp down'));
+
+      await expect(service.softDelete('t1', 'u1')).resolves.toMatchObject({
+        id: 't1',
+      });
+    });
+  });
+
+  describe('restore', () => {
+    it('clears deletedAt on a soft-deleted tenant', async () => {
+      mockTenantFindUnique.mockResolvedValueOnce({
+        id: 't1',
+        slug: 'acme',
+        deletedAt: new Date(),
+      });
+      mockTenantUpdate.mockResolvedValueOnce({ id: 't1', deletedAt: null });
+      mockApiKeyFindMany.mockResolvedValueOnce([]);
+
+      await service.restore('t1');
+
+      expect(mockTenantUpdate).toHaveBeenCalledWith({
+        where: { id: 't1' },
+        data: { deletedAt: null },
+      });
+    });
+
+    it('rejects restore on a non-deleted tenant with 409', async () => {
+      mockTenantFindUnique.mockResolvedValueOnce({ id: 't1', slug: 'acme', deletedAt: null });
+      await expect(service.restore('t1')).rejects.toMatchObject({
+        statusCode: 409,
+        code: 'TENANT_NOT_DELETED',
+      });
+    });
+
+    it('throws 404 when tenant not found', async () => {
+      mockTenantFindUnique.mockResolvedValueOnce(null);
+      await expect(service.restore('nope')).rejects.toMatchObject({
+        statusCode: 404,
+      });
+    });
+
+    it('allows restore even if deletedAt is older than 7 days (grace-period check belongs to purge job)', async () => {
+      const eightDaysAgo = new Date(Date.now() - 8 * 24 * 60 * 60 * 1000);
+      mockTenantFindUnique.mockResolvedValueOnce({
+        id: 't1',
+        slug: 'acme',
+        deletedAt: eightDaysAgo,
+      });
+      mockTenantUpdate.mockResolvedValueOnce({ id: 't1', deletedAt: null });
+      mockApiKeyFindMany.mockResolvedValueOnce([]);
+      await expect(service.restore('t1')).resolves.toMatchObject({ id: 't1' });
+    });
+  });
+
+  describe('getDeletionStatus', () => {
+    it('returns null for active tenant', async () => {
+      mockTenantFindUnique.mockResolvedValueOnce({ deletedAt: null });
+      const result = await service.getDeletionStatus('t1');
+      expect(result).toBeNull();
+    });
+
+    it('returns deletedAt + purgeAt for soft-deleted tenant', async () => {
+      const deletedAt = new Date('2026-04-20T00:00:00Z');
+      mockTenantFindUnique.mockResolvedValueOnce({ deletedAt });
+      const result = await service.getDeletionStatus('t1');
+      expect(result).toEqual({
+        deletedAt,
+        purgeAt: new Date(deletedAt.getTime() + 7 * 24 * 60 * 60 * 1000),
+      });
+    });
+  });
+
+  describe('hardDelete', () => {
+    it('deletes the tenant row (cascades handled by Prisma schema)', async () => {
+      mockTenantDelete.mockResolvedValueOnce({});
+      await service.hardDelete('t1');
+      expect(mockTenantDelete).toHaveBeenCalledWith({ where: { id: 't1' } });
     });
   });
 

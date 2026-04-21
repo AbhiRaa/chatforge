@@ -4,14 +4,18 @@ import type { Request, Response } from 'express';
 const mockCreate = vi.fn();
 const mockGetById = vi.fn();
 const mockUpdate = vi.fn();
-const mockDelete = vi.fn();
+const mockSoftDelete = vi.fn();
+const mockRestore = vi.fn();
+const mockGetDeletionStatus = vi.fn();
 
 vi.mock('../tenant.service.js', () => ({
   TenantService: vi.fn().mockImplementation(() => ({
     create: mockCreate,
     getById: mockGetById,
     update: mockUpdate,
-    delete: mockDelete,
+    softDelete: mockSoftDelete,
+    restore: mockRestore,
+    getDeletionStatus: mockGetDeletionStatus,
   })),
 }));
 
@@ -162,28 +166,93 @@ describe('TenantController', () => {
     });
   });
 
-  describe('delete', () => {
-    it('should return 204 when id matches auth tenant', async () => {
-      mockDelete.mockResolvedValue(undefined);
+  describe('delete (soft-delete)', () => {
+    it('returns 200 with deletedAt + purgeAt when owner matches tenant', async () => {
+      const deletedAt = new Date('2026-04-21T00:00:00Z');
+      const purgeAt = new Date('2026-04-28T00:00:00Z');
+      mockSoftDelete.mockResolvedValue({ id: 'tenant-1', deletedAt, purgeAt });
 
       const req = createMockReq({ params: { id: 'tenant-1' } });
       const res = createMockRes();
 
       await controller.delete(req as Request, res as Response);
 
-      expect(mockDelete).toHaveBeenCalledWith('tenant-1');
-      expect(res.status).toHaveBeenCalledWith(204);
-      expect(res.send).toHaveBeenCalled();
+      expect(mockSoftDelete).toHaveBeenCalledWith('tenant-1', 'user-1');
+      expect(res.status).toHaveBeenCalledWith(200);
+      expect(res.json).toHaveBeenCalledWith({
+        id: 'tenant-1',
+        deletedAt: deletedAt.toISOString(),
+        purgeAt: purgeAt.toISOString(),
+      });
     });
 
-    it('should return 403 when id does not match auth tenant', async () => {
+    it('returns 403 when id does not match auth tenant', async () => {
       const req = createMockReq({ params: { id: 'other-tenant' } });
       const res = createMockRes();
 
       await controller.delete(req as Request, res as Response);
 
       expect(res.status).toHaveBeenCalledWith(403);
-      expect(mockDelete).not.toHaveBeenCalled();
+      expect(mockSoftDelete).not.toHaveBeenCalled();
+    });
+
+    it('returns 403 when caller is not owner', async () => {
+      const req = createMockReq({
+        params: { id: 'tenant-1' },
+        user: { userId: 'user-1', tenantId: 'tenant-1', role: 'admin' },
+      });
+      const res = createMockRes();
+
+      await controller.delete(req as Request, res as Response);
+
+      expect(res.status).toHaveBeenCalledWith(403);
+      expect(mockSoftDelete).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('restore', () => {
+    it('calls service.restore and returns 200 for owner', async () => {
+      mockRestore.mockResolvedValue({ id: 'tenant-1' });
+      const req = createMockReq({ params: { id: 'tenant-1' } });
+      const res = createMockRes();
+      await controller.restore(req as Request, res as Response);
+      expect(mockRestore).toHaveBeenCalledWith('tenant-1');
+      expect(res.status).toHaveBeenCalledWith(200);
+      expect(res.json).toHaveBeenCalledWith({ id: 'tenant-1', deletedAt: null });
+    });
+
+    it('returns 403 for non-owner', async () => {
+      const req = createMockReq({
+        params: { id: 'tenant-1' },
+        user: { userId: 'user-1', tenantId: 'tenant-1', role: 'admin' },
+      });
+      const res = createMockRes();
+      await controller.restore(req as Request, res as Response);
+      expect(res.status).toHaveBeenCalledWith(403);
+      expect(mockRestore).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('deletionStatus', () => {
+    it('returns null/null for active tenant', async () => {
+      mockGetDeletionStatus.mockResolvedValue(null);
+      const req = createMockReq({ params: { id: 'tenant-1' } });
+      const res = createMockRes();
+      await controller.deletionStatus(req as Request, res as Response);
+      expect(res.json).toHaveBeenCalledWith({ deletedAt: null, purgeAt: null });
+    });
+
+    it('returns deletedAt + purgeAt for soft-deleted tenant', async () => {
+      const deletedAt = new Date('2026-04-21T00:00:00Z');
+      const purgeAt = new Date('2026-04-28T00:00:00Z');
+      mockGetDeletionStatus.mockResolvedValue({ deletedAt, purgeAt });
+      const req = createMockReq({ params: { id: 'tenant-1' } });
+      const res = createMockRes();
+      await controller.deletionStatus(req as Request, res as Response);
+      expect(res.json).toHaveBeenCalledWith({
+        deletedAt: deletedAt.toISOString(),
+        purgeAt: purgeAt.toISOString(),
+      });
     });
   });
 });

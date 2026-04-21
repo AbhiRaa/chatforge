@@ -1,5 +1,10 @@
 import { Router } from 'express';
-import { requireAuth, requireAdminOrAbove, requireOwnerOrAbove } from '../../middleware/index.js';
+import {
+  requireAuth,
+  requireAdminOrAbove,
+  requireOwnerOrAbove,
+  requireActiveTenant,
+} from '../../middleware/index.js';
 import { AdminController } from './admin.controller.js';
 import { AdminService } from './admin.service.js';
 import { createSchedulersRouter } from '../schedulers/schedulers.router.js';
@@ -11,6 +16,10 @@ export function createAdminRouter(): Router {
   const controller = new AdminController(service);
 
   router.use(requireAuth, requireAdminOrAbove);
+  // Every /api/admin/* route is for active tenants only. Restoration /
+  // deletion-status endpoints live under /api/tenants/:id/... to keep this
+  // router uniformly guarded.
+  router.use(requireActiveTenant);
 
   router.use('/schedulers', createSchedulersRouter());
   router.use('/bot-schedule', createBotScheduleRouter());
