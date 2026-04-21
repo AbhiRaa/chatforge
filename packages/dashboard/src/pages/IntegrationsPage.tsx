@@ -8,6 +8,7 @@ import {
 } from 'lucide-react';
 import { api } from '../api/client.js';
 import { useAuth } from '../hooks/use-auth.js';
+import { canWrite, canManageTeam } from '../lib/role-helpers.js';
 import { formatRelative } from '../lib/format.js';
 import { ErrorBanner } from '../components/ErrorBanner.js';
 import {
@@ -301,6 +302,10 @@ const HEATMAP_CELLS = Array.from({ length: 48 }, (_, i) => {
 export function IntegrationsPage() {
   const queryClient = useQueryClient();
   const { user } = useAuth();
+  // Integrations page: webhook URL + source name are member+; WooCommerce
+  // credentials are admin+ (sensitive). Viewer is always read-only.
+  const canEditCredentials = canManageTeam(user?.role); // admin+
+  const canEditWebhookFields = canWrite(user?.role); // member+
   const { toast } = useToast();
 
   const { data: status, isLoading, isError, error, refetch } = useQuery<IntegrationStatus>({
@@ -582,7 +587,12 @@ export function IntegrationsPage() {
                   type="button"
                   className="btn btn-ghost"
                   onClick={() => syncMutation.mutate()}
-                  disabled={!canSync || syncMutation.isPending}
+                  disabled={!canEditCredentials || !canSync || syncMutation.isPending}
+                  title={
+                    !canEditCredentials
+                      ? 'Only admins can trigger integration sync'
+                      : undefined
+                  }
                 >
                   <RefreshCw
                     size={14}
@@ -602,6 +612,12 @@ export function IntegrationsPage() {
                     setRotateForm(EMPTY_FORM);
                     setRotateTestResult(null);
                   }}
+                  disabled={!canEditCredentials}
+                  title={
+                    !canEditCredentials
+                      ? 'Only admins can rotate WooCommerce credentials'
+                      : undefined
+                  }
                 >
                   <KeyRound size={14} />
                   {rotating ? 'Close' : 'Configure'}
@@ -614,6 +630,12 @@ export function IntegrationsPage() {
                     borderColor: 'var(--danger)',
                   }}
                   onClick={() => setShowDisconnect(true)}
+                  disabled={!canEditCredentials}
+                  title={
+                    !canEditCredentials
+                      ? 'Only admins can disconnect integrations'
+                      : undefined
+                  }
                 >
                   Disconnect
                 </button>
@@ -851,9 +873,13 @@ export function IntegrationsPage() {
               type="button"
               className="btn btn-primary"
               disabled={
+                !canEditWebhookFields ||
                 !webhookUrlDirty ||
                 !!webhookUrlValidation ||
                 saveWebhookUrlMutation.isPending
+              }
+              title={
+                !canEditWebhookFields ? 'Viewers have read-only access' : undefined
               }
               onClick={() => saveWebhookUrlMutation.mutate(webhookUrl)}
             >
@@ -936,9 +962,13 @@ export function IntegrationsPage() {
               type="button"
               className="btn btn-primary"
               disabled={
+                !canEditWebhookFields ||
                 !webhookSourceDirty ||
                 !!webhookSourceValidation ||
                 saveWebhookSourceMutation.isPending
+              }
+              title={
+                !canEditWebhookFields ? 'Viewers have read-only access' : undefined
               }
               onClick={() => saveWebhookSourceMutation.mutate(webhookSource)}
             >

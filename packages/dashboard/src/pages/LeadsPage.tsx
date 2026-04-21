@@ -16,6 +16,8 @@ import {
   type ManualLeadPayload,
 } from '../components/modals/ManualLeadModal.js';
 import { formatNumber } from '../lib/format.js';
+import { useAuth } from '../hooks/use-auth.js';
+import { canWrite } from '../lib/role-helpers.js';
 
 interface Lead {
   id: string;
@@ -146,6 +148,7 @@ export function LeadsPage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { toast } = useToast();
+  const { user } = useAuth();
   const [tab, setTab] = useState<TabId>('all');
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
@@ -388,8 +391,9 @@ export function LeadsPage() {
                       : lead.interestedProduct || '—';
                   const score = lead.score ?? 0;
                   const canRetry =
-                    lead.webhookStatus === 'dead' ||
-                    lead.webhookStatus === 'failed_retrying';
+                    canWrite(user?.role) &&
+                    (lead.webhookStatus === 'dead' ||
+                      lead.webhookStatus === 'failed_retrying');
                   return (
                     <tr
                       key={lead.id}

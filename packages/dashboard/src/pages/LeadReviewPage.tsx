@@ -10,6 +10,8 @@ import {
   SectionHeader,
 } from '../components/ui/index.js';
 import { RejectLeadModal } from '../components/modals/RejectLeadModal.js';
+import { useAuth } from '../hooks/use-auth.js';
+import { canWrite } from '../lib/role-helpers.js';
 
 interface ReviewLead {
   id: string;
@@ -53,6 +55,8 @@ function inferCategory(lead: ReviewLead): { label: string; confidence: number } 
 export function LeadReviewPage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const { user } = useAuth();
+  const canReview = canWrite(user?.role);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [mutatingId, setMutatingId] = useState<string | null>(null);
   const [rejectOpen, setRejectOpen] = useState(false);
@@ -194,6 +198,7 @@ export function LeadReviewPage() {
               index={selectedIndex}
               total={leads.length}
               mutating={mutatingId === selected.id}
+              canReview={canReview}
               onApprove={() => reviewMutation.mutate({ leadId: selected.id, action: 'approve' })}
               onRejectOpen={() => setRejectOpen(true)}
               onSkip={() => {
@@ -234,6 +239,7 @@ interface ReviewMainProps {
   index: number;
   total: number;
   mutating: boolean;
+  canReview: boolean;
   onApprove: () => void;
   onRejectOpen: () => void;
   onSkip: () => void;
@@ -245,6 +251,7 @@ function ReviewMain({
   index,
   total,
   mutating,
+  canReview,
   onApprove,
   onRejectOpen,
   onSkip,
@@ -299,17 +306,19 @@ function ReviewMain({
             <button
               type="button"
               onClick={onRejectOpen}
-              disabled={mutating}
+              disabled={!canReview || mutating}
               className="btn btn-ghost"
               style={{ borderColor: 'var(--danger)', color: 'var(--danger)' }}
+              title={!canReview ? 'Viewers have read-only access' : undefined}
             >
               ✕ Reject
             </button>
             <button
               type="button"
               onClick={onApprove}
-              disabled={mutating}
+              disabled={!canReview || mutating}
               className="btn btn-accent"
+              title={!canReview ? 'Viewers have read-only access' : undefined}
             >
               ✓ Approve
             </button>

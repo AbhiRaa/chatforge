@@ -10,6 +10,7 @@ import { DeleteWorkspaceModal } from '../components/modals/DeleteWorkspaceModal.
 import { InviteTeammateModal, type InvitePayload } from '../components/modals/InviteTeammateModal.js';
 import { BotScheduleSection } from '../components/settings/BotScheduleSection.js';
 import { MembersSection } from '../components/settings/MembersSection.js';
+import { canManageTeam } from '../lib/role-helpers.js';
 import {
   LoadingSkeleton,
   useToast,
@@ -167,6 +168,9 @@ export function SettingsPage() {
   }
 
   const role = user?.role ?? 'member';
+  // Workspace name / domain / timezone are admin+ (they go through
+  // PATCH /tenants/:id with fields outside the member allowlist).
+  const canEditWorkspaceIdentity = canManageTeam(role);
   const initials = (user?.name ?? user?.email ?? 'U')
     .split(/\s+|@/)
     .slice(0, 2)
@@ -304,7 +308,17 @@ export function SettingsPage() {
               <button
                 type="button"
                 className="btn btn-primary"
-                disabled={!isDirty || hasValidationErrors || saveMutation.isPending}
+                disabled={
+                  !canEditWorkspaceIdentity ||
+                  !isDirty ||
+                  hasValidationErrors ||
+                  saveMutation.isPending
+                }
+                title={
+                  canEditWorkspaceIdentity
+                    ? undefined
+                    : 'Only owners and admins can change workspace name, domain, or timezone'
+                }
                 onClick={() => saveMutation.mutate(form)}
               >
                 {saveMutation.isPending ? 'Saving…' : 'Save changes'}

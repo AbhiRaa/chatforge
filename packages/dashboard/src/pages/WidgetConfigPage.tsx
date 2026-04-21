@@ -18,6 +18,8 @@ import {
   SegmentedControl,
   ToggleSwitch,
 } from '../components/ui/index.js';
+import { useAuth } from '../hooks/use-auth.js';
+import { canWrite } from '../lib/role-helpers.js';
 
 type DarkMode = 'auto' | 'light' | 'dark';
 
@@ -172,6 +174,8 @@ function normalizeForCompare(
 export function WidgetConfigPage() {
   const queryClient = useQueryClient();
   const { toast } = useToast();
+  const { user } = useAuth();
+  const isReadOnly = !canWrite(user?.role);
 
   const { data: config, isLoading, isError, error, refetch } = useQuery<WidgetConfig>({
     queryKey: ['widget-config'],
@@ -320,6 +324,7 @@ export function WidgetConfigPage() {
               type="button"
               className="btn btn-ghost"
               onClick={() => setShowResetConfirm(true)}
+              disabled={isReadOnly}
             >
               Revert
             </button>
@@ -327,7 +332,8 @@ export function WidgetConfigPage() {
               type="button"
               className="btn btn-accent"
               onClick={handleSave}
-              disabled={!isDirty || saveMutation.isPending}
+              disabled={isReadOnly || !isDirty || saveMutation.isPending}
+              title={isReadOnly ? 'Viewers have read-only access' : undefined}
             >
               {saveMutation.isPending ? 'Saving…' : 'Save changes'}
             </button>

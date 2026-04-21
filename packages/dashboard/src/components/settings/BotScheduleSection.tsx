@@ -3,6 +3,8 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Plus, X } from 'lucide-react';
 import { api } from '../../api/client.js';
 import { useToast, ToggleSwitch } from '../ui/index.js';
+import { useAuth } from '../../hooks/use-auth.js';
+import { canWrite } from '../../lib/role-helpers.js';
 
 export interface HourWindow {
   day: number;
@@ -108,6 +110,8 @@ function windowValidationError(w: HourWindow): string | undefined {
 export function BotScheduleSection() {
   const queryClient = useQueryClient();
   const { toast } = useToast();
+  const { user } = useAuth();
+  const isReadOnly = !canWrite(user?.role);
 
   const { data: schedule, isLoading } = useQuery<BotSchedule | null>({
     queryKey: ['bot-schedule'],
@@ -360,7 +364,8 @@ export function BotScheduleSection() {
         <button
           type="button"
           className="btn btn-primary"
-          disabled={!isDirty || hasErrors || saveMutation.isPending}
+          disabled={isReadOnly || !isDirty || hasErrors || saveMutation.isPending}
+          title={isReadOnly ? 'Viewers have read-only access' : undefined}
           onClick={() => saveMutation.mutate(draft)}
         >
           {saveMutation.isPending ? 'Saving…' : 'Save changes'}

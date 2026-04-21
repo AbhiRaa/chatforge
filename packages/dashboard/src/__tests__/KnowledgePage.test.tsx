@@ -18,6 +18,16 @@ vi.mock('../api/client.js', () => ({
   },
 }));
 
+vi.mock('../hooks/use-auth.js', () => ({
+  useAuth: () => ({
+    user: { id: 'u1', email: 'owner@acme.com', name: 'Owner', role: 'owner', tenantId: 't1' },
+    isAuthenticated: true,
+    login: vi.fn(),
+    register: vi.fn(),
+    logout: vi.fn(),
+  }),
+}));
+
 function createQueryClient() {
   return new QueryClient({
     defaultOptions: {

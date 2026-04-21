@@ -17,24 +17,25 @@ export function createOnboardingRouter(): Router {
     controller.onboard(req, res).catch(next);
   });
 
-  // API key management
+  // API key management — admin+ per the 2026-04-22 role-model decision.
+  // Matrix: owner + admin can create/revoke; member + viewer cannot.
   router.get('/api-keys', requireAdminOrAbove, (req, res, next) => {
     controller.listApiKeys(req, res).catch(next);
   });
 
-  router.post('/api-keys', requireOwnerOrAbove, (req, res, next) => {
+  router.post('/api-keys', requireAdminOrAbove, (req, res, next) => {
     controller.createApiKey(req, res).catch(next);
   });
 
-  router.delete('/api-keys/:id', requireOwnerOrAbove, (req, res, next) => {
+  router.delete('/api-keys/:id', requireAdminOrAbove, (req, res, next) => {
     controller.revokeApiKey(req, res).catch(next);
   });
 
-  router.post('/api-keys/:id/rotate', requireOwnerOrAbove, (req, res, next) => {
+  router.post('/api-keys/:id/rotate', requireAdminOrAbove, (req, res, next) => {
     controller.rotateApiKey(req, res).catch(next);
   });
 
-  router.patch('/api-keys/:id', requireOwnerOrAbove, (req, res, next) => {
+  router.patch('/api-keys/:id', requireAdminOrAbove, (req, res, next) => {
     controller.renameApiKey(req, res).catch(next);
   });
 

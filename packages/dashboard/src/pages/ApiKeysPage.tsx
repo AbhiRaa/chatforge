@@ -30,6 +30,8 @@ import { CreateApiKeyModal } from '../components/modals/CreateApiKeyModal.js';
 import { RevealKeyModal } from '../components/modals/RevealKeyModal.js';
 import { RevokeKeyModal } from '../components/modals/RevokeKeyModal.js';
 import { formatDate, formatRelative } from '../lib/format.js';
+import { useAuth } from '../hooks/use-auth.js';
+import { canManageTeam } from '../lib/role-helpers.js';
 
 interface ApiKeyRecord {
   id: string;
@@ -99,6 +101,10 @@ function typeChip(type: KeyType): { cls: string; label: string } {
 export function ApiKeysPage() {
   const queryClient = useQueryClient();
   const { toast } = useToast();
+  const { user } = useAuth();
+  // API key lifecycle is admin+ on the server; hide affordances for member
+  // and viewer so they don't see buttons that would 403.
+  const canManageKeys = canManageTeam(user?.role);
 
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [reveal, setReveal] = useState<RevealContext | null>(null);
@@ -190,6 +196,8 @@ export function ApiKeysPage() {
             type="button"
             className="btn btn-primary"
             onClick={() => setShowCreateModal(true)}
+            disabled={!canManageKeys}
+            title={!canManageKeys ? 'Only owners and admins can manage API keys' : undefined}
           >
             <Plus size={14} /> Create key
           </button>
@@ -233,6 +241,8 @@ export function ApiKeysPage() {
               type="button"
               className="btn btn-primary mt-4"
               onClick={() => setShowCreateModal(true)}
+              disabled={!canManageKeys}
+              title={!canManageKeys ? 'Only owners and admins can manage API keys' : undefined}
             >
               <Plus size={14} /> Create key
             </button>

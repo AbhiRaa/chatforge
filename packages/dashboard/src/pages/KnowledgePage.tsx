@@ -25,6 +25,8 @@ import {
 import { AddDocumentModal } from '../components/modals/AddDocumentModal.js';
 import { ReindexKnowledgeModal } from '../components/modals/ReindexKnowledgeModal.js';
 import { formatDate, formatNumber } from '../lib/format.js';
+import { useAuth } from '../hooks/use-auth.js';
+import { canWrite } from '../lib/role-helpers.js';
 
 interface KnowledgeDocument {
   id: string;
@@ -92,6 +94,8 @@ const PLACEHOLDER_GAPS: Array<{ q: string; asked: number; confidence: number }> 
 export function KnowledgePage() {
   const queryClient = useQueryClient();
   const { toast } = useToast();
+  const { user } = useAuth();
+  const isReadOnly = !canWrite(user?.role);
   const [showAdd, setShowAdd] = useState(false);
   const [prefillTitle, setPrefillTitle] = useState<string | undefined>(undefined);
   const [showReindex, setShowReindex] = useState(false);
@@ -246,7 +250,8 @@ export function KnowledgePage() {
               type="button"
               className="btn btn-ghost"
               onClick={() => setShowReindex(true)}
-              disabled={busy || syncMutation.isPending}
+              disabled={isReadOnly || busy || syncMutation.isPending}
+              title={isReadOnly ? 'Viewers have read-only access' : undefined}
             >
               <RefreshCw
                 size={14}
@@ -258,6 +263,8 @@ export function KnowledgePage() {
               type="button"
               className="btn btn-primary"
               onClick={() => setShowAdd(true)}
+              disabled={isReadOnly}
+              title={isReadOnly ? 'Viewers have read-only access' : undefined}
             >
               <Plus size={14} /> Add document
             </button>
@@ -408,9 +415,10 @@ export function KnowledgePage() {
                             setDeleteError(null);
                             setDeleteTarget(doc.id);
                           }}
-                          className="p-1 rounded text-fg-subtle hover:text-danger hover:bg-bg-sunken"
+                          className="p-1 rounded text-fg-subtle hover:text-danger hover:bg-bg-sunken disabled:opacity-40 disabled:cursor-not-allowed"
                           aria-label={`Delete ${doc.title}`}
-                          title="Delete"
+                          title={isReadOnly ? 'Viewers have read-only access' : 'Delete'}
+                          disabled={isReadOnly}
                         >
                           <Trash2 size={14} />
                         </button>
