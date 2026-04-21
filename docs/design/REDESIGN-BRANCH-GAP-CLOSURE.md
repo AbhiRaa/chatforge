@@ -777,10 +777,24 @@ These are the modals whose UIs were built during the redesign but whose backends
 
 ## TODO-108c — Surface lead webhook URL configuration in the dashboard UI
 
-**Status:** `[ ]`
-**Effort:** 30 minutes
+**Status:** `[x]` a3bf4b8
+**Effort:** 30 minutes (actual ~30m)
 **Type:** Frontend gap — backend already works
 **Discovered:** 2026-04-21 during webhook dogfooding (Zapier connection test)
+
+### What shipped
+
+- **IntegrationsPage card** — new "Webhook URL" section sits immediately above the existing "Webhook payload source" card so the endpoint and its source-field override are colocated. Controlled input hydrated from `tenant.config.webhookUrl`, saves via `PATCH /tenants/:id` with deep-merged `config.webhookUrl`. No backend changes — the webhook worker already short-circuits on empty URL and `validateOutboundUrl` re-checks at dispatch.
+- **Client-side validation** — HTTPS-only (`parsed.protocol !== 'https:'` → rejected inline with "lead payloads carry PII" copy), max 2048 chars, valid URL format. Empty string is valid and clears the URL (disables dispatch).
+- **Prototype sync** — `PAGES.integrations` in `ChatForge App v2.html` now carries the card right above the webhook-source card. Sync-marker cites TODO-108c.
+
+### Verification
+
+- `pnpm --filter @chatforge/dashboard exec tsc --noEmit` — clean
+- `pnpm --filter @chatforge/dashboard test` — 23 pass
+- `pnpm --filter @chatforge/dashboard build` — clean
+
+**Commit:** `a3bf4b8` — `feat(integrations): add lead webhook URL configuration to Integrations page`.
 
 **Problem:**
 
