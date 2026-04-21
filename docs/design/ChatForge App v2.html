@@ -1903,14 +1903,14 @@ MODALS.editScheduler = { render(ctx){
 }};
 
 // ---- 12. Delete workspace (danger)
-// Updated 2026-04-20 via TODO-105: honest disabled state until owner-only tenant-self-delete ships in v1.1 (TODO-203). Typed-slug UI stays visible to preview the guardrail.
+// Updated 2026-04-21 via TODO-203: functional. Owner-only 7-day soft-delete via DELETE /api/tenants/:id. Typed-slug gates the Schedule deletion button; restoration surfaces as a sticky top-level banner on every dashboard page during the grace period.
 MODALS.deleteWorkspace = { size:'modal-sm', render(){
   return modalHead(
     '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>',
-    'danger','Delete workspace','This is permanent — there is no restore.') + `
+    'danger','Delete workspace?','7-day grace period before permanent removal.') + `
     <div class="modal-body">
-      <div class="callout accent mb-4"><span>ⓘ</span><div class="flex items-start gap-2 flex-wrap"><span class="chip chip-accent shrink-0">Shipping in v1.1</span><span>Tenant self-delete ships in v1.1. The confirmation flow below stays live so you can validate the guardrails (typed-slug, impact list), but the actual delete won't fire until the owner-only backend endpoint lands.</span></div></div>
-      <p class="text-[13px] text-muted">Deleting <strong class="text-fg mono">acme</strong> will remove:</p>
+      <div class="callout danger mb-4"><span>⚠</span><div>Your workspace will be scheduled for deletion. You have 7 days to restore it from the banner that appears after you sign in, after which everything is permanently removed.</div></div>
+      <p class="text-[13px] text-muted">Deleting <strong class="text-fg mono">acme</strong> will remove (after 7 days):</p>
       <ul class="text-[13px] text-muted space-y-1.5 mt-3 leading-relaxed">
         <li class="flex gap-2"><span>•</span><span>1,284 conversations and transcripts</span></li>
         <li class="flex gap-2"><span>•</span><span>412 leads and pipeline history</span></li>
@@ -1921,7 +1921,7 @@ MODALS.deleteWorkspace = { size:'modal-sm', render(){
     </div>
     <div class="modal-foot">
       <button class="btn btn-ghost" onclick="closeModal()">Cancel</button>
-      <button class="btn" disabled title="Tenant self-delete endpoint ships in v1.1" style="background:var(--danger);color:#fff;opacity:.6;cursor:not-allowed">Delete workspace forever</button>
+      <button class="btn" style="background:var(--danger);color:#fff">Schedule deletion</button>
     </div>`;
 }};
 
