@@ -1,8 +1,7 @@
 import { Router } from 'express';
 import {
   requireAuth,
-  requireAdminOrAbove,
-  requireOwnerOrAbove,
+  requireMemberOrAbove,
   requireViewerOrAbove,
   requireActiveTenant,
 } from '../../middleware/index.js';
@@ -17,10 +16,13 @@ export function createAdminRouter(): Router {
   const service = new AdminService();
   const controller = new AdminController(service);
 
-  // Read routes under /api/admin/* are viewer-accessible (owner/admin/viewer);
-  // every write route explicitly carries requireAdminOrAbove or higher so
-  // viewer cannot mutate. Member role is intentionally excluded from admin —
-  // it predates the role-hierarchy rework and has no UI surface.
+  // Role gating under /api/admin/* follows the owner > admin > member > viewer
+  // hierarchy (2026-04-22 product decision). Parent gate is
+  // requireViewerOrAbove — any authenticated tenant user can read.
+  // - Content/config writes (widget, knowledge, lead review, webhook retry)
+  //   carry requireMemberOrAbove so member can do day-to-day editing.
+  // - Team/API-key/workspace ops stay requireAdminOrAbove or higher and live
+  //   on dedicated sub-routers (members, schedulers, onboarding).
   router.use(requireAuth, requireViewerOrAbove);
   router.use(requireActiveTenant);
 
@@ -48,7 +50,7 @@ export function createAdminRouter(): Router {
     controller.getWidgetConfig(req, res).catch(next);
   });
 
-  router.put('/widget-config', requireOwnerOrAbove, (req, res, next) => {
+  router.put('/widget-config', requireMemberOrAbove, (req, res, next) => {
     controller.updateWidgetConfig(req, res).catch(next);
   });
 
@@ -56,7 +58,7 @@ export function createAdminRouter(): Router {
     controller.getKnowledgeDocuments(req, res).catch(next);
   });
 
-  router.post('/knowledge', requireAdminOrAbove, (req, res, next) => {
+  router.post('/knowledge', requireMemberOrAbove, (req, res, next) => {
     controller.addKnowledgeDocument(req, res).catch(next);
   });
 
@@ -64,11 +66,11 @@ export function createAdminRouter(): Router {
     controller.getKnowledgeDocument(req, res).catch(next);
   });
 
-  router.put('/knowledge/:id', requireAdminOrAbove, (req, res, next) => {
+  router.put('/knowledge/:id', requireMemberOrAbove, (req, res, next) => {
     controller.updateKnowledgeDocument(req, res).catch(next);
   });
 
-  router.delete('/knowledge/:id', requireAdminOrAbove, (req, res, next) => {
+  router.delete('/knowledge/:id', requireMemberOrAbove, (req, res, next) => {
     controller.deleteKnowledgeDocument(req, res).catch(next);
   });
 
@@ -84,11 +86,11 @@ export function createAdminRouter(): Router {
     controller.listLeadsForReview(req, res).catch(next);
   });
 
-  router.patch('/leads/:id/review', requireAdminOrAbove, (req, res, next) => {
+  router.patch('/leads/:id/review', requireMemberOrAbove, (req, res, next) => {
     controller.reviewLead(req, res).catch(next);
   });
 
-  router.post('/leads/:id/webhook/retry', requireAdminOrAbove, (req, res, next) => {
+  router.post('/leads/:id/webhook/retry', requireMemberOrAbove, (req, res, next) => {
     controller.retryLeadWebhook(req, res).catch(next);
   });
 

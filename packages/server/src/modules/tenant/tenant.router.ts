@@ -3,6 +3,7 @@ import {
   requireAuth,
   requireOwnerOrAbove,
   requireAdminOrAbove,
+  requireMemberOrAbove,
   requireViewerOrAbove,
   requireActiveTenant,
 } from '../../middleware/index.js';
@@ -50,7 +51,13 @@ export function createTenantRouter(): Router {
     controller.getById(req, res).catch(next);
   });
 
-  router.patch('/:id', requireOwnerOrAbove, (req, res, next) => {
+  // PATCH /:id is downshifted to member+ so members can save the
+  // Integrations page's webhook URL and payload source name (the matrix calls
+  // them out explicitly). The controller applies field-level gating: members
+  // cannot change workspace identity (name/domain/settings) or sensitive
+  // subsections (config.woocommerce credentials, config.widget, etc.) —
+  // those remain admin+ via a 403 in the service layer.
+  router.patch('/:id', requireMemberOrAbove, (req, res, next) => {
     controller.update(req, res).catch(next);
   });
 

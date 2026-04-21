@@ -164,6 +164,125 @@ describe('TenantController', () => {
       expect(res.status).toHaveBeenCalledWith(403);
       expect(mockUpdate).not.toHaveBeenCalled();
     });
+
+    it('member role can update config.webhookUrl', async () => {
+      const updated = { id: 'tenant-1', config: { webhookUrl: 'https://hooks.example.com' } };
+      mockUpdate.mockResolvedValue(updated);
+
+      const req = createMockReq({
+        params: { id: 'tenant-1' },
+        body: { config: { webhookUrl: 'https://hooks.example.com' } },
+        user: { userId: 'user-1', tenantId: 'tenant-1', role: 'member' },
+      });
+      const res = createMockRes();
+
+      await controller.update(req as Request, res as Response);
+
+      expect(mockUpdate).toHaveBeenCalled();
+      expect(res.status).toHaveBeenCalledWith(200);
+    });
+
+    it('member role can update config.integrations', async () => {
+      const updated = {
+        id: 'tenant-1',
+        config: { integrations: { webhookSourceName: 'acme' } },
+      };
+      mockUpdate.mockResolvedValue(updated);
+
+      const req = createMockReq({
+        params: { id: 'tenant-1' },
+        body: { config: { integrations: { webhookSourceName: 'acme' } } },
+        user: { userId: 'user-1', tenantId: 'tenant-1', role: 'member' },
+      });
+      const res = createMockRes();
+
+      await controller.update(req as Request, res as Response);
+
+      expect(mockUpdate).toHaveBeenCalled();
+      expect(res.status).toHaveBeenCalledWith(200);
+    });
+
+    it('member role is blocked from changing workspace name', async () => {
+      const req = createMockReq({
+        params: { id: 'tenant-1' },
+        body: { name: 'Updated Name' },
+        user: { userId: 'user-1', tenantId: 'tenant-1', role: 'member' },
+      });
+      const res = createMockRes();
+
+      await controller.update(req as Request, res as Response);
+
+      expect(res.status).toHaveBeenCalledWith(403);
+      expect(mockUpdate).not.toHaveBeenCalled();
+    });
+
+    it('member role is blocked from changing domain', async () => {
+      const req = createMockReq({
+        params: { id: 'tenant-1' },
+        body: { domain: 'new.example.com' },
+        user: { userId: 'user-1', tenantId: 'tenant-1', role: 'member' },
+      });
+      const res = createMockRes();
+
+      await controller.update(req as Request, res as Response);
+
+      expect(res.status).toHaveBeenCalledWith(403);
+      expect(mockUpdate).not.toHaveBeenCalled();
+    });
+
+    it('member role is blocked from changing config.woocommerce', async () => {
+      const req = createMockReq({
+        params: { id: 'tenant-1' },
+        body: {
+          config: {
+            woocommerce: { url: 'https://x.com', consumerKey: 'aaaaaaaaaa', consumerSecret: 'bbbbbbbbbb' },
+          },
+        },
+        user: { userId: 'user-1', tenantId: 'tenant-1', role: 'member' },
+      });
+      const res = createMockRes();
+
+      await controller.update(req as Request, res as Response);
+
+      expect(res.status).toHaveBeenCalledWith(403);
+      expect(mockUpdate).not.toHaveBeenCalled();
+    });
+
+    it('member role is blocked from changing config.timezone', async () => {
+      const req = createMockReq({
+        params: { id: 'tenant-1' },
+        body: { config: { timezone: 'Asia/Kolkata' } },
+        user: { userId: 'user-1', tenantId: 'tenant-1', role: 'member' },
+      });
+      const res = createMockRes();
+
+      await controller.update(req as Request, res as Response);
+
+      expect(res.status).toHaveBeenCalledWith(403);
+      expect(mockUpdate).not.toHaveBeenCalled();
+    });
+
+    it('admin role can update any field (workspace name + woocommerce credentials)', async () => {
+      const updated = { id: 'tenant-1', name: 'Updated' };
+      mockUpdate.mockResolvedValue(updated);
+
+      const req = createMockReq({
+        params: { id: 'tenant-1' },
+        body: {
+          name: 'Updated',
+          config: {
+            woocommerce: { url: 'https://x.com', consumerKey: 'aaaaaaaaaa', consumerSecret: 'bbbbbbbbbb' },
+          },
+        },
+        user: { userId: 'user-1', tenantId: 'tenant-1', role: 'admin' },
+      });
+      const res = createMockRes();
+
+      await controller.update(req as Request, res as Response);
+
+      expect(mockUpdate).toHaveBeenCalled();
+      expect(res.status).toHaveBeenCalledWith(200);
+    });
   });
 
   describe('delete (soft-delete)', () => {
