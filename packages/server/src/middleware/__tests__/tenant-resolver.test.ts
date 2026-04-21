@@ -23,7 +23,7 @@ vi.mock('../../config/redis.js', () => ({
 }));
 
 vi.mock('@chatforge/core', () => ({
-  HTTP_STATUS: { UNAUTHORIZED: 401 },
+  HTTP_STATUS: { UNAUTHORIZED: 401, NOT_FOUND: 404 },
 }));
 
 import { resolveTenant } from '../tenant-resolver.js';
@@ -349,6 +349,65 @@ describe('resolveTenant', () => {
       const { req, res, next } = createMockReqRes('sk_server', undefined); // no origin
       await resolveTenant(req, res, next);
       expect(next).toHaveBeenCalled();
+    });
+  });
+
+  describe('soft-delete guard', () => {
+    const baseTenant = { id: 'tenant-1', name: 'Test', deletedAt: null };
+
+    it('returns 404 when tenant is soft-deleted (widget path)', async () => {
+      mockFindUnique.mockResolvedValue({
+        id: 'key-1',
+        tenantId: 'tenant-1',
+        type: 'publishable',
+        revokedAt: null,
+        allowedOrigins: [],
+        expiresAt: null,
+        tenant: { ...baseTenant, deletedAt: new Date() },
+      });
+
+      const { req, res, next } = createMockReqRes('pk_valid');
+      await resolveTenant(req, res, next);
+
+      expect(res.status).toHaveBeenCalledWith(404);
+      expect(res.json).toHaveBeenCalledWith({ error: 'Tenant not found' });
+      expect(next).not.toHaveBeenCalled();
+    });
+
+    it('proceeds normally when tenant deletedAt is null', async () => {
+      mockFindUnique.mockResolvedValue({
+        id: 'key-1',
+        tenantId: 'tenant-1',
+        type: 'publishable',
+        revokedAt: null,
+        allowedOrigins: [],
+        expiresAt: null,
+        tenant: baseTenant,
+      });
+
+      const { req, res, next } = createMockReqRes('pk_valid');
+      await resolveTenant(req, res, next);
+      expect(next).toHaveBeenCalled();
+    });
+
+    it('respects cached tenantDeletedAt from Redis', async () => {
+      mockRedisGet.mockResolvedValueOnce(
+        JSON.stringify({
+          tenantId: 'tenant-1',
+          tenant: baseTenant,
+          keyType: 'publishable',
+          keyId: 'key-1',
+          allowedOrigins: [],
+          expiresAt: null,
+          tenantDeletedAt: new Date().toISOString(),
+        }),
+      );
+
+      const { req, res, next } = createMockReqRes('pk_cached');
+      await resolveTenant(req, res, next);
+
+      expect(res.status).toHaveBeenCalledWith(404);
+      expect(mockFindUnique).not.toHaveBeenCalled();
     });
   });
 });

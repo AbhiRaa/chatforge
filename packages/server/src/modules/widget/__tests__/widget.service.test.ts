@@ -213,6 +213,20 @@ describe('WidgetService.getConfigByApiKey', () => {
       const result = await service.getConfigByApiKey('pk_open', 'https://whatever.com');
       expect(result.tenantName).toBe('Acme Corp');
     });
+
+    it('throws 404 when tenant is soft-deleted', async () => {
+      mockDb.apiKey.findUnique.mockResolvedValue({
+        type: 'publishable',
+        revokedAt: null,
+        allowedOrigins: [],
+        expiresAt: null,
+        tenant: { ...baseTenant, config: {}, deletedAt: new Date() },
+      });
+      await expect(service.getConfigByApiKey('pk_any')).rejects.toMatchObject({
+        statusCode: 404,
+        code: 'TENANT_NOT_FOUND',
+      });
+    });
   });
 
   it('falls back to legacy tenant.apiKey when ApiKey is revoked', async () => {

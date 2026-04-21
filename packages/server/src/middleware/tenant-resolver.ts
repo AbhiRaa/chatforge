@@ -12,6 +12,7 @@ interface CachedApiKey {
   keyId: string;
   allowedOrigins: string[];
   expiresAt: string | null;
+  tenantDeletedAt: string | null;
 }
 
 export const resolveTenant: RequestHandler = async (req, res, next) => {
@@ -45,6 +46,7 @@ export const resolveTenant: RequestHandler = async (req, res, next) => {
       }
 
       keyId = apiKeyRecord.id;
+      const tenantRow = apiKeyRecord.tenant as unknown as { deletedAt: Date | null };
       data = {
         tenantId: apiKeyRecord.tenantId,
         tenant: apiKeyRecord.tenant,
@@ -52,12 +54,24 @@ export const resolveTenant: RequestHandler = async (req, res, next) => {
         keyId: apiKeyRecord.id,
         allowedOrigins: apiKeyRecord.allowedOrigins ?? [],
         expiresAt: apiKeyRecord.expiresAt ? apiKeyRecord.expiresAt.toISOString() : null,
+        tenantDeletedAt: tenantRow.deletedAt ? tenantRow.deletedAt.toISOString() : null,
       };
 
-      // Cache for 5min. Expiry is baked in as a timestamp; we re-check below.
+      // Cache for 5min. Expiry and deletedAt are baked in as timestamps; we
+      // re-check both below. Cache is also explicitly invalidated when a
+      // tenant is soft-deleted (see TenantService.softDelete).
       await redis.set(cacheKey, JSON.stringify(data), 'EX', 300);
     } else {
       keyId = data.keyId;
+    }
+
+    // --- Soft-delete guard: widget/chat paths never see deleted tenants ---
+    // 404 (not 403/410) to avoid leaking tenant existence. Bot appears offline
+    // to visitors — exactly the intended behavior while the 7-day grace
+    // period ticks down.
+    if (data.tenantDeletedAt) {
+      res.status(HTTP_STATUS.NOT_FOUND).json({ error: 'Tenant not found' });
+      return;
     }
 
     // --- Expiry check ---

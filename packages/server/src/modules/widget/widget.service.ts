@@ -74,6 +74,13 @@ export class WidgetService {
       throw new AppError('Tenant not found', 404, 'TENANT_NOT_FOUND');
     }
 
+    // Soft-deleted tenants are invisible to visitors. Same 404 shape as
+    // "tenant not found" — widget embed falls back to its "chat unavailable"
+    // state and no tenant data leaks.
+    if (tenant['deletedAt']) {
+      throw new AppError('Tenant not found', 404, 'TENANT_NOT_FOUND');
+    }
+
     const config = (tenant['config'] ?? {}) as Record<string, unknown>;
     const theme = (config['theme'] ?? {}) as Record<string, string | undefined>;
 
