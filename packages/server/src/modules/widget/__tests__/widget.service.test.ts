@@ -94,10 +94,10 @@ describe('WidgetService.getConfigByApiKey', () => {
     const result = await service.getConfigByApiKey('pk_test');
 
     expect(result.theme).toEqual({
-      primaryColor: '#e56a1a',
-      secondaryColor: '#fff6ee',
+      primaryColor: '#009688',
+      secondaryColor: '#f5f7fa',
       fontFamily: 'inherit',
-      borderRadius: '12px',
+      borderRadius: '14px',
     });
     expect(result.welcomeMessage).toBe('Hi! How can I help you today?');
     expect(result.quickActions).toEqual([]);

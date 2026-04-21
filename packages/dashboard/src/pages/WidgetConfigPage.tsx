@@ -63,10 +63,12 @@ const DEFAULTS = {
   companyName: '',
   darkMode: 'auto' as DarkMode,
   theme: {
-    primaryColor: '#e56a1a',
-    secondaryColor: '#fff6ee',
+    // Match widget.service.ts defaults so an unsaved tenant's dashboard
+    // preview and embedded widget show the same palette.
+    primaryColor: '#009688',
+    secondaryColor: '#f5f7fa',
     fontFamily: 'inherit',
-    borderRadius: '12px',
+    borderRadius: '14px',
   },
   welcomeMessage: 'Hi! How can I help you today?',
   quickActions: [] as string[],

@@ -308,7 +308,13 @@ export class ChatWidget {
   private applyTheme(theme: TenantWidgetConfig['theme']): void {
     const root = this.host;
     root.style.setProperty('--cf-primary', theme.primaryColor);
-    root.style.setProperty('--cf-bg-secondary', theme.secondaryColor);
+    // Intentionally NOT setting `--cf-bg-secondary` from tenant config —
+    // inline styles win over the `:host(.cf-dark)` override, which would
+    // leave bot-bubble backgrounds painted the tenant's light
+    // `secondaryColor` in dark mode and destroy text contrast.
+    // `--cf-bg-secondary` is purely structural (bot bubble / typing
+    // indicator / product placeholder bg) and flips with light/dark mode
+    // via the CSS tokens in `styles.ts`.
     root.style.setProperty('--cf-radius', theme.borderRadius);
     if (theme.fontFamily !== 'inherit') {
       root.style.setProperty('--cf-font', theme.fontFamily);
