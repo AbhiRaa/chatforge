@@ -1,5 +1,5 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import {
   RefreshCw,
   KeyRound,
@@ -28,6 +28,28 @@ interface IntegrationStatus {
     connected: boolean;
     siteUrl: string | null;
   };
+}
+
+// Mirrors server's `IntegrationsConfigSchema.webhookSourceName` regex. Keep in
+// sync with `packages/server/src/modules/tenant/tenant.schema.ts`.
+const WEBHOOK_SOURCE_RE = /^[a-z0-9][a-z0-9_-]*$/;
+const WEBHOOK_SOURCE_MAX = 64;
+
+function webhookSourceError(value: string): string | undefined {
+  const trimmed = value.trim();
+  if (trimmed.length === 0) return undefined; // empty is valid (clears the override)
+  if (trimmed.length > WEBHOOK_SOURCE_MAX) {
+    return `Must be ${WEBHOOK_SOURCE_MAX} characters or fewer`;
+  }
+  if (!WEBHOOK_SOURCE_RE.test(trimmed)) {
+    return 'Lowercase letters, digits, underscore, dash only; must start with a letter or digit';
+  }
+  return undefined;
+}
+
+interface TenantConfigData {
+  id: string;
+  config: Record<string, unknown>;
 }
 
 type TestResult =
@@ -263,6 +285,14 @@ export function IntegrationsPage() {
     queryFn: () => api.get('/admin/integrations').then((r) => r.data),
   });
 
+  // Tenant config is fetched separately so the webhook-source card can
+  // populate the current value and save without racing the WooCommerce card.
+  const { data: tenant } = useQuery<TenantConfigData>({
+    queryKey: ['tenant', user?.tenantId],
+    queryFn: () => api.get(`/tenants/${user?.tenantId}`).then((r) => r.data),
+    enabled: !!user?.tenantId,
+  });
+
   const jobStatus = useTenantJobStatus(user?.tenantId);
 
   const [wooForm, setWooForm] = useState<WooForm>(EMPTY_FORM);
@@ -274,6 +304,27 @@ export function IntegrationsPage() {
   const [testing, setTesting] = useState(false);
   const [rotateTesting, setRotateTesting] = useState(false);
   const [connectContext, setConnectContext] = useState<string | null>(null);
+
+  // Webhook source name: controlled input hydrated from tenant.config.
+  const currentWebhookSource = useMemo(() => {
+    const integrations = tenant?.config?.['integrations'];
+    if (
+      integrations &&
+      typeof integrations === 'object' &&
+      !Array.isArray(integrations) &&
+      'webhookSourceName' in integrations
+    ) {
+      const v = (integrations as Record<string, unknown>)['webhookSourceName'];
+      return typeof v === 'string' ? v : '';
+    }
+    return '';
+  }, [tenant]);
+  const [webhookSource, setWebhookSource] = useState<string>('');
+  const [webhookSourceDirty, setWebhookSourceDirty] = useState(false);
+  useEffect(() => {
+    if (!webhookSourceDirty) setWebhookSource(currentWebhookSource);
+  }, [currentWebhookSource, webhookSourceDirty]);
+  const webhookSourceValidation = webhookSourceError(webhookSource);
 
   const saveMutation = useMutation({
     mutationFn: (data: WooForm) =>
@@ -324,6 +375,26 @@ export function IntegrationsPage() {
     },
     onError: () => {
       toast.error('Failed to queue sync');
+    },
+  });
+
+  const saveWebhookSourceMutation = useMutation({
+    mutationFn: (value: string) =>
+      api.patch(`/tenants/${user?.tenantId}`, {
+        // Empty string clears the override — deep-merge on the server keeps
+        // sibling integrations keys untouched.
+        config: { integrations: { webhookSourceName: value.trim() || undefined } },
+      }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['tenant', user?.tenantId] });
+      setWebhookSourceDirty(false);
+      toast.success('Webhook payload source saved');
+    },
+    onError: (err: unknown) => {
+      const msg =
+        (err as { response?: { data?: { error?: string } } })?.response?.data?.error ??
+        'Failed to save webhook source';
+      toast.error(msg);
     },
   });
 
@@ -665,6 +736,49 @@ export function IntegrationsPage() {
                 </button>
               </div>
             ))}
+          </div>
+        </section>
+
+        {/* Webhook payload source name — tenant branding for outbound webhook `source` field. */}
+        <section className="cf-card p-5">
+          <div className="flex items-start justify-between gap-4 mb-3">
+            <div>
+              <div className="lbl">Webhook payload source</div>
+              <div className="text-[13px] text-fg-muted mt-1 max-w-xl">
+                Stamps a <span className="mono">source</span> field onto every outbound
+                lead webhook (<span className="mono">lead_captured</span> event). Pick a short
+                identifier your receiver can switch on — e.g. your brand slug.
+                Leave blank to send payloads without a <span className="mono">source</span> field
+                (current behaviour for new tenants).
+              </div>
+            </div>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-[1fr_auto] gap-3 items-start">
+            <Input
+              value={webhookSource}
+              maxLength={WEBHOOK_SOURCE_MAX + 10}
+              placeholder="acme"
+              onChange={(e) => {
+                setWebhookSource(e.target.value);
+                setWebhookSourceDirty(true);
+              }}
+              {...(webhookSourceValidation
+                ? { error: webhookSourceValidation }
+                : {
+                    hint: `Lowercase letters, digits, underscore, dash. Max ${WEBHOOK_SOURCE_MAX} chars.`,
+                  })}
+            />
+            <Button
+              variant="primary"
+              disabled={
+                !webhookSourceDirty ||
+                !!webhookSourceValidation ||
+                saveWebhookSourceMutation.isPending
+              }
+              onClick={() => saveWebhookSourceMutation.mutate(webhookSource)}
+            >
+              {saveWebhookSourceMutation.isPending ? 'Saving…' : 'Save'}
+            </Button>
           </div>
         </section>
 

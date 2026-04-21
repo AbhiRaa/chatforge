@@ -5,6 +5,7 @@ import { getDatabase } from '../../config/database.js';
 import { validateOutboundUrl } from '../../lib/url-guard.js';
 import { getQueue, createWorker, QUEUE_NAMES } from '../../lib/queue/index.js';
 import { leadWebhookDeliveryDuration } from '../../middleware/metrics.js';
+import { resolveWebhookSource } from '../tenant/resolvers.js';
 
 const logger = pino({ name: 'webhook-worker' });
 
@@ -51,19 +52,23 @@ export async function processWebhookDelivery(job: Job<WebhookJobData>): Promise<
   const { leadId, webhookUrl, lead, enqueuedAt } = job.data;
   const attempt = job.attemptsMade + 1;
   const db = getDatabase();
-  // Tenant id lives on the Lead row, not the job payload — looked up on
-  // terminal outcomes so we can label histograms/counters correctly.
-  const tenantIdForMetrics = async (): Promise<string> => {
-    try {
-      const row = await db.lead.findUnique({
-        where: { id: leadId },
-        select: { tenantId: true },
-      });
-      return row?.tenantId ?? 'unknown';
-    } catch {
-      return 'unknown';
+  // Fetched once upfront: we need tenant.config for source-name resolution on
+  // the POST path, and tenantId for the terminal-outcome metrics. The lookup
+  // is best-effort — if it fails, we continue without branding the payload.
+  let tenantId: string = 'unknown';
+  let webhookSource: string | undefined;
+  try {
+    const row = await db.lead.findUnique({
+      where: { id: leadId },
+      select: { tenantId: true, tenant: { select: { config: true } } },
+    });
+    if (row) {
+      tenantId = row.tenantId;
+      webhookSource = resolveWebhookSource(row.tenant.config);
     }
-  };
+  } catch (err) {
+    logger.warn({ leadId, err }, 'Failed to load tenant for webhook source resolution');
+  }
 
   logger.info({ leadId, webhookUrl, attempt, jobId: job.id }, 'Processing webhook delivery');
 
@@ -92,6 +97,10 @@ export async function processWebhookDelivery(job: Job<WebhookJobData>): Promise<
       },
       body: JSON.stringify({
         event: 'lead_captured',
+        // `source` is stamped only when the tenant has configured
+        // `config.integrations.webhookSourceName`. Keeping it absent by default
+        // preserves the exact payload shape existing receivers expect.
+        ...(webhookSource ? { source: webhookSource } : {}),
         lead: {
           id: lead.id,
           email: lead.email,
@@ -126,7 +135,6 @@ export async function processWebhookDelivery(job: Job<WebhookJobData>): Promise<
     // Observe end-to-end delivery latency on the terminal `delivered` branch.
     if (enqueuedAt) {
       const durationSec = Math.max(0, (Date.now() - enqueuedAt) / 1000);
-      const tenantId = await tenantIdForMetrics();
       leadWebhookDeliveryDuration.observe(
         { tenant_id: tenantId, outcome: 'delivered' },
         durationSec,

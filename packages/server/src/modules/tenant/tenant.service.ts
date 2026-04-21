@@ -3,7 +3,12 @@ import { generateId } from '@chatforge/core';
 
 import { getDatabase } from '../../config/database.js';
 import { AppError } from '../../lib/errors.js';
-import { WooCommerceConfigSchema, type CreateTenantInput, type UpdateTenantInput } from './tenant.schema.js';
+import {
+  IntegrationsConfigSchema,
+  WooCommerceConfigSchema,
+  type CreateTenantInput,
+  type UpdateTenantInput,
+} from './tenant.schema.js';
 
 export interface CreateTenantOptions {
   skipLegacyKey?: boolean;
@@ -75,6 +80,14 @@ export class TenantService {
       if (!parsed.success) {
         const message = parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ');
         throw new AppError(`Invalid WooCommerce config: ${message}`, 400, 'INVALID_WOOCOMMERCE_CONFIG');
+      }
+    }
+
+    if (input.config && 'integrations' in input.config) {
+      const parsed = IntegrationsConfigSchema.safeParse(input.config['integrations']);
+      if (!parsed.success) {
+        const message = parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ');
+        throw new AppError(`Invalid integrations config: ${message}`, 400, 'INVALID_INTEGRATIONS_CONFIG');
       }
     }
 

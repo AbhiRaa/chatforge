@@ -186,6 +186,34 @@ describe('TenantService', () => {
       });
     });
 
+    it('should reject invalid integrations.webhookSourceName with 400', async () => {
+      mockTenantFindUnique.mockResolvedValue({ id: 'tenant-1', config: {}, settings: {} });
+
+      await expect(
+        service.update('tenant-1', {
+          config: { integrations: { webhookSourceName: 'Has Space!' } },
+        }),
+      ).rejects.toThrow('Invalid integrations config');
+      expect(mockTenantUpdate).not.toHaveBeenCalled();
+    });
+
+    it('should accept a valid integrations.webhookSourceName', async () => {
+      mockTenantFindUnique.mockResolvedValue({ id: 'tenant-1', config: {}, settings: {} });
+      mockTenantUpdate.mockResolvedValue({ id: 'tenant-1' });
+
+      await service.update('tenant-1', {
+        config: { integrations: { webhookSourceName: 'acme' } },
+      });
+
+      expect(mockTenantUpdate).toHaveBeenCalled();
+      const call = mockTenantUpdate.mock.calls[0]![0];
+      expect(
+        ((call.data.config as Record<string, unknown>)['integrations'] as Record<string, unknown>)[
+          'webhookSourceName'
+        ],
+      ).toBe('acme');
+    });
+
     it('should accept config.woocommerce = null (disconnect)', async () => {
       mockTenantFindUnique.mockResolvedValue({
         id: 'tenant-1',

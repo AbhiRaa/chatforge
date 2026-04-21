@@ -63,3 +63,22 @@ export const DEFAULT_HANDOFF_MESSAGE =
 export const DEFAULT_HANDOFF_BUTTON_TEXT = 'Chat on WhatsApp';
 
 export type WidgetConfigInput = z.infer<typeof WidgetConfigSchema>;
+
+// -----------------------------------------------------------------------------
+// Integrations — tenant-controlled overrides for outbound-integration payloads.
+// `webhookSourceName` surfaces in the lead webhook payload's `source` field so
+// a tenant can brand it without the payload exposing ChatForge.
+// -----------------------------------------------------------------------------
+export const IntegrationsConfigSchema = z.object({
+  webhookSourceName: z
+    .string()
+    .min(1)
+    .max(64)
+    .regex(
+      /^[a-z0-9][a-z0-9_-]*$/,
+      'Lowercase letters, digits, underscore, and dash only; must start with a letter or digit',
+    )
+    .optional(),
+});
+
+export type IntegrationsConfigInput = z.infer<typeof IntegrationsConfigSchema>;
