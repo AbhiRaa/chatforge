@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { generateId } from '@chatforge/core';
 
 import { getDatabase } from '../../config/database.js';
+import { encrypt, isEncrypted } from '../../lib/encryption.js';
 import { AppError } from '../../lib/errors.js';
 import {
   IntegrationsConfigSchema,
@@ -92,7 +93,10 @@ export class TenantService {
     }
 
     const mergedConfig = input.config
-      ? deepMerge((tenant.config as Record<string, unknown>) ?? {}, input.config as Record<string, unknown>)
+      ? deepMerge(
+          (tenant.config as Record<string, unknown>) ?? {},
+          encryptIntegrationSecrets(input.config as Record<string, unknown>),
+        )
       : undefined;
 
     return db.tenant.update({
@@ -139,6 +143,29 @@ export class TenantService {
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/**
+ * Encrypt integration credentials in an inbound config patch before merge/persist.
+ *
+ * Idempotent: values already in ciphertext form (per isEncrypted) are left alone so
+ * the migration script and normal update paths don't double-encrypt. Fields listed
+ * in the TODO-301 plan that haven't landed yet (Shopify adminApiToken, HubSpot
+ * privateAppToken, Slack webhookUrl, Zendesk apiToken) are added here as their
+ * schemas go in.
+ */
+function encryptIntegrationSecrets(config: Record<string, unknown>): Record<string, unknown> {
+  const result: Record<string, unknown> = { ...config };
+
+  const woo = result['woocommerce'];
+  if (isPlainObject(woo) && typeof woo['consumerSecret'] === 'string') {
+    const secret = woo['consumerSecret'];
+    if (!isEncrypted(secret)) {
+      result['woocommerce'] = { ...woo, consumerSecret: encrypt(secret) };
+    }
+  }
+
+  return result;
 }
 
 function deepMerge(target: Record<string, unknown>, source: Record<string, unknown>): Record<string, unknown> {

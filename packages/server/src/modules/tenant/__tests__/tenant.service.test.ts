@@ -1,4 +1,9 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import crypto from 'node:crypto';
+import { describe, it, expect, vi, beforeEach, beforeAll } from 'vitest';
+
+beforeAll(() => {
+  process.env.ENCRYPTION_KEY = crypto.randomBytes(32).toString('base64');
+});
 
 const mockTenantCreate = vi.fn();
 const mockTenantFindUnique = vi.fn();
@@ -184,6 +189,56 @@ describe('TenantService', () => {
         url: 'https://store.example.com',
         consumerKey: 'ck_1234567890abcdef',
       });
+    });
+
+    it('encrypts plaintext consumerSecret before persisting', async () => {
+      mockTenantFindUnique.mockResolvedValue({ id: 'tenant-1', config: {}, settings: {} });
+      mockTenantUpdate.mockResolvedValue({ id: 'tenant-1' });
+      const { decrypt, isEncrypted } = await import('../../../lib/encryption.js');
+
+      await service.update('tenant-1', {
+        config: {
+          woocommerce: {
+            url: 'https://store.example.com',
+            consumerKey: 'ck_1234567890abcdef',
+            consumerSecret: 'cs_1234567890abcdef',
+          },
+        },
+      });
+
+      const call = mockTenantUpdate.mock.calls[0]![0];
+      const persistedWoo = (call.data.config as Record<string, unknown>)['woocommerce'] as Record<
+        string,
+        unknown
+      >;
+      expect(persistedWoo['consumerKey']).toBe('ck_1234567890abcdef');
+      expect(persistedWoo['consumerSecret']).not.toBe('cs_1234567890abcdef');
+      expect(isEncrypted(persistedWoo['consumerSecret'] as string)).toBe(true);
+      expect(decrypt(persistedWoo['consumerSecret'] as string)).toBe('cs_1234567890abcdef');
+    });
+
+    it('does not double-encrypt an already-encrypted consumerSecret (idempotent)', async () => {
+      mockTenantFindUnique.mockResolvedValue({ id: 'tenant-1', config: {}, settings: {} });
+      mockTenantUpdate.mockResolvedValue({ id: 'tenant-1' });
+      const { encrypt } = await import('../../../lib/encryption.js');
+      const alreadyEncrypted = encrypt('cs_1234567890abcdef');
+
+      await service.update('tenant-1', {
+        config: {
+          woocommerce: {
+            url: 'https://store.example.com',
+            consumerKey: 'ck_1234567890abcdef',
+            consumerSecret: alreadyEncrypted,
+          },
+        },
+      });
+
+      const call = mockTenantUpdate.mock.calls[0]![0];
+      const persistedWoo = (call.data.config as Record<string, unknown>)['woocommerce'] as Record<
+        string,
+        unknown
+      >;
+      expect(persistedWoo['consumerSecret']).toBe(alreadyEncrypted);
     });
 
     it('should reject invalid integrations.webhookSourceName with 400', async () => {
