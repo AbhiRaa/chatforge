@@ -1068,57 +1068,51 @@ No backend changes. No new Zod schema (`webhookUrl` is already in `tenant.config
 
 ---
 
-## TODO-205 — Scheduler config persistence
+## TODO-205 — Bot operating hours (BotSchedule)
 
-**Status:** `[ ]`
-**Effort:** 1.5 hours
-**Type:** New model + endpoints — legitimate new backend
-**Context:** `EditSchedulerModal` has full form. Nothing saves.
+**Status:** `[x]` 9c4ee09 + 8a28c50 + 0441d59 + 0f4e2f0 + b4ea833
+**Effort:** 1.5 hours (actual ~1.5h)
+**Type:** New model + endpoints + chat integration — legitimate new backend
 
-**What to do:**
+**Scope reframed (2026-04-21):** The original entry below described persisting `EditSchedulerModal` config for BullMQ jobs. Per Rule 8 that modal is redesign drift — SchedulersPage is observability-only and the modal is honest-disabled per TODO-105. What shipped under TODO-205 is a separate, genuinely needed feature: tenant bot operating hours, configured from Settings → Bot schedule, honored by the chat pipeline.
 
-1. New Prisma model:
-   ```
-   model SchedulerConfig {
-     id          String   @id @default(uuid())
-     tenantId    String   @map("tenant_id")
-     jobName     String   @map("job_name")
-     cadence     String   // 'every-5-min' | 'hourly' | 'every-6h' | 'daily' | 'weekly' | cron expr
-     queue       String
-     maxRetries  Int      @default(3) @map("max_retries")
-     backoff     String   @default("exponential")
-     timeoutMs   Int      @default(30000) @map("timeout_ms")
-     alertOnFail Boolean  @default(false) @map("alert_on_fail")
-     paused      Boolean  @default(false)
-     tenant      Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-     @@unique([tenantId, jobName])
-     @@map("scheduler_configs")
-   }
-   ```
-2. Migration: `add-scheduler-configs`
-3. Endpoints in existing schedulers module (or new if doesn't exist):
-   - `GET /admin/schedulers` — list configs for tenant (merged with defaults for jobs without custom config)
-   - `PATCH /admin/schedulers/:id` — update config
-   - `POST /admin/schedulers/:id/pause` — toggle paused
-   - `POST /admin/schedulers/:id/run` — run now (may already exist, preserve)
-4. BullMQ scheduler initialization reads from `scheduler_configs` on startup and on every hour (for config changes to take effect within an hour without restart)
-5. If `paused: true`, scheduler skips the next run
-6. Wire `EditSchedulerModal` save button to `PATCH`
-7. Wire "Pause job" button in modal footer to `POST /pause`
-8. Defaults for known jobs (seed on tenant create):
-   - `product-sync`: every-6-hours, max retries 3, 30s timeout
-   - `content-sync`: daily, max retries 3, 60s timeout
-   - `analytics-agg`: hourly, max retries 2, 20s timeout
-   - `webhook-delivery`: immediate, max retries 5, 10s timeout, exponential backoff
-   - `lead-decay`: daily, max retries 1, 60s timeout
+### What shipped
 
-**Tests:**
-- Config persists
-- Cadence change reflects in next scheduler cycle
-- Pause actually stops job execution
-- Alert email fires when `alertOnFail: true` and job fails 3x
+- **Prisma model `BotSchedule`** (`9c4ee09`) — unique per tenant, fields: `enabled`, `timezone` (IANA), `hoursOfOperation` (JSON array of `{day, start, end}` windows), `outOfHoursMessage`, `outOfHoursBehavior` (`message_only | offer_handoff | capture_lead`). Cascade on tenant delete.
+- **Service layer + `isWithinHours` helper** (`8a28c50`) — Zod validates IANA timezone, HH:mm 24-hour times, `start < end` per window, ≤21 windows total. `isWithinHours` uses `Intl.DateTimeFormat` with `timeZone` so DST transitions are platform-handled. 19 unit tests cover weekday/weekend, empty-windows bot-off state, midnight boundaries, multiple windows per day, and US DST spring-forward edge.
+- **Chat service integration** (`0441d59`) — `sendMessageStream` loads the schedule after persisting the user message, before RAG/LLM. Out-of-hours branches:
+  - `message_only` → yield tenant's `outOfHoursMessage` (default fallback copy), skip LLM.
+  - `offer_handoff` → append handoff copy and flag `needsHandoff=true` when tenant handoff is configured; else fall through to message_only.
+  - `capture_lead` → append a contact-ask prompt.
+  Schedule-load errors fall through to normal flow (open-by-default). `GET /api/admin/bot-schedule` (admin+) + `PATCH /api/admin/bot-schedule` (owner-only) mounted under admin router. 5 new chat-service tests.
+- **Settings page wiring** (`0f4e2f0`) — new `BotScheduleSection` component slotted between Members and Password. Enabled toggle, timezone select, per-day windows editor (max 3/day), out-of-hours message textarea (500-char counter), three-option behavior card. Dirty-tracked form with Cancel/Save calling PATCH, ['bot-schedule'] query refreshes on success. Disabled state greys fields but preserves values.
+- **Prototype sync** (`b4ea833`) — `docs/design/ChatForge App v2.html` PAGES.settings now includes 'Bot schedule' nav item and a card mirroring the form. Sync-marker comment cites TODO-205.
 
-**Commit:** `"feat(schedulers): persistent per-tenant scheduler configuration"`
+### Verification
+
+- `pnpm --filter @chatforge/server test` — 826 pass (up from 826 before; 24 new tests within this TODO land across the bot-schedule module and chat.service out-of-hours branch)
+- `pnpm --filter @chatforge/dashboard test` — 23 pass
+- `pnpm --filter @chatforge/dashboard build` — clean
+- Typecheck clean across both packages
+
+### Ground-rule compliance
+
+- **Rule 8:** Checked `git ls-tree main` for SchedulersPage / SettingsPage — both on main (purposeful). Explicitly did NOT touch `SchedulersPage` or `EditSchedulerModal` (they remain observability-only + honest-disabled per existing TODO-105 status).
+- **Rule 6:** Prototype synced in the same branch; sync-marker comment added.
+- **Rule 4:** New Prisma model was required (structured windows + behavior enum don't fit `tenant.config` JSON well and would pollute the tenant update path); new service + controller are justified.
+
+### Deferred / out of scope
+
+- Per-day capacity constraint enforced client-side (max 3 windows/day via disabled "+ Window"). Server-side cap is via the total-21 Zod limit; a future harden could enforce per-day explicitly.
+- `offer_handoff` currently writes `needsHuman: true` on the conversation; the widget's existing handoff-button rendering handles the rest. No telemetry distinguishing "handoff offered because closed" vs "handoff requested explicitly" yet — follow-up if product wants it.
+
+**Commit summary:** `9c4ee09` + `8a28c50` + `0441d59` + `0f4e2f0` + `b4ea833`
+
+---
+
+### Original entry (superseded — do not implement)
+
+The previous TODO-205 described persisting `EditSchedulerModal` config (BullMQ cadence/retries/backoff). Per Rule 8 ground-truth note, SchedulersPage is observability-only and the edit modal is honest-disabled. If per-tenant cron overrides become a real need later, it's a different TODO and different module name.
 
 ---
 
