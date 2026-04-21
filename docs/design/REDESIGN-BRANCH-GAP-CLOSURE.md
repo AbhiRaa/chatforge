@@ -756,6 +756,102 @@ Recommended Option A — Viewer is a standard SaaS tier. Better to bake it into 
 
 These are the modals whose UIs were built during the redesign but whose backends don't exist. Each is a complete feature that needs both ends.
 
+## TODO-108c — Surface lead webhook URL configuration in the dashboard UI
+
+**Status:** `[ ]`
+**Effort:** 30 minutes
+**Type:** Frontend gap — backend already works
+**Discovered:** 2026-04-21 during webhook dogfooding (Zapier connection test)
+
+**Problem:**
+
+The lead webhook dispatch pipeline is fully implemented end-to-end in the backend:
+
+- `tenant.config.webhookUrl` is read by `packages/server/src/modules/lead/webhook.worker.ts`
+- `PATCH /tenants/:id` accepts updates to this field via deep-merge
+- BullMQ worker dispatches payloads with retries, dead-letter handling, SSRF guard, idempotency-key header
+- Webhook status is surfaced correctly on the `LeadsPage` (`delivered` / `failed_retrying` / `dead` / `none` chips)
+- TODO-108's `integrations.webhookSourceName` override was added to customize the payload's `source` field
+
+**What's missing:**
+
+There is no clean UI surface in the dashboard for a tenant admin to paste in their webhook URL. The `ConnectIntegrationModal` for "Webhook" is honest-disabled (shows "Shipping in v1.1" callout per TODO-105 because the full "Webhook integration adapter" feature — with events to sync, signing secrets, etc. — ships in v1.1). But the basic "just paste a URL and we'll POST leads to it" feature DOES have a working backend and needs a simple input field.
+
+Today the only way to configure `tenant.config.webhookUrl` is:
+
+- Direct database update via Prisma Studio or SQL
+- Bootstrap script during initial tenant setup
+- Hypothetical API call to `PATCH /tenants/:id`
+
+None of these are viable for a real tenant admin.
+
+**Why this was missed during Week 1:**
+
+TODO-105's honest-disabled audit looked at modals and asked "does this feature have a backend?" For the `ConnectIntegrationModal` → Webhook card, the answer was "no, the full integration adapter ships in v1.1" → correctly honest-disabled. But the audit didn't notice that the simpler "plain webhook URL" feature DOES have a working backend and was left with no UI after the redesign subsumed it into the generic `ConnectIntegrationModal`.
+
+This is exactly the kind of cross-cutting gap that only shows up during dogfooding — the backend audit passed, the frontend audit passed, but the integration point between them (a working feature needs a UI) got dropped.
+
+**Fix:**
+
+Add a simple inline form on the `IntegrationsPage` (or Settings → Integrations section, whichever is the current location of the "Webhook payload source" field added in TODO-108). The new field should appear alongside it:
+
+```
+WEBHOOK URL                                                     [Save]
+┌──────────────────────────────────────────────────────────┐
+│ https://your-endpoint.example.com/hooks/chatforge        │
+└──────────────────────────────────────────────────────────┘
+Lead webhooks (lead_captured event) will be POSTed to this URL.
+Must start with https://. Leave blank to disable webhook dispatch.
+```
+
+Wire to existing `PATCH /tenants/:id` endpoint with the deep-merge config pattern already in use. No new backend code needed.
+
+**Validation requirements:**
+
+- Must be HTTPS only (reject `http://` — lead payloads contain PII and must not transmit unencrypted)
+- Must be a valid URL format
+- Must pass through `validateOutboundUrl()` SSRF guard on the backend (already enforced by worker, but do a client-side preview check for better UX)
+- Empty string = disable webhook dispatch (backend already handles this — `webhook.worker.ts` short-circuits when URL is missing)
+- Maximum length: 2048 chars (reasonable URL cap)
+
+**Related UI:**
+
+Next to the webhook URL field, consider showing:
+
+- Last successful delivery timestamp (from the webhook delivery heatmap work — depends on TODO-209)
+- "Test webhook" button that fires a synthetic lead payload (low priority — can defer)
+
+For this TODO, just ship the input + save. Test button and delivery metadata are polish for later.
+
+**Prototype sync (Rule 6):**
+
+Update `docs/design/ChatForge App v2.html` to include the webhook URL field on the Integrations page template, right next to the existing "Webhook payload source" card added in TODO-108.
+
+Sync-marker: `<!-- Updated YYYY-MM-DD via TODO-108c: lead webhook URL input (backend exists, UI was missing). -->`
+
+**Verification:**
+
+- `pnpm typecheck` / `test` / `build` all green
+- Manual: log in as Acme admin → Integrations page → paste a Zapier webhook URL → save → trigger a manual lead via `ManualLeadModal` → verify payload arrives at Zapier with correct shape and `source: "acme"` if configured
+- Manual: toggle URL to `http://` (non-HTTPS) → verify client-side validation blocks save with helpful error
+- Manual: clear the URL → save → verify webhooks are no longer dispatched for new leads
+
+**Commit:** `"feat(integrations): add lead webhook URL configuration to Integrations page"`
+
+**Related:**
+
+- TODO-108 (webhook payload source name) — should be adjacent in UI
+- TODO-108b (HMAC signing) — when it lands, signing secret input goes right next to webhook URL
+- TODO-209 (real webhook delivery heatmap) — adds delivery health context near this field
+- TODO-105 (honest-disabled modals) — the `ConnectIntegrationModal` for Webhook stays honest-disabled; this TODO does NOT touch that modal, it ADDS a simpler inline form
+- Full "Webhook integration adapter" with events to sync + signing secrets ships in v1.1 per the `ConnectIntegrationModal` callout — that's a separate, larger feature that would supersede this simple input eventually
+
+**Why this is 30 minutes and not longer:**
+
+No backend changes. No new Zod schema (`webhookUrl` is already in `tenant.config`, already validated by the server's existing config schema). No new endpoints. Just a form field on an existing page + prototype sync.
+
+---
+
 ## TODO-201 — API key origins + expiry enforcement
 
 **Status:** `[ ]`
