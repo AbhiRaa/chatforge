@@ -109,6 +109,28 @@ If you're uncertain whether a specific interaction should be preserved, ask befo
 
 This rule exists because the 4-session dashboard redesign dropped the TopBar avatar's signout dropdown without flagging it — the redesign focused on visuals and missed the behavioral surface area. Future rebuilds must not repeat this mistake.
 
+### Rule 8 — Main branch is the MVP ground truth
+
+The main branch contains the MVP of ChatForge — built deliberately, deployed, and serving real traffic on surgicalshoppe.co.in. It is the ground truth for "what the product is" and "what was built on purpose."
+
+This branch (dashboard-redesign-handoff) layers a redesign and additional planned features on top. During the redesign, Claude introduced UI surfaces for speculative features — some were genuine improvements, some were drift that got picked up during audit work.
+
+**When uncertain about whether something exists, was built on purpose, or represents redesign drift:**
+
+1. Check main branch first before assuming. Use `git show main:path/to/file` or `git log main -- path/to/file` to see the original intent.
+2. If a UI surface in this branch has no counterpart in main, it was likely added during redesign. Ask whether it was intentional before building backend for it.
+3. If a feature exists in main but the redesign altered or removed it, the main version is authoritative unless explicitly re-scoped.
+4. When in doubt, ASK the user. Do not silently reconcile redesign-branch assumptions with backend realities — surface the conflict for a product decision.
+
+**Known ground-truth facts about main / MVP:**
+
+- SchedulersPage exists on purpose — it's intended as a read-only observability surface showing what BullMQ jobs are running in the background. Visible to tenant owner/admin (specific role gating TBD). It should NOT have an EditSchedulerModal. The modal was introduced during the redesign and is honest-disabled per TODO-105. When TODO-503 resolves, the modal and "Configure" button may be removed entirely; the page itself stays as observability-only.
+- Multi-tenant architecture via DB rows (not env vars per tenant). Bootstrap script (TODO-110) parameterizes only the FIRST tenant of a fresh deployment; all subsequent tenants go through OnboardingService.
+- surgicalshoppe is tenant #1, not a special tenant. Runtime code never references it (TODO-110 confirmed). Test fixtures and example URLs can reference it.
+- WooCommerce is the only live integration. Shopify/HubSpot/Slack/Zendesk UIs are honest-disabled per TODO-105 until TODO-206/207 land.
+
+This list grows as more ground-truth facts surface. When a fact emerges that's worth preserving across sessions, add it here.
+
 ---
 
 ## How Claude Code should approach each TODO
