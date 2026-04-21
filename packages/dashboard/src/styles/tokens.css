@@ -23,6 +23,13 @@
   --warning-weak:#fbf0de;
   --danger:      #a23030;
   --danger-weak: #f7e6e6;
+  /* Layout: sidebar width exposed so overlays (modals, menus) can offset
+     their centering to land in the content column rather than the full
+     viewport. Matches Sidebar.tsx's `w-[232px]` at the `lg:` breakpoint. */
+  --sidebar-w:   0px;
+}
+@media (min-width: 1024px) {
+  :root { --sidebar-w: 232px; }
 }
 html.dark {
   --bg:          #0b0b0a;
@@ -288,7 +295,12 @@ html.dark .modal-scrim { background: rgba(0, 0, 0, 0.7); }
 
 .modal-shell {
   position: fixed;
-  left: 50%;
+  /* Center within the content column (viewport minus sidebar). Using
+     calc(50% + sidebar/2) for the anchor and translateX(-50%) on the
+     element puts the modal's visual center at the content-column center
+     on lg+ viewports, and at the full-viewport center on mobile where
+     the sidebar collapses (--sidebar-w falls back to 0px). */
+  left: calc(50% + var(--sidebar-w, 0px) / 2);
   top: 10vh;
   transform: translateX(-50%);
   z-index: 61;

@@ -9,20 +9,21 @@ import {
   Pencil,
   AlertTriangle,
   AlertCircle,
-  PauseCircle,
   KeyRound,
   ShieldCheck,
   X,
 } from 'lucide-react';
 import { api } from '../api/client.js';
 import {
-  Button,
-  Modal,
-  Input,
   LoadingSkeleton,
   useToast,
   ImpactRow,
   SectionHeader,
+  ModalShell,
+  ModalHeader,
+  ModalBody,
+  ModalFooter,
+  Callout,
 } from '../components/ui/index.js';
 import { ErrorBanner } from '../components/ErrorBanner.js';
 import { CreateApiKeyModal } from '../components/modals/CreateApiKeyModal.js';
@@ -318,14 +319,12 @@ export function ApiKeysPage() {
                           >
                             <RefreshCw size={14} />
                           </IconButton>
-                          <button
-                            type="button"
-                            className="btn btn-ghost"
-                            style={{ color: 'var(--danger)' }}
+                          <DangerIconButton
                             onClick={() => setRevokeTarget(apiKey)}
+                            label="Revoke"
                           >
-                            <Trash2 size={12} /> Revoke
-                          </button>
+                            <Trash2 size={14} />
+                          </DangerIconButton>
                         </div>
                         <div className="text-[11px] text-fg-subtle text-right mt-1">
                           Created {formatDate(apiKey.createdAt)}
@@ -480,6 +479,32 @@ function IconButton({
   );
 }
 
+function DangerIconButton({
+  onClick,
+  label,
+  children,
+}: {
+  onClick: () => void;
+  label: string;
+  children: ReactNode;
+}) {
+  // Always-red icon button for destructive actions (revoke key, etc.).
+  // var(--danger) resolves to a readable red in both themes
+  // (#a23030 light, #e78686 dark) so the affordance is consistent.
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="p-1.5 rounded hover:bg-bg-sunken transition-colors"
+      title={label}
+      aria-label={label}
+      style={{ color: 'var(--danger)' }}
+    >
+      {children}
+    </button>
+  );
+}
+
 interface RenameKeyModalProps {
   target: ApiKeyRecord | null;
   onClose: () => void;
@@ -495,54 +520,46 @@ function RenameKeyModal({ target, onClose, onSubmit, submitting, error }: Rename
     setDraft(target?.label ?? '');
   }, [target]);
 
-  if (!target) {
-    return <Modal open={false} onClose={onClose} title="Rename Key" children={null} />;
-  }
-
+  const open = !!target;
   const trimmed = draft.trim();
-  const currentLabel = target.label ?? '';
+  const currentLabel = target?.label ?? '';
   const noop = trimmed === currentLabel.trim();
 
   return (
-    <Modal
-      open={!!target}
-      onClose={onClose}
-      title="Rename Key"
-      footer={
-        <div className="flex items-center justify-end gap-3">
-          <Button variant="secondary" onClick={onClose} disabled={submitting}>
-            Cancel
-          </Button>
-          <Button
-            onClick={() => onSubmit(trimmed.length > 0 ? trimmed : null)}
-            loading={submitting}
-            disabled={noop || submitting}
-          >
-            Save
-          </Button>
-        </div>
-      }
-    >
-      <div className="space-y-3">
-        <div className="text-xs text-fg-muted">
-          Key prefix:{' '}
-          <code className="bg-bg-sunken border border-line px-1.5 py-0.5 rounded text-fg mono">
-            {target.keyPrefix}…
-          </code>
-        </div>
-        <Input
-          label="Label"
-          placeholder="e.g. Production Widget"
-          value={draft}
-          onChange={(e) => setDraft(e.target.value.slice(0, LABEL_MAX))}
-          maxLength={LABEL_MAX}
-        />
-        <div className="text-xs text-fg-subtle text-right">
-          {draft.length}/{LABEL_MAX}
+    <ModalShell open={open} onClose={onClose} size="sm" labelledBy="rename-key-title">
+      <ModalHeader
+        kind={null}
+        icon={<Pencil size={16} />}
+        title="Rename key"
+        subtitle={target ? `${target.keyPrefix}…` : undefined}
+        titleId="rename-key-title"
+      />
+      <ModalBody>
+        <div className="field">
+          <label htmlFor="rename-label">Label</label>
+          <input
+            id="rename-label"
+            className="input"
+            placeholder="e.g. Production widget"
+            value={draft}
+            onChange={(e) => setDraft(e.target.value.slice(0, LABEL_MAX))}
+            maxLength={LABEL_MAX}
+            autoFocus
+          />
+          <div className="hint text-right mono tnum">
+            {draft.length}/{LABEL_MAX}
+          </div>
         </div>
         <InlineError error={error} fallback="Failed to rename key" />
-      </div>
-    </Modal>
+      </ModalBody>
+      <ModalFooter
+        primaryLabel="Save"
+        onPrimary={() => onSubmit(trimmed.length > 0 ? trimmed : null)}
+        onCancel={onClose}
+        primaryDisabled={noop || submitting}
+        primaryLoading={submitting}
+      />
+    </ModalShell>
   );
 }
 
@@ -555,73 +572,79 @@ interface RotateKeyModalProps {
 }
 
 function RotateKeyModal({ target, onClose, onConfirm, submitting, error }: RotateKeyModalProps) {
+  const open = !!target;
   return (
-    <Modal
-      open={!!target}
-      onClose={onClose}
-      title="Rotate API Key"
-      footer={
-        <div className="flex items-center justify-end gap-3">
-          <Button variant="secondary" onClick={onClose} disabled={submitting}>
-            Cancel
-          </Button>
-          <Button onClick={onConfirm} loading={submitting}>
-            Rotate
-          </Button>
-        </div>
-      }
-    >
-      {target && (
-        <div className="space-y-4">
-          <div className="flex items-start gap-3">
-            <div
-              className="w-10 h-10 rounded-full flex items-center justify-center shrink-0"
-              style={{ background: 'var(--warning-weak)' }}
-            >
-              <AlertTriangle size={20} style={{ color: 'var(--warning)' }} />
+    <ModalShell open={open} onClose={onClose} size="default" labelledBy="rotate-key-title">
+      <ModalHeader
+        kind="accent"
+        icon={<RefreshCw size={16} />}
+        title="Rotate API key"
+        subtitle={
+          target
+            ? `${target.label ?? 'Untitled'} · ${target.keyPrefix}…`
+            : 'Rotate this key'
+        }
+        titleId="rotate-key-title"
+      />
+      <ModalBody>
+        {target && (
+          <>
+            <div className="mb-4">
+              <Callout kind="warn" icon={<AlertTriangle size={14} />}>
+                Rotation invalidates the current key immediately. Copy the new
+                plaintext before closing the reveal that follows.
+              </Callout>
             </div>
-            <div className="min-w-0">
-              <p className="text-sm text-fg">
-                Rotate <strong>{target.label || 'Untitled'}</strong>{' '}
-                <code className="text-xs bg-bg-sunken px-1 py-0.5 rounded text-fg-muted mono">
-                  {target.keyPrefix}…
-                </code>
-                ?
-              </p>
+            <div className="rounded-lg border border-line divide-y divide-line">
+              <ImpactRow
+                icon={<AlertCircle size={16} style={{ color: 'var(--warning)' }} />}
+                iconBg="bg-bg-sunken"
+                title="The current key stops working immediately"
+                detail="All existing requests using this key will start failing."
+              />
+              <ImpactRow
+                icon={<KeyRound size={16} style={{ color: 'var(--accent)' }} />}
+                iconBg="bg-bg-sunken"
+                title="A new key is generated with the same type and label"
+                detail="You'll see the new plaintext once — copy it before closing."
+              />
+              <ImpactRow
+                icon={<AlertCircle size={16} style={{ color: 'var(--danger)' }} />}
+                iconBg="bg-bg-sunken"
+                title="Update anywhere you've pasted this key"
+                detail="Embeds and server calls will fail until you swap them."
+              />
             </div>
-          </div>
-
-          <div className="rounded-lg border border-line divide-y divide-line">
-            <ImpactRow
-              icon={<PauseCircle size={16} style={{ color: 'var(--warning)' }} />}
-              iconBg="bg-bg-sunken"
-              title="The current key stops working immediately"
-              detail="All existing requests using this key will start failing."
-            />
-            <ImpactRow
-              icon={<KeyRound size={16} style={{ color: 'var(--accent)' }} />}
-              iconBg="bg-bg-sunken"
-              title="A new key is generated with the same type and label"
-              detail="You'll see the new plaintext once — copy it before closing."
-            />
-            <ImpactRow
-              icon={<AlertCircle size={16} style={{ color: 'var(--danger)' }} />}
-              iconBg="bg-bg-sunken"
-              title="Update anywhere you've pasted this key"
-              detail="Embeds and server calls will fail until you swap them."
-            />
-          </div>
-
-          <InlineError error={error} fallback="Failed to rotate key" />
-        </div>
-      )}
-    </Modal>
+            <div className="mt-4">
+              <InlineError error={error} fallback="Failed to rotate key" />
+            </div>
+          </>
+        )}
+      </ModalBody>
+      <ModalFooter
+        primaryLabel="Rotate key"
+        onPrimary={onConfirm}
+        onCancel={onClose}
+        primaryLoading={submitting}
+        primaryDisabled={submitting}
+      />
+    </ModalShell>
   );
 }
 
 function OriginsCell({ type, origins }: { type: KeyType; origins: string[] }) {
   if (type === 'secret') {
-    return <span className="text-[11.5px] text-fg-subtle italic">n/a</span>;
+    // Secret keys don't participate in origin checking — browser Origin header
+    // isn't trusted for S2S traffic. Render an em-dash rather than "n/a" so
+    // the column reads as cleanly not-applicable instead of misconfigured.
+    return (
+      <span
+        className="text-[12.5px] text-fg-subtle mono"
+        title="Origin restrictions don't apply to secret (server-to-server) keys"
+      >
+        —
+      </span>
+    );
   }
   if (origins.length === 0) {
     return (
@@ -722,10 +745,6 @@ function EditRestrictionsModal({
     setExpiry('never');
   }, [target]);
 
-  if (!target) {
-    return <Modal open={false} onClose={onClose} title="Edit restrictions" children={null} />;
-  }
-
   const commitDraft = () => {
     const parts = draft
       .split(/[\n,]/)
@@ -749,122 +768,128 @@ function EditRestrictionsModal({
     setOrigins((existing) => existing.filter((o) => o !== origin));
   };
 
-  const handleSubmit = () => {
-    onSubmit({ allowedOrigins: origins, expiry });
-  };
+  const open = !!target;
 
   return (
-    <Modal
-      open={!!target}
+    <ModalShell
+      open={open}
       onClose={onClose}
-      title="Edit restrictions"
-      footer={
-        <div className="flex items-center justify-end gap-3">
-          <Button variant="secondary" onClick={onClose} disabled={submitting}>
-            Cancel
-          </Button>
-          <Button onClick={handleSubmit} loading={submitting}>
-            Save
-          </Button>
-        </div>
-      }
+      size="default"
+      labelledBy="edit-restrictions-title"
     >
-      <div className="space-y-4">
-        <div className="text-xs text-fg-muted">
-          Key prefix:{' '}
-          <code className="bg-bg-sunken border border-line px-1.5 py-0.5 rounded text-fg mono">
-            {target.keyPrefix}…
-          </code>
-        </div>
-
-        <div className="field">
-          <label htmlFor="origin-draft">Allowed origins</label>
-          <div className="flex flex-wrap items-center gap-1.5 p-2 border border-line rounded-md bg-bg">
-            {origins.map((o) => (
-              <span
-                key={o}
-                className="inline-flex items-center gap-1 mono text-[11.5px] bg-bg-sunken border border-line rounded px-1.5 py-0.5"
-              >
-                <span className="text-fg-muted">{o}</span>
-                <button
-                  type="button"
-                  className="text-fg-subtle hover:text-[color:var(--danger)]"
-                  onClick={() => removeOrigin(o)}
-                  aria-label={`Remove ${o}`}
-                >
-                  <X size={11} />
-                </button>
-              </span>
-            ))}
-            <input
-              id="origin-draft"
-              className="flex-1 min-w-[180px] bg-transparent outline-none mono text-[12px]"
-              placeholder={
-                origins.length === 0
-                  ? 'https://example.com — press Enter to add'
-                  : 'Add another…'
-              }
-              value={draft}
-              onChange={(e) => {
-                setDraft(e.target.value);
-                setInvalidDraft(false);
-              }}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' || e.key === ',') {
-                  e.preventDefault();
-                  commitDraft();
-                } else if (e.key === 'Backspace' && draft === '' && origins.length > 0) {
-                  setOrigins((existing) => existing.slice(0, -1));
-                }
-              }}
-              onBlur={() => draft.trim() && commitDraft()}
-              onPaste={(e) => {
-                const text = e.clipboardData.getData('text');
-                if (/[\n,]/.test(text)) {
-                  e.preventDefault();
-                  setDraft((d) => d + text);
-                  // Defer commit so state update lands first
-                  setTimeout(commitDraft, 0);
-                }
-              }}
-            />
-          </div>
-          <div className="hint mt-1">
-            {origins.length === 0
-              ? 'Leave empty to allow any origin (current behavior for legacy keys).'
-              : `${origins.length} origin${origins.length === 1 ? '' : 's'} pinned.`}
-          </div>
-          {invalidDraft && (
-            <div className="text-[11.5px] text-[color:var(--danger)] mt-1">
-              Must be an origin like <code className="mono">https://example.com</code> or{' '}
-              <code className="mono">https://*.example.com</code> — no trailing slash, no path.
+      <ModalHeader
+        kind={null}
+        icon={<ShieldCheck size={16} />}
+        title="Edit restrictions"
+        subtitle={target ? `${target.keyPrefix}…` : undefined}
+        titleId="edit-restrictions-title"
+      />
+      <ModalBody>
+        {target && (
+          <>
+            <div className="field">
+              <label htmlFor="origin-draft">Allowed origins</label>
+              <div className="flex flex-wrap items-center gap-1.5 p-2 rounded-[7px] bg-bg-elev" style={{ border: '1px solid var(--line)' }}>
+                {origins.map((o) => (
+                  <span
+                    key={o}
+                    className="inline-flex items-center gap-1 mono text-[11.5px] bg-bg-sunken rounded px-1.5 py-0.5"
+                    style={{ border: '1px solid var(--line)' }}
+                  >
+                    <span className="text-fg-muted">{o}</span>
+                    <button
+                      type="button"
+                      className="text-fg-subtle hover:text-[color:var(--danger)]"
+                      onClick={() => removeOrigin(o)}
+                      aria-label={`Remove ${o}`}
+                    >
+                      <X size={11} />
+                    </button>
+                  </span>
+                ))}
+                <input
+                  id="origin-draft"
+                  className="flex-1 min-w-[180px] bg-transparent outline-none mono text-[12.5px] text-fg"
+                  placeholder={
+                    origins.length === 0
+                      ? 'https://example.com — press Enter to add'
+                      : 'Add another…'
+                  }
+                  value={draft}
+                  onChange={(e) => {
+                    setDraft(e.target.value);
+                    setInvalidDraft(false);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ',') {
+                      e.preventDefault();
+                      commitDraft();
+                    } else if (
+                      e.key === 'Backspace' &&
+                      draft === '' &&
+                      origins.length > 0
+                    ) {
+                      setOrigins((existing) => existing.slice(0, -1));
+                    }
+                  }}
+                  onBlur={() => draft.trim() && commitDraft()}
+                  onPaste={(e) => {
+                    const text = e.clipboardData.getData('text');
+                    if (/[\n,]/.test(text)) {
+                      e.preventDefault();
+                      setDraft((d) => d + text);
+                      setTimeout(commitDraft, 0);
+                    }
+                  }}
+                />
+              </div>
+              <div className="hint mt-1">
+                {origins.length === 0
+                  ? 'Leave empty to allow any origin (current behavior for legacy keys).'
+                  : `${origins.length} origin${origins.length === 1 ? '' : 's'} pinned.`}
+              </div>
+              {invalidDraft && (
+                <div className="text-[11.5px] text-[color:var(--danger)] mt-1">
+                  Must be an origin like{' '}
+                  <code className="mono">https://example.com</code> or{' '}
+                  <code className="mono">https://*.example.com</code> — no trailing
+                  slash, no path.
+                </div>
+              )}
             </div>
-          )}
-        </div>
 
-        <div className="field">
-          <label htmlFor="expiry-select">Expiry</label>
-          <select
-            id="expiry-select"
-            className="input"
-            value={expiry}
-            onChange={(e) => setExpiry(e.target.value as ExpiryPreset)}
-          >
-            {EXPIRY_OPTIONS.map((opt) => (
-              <option key={opt.id} value={opt.id}>
-                {opt.label}
-              </option>
-            ))}
-          </select>
-          <div className="hint mt-1">
-            Saving resets the expiry clock from now. Current expiry:{' '}
-            {target.expiresAt ? formatDate(target.expiresAt) : 'Never'}.
-          </div>
-        </div>
+            <div className="field">
+              <label htmlFor="expiry-select">Expiry</label>
+              <select
+                id="expiry-select"
+                className="input"
+                value={expiry}
+                onChange={(e) => setExpiry(e.target.value as ExpiryPreset)}
+              >
+                {EXPIRY_OPTIONS.map((opt) => (
+                  <option key={opt.id} value={opt.id}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+              <div className="hint mt-1">
+                Saving resets the expiry clock from now. Current expiry:{' '}
+                {target.expiresAt ? formatDate(target.expiresAt) : 'Never'}.
+              </div>
+            </div>
 
-        <InlineError error={error} fallback="Failed to update restrictions" />
-      </div>
-    </Modal>
+            <InlineError error={error} fallback="Failed to update restrictions" />
+          </>
+        )}
+      </ModalBody>
+      <ModalFooter
+        primaryLabel="Save"
+        onPrimary={() => onSubmit({ allowedOrigins: origins, expiry })}
+        onCancel={onClose}
+        primaryLoading={submitting}
+        primaryDisabled={submitting}
+      />
+    </ModalShell>
   );
 }
 
