@@ -4,6 +4,17 @@
 /* Enable the dark: utility under Tailwind v4's class strategy. */
 @custom-variant dark (&:where(.dark, .dark *));
 
+/* Lock the viewport so the AppShell outlet is the sole scroll container.
+   Without this, certain pages (sticky preview + long form grids) let the
+   html/body grow past 100vh and paint a second browser-level scrollbar
+   next to the outlet's scrollbar. */
+html,
+body,
+#root {
+  height: 100%;
+  overflow: hidden;
+}
+
 /* Dark-mode palette flip: redefine Tailwind's neutral-gray tokens inside .dark
    so every hardcoded bg-gray-* / text-gray-* / border-gray-* inverts. Note we
    intentionally do NOT flip --color-white — it is used by `text-white` on
