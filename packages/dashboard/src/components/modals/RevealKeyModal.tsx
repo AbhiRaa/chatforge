@@ -83,9 +83,11 @@ export function RevealKeyModal({
           style={{
             background: '#0b0b0a',
             color: '#f7a868',
-            fontSize: 14,
+            fontSize: 13,
             padding: '14px 16px',
             borderColor: 'transparent',
+            whiteSpace: 'nowrap',
+            overflowX: 'auto',
           }}
         >
           {plaintextKey}
