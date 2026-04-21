@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 
@@ -9,6 +9,7 @@ interface ModalShellProps {
   onClose: () => void;
   size?: ModalSize;
   labelledBy?: string;
+  style?: CSSProperties;
   children: ReactNode;
 }
 
@@ -16,7 +17,16 @@ interface ModalShellProps {
  * Base modal shell. Handles scrim, escape-to-close, portal mount, and animation.
  * Compose <ModalHeader/>, <ModalBody/>, <ModalFooter/> as children.
  */
-export function ModalShell({ open, onClose, size = 'default', labelledBy, children }: ModalShellProps) {
+export function ModalShell({
+  open,
+  onClose,
+  size = 'default',
+  labelledBy,
+  style,
+  children,
+}: ModalShellProps) {
+  const dialogRef = useRef<HTMLDivElement>(null);
+
   useEffect(() => {
     if (!open) return;
     const handler = (e: KeyboardEvent) => {
@@ -38,6 +48,30 @@ export function ModalShell({ open, onClose, size = 'default', labelledBy, childr
     };
   }, [open]);
 
+  // Diagnostic: log the modal's geometry after render+animation settle so we
+  // can compare where each modal actually lands. Remove once centering
+  // question on ApiKeysPage is resolved.
+  useEffect(() => {
+    if (!open) return;
+    const t = setTimeout(() => {
+      const el = dialogRef.current;
+      if (!el) return;
+      const r = el.getBoundingClientRect();
+      const cs = getComputedStyle(el);
+      // eslint-disable-next-line no-console
+      console.log('[modal-shell]', labelledBy ?? '(no-id)', {
+        viewport_w: window.innerWidth,
+        left: r.left,
+        right: r.right,
+        width: r.width,
+        center: r.left + r.width / 2,
+        cssLeft: cs.left,
+        cssTransform: cs.transform,
+      });
+    }, 250);
+    return () => clearTimeout(t);
+  }, [open, labelledBy]);
+
   if (!open) return null;
 
   const sizeClass =
@@ -47,10 +81,12 @@ export function ModalShell({ open, onClose, size = 'default', labelledBy, childr
     <>
       <div className="modal-scrim" onClick={onClose} aria-hidden />
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby={labelledBy}
         className={`modal-shell ${sizeClass}`.trim()}
+        style={style}
       >
         <button
           type="button"

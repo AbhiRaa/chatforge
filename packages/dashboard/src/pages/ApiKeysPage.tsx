@@ -72,6 +72,15 @@ const STALE_DAYS = 90;
 const NEW_DAYS = 7;
 const LABEL_MAX = 64;
 
+// Inline style passed to the four action modals to force horizontal centering
+// regardless of any class-cascade interference. Inline beats class rules
+// without `!important`, so this wins if anything shifts `.modal-shell` on
+// this page. Top stays at the class-level `top: 10vh`.
+const FORCE_CENTER_STYLE = {
+  left: '50%',
+  transform: 'translateX(-50%)',
+} as const;
+
 function keyStatus(k: ApiKeyRecord): { chip: string; label: string; tooltip?: string } {
   const now = Date.now();
   if (k.lastUsedAt) {
@@ -526,7 +535,13 @@ function RenameKeyModal({ target, onClose, onSubmit, submitting, error }: Rename
   const noop = trimmed === currentLabel.trim();
 
   return (
-    <ModalShell open={open} onClose={onClose} size="sm" labelledBy="rename-key-title">
+    <ModalShell
+      open={open}
+      onClose={onClose}
+      size="sm"
+      labelledBy="rename-key-title"
+      style={FORCE_CENTER_STYLE}
+    >
       <ModalHeader
         kind={null}
         icon={<Pencil size={16} />}
@@ -574,7 +589,13 @@ interface RotateKeyModalProps {
 function RotateKeyModal({ target, onClose, onConfirm, submitting, error }: RotateKeyModalProps) {
   const open = !!target;
   return (
-    <ModalShell open={open} onClose={onClose} size="default" labelledBy="rotate-key-title">
+    <ModalShell
+      open={open}
+      onClose={onClose}
+      size="default"
+      labelledBy="rotate-key-title"
+      style={FORCE_CENTER_STYLE}
+    >
       <ModalHeader
         kind="accent"
         icon={<RefreshCw size={16} />}
@@ -776,6 +797,7 @@ function EditRestrictionsModal({
       onClose={onClose}
       size="default"
       labelledBy="edit-restrictions-title"
+      style={FORCE_CENTER_STYLE}
     >
       <ModalHeader
         kind={null}
