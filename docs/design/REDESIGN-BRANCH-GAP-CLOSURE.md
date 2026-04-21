@@ -133,6 +133,57 @@ This list grows as more ground-truth facts surface. When a fact emerges that's w
 
 ---
 
+# Product decisions
+
+These are deliberate product choices that affect implementation across multiple TODOs. Decisions are dated and reasoned so future contributors understand the why, not just the what.
+
+## 2026-04-22 — Role model: standard SaaS hierarchy
+
+**Decision:** Use the standard SaaS role hierarchy: `owner > admin > member > viewer`.
+
+**Permissions:**
+- **Owner:** Everything, including workspace deletion, billing, role changes for any role.
+- **Admin:** Most things — team management, API key management, all content/config edits, workspace identity (name/domain/timezone), and sensitive integration credentials (WooCommerce consumer key/secret). Cannot delete workspace, cannot change owner role, cannot manage billing.
+- **Member:** Day-to-day content and config work — edit widget config, handoff config, bot schedule, knowledge documents (CRUD), lead review status, webhook retries, and the non-sensitive integration fields (webhook URL, webhook source name). Cannot manage team, cannot manage API keys, cannot rotate WooCommerce credentials.
+- **Viewer:** Read-only across all data. Cannot mutate anything.
+
+**Rationale:** Aligns with user expectations from Notion, Linear, Vercel, Slack. Member as a writer role (rather than read-only) is what most SaaS users expect when they hear the word "member." Before this decision, TODO-111 had left `member` as an orphan tier (included in the `UserRole` enum but explicitly rejected by `requireViewerOrAbove` and by every write route) — confusing and inconsistent.
+
+**Implementation (commits 77f351f + c8b306e + c253c7c):**
+- Added `requireMemberOrAbove` middleware (owner + admin + member).
+- Widened `requireViewerOrAbove` to include member (owner + admin + member + viewer).
+- Downshifted write routes to member tier: `PUT /admin/widget-config`, `POST/PUT/DELETE /admin/knowledge`, `PATCH /admin/leads/:id/review`, `POST /admin/leads/:id/webhook/retry`, `POST /admin/schedulers/dead-letters/:leadId/replay`, `PATCH /admin/bot-schedule`.
+- `PATCH /tenants/:id` downshifted to member+ with a field-level allowlist in the controller: members can only update `config.webhookUrl` and `config.integrations.*`; workspace identity (name/domain/settings), `config.woocommerce` credentials, and `config.timezone` require admin+.
+- Onboarding API-key routes downshifted from owner-only to admin+ per matrix (owner ✅ / admin ✅ / member ❌ / viewer ❌).
+- Dashboard adds `lib/role-helpers.ts` (`canWrite` / `canManageTeam` / `canManageWorkspace`) and applies it across write surfaces: WidgetConfigPage, KnowledgePage, IntegrationsPage, LeadsPage, LeadReviewPage, SettingsPage, BotScheduleSection, ApiKeysPage.
+- 28 new/updated tests: middleware (requireMemberOrAbove + viewer widen), tenant controller field-level gate, dashboard role-helpers unit tests.
+
+**Implications for future work:**
+- New `/admin/*` endpoints must pick a gate per the matrix: content/config → member+; team/keys/billing → admin+; workspace ownership → owner.
+- Future config fields added to `tenant.config.*` must be classified as sensitive (admin+ only) or non-sensitive (member+). If sensitive, extend the member allowlist check in `tenant.controller.ts#assertMemberUpdate`.
+- Dashboard surfaces showing write affordances should consult `canWrite(user?.role)` so viewers see a clean read-only UI instead of buttons that 403 on submit.
+
+## 2026-04-22 — Removed ManualLeadModal (redesign drift)
+
+**What was removed:** `ManualLeadModal.tsx`, its "+ Manual lead" trigger on `LeadsPage`, the related mutation hook and UI state, the DialogsPage preview tile and modal template in the prototype.
+
+**Why:** ManualLeadModal was added during the dashboard redesign and never existed in main. Investigation revealed:
+1. The modal was broken: it posted to `/api/chat/leads`, the widget-path endpoint that requires a publishable API key in the `Authorization` header. The dashboard never sends a publishable key with those requests, so every submission 401'd.
+2. Even fixing it would require building backend infrastructure (`POST /admin/leads` + `LeadService.createManual`) for a feature that:
+   - Has no main-branch precedent (not part of the original product)
+   - Pushes ChatForge into CRM territory (manual lead entry is a CRM feature)
+   - Conflicts with the product's core value prop (automated lead capture from conversations + webhook delivery to wherever the tenant manages leads)
+
+**Product alignment:** ChatForge captures leads from website conversations and routes them via webhooks to the tenant's preferred lead-management tool (CRM, Google Sheets, Zapier workflows, etc.). Tenants who need to manually add leads do so in their CRM, not in ChatForge.
+
+**Rule 8 application:** Main branch was the ground truth. The redesign added a feature speculatively without product justification. Removing it restores the original product shape.
+
+**Commits:** a9cad9c (code removal) + bc68953 (prototype sync).
+
+**Lesson for future audits:** When auditing redesign-added UI surfaces, ask not just "does this work end-to-end?" but also "does main have this, and if not, why are we adding it?" New features need product justification, not just functional implementation.
+
+---
+
 ## How Claude Code should approach each TODO
 
 For every TODO below, the workflow is:
