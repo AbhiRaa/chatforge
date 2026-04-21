@@ -756,21 +756,18 @@ Post-change grep: zero runtime/ops-script references to surgicalshoppe anywhere.
 
 ## TODO-111 — Sync UserRole enum with InviteTeammateModal role options
 
-**Status:** `[ ]`
-**Effort:** 15 minutes
-**Type:** Schema alignment (blocked on TODO-202 priority)
-**Discovered:** 2026-04-20 during schema review
+**Status:** `[x]` 3ef0160 + 78797c4
+**Effort:** 30 minutes (actual ~30m)
+**Type:** Schema alignment + middleware
 
-**Problem:**
-`UserRole` enum in schema.prisma currently has `owner | admin | member`. `InviteTeammateModal` offers `Admin | Member | Viewer`. When TODO-202 (team invites) ships and writes a new `User` with role `viewer`, Prisma will throw a runtime error.
+**Option A shipped** (the recommended path). `viewer` joined the enum, migration `add-viewer-user-role`, and a new `requireViewerOrAbove` middleware (owner/admin/viewer) now gates GET endpoints across the admin, tenant, usage, analytics, and integration routers. Every write route that previously relied on the blanket `requireAdminOrAbove` now carries an explicit `requireAdminOrAbove` (or higher) — knowledge mutations, lead review/retry, scheduler runs — so viewer cannot mutate after the blanket relaxed.
 
-**Fix (pick one when TODO-202 lands):**
-- Option A: Add `viewer` to the `UserRole` enum. Migration: `add-viewer-role`. Update any role-check logic to treat viewer as read-only.
-- Option B: Remove Viewer from `InviteTeammateModal` RadioCards. Document that v1.1 only supports Admin and Member; Viewer ships in v1.2.
+**Not shipped / notes:**
+- Member role is intentionally excluded from `requireViewerOrAbove`. It predates the role-hierarchy rework and has no admin UI today; leaving it rejected keeps the semantics explicit ("viewer is a new read tier, not 'anyone authenticated'").
+- Core Zod `UserRoleSchema` in `@chatforge/core` was updated so the dashboard user types stay aligned.
+- 13 new middleware tests (`requireViewerOrAbove` + updated `requireAdminOrAbove` case). 907 server tests total passing.
 
-Recommended Option A — Viewer is a standard SaaS tier. Better to bake it into the schema now even if the permission checks are minimal in v1.1.
-
-**This TODO blocks TODO-202.** Close it in the same session as TODO-202, not as standalone work.
+**Commits:** `3ef0160` (schema + enum + core types) + `78797c4` (middleware + router gating + tests).
 
 ---
 
@@ -917,66 +914,50 @@ No backend changes. No new Zod schema (`webhookUrl` is already in `tenant.config
 
 ## TODO-202 — Team invites (POST /admin/members)
 
-**Status:** `[ ]`
-**Effort:** 3 hours
+**Status:** `[x]` 862df13 + f80d2f1 + 2250f56 + e696086 + 0c350d2 + 7b6498a
+**Effort:** 3 hours (actual ~3h)
 **Type:** New module — legitimate new backend
-**Context:** `InviteTeammateModal` collects emails/role/note. Nothing happens server-side.
+**Context:** `InviteTeammateModal` collects emails/role/note. Nothing happened server-side before this TODO.
 
-**What to do:**
+**Rule 8 check:** `packages/server/src/modules/members/` does not exist on main; `MembersPage.tsx` is not on main; `InviteTeammateModal.tsx` is redesign-added (honest-disabled per TODO-105). No conflict with the MVP — clean greenfield module, extended existing `User` model rather than adding a sibling `Member` table.
 
-1. New Prisma models:
-   ```
-   model Member {
-     id         String    @id @default(uuid())
-     tenantId   String    @map("tenant_id")
-     userId     String?   @map("user_id")  // null until invite accepted
-     email      String
-     role       MemberRole
-     invitedBy  String    @map("invited_by")
-     invitedAt  DateTime  @default(now()) @map("invited_at")
-     joinedAt   DateTime? @map("joined_at")
-     tenant     Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-     @@unique([tenantId, email])
-     @@map("members")
-   }
+### What shipped
 
-   model MemberInvite {
-     id         String    @id @default(uuid())
-     memberId   String    @map("member_id")
-     tokenHash  String    @unique @map("token_hash")
-     expiresAt  DateTime  @map("expires_at")
-     acceptedAt DateTime? @map("accepted_at")
-     createdAt  DateTime  @default(now())
-     member     Member    @relation(fields: [memberId], references: [id], onDelete: Cascade)
-     @@map("member_invites")
-   }
+- **Prisma model** (`862df13`) — `MemberInvite` with tenantId/email/role/invitedById/tokenHash/expiresAt/acceptedAt/revokedAt, indexes on tenantId and tokenHash. Migration `add-member-invites`. Active members remain `User` rows (no separate `Member` table — keeps the schema aligned with how auth already works).
 
-   enum MemberRole { OWNER ADMIN MEMBER VIEWER }
-   ```
-2. Migration: `add-members-and-invites`
-3. New module `packages/server/src/modules/members/`:
-   - `members.service.ts` — invite, list, accept, remove, updateRole
-   - `members.router.ts` — `POST /admin/members`, `GET /admin/members`, `DELETE /admin/members/:id`, `PATCH /admin/members/:id/role`, `POST /auth/accept-invite` (public)
-   - `members.schema.ts` — Zod schemas for each input
-4. Signed token: `crypto.randomBytes(32).toString('hex')`, hash with SHA-256 for storage, compare on accept
-5. Email delivery using tenant-branded template (see TODO-107) — invite email contains signed URL
-6. Invite URL: `https://dashboard.chatforge.io/accept-invite?token=xxx` — route renders a form for accepting user to set password if they don't have an account
-7. Permission enforcement:
-   - Only OWNER and ADMIN can invite
-   - Only OWNER can invite as ADMIN
-   - Only OWNER can remove OWNER (and there must be at least one OWNER at all times)
-8. Wire `InviteTeammateModal` to the new endpoint
-9. Add a "Members" section to `SettingsPage`:
-   - Table: email, role chip, invited/joined timestamp, actions (change role, remove)
-   - Empty state for tenants with only the owner
+- **Service layer** (`f80d2f1`) — `MembersService` handles invite creation (32-byte random hex token, only the SHA-256 hash is persisted), resend (rotates token + extends expiry so forwarded emails can't be replayed), revoke, role-change on pending invites, active-member removal, role-change on active members, and the acceptance flow that creates the User row inside a Prisma transaction with the invite's `acceptedAt`. Role-hierarchy rules live in two helpers (`assertCanInviteRole`, `assertCanActOnMember`) so every endpoint applies them identically. Last-owner invariant is enforced on both remove and demote. Email failures are non-fatal (logged + swallowed) so SMTP hiccups don't block the 201; admins can resend from the UI.
 
-**Tests:**
-- Happy path: invite → email received → accept → Member.joinedAt set
-- Expired token rejection
-- Permission enforcement (VIEWER can't invite, etc.)
-- Can't remove last OWNER
+- **HTTP surface** (`2250f56`) — Members router mounted at `/api/admin/members` exposes `POST /invite`, `GET /`, `POST /invites/:id/resend`, `POST /invites/:id/revoke`, `PATCH /invites/:id`, `PATCH /:userId`, `DELETE /:userId`. `POST /auth/accept-invite` lives on the public auth router (invitee isn't signed in yet) and shares the login-style 10/min rate-limit bucket to blunt token-hash brute force without punishing legitimate retries. 32 new service tests cover role hierarchy, dedup (email already a member / pending invite exists), soft-deleted-tenant acceptance, token rotation on resend, last-owner invariant, and email-send non-fatality.
 
-**Commit:** `"feat(members): team invite and acceptance flow with role-based permissions"`
+- **Auth token minting for accept-invite** (`e696086`) — `AuthService.issueTokensForUser` is a public wrapper over the existing `generateTokens` so the invite-acceptance controller can log the new user in immediately. Response shape matches `login`/`register`, so `AuthProvider` on the dashboard persists it identically.
+
+- **Dashboard UI** (`0c350d2`) — `MembersSection` component (new, slotted between Account and Bot schedule on `SettingsPage`) fetches `GET /admin/members` and renders active members + pending invites as two tables. Role-change selects and remove buttons respect the role hierarchy client-side (viewer/member don't see management controls; admin can't touch other admins; users can't modify themselves). `InviteTeammateModal` dropped the honest-disabled callout, single email input, admin radio disabled for non-owners, wired to `POST /admin/members/invite`. New `/accept-invite` page on the public-auth routes shares `checkPasswordRules` with reset-password, POSTs token+name+password, persists returned tokens + user JSON to localStorage, hard-reloads into the shell. `RadioCard` gained an optional `disabled` prop to support the admin-gate affordance.
+
+- **Prototype sync** (`7b6498a`) — `PAGES.settings` now has a live Members card with active + pending lists; nav gains a "Members" entry. `MODALS.invite` dropped the Shipping-in-v1.1 callout, switched to single email input, no personal-note field (not in the backend schema), enabled primary.
+
+### Verification
+
+- `pnpm --filter @chatforge/server test` — 939 pass (up from 907 post-111; +32 net new in `members.service.test.ts`)
+- `pnpm --filter @chatforge/server exec tsc --noEmit` — clean
+- `pnpm --filter @chatforge/dashboard test` — 23 pass
+- `pnpm --filter @chatforge/dashboard exec tsc --noEmit` — clean
+- `pnpm --filter @chatforge/dashboard build` — clean (no new bundle regressions)
+
+### Design decisions worth flagging
+
+- **Active members = `User` rows, not a separate `Member` table.** The original tracker entry proposed two tables; this session opted for one (`MemberInvite`) because every active member already has a `User` with `email`, `tenantId`, and `role`. A sibling `Member` row would be a second source of truth for the same fact. Invites are a distinct resource (they exist without a user) and legitimately need their own table.
+- **Dedup is service-layer, not a partial unique index.** Postgres treats NULLs as distinct in composite uniqueness, so `UNIQUE(email, tenantId, revokedAt)` doesn't actually block duplicate active invites. The service checks "is there a pending invite for this email?" and 409s. Cleaner than carrying a partial-index migration.
+- **Resend rotates the token and bumps expiry.** Prevents a leaked earlier email from being redeemed after the admin explicitly re-invited. The spec was silent; this side preserves admin intent.
+- **Accepting an invite to a soft-deleted tenant returns 404.** Same shape as `requireActiveTenant` — the workspace is indistinguishable from never-existed at this guard.
+- **Email failure ≠ invite failure.** The row is persisted before the email send attempt, and SMTP errors are swallowed. Admins see the pending invite in the UI and can resend.
+
+### Deferred / out of scope (explicitly)
+
+- No tenant-branded template for the invite email — Bucket B admin-facing, so ChatForge branding is fine per the scope of TODO-107 bucket split. If TODO-107 later ships per-tenant invite branding, this swaps in with no schema changes.
+- No `DASHBOARD_URL` env — invite links use `API_BASE_URL` since the dev setup is single-origin. When prod splits dashboard ↔ API, add `DASHBOARD_URL` and swap `${env.API_BASE_URL}/accept-invite` in `MembersService.sendInviteEmail`.
+- No "who can invite owners?" UI — owner is mint-once at onboarding. Promoting a member to owner is supported via `PATCH /admin/members/:userId` but gated behind `assertCanInviteRole`/`assertCanActOnMember` (owner-only).
+
+**Commit summary:** `862df13` + `f80d2f1` + `2250f56` + `e696086` + `0c350d2` + `7b6498a`.
 
 ---
 
