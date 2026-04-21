@@ -6,6 +6,7 @@ import { Sidebar } from './Sidebar.js';
 import { TopBar } from './TopBar.js';
 import { CommandPalette } from './CommandPalette.js';
 import { CommandPaletteProvider } from './command-palette-context.js';
+import { DeletionBanner } from './DeletionBanner.js';
 import { NAV_SECTIONS } from './nav-config.js';
 
 export function AppShell() {
@@ -94,6 +95,7 @@ function AppShellInner() {
 
       <main className="flex-1 flex flex-col min-w-0">
         <TopBar onOpenMobileSidebar={() => setMobileOpen(true)} />
+        <DeletionBanner />
         {/* id + scrollbar-gutter: stable keeps the scrollbar's space
             reserved even when content doesn't overflow, so modal-open never
             causes a horizontal layout shift. ModalShell also locks this

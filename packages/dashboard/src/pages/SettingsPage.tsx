@@ -104,6 +104,24 @@ export function SettingsPage() {
     },
   });
 
+  const deleteMutation = useMutation({
+    mutationFn: () => api.delete(`/tenants/${user?.tenantId}`).then((r) => r.data),
+    onSuccess: () => {
+      setDeleteWorkspaceOpen(false);
+      toast.success('Workspace scheduled for deletion. You have 7 days to restore.');
+      // Kick every cached query so admin endpoints now 404 cleanly and the
+      // restoration banner picks up the fresh status on next render.
+      queryClient.invalidateQueries();
+      navigate('/settings', { replace: true });
+    },
+    onError: (err: unknown) => {
+      const message =
+        (err as { response?: { data?: { error?: string } } })?.response?.data?.error ??
+        'Failed to delete workspace';
+      toast.error(message);
+    },
+  });
+
   const nameError = nameValidationError(form.name);
   const domainError = domainValidationError(form.domain);
   const hasValidationErrors = Boolean(nameError) || Boolean(domainError);
@@ -416,7 +434,9 @@ export function SettingsPage() {
                     Delete workspace
                   </div>
                   <div className="text-[12.5px] text-fg-muted">
-                    Removes this tenant, all data, and API keys.
+                    {role === 'owner'
+                      ? 'Schedules the workspace for deletion. You have 7 days to restore before everything is permanently removed.'
+                      : 'Only the workspace owner can delete this workspace.'}
                   </div>
                 </div>
                 <button
@@ -425,8 +445,11 @@ export function SettingsPage() {
                   style={{
                     color: 'var(--danger)',
                     borderColor: 'var(--danger)',
+                    opacity: role === 'owner' ? 1 : 0.5,
+                    cursor: role === 'owner' ? 'pointer' : 'not-allowed',
                   }}
-                  onClick={() => setDeleteWorkspaceOpen(true)}
+                  disabled={role !== 'owner'}
+                  onClick={() => role === 'owner' && setDeleteWorkspaceOpen(true)}
                 >
                   Delete workspace
                 </button>
@@ -444,14 +467,12 @@ export function SettingsPage() {
       <DeleteWorkspaceModal
         open={deleteWorkspaceOpen}
         onClose={() => setDeleteWorkspaceOpen(false)}
-        onConfirm={() => {
-          setDeleteWorkspaceOpen(false);
-          toast.warning('Workspace deletion requires an owner-only backend endpoint.');
-        }}
+        onConfirm={() => deleteMutation.mutate()}
         workspaceSlug={tenant?.slug ?? 'workspace'}
         conversationCount={0}
         leadCount={0}
         documentCount={0}
+        loading={deleteMutation.isPending}
       />
 
       <InviteTeammateModal

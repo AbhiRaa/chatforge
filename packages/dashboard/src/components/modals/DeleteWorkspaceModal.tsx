@@ -6,7 +6,6 @@ import {
   ModalBody,
   ModalFooter,
   Callout,
-  FeaturePreviewCallout,
   useConfirmSlug,
 } from '../ui/index.js';
 
@@ -48,15 +47,12 @@ export function DeleteWorkspaceModal({
         titleId="delete-workspace-title"
       />
       <ModalBody>
-        <FeaturePreviewCallout>
-          Tenant self-delete ships in v1.1. The confirmation flow below stays
-          live so you can validate the guardrails (typed-slug, impact list),
-          but the actual delete won't fire until the owner-only backend
-          endpoint lands.
-        </FeaturePreviewCallout>
-
         <div className="mb-4">
-          <Callout kind="danger">Everything will be permanently deleted.</Callout>
+          <Callout kind="danger">
+            Your workspace will be scheduled for deletion. You have 7 days to
+            restore it from the banner that appears after you sign in, after
+            which everything is permanently removed.
+          </Callout>
         </div>
 
         <ul className="text-[12.5px] text-fg-muted list-disc pl-5 space-y-1 mb-4">
@@ -89,11 +85,11 @@ export function DeleteWorkspaceModal({
         </div>
       </ModalBody>
       <ModalFooter
-        primaryLabel="Delete forever"
+        primaryLabel="Schedule deletion"
         onPrimary={onConfirm}
         onCancel={onClose}
         destructive
-        primaryDisabled
+        primaryDisabled={!slug.confirmed || loading}
         primaryLoading={loading}
       />
     </ModalShell>
