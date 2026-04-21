@@ -741,60 +741,62 @@ export function IntegrationsPage() {
 
         {/* Webhook payload source name — tenant branding for outbound webhook `source` field. */}
         <section className="cf-card p-5">
-          <div className="lbl mb-1">Webhook payload source</div>
-          <div className="text-[13px] text-fg-muted max-w-xl">
-            Stamps a <span className="mono">source</span> field onto every outbound
-            lead webhook (<span className="mono">lead_captured</span> event). Pick a short
-            identifier your receiver can switch on — e.g. your brand slug.
-            Leave blank to send payloads without a <span className="mono">source</span> field
-            (current behaviour for new tenants).
-          </div>
-          <div className="mt-4 max-w-xl">
-            <label className="text-[12.5px] text-fg-muted">Source name</label>
-            <input
-              className="input mt-1"
-              value={webhookSource}
-              maxLength={WEBHOOK_SOURCE_MAX + 10}
-              placeholder="acme"
-              onChange={(e) => {
-                setWebhookSource(e.target.value);
-                setWebhookSourceDirty(true);
-              }}
-            />
-            {webhookSourceValidation ? (
-              <p className="text-[11.5px] mt-1" style={{ color: 'var(--danger)' }}>
-                {webhookSourceValidation}
-              </p>
-            ) : (
-              <p className="text-[11.5px] text-fg-subtle mt-1">
-                Lowercase letters, digits, underscore, dash. Max {WEBHOOK_SOURCE_MAX} chars.
-              </p>
-            )}
-          </div>
-          <div className="mt-5 flex justify-end gap-2">
-            <button
-              type="button"
-              className="btn btn-ghost"
-              disabled={!webhookSourceDirty || saveWebhookSourceMutation.isPending}
-              onClick={() => {
-                setWebhookSource(currentWebhookSource);
-                setWebhookSourceDirty(false);
-              }}
-            >
-              Cancel
-            </button>
-            <button
-              type="button"
-              className="btn btn-primary"
-              disabled={
-                !webhookSourceDirty ||
-                !!webhookSourceValidation ||
-                saveWebhookSourceMutation.isPending
-              }
-              onClick={() => saveWebhookSourceMutation.mutate(webhookSource)}
-            >
-              {saveWebhookSourceMutation.isPending ? 'Saving…' : 'Save changes'}
-            </button>
+          <div className="max-w-xl">
+            <div className="lbl mb-1">Webhook payload source</div>
+            <div className="text-[13px] text-fg-muted">
+              Stamps a <span className="mono">source</span> field onto every outbound
+              lead webhook (<span className="mono">lead_captured</span> event). Pick a short
+              identifier your receiver can switch on — e.g. your brand slug.
+              Leave blank to send payloads without a <span className="mono">source</span> field
+              (current behaviour for new tenants).
+            </div>
+            <div className="mt-4">
+              <label className="text-[12.5px] text-fg-muted">Source name</label>
+              <input
+                className="input mt-1"
+                value={webhookSource}
+                maxLength={WEBHOOK_SOURCE_MAX + 10}
+                placeholder="acme"
+                onChange={(e) => {
+                  setWebhookSource(e.target.value);
+                  setWebhookSourceDirty(true);
+                }}
+              />
+              {webhookSourceValidation ? (
+                <p className="text-[11.5px] mt-1" style={{ color: 'var(--danger)' }}>
+                  {webhookSourceValidation}
+                </p>
+              ) : (
+                <p className="text-[11.5px] text-fg-subtle mt-1">
+                  Lowercase letters, digits, underscore, dash. Max {WEBHOOK_SOURCE_MAX} chars.
+                </p>
+              )}
+            </div>
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                className="btn btn-ghost"
+                disabled={!webhookSourceDirty || saveWebhookSourceMutation.isPending}
+                onClick={() => {
+                  setWebhookSource(currentWebhookSource);
+                  setWebhookSourceDirty(false);
+                }}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={
+                  !webhookSourceDirty ||
+                  !!webhookSourceValidation ||
+                  saveWebhookSourceMutation.isPending
+                }
+                onClick={() => saveWebhookSourceMutation.mutate(webhookSource)}
+              >
+                {saveWebhookSourceMutation.isPending ? 'Saving…' : 'Save changes'}
+              </button>
+            </div>
           </div>
         </section>
 
