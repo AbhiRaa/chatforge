@@ -1307,10 +1307,12 @@ PAGES.apiKeys = () => `
       <div class="mt-0.5 w-7 h-7 rounded bg-accent-weak grid place-items-center text-accent-ink">!</div>
       <div class="flex-1"><div class="text-[13.5px] font-medium">Secret keys are shown only once at creation</div><div class="text-[12.5px] text-muted">Rotate stale keys every 90 days. Never embed secrets in client-side code.</div></div>
     </section>
+    <!-- Updated 2026-04-21 via TODO-201: Origins + Expires columns now reflect persisted ApiKey fields. Create/edit flows enforce both. -->
     <div class="card overflow-hidden">
       <table class="w-full text-[13px]"><thead class="bg-sunken"><tr class="text-[10.5px] mono uppercase tracking-wider text-subtle">
         <th class="text-left font-normal px-5 py-2.5">Label</th><th class="text-left font-normal py-2.5">Key</th>
         <th class="text-left font-normal py-2.5">Type</th><th class="text-left font-normal py-2.5">Status</th>
+        <th class="text-left font-normal py-2.5">Origins</th><th class="text-left font-normal py-2.5">Expires</th>
         <th class="text-right font-normal py-2.5">Last used</th><th class="text-right font-normal px-5 py-2.5">Actions</th>
       </tr></thead><tbody id="keys-rows" class="divide-y divide-line"></tbody></table>
     </div>
@@ -1435,10 +1437,10 @@ const schedChip = s => ({ok:'chip chip-success',failed:'chip chip-danger',paused
 const schedStatus = s => ({running:'chip chip-success',idle:'chip',failed:'chip chip-danger'}[s] || 'chip');
 
 const KEYS = [
-  {label:'Widget · production', type:'publishable', prefix:'pk_live_a8f…7c2', status:'active', last:'2m ago'},
-  {label:'Server · production', type:'secret',      prefix:'sk_live_…hidden', status:'active', last:'4m ago'},
-  {label:'Staging',              type:'publishable', prefix:'pk_test_4d2…9a1', status:'stale', last:'112d ago'},
-  {label:'Retired zapier',       type:'secret',      prefix:'sk_live_…hidden', status:'paused', last:'never'},
+  {label:'Widget · production', type:'publishable', prefix:'pk_live_a8f…7c2', status:'active', origins:['https://acme-supply.com'],                       expiryDays:47,  last:'2m ago'},
+  {label:'Server · production', type:'secret',      prefix:'sk_live_…hidden', status:'active', origins:[],                                                expiryDays:null, last:'4m ago'},
+  {label:'Staging',             type:'publishable', prefix:'pk_test_4d2…9a1', status:'stale',  origins:['https://staging.acme.com','https://*.acme.dev'], expiryDays:4,   last:'112d ago'},
+  {label:'Retired zapier',      type:'secret',      prefix:'sk_live_…hidden', status:'paused', origins:[],                                                expiryDays:-3,  last:'never'},
 ];
 
 // ====================== POPULATE TABLES ======================
@@ -1518,15 +1520,33 @@ function populate() {
     </tr>`).join('');
 
   const kr = document.getElementById('keys-rows');
-  if (kr) kr.innerHTML = KEYS.map(k=>`
+  if (kr) kr.innerHTML = KEYS.map(k=>{
+    const originsCell = k.type==='secret'
+      ? `<span class="text-[11.5px] text-subtle italic">n/a</span>`
+      : k.origins.length===0
+        ? `<span class="chip" title="Any origin can use this key">Any origin</span>`
+        : k.origins.length===1
+          ? `<span class="mono text-[11.5px] text-muted" title="${k.origins[0]}">${k.origins[0].length>28?k.origins[0].slice(0,25)+'…':k.origins[0]}</span>`
+          : `<span class="chip" title="${k.origins.join('&#10;')}">${k.origins.length} origins</span>`;
+    const expiresCell = k.expiryDays===null
+      ? `<span class="chip" title="This key never expires">Never</span>`
+      : k.expiryDays<=0
+        ? `<span class="chip chip-danger">Expired</span>`
+        : k.expiryDays<=7
+          ? `<span class="chip chip-warn">in ${k.expiryDays}d</span>`
+          : `<span class="chip">in ${k.expiryDays}d</span>`;
+    return `
     <tr class="hover:bg-sunken">
       <td class="px-5 py-3"><div class="text-[13px] font-medium">${k.label}</div></td>
       <td class="py-3"><div class="flex items-center gap-2"><span class="mono text-[12.5px]">${k.prefix}</span><button class="text-subtle hover:text-fg">⎘</button></div></td>
       <td class="py-3"><span class="chip ${k.type==='secret'?'chip-danger':'chip-success'}">${k.type}</span></td>
       <td class="py-3"><span class="chip ${k.status==='active'?'chip-success':k.status==='stale'?'chip-warn':''}">${k.status}</span></td>
+      <td class="py-3">${originsCell}</td>
+      <td class="py-3">${expiresCell}</td>
       <td class="py-3 text-right mono tnum text-[12.5px] text-subtle">${k.last}</td>
       <td class="px-5 py-3 text-right"><button class="btn btn-ghost h-7 text-[11.5px]">Revoke</button></td>
-    </tr>`).join('');
+    </tr>`;
+  }).join('');
 
   const kw = document.getElementById('kw-list');
   if (kw) {
