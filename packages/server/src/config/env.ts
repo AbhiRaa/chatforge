@@ -12,6 +12,17 @@ export const EnvSchema = z.object({
   JWT_EXPIRES_IN: z.string().default('15m'),
   REFRESH_TOKEN_EXPIRES_IN: z.string().default('30d'),
 
+  /**
+   * 32-byte key (base64-encoded) used to encrypt integration credentials
+   * (e.g. WooCommerce consumer secrets) at rest in `tenant.config`.
+   * Generate with: `openssl rand -base64 32`.
+   */
+  ENCRYPTION_KEY: z
+    .string()
+    .refine((v) => Buffer.from(v, 'base64').length === 32, {
+      message: 'ENCRYPTION_KEY must be a base64-encoded 32-byte key (generate with: openssl rand -base64 32)',
+    }),
+
   LLM_PROVIDER: z.enum(['openai', 'anthropic']).default('openai'),
   OPENAI_API_KEY: z.string().optional(),
   ANTHROPIC_API_KEY: z.string().optional(),
