@@ -254,6 +254,21 @@ export class AuthService {
     ]);
   }
 
+  /**
+   * Mint access+refresh tokens for an already-persisted user. Exposed so the
+   * invite-acceptance flow (creates the user, then logs them in) can reuse the
+   * same bcrypt-free path without duplicating JWT/refresh-token plumbing.
+   */
+  async issueTokensForUser(user: {
+    id: string;
+    email: string;
+    name: string;
+    role: string;
+    tenantId: string;
+  }): Promise<AuthTokens> {
+    return this.generateTokens(user.id, user.tenantId, user.role, user);
+  }
+
   async resetPassword(input: ResetPasswordInput): Promise<void> {
     const db = getDatabase();
 

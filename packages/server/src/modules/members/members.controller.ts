@@ -1,6 +1,7 @@
 import type { Request, Response } from 'express';
 import { HTTP_STATUS } from '@chatforge/core';
 import { getAuthUser } from '../../lib/request-context.js';
+import { AuthService } from '../auth/auth.service.js';
 import { MembersService, type ActorRole } from './members.service.js';
 import {
   AcceptInviteSchema,
@@ -10,6 +11,8 @@ import {
 } from './members.schema.js';
 
 export class MembersController {
+  private readonly authService = new AuthService();
+
   constructor(private readonly service: MembersService) {}
 
   async invite(req: Request, res: Response): Promise<void> {
@@ -86,6 +89,15 @@ export class MembersController {
   async acceptInvite(req: Request, res: Response): Promise<void> {
     const input = AcceptInviteSchema.parse(req.body);
     const result = await this.service.acceptInvite(input);
-    res.status(HTTP_STATUS.OK).json(result);
+    // Auto-login the newly created user so the dashboard can transition
+    // straight into the authenticated shell — no separate login round-trip
+    // using a password the invitee just set.
+    const tokens = await this.authService.issueTokensForUser(result.user);
+    res.status(HTTP_STATUS.OK).json({
+      accessToken: tokens.accessToken,
+      refreshToken: tokens.refreshToken,
+      user: tokens.user,
+      tenant: result.tenant,
+    });
   }
 }
