@@ -619,6 +619,55 @@ Webhook payloads sent to tenant's CRM/Slack/webhook URL might include ChatForge-
 
 **Commit:** `"fix(white-label): tenant-configured WhatsApp handoff copy"`
 
+### Session closure — 2026-04-21 (TODO-106 + TODO-109 + widget-page overhaul)
+
+What started as a 2.5-hour session to close TODO-106 (widget white-label audit) and TODO-109 (WhatsApp handoff copy) expanded substantially once the first pass shipped — the user hit a cascade of pre-existing widget-page regressions and new issues surfaced during the dog-fooding pass with the Acme tenant. Everything below landed on `dashboard-redesign-handoff` and is scoped to the widget surface (config page + embedded widget + server chat handoff). Tests: 765 server + 74 widget + 23 dashboard, all green.
+
+**Core work — TODO-106 (widget white-label audit)**
+- `7548579` — extend `WidgetConfigSchema` with `headerTitle` (max 60) + `showPoweredBy` boolean. No Prisma migration (tenant.config is JSON).
+- `064ac91` — end-user-visible brand strip in the widget: shadow host id `chatforge-widget-root`→`cf-widget-root`, localStorage prefix `chatforge_`→`cf_`, IIFE global `window.ChatForge`→`window.cfWidget`, class name `ChatForgeWidget`→`ChatWidget`, init-error console prefix `[ChatForge]`→`[chat-widget]`, embed-snippet HTML comment `<!-- ChatForge widget -->`→`<!-- Chat widget -->`. Dead `styles/widget.css` deleted. Dashboard Branding card gains `headerTitle` input. Dashboard gains an Attribution card with a `Show "Powered by ChatForge"` toggle (default off — full white-label by default). Widget renders the small `.cf-powered-by` footer only when `showPoweredBy: true`. Prototype HTML synced with `<!-- Updated 2026-04-21 via TODO-106 -->` marker. WP plugin (`docs/chatforge-customer-detect.php`) now emits both the new `__cf_customer` window key and the legacy `__chatforge_customer` for back-compat on already-deployed surgicalshoppe installations.
+
+**Core work — TODO-109 (WhatsApp handoff copy tenant-configured)**
+- `f38a90e` — `WidgetConfigSchema.handoff` block (`enabled`, `whatsappNumber`, `message`, `buttonText`) + `DEFAULT_HANDOFF_MESSAGE` / `DEFAULT_HANDOFF_BUTTON_TEXT` constants. New `resolveHandoff(tenantConfig)` collapses the legacy `handoffContact` string and the new `handoff.*` object into a single resolved spec used by both the uncertainty-triggered canned handoff and the explicit `handleHandoff` path. `tenant.config.handoff` is exposed through `GET /api/widget/config` so the widget can render a WhatsApp button without a second round-trip. Dashboard WhatsApp Handoff card added: toggle + number input + offer message textarea (500 char counter) + button text input (30 char counter). Two new server tests (tenant message override; `enabled: false` suppresses handoff even when legacy `handoffContact` is set). Prototype synced.
+- `9a5154a` — tracker stamped with TODO-106 + TODO-109 commit hashes.
+
+**Ops / infrastructure in the same session**
+- `dc5ac15` — `scripts/bootstrap-tenant.mjs` now auto-loads the repo-root `.env` via Node 22's `process.loadEnvFile`, so `node scripts/bootstrap-tenant.mjs` works standalone (previously crashed with missing `DATABASE_URL` / `JWT_SECRET`). Enabled the Acme smoke test.
+- `b8954a2` — TODO-501 (WhatsApp Business Cloud API + Brevo SMS two-way integration) added to backlog.
+
+**Follow-up fix pass — bugs surfaced during Acme dog-fooding**
+- `3cf2eef` — widened chat handoff phrase list to catch article-less variants (`talk to human`, `speak to human`, `connect me to human`) alongside the `… to a human` forms. Real visitor input drops the article more often than not.
+- `6e5cd91` — dashboard form now `mergeWithDefaults` on load so `theme` is always present in the save payload; also aligned dashboard `DEFAULTS.theme` and widget.service defaults so a fresh tenant's preview and embedded widget show the same palette. Fixed a silent "saves drop theme" data-loss path.
+- `e716eb7` — bot bubble in the widget was rendering near-white in dark mode because `applyTheme` was inline-setting `--cf-bg-secondary`, which won over the `:host(.cf-dark)` token override. Reverted that and reverted the temporary-unified theme defaults back to main's values (`#009688` teal + `#f5f7fa` secondary + `14px` radius).
+
+**Widget page re-port — mimic main's page while keeping the redesign primitives**
+Prompted by the user's "mimic everything from main for the widget related page" — the redesign-era rewrite had structural regressions vs. main.
+- `c513deb` — full in-place rewrite of `WidgetConfigPage.tsx`: restored main's layout and scroll architecture while keeping `SectionHeader`, `SegmentedControl`, `.cf-card`, `.lbl`, `.input` primitives. Added `mergeWithDefaults` + `normalizeForCompare` helpers so `isDirty` compares like-for-like (form was merging DEFAULTS but isDirty was comparing against raw server config — Save button was stuck permanently on). Restored `AvatarThumb` (40×40 preview next to the Avatar URL input with image / 404 red-X / primary-color initial fallback). Restored component-based live preview bound to `form.welcomeMessage`, `form.quickActions`, `form.avatar`, `form.proactiveTrigger`. Dropped fixed heights + inner `overflow-y-auto` on the preview card so only the AppShell outlet scrolls. Fixed the error-state `SectionHeader` title to match the existing test (`"Widget Configuration"`).
+- `f0b9b40` — globally locked `html, body, #root { height: 100%; overflow: hidden }` so the AppShell outlet is the sole scroll container. Was producing a second browser-level scrollbar on long pages.
+- `2dbadaa` — sticky preview column: moved `lg:sticky lg:top-6` AND `lg:self-start` onto the SAME grid child (they were on nested elements before, which made the sticky's containing block content-height and broke sticking entirely).
+- `fd30ec5` → `50e5d56` — preview stage sizing iterations: bumped to 360px / 620px, user said too big, settled on 320px / 520px (main's proportions).
+
+**Second gap-closure pass — forensic audit vs. main**
+After the first preview port, a deeper Explore-agent audit found more divergences the rewrite missed. Closed in:
+- `9d34ae2` — `isDark = form.darkMode === 'dark'` computed at the page level and threaded into `WidgetPreview`. Preview stage, widget chrome, bot bubble, composer border + placeholder, and powered-by footer all flip between light and dark palettes based on the form value — matches main. `.theme-light-scope` wraps the sticky preview column so the preview renders on a neutral canvas regardless of dashboard theme. Secondary color re-bound to the bot bubble in light mode (`background: isDark ? '#374151' : secondaryColor`). Welcome message restored to main's centered banner layout (bold heading + muted paragraph). Quick-action chips centered. Proactive popup flips dark / light.
+- `30d15cb` — reverted stage background from main's flat `bg-gray-100`/`bg-gray-800` back to the redesign's stripes + gradient decorative backdrop (the user flagged my stripping it as a mistake — stage is redesign aesthetic, only the INNER widget chrome flips on form.darkMode).
+
+**Widget ↔ preview parity + real handoff flow**
+- `d876841` — widget bot bubble paints with tenant's `secondaryColor` in light mode again, via a new `applyBubbleBg()` that sets `--cf-bubble-bot` only in light mode and unsets it in dark so the dark palette's bubble token wins. Hooked into both `applyTheme` and `applyDarkMode` so mode transitions (including `prefers-color-scheme: dark` auto-follow) re-evaluate correctly. **Widget now renders a clickable WhatsApp handoff button** — `TenantWidgetConfig` gains `handoff`, `SSEChunk` gains `needsHandoff`, and when the server flips `needsHandoff: true` on the done event the widget appends a green `.cf-handoff-button` anchor (`<a href="https://wa.me/<digits>" target="_blank" rel="noopener noreferrer">`). Clicking opens WhatsApp in a new tab on the tenant's configured number. Light + dark styling. Server handoff text no longer embeds the raw number (button owns it — keeps the streamed copy clean). Tests updated to reflect the new contract.
+- `ec0ef8d` — dashboard Secondary Color gets a native color picker matching the Primary Color row's pattern. Preview's handoff chip became a real `<a href="wa.me/…" target="_blank">` link (was a non-clickable `<span>`). Welcome heading order aligned with the real widget (`botName || companyName || 'Assistant'` — the widget uses `botLabel = botName ?? tenantName`, where tenantName already falls back to companyName server-side).
+
+**UX polish fixes caught in final smoke tests**
+- `eea66ab` — composer `<textarea>` had `overflow-y: auto` unconditionally, so macOS "always show scrollbars" and transient reflow painted a stray scrollbar track on the empty input (became visible right when the handoff button appended and the message list re-laid out). Defaulted to `overflow-y: hidden`; `autoResize()` flips to `auto` only when content genuinely exceeds 120px.
+- `9d8f2fb` — clicking any of the three toggle switches (Proactive, WhatsApp Handoff, Attribution) was jumping the page to the top. Root cause: the `<label><input sr-only><span>` pattern focused the invisible 1×1px checkbox on click, Chrome's native "scroll focused element into view" then jerked the AppShell outlet. Replaced with a single `<ToggleSwitch>` component rendered as `<button role="switch" aria-checked>` — no hidden focus target, proper `aria-checked` semantics, focus-visible ring for keyboard users.
+- `81023c4` — WhatsApp handoff button now renders icon-only (30×30 pill in widget, `h-8 w-8` in preview) when the tenant leaves the "Button text" field blank. Previously both the widget and the dashboard preview silently fell back to the hardcoded "Chat on WhatsApp" string. `aria-label` still carries the human string for screen readers. Preview switched from lucide's generic `MessageSquare` to the actual WhatsApp brand glyph (`WhatsAppIcon` component, same SVG path as the widget runtime's `ICON_WHATSAPP`).
+
+**Follow-up backlog opened this session**
+- TODO-501 — real two-way WhatsApp Business Cloud API + Brevo SMS integration (inbound webhook ingestion, outbound message queue, dashboard inbox with channel-aware reply composer, compliance opt-in records). Depends on TODO-301 (credential encryption).
+- TODO-502 — expand handoff triggers beyond explicit phrases + repeated uncertainty (negative feedback, long unresolved conversations, LLM errors, idle-after-uncertain, OOS products). Added above.
+
+**Session tests + build**
+Final run: `pnpm typecheck` clean across 5 packages; `pnpm test` 765 server + 74 widget + 23 dashboard passing; `pnpm build` green. Widget bundle at `42.91 kB / 11.97 kB gzip`.
+
 ---
 
 ## TODO-110 — Remove any "surgicalshoppe" hardcoding
@@ -1382,6 +1431,63 @@ Close the loop — bot can proactively send outbound WhatsApp messages (template
 
 **Commit strategy when it lands:**
 Split into at least 4 PRs — schema + adapter, webhook ingestion, dashboard inbox, template management. Don't land it as one mega-commit.
+
+---
+
+## TODO-502 — Expand handoff triggers beyond explicit phrases + repeated uncertainty
+
+**Status:** `[ ]` (Backlog — enhancement, not a redesign gap)
+**Effort:** 1-2 days total (can be shipped as individual triggers)
+**Type:** Backend — chat.service signal detection + dashboard tenant config
+**Discovered:** 2026-04-21 during TODO-109 follow-up work
+
+**Problem:**
+The dashboard Widget Handoff card copy reads *"Offer visitors to continue with your human team on WhatsApp when the bot hits its limits."* — but today only two conditions actually fire the handoff (both live in `packages/server/src/modules/chat/chat.service.ts`):
+
+1. **Explicit request** — user's message matches one of ~30 phrases in `HANDOFF_PHRASES` (`talk to human`, `speak to someone`, `real person`, `human agent`, `connect me to an agent`, `transfer me to support`, etc. plus article-less variants added in commit `3cf2eef`). Fires immediately on that turn.
+2. **Repeated uncertainty** — bot's own streamed reply matches any `UNCERTAIN_PHRASES` (`"i don't know"`, `"i'm not sure"`, `"i cannot find"`, `"not in the provided context"`, `"unfortunately, i don't"`, …) AND the conversation's `failedAttempts` counter is already ≥1 (so this is the second+ uncertain reply). Fires after the turn completes.
+
+Real "bot hitting its limits" scenarios that are NOT wired today:
+
+- **Negative feedback signal** — a thumbs-down (or low CSAT rating) on any bot reply. There's already feedback ingestion in `chat.service` but no handoff trigger on it.
+- **Long unresolved conversation** — e.g. 5+ user turns with no resolution indicator. Needs a per-conversation "progress" heuristic (repeated product queries without a click, repeated rephrasing of the same ask).
+- **LLM API errors / timeouts** — when `llmProvider.chatStream` throws or times out, today the widget shows a generic "Connection lost" error. Should offer handoff instead when tenant has WhatsApp configured.
+- **Silent deflection** — bot answers but the answer is off-topic / doesn't address the user's ask. The LLM's output doesn't contain uncertain phrases (so uncertainty detection misses), but the user signals frustration. Needs sentiment/topic-match checks or an explicit "this didn't help" affordance.
+- **Visitor idle after uncertain reply** — user sends a question, bot is uncertain (but it's the first uncertain reply so the two-strike rule hasn't fired yet), visitor stops replying. Soft trigger: surface the button proactively after N seconds of silence following an uncertain turn.
+- **Explicit product out-of-stock** — when `productSearchService` flags all matched products as OOS, offer to connect the user to the team for alternatives. Today this only sets `outOfStockProducts` in the system prompt — LLM may or may not steer toward handoff.
+
+**Implementation sketch:**
+
+- Extend `tenant.config.handoff` with a `triggers` sub-object — each trigger toggleable per tenant:
+  ```ts
+  handoff: {
+    enabled: boolean;
+    whatsappNumber?: string;
+    message?: string;
+    buttonText?: string;
+    triggers?: {
+      negativeFeedback?: boolean;           // thumbs-down fires handoff
+      longConversation?: { enabled: boolean; minTurns: number };  // default 6
+      llmError?: boolean;                   // on chatStream exception
+      idleAfterUncertain?: { enabled: boolean; delayMs: number }; // default 30s
+      oosProducts?: boolean;                // when all matched products OOS
+    };
+  }
+  ```
+- Chat service gains a central `shouldOfferHandoff(context)` that evaluates all enabled triggers uniformly, returning `{ fire: boolean, reason: 'explicit' | 'uncertain' | 'negative_feedback' | 'long_conversation' | 'llm_error' | 'idle' | 'oos' }`.
+- Emit a typed metric per trigger (`handoff_offered_total{reason}`) so tenants can see which triggers are pulling weight.
+- Dashboard Handoff card grows a collapsed "Advanced triggers" section with five toggles + two numeric inputs.
+- Prototype sync in `docs/design/ChatForge App v2.html` once the dashboard UI lands.
+
+**Why deferred:**
+The two existing triggers cover the common path; the remaining ones need signal infrastructure (feedback plumbing, idle timers, LLM-error-to-SSE mapping) that overlap with other TODOs. Ship the whole expansion together with observability rather than one trigger at a time.
+
+**Dependencies:**
+- None blocking; can ship any subset independently.
+- Strongly pair with TODO-501 (real WhatsApp Business API) — more triggers + more reliable delivery channel together is the product step-change.
+
+**Commit strategy:**
+One commit per trigger under a shared feature flag (`handoff.triggers.*` fields control exposure). Start with `negativeFeedback` (shortest path — feedback ingestion already exists).
 
 ---
 
