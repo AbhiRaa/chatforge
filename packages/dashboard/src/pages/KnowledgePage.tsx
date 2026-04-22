@@ -374,7 +374,7 @@ export function KnowledgePage() {
                 <th className="text-left font-normal py-2.5">Status</th>
                 <th className="text-right font-normal py-2.5">Chunks</th>
                 <th className="text-right font-normal py-2.5">Hits · 7d</th>
-                <th className="text-left font-normal py-2.5 w-[140px]">Confidence</th>
+                <th className="text-right font-normal py-2.5 pl-6">Confidence</th>
                 <th className="text-right font-normal px-5 py-2.5">Updated</th>
                 <th className="text-right font-normal px-5 py-2.5 w-10" />
               </tr>
@@ -434,17 +434,17 @@ export function KnowledgePage() {
                       <td className="py-3 text-right mono tnum text-fg">
                         {doc.hits7d.toLocaleString()}
                       </td>
-                      <td className="py-3 text-fg-muted text-[11.5px] mono tnum">
-                        {doc.avgConfidence7d !== null
-                          ? `${Math.round(doc.avgConfidence7d * 100)}%`
-                          : (
-                            <span
-                              className="text-fg-subtle"
-                              title="No retrievals in the last 7 days"
-                            >
-                              —
-                            </span>
-                          )}
+                      <td className="py-3 pl-6 text-right mono tnum text-fg-muted text-[11.5px]">
+                        {doc.avgConfidence7d !== null ? (
+                          `${Math.round(doc.avgConfidence7d * 100)}%`
+                        ) : (
+                          <span
+                            className="text-fg-subtle"
+                            title="No retrievals in the last 7 days"
+                          >
+                            —
+                          </span>
+                        )}
                       </td>
                       <td className="px-5 py-3 text-right mono tnum text-[11.5px] text-fg-subtle">
                         {formatDate(doc.updatedAt)}
