@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { register } from 'prom-client';
 
-const { mockSendEmail, mockUserFindFirst, mockLeadFindUnique } = vi.hoisted(() => ({
-  mockSendEmail: vi.fn(),
+const { mockSend, mockTenantFindUnique, mockUserFindFirst, mockLeadFindUnique } = vi.hoisted(() => ({
+  mockSend: vi.fn(),
+  mockTenantFindUnique: vi.fn(),
   mockUserFindFirst: vi.fn(),
   mockLeadFindUnique: vi.fn(),
 }));
@@ -11,33 +12,42 @@ vi.mock('../../../config/env.js', () => ({
   parseEnv: () => ({
     LLM_PROVIDER: 'openai' as const,
     OPENAI_API_KEY: 'test-key',
-    SMTP_HOST: undefined,
-    SMTP_PORT: 587,
-    SMTP_USER: undefined,
-    SMTP_PASS: undefined,
-    SMTP_FROM: 'noreply@chatforge.dev',
+    EMAIL_FROM_ADDRESS: 'noreply@chatforge.dev',
+    EMAIL_DOMAIN: 'mail.chatforge.dev',
   }),
 }));
 
 vi.mock('../../../config/database.js', () => ({
   getDatabase: () => ({
+    tenant: { findUnique: mockTenantFindUnique },
     user: { findFirst: mockUserFindFirst },
     lead: { findUnique: mockLeadFindUnique },
   }),
 }));
 
-vi.mock('../../../lib/email.js', () => ({
-  sendEmail: (...args: unknown[]) => mockSendEmail(...args),
+vi.mock('../../email/email.module.js', () => ({
+  getEmailProvider: () => ({
+    name: 'mock',
+    send: (...args: unknown[]) => mockSend(...args),
+  }),
 }));
 
 import { leadWebhookDeadTotal } from '../../../middleware/metrics.js';
 import { webhookDeadAlertHandler } from '../webhook-alerting.js';
 
+const mockTenant = {
+  id: 'tenant-1',
+  name: 'Acme Widgets',
+  slug: 'acme',
+  config: {},
+};
+
 describe('webhookDeadAlertHandler', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     register.resetMetrics();
-    mockSendEmail.mockResolvedValue(undefined);
+    mockSend.mockResolvedValue({ messageId: 'm-1', provider: 'mock' });
+    mockTenantFindUnique.mockResolvedValue(mockTenant);
   });
 
   it('sends an alert email to the tenant owner with lead + delivery context', async () => {
@@ -61,16 +71,20 @@ describe('webhookDeadAlertHandler', () => {
       retryCount: 3,
     });
 
-    expect(mockSendEmail).toHaveBeenCalledTimes(1);
-    const args = mockSendEmail.mock.calls[0]![0] as {
-      to: string;
+    expect(mockSend).toHaveBeenCalledTimes(1);
+    const args = mockSend.mock.calls[0]![0] as {
+      to: { email: string };
+      from: { email: string; name: string };
       subject: string;
       text: string;
       html?: string;
+      tags?: string[];
     };
-    expect(args.to).toBe('owner@tenant.com');
+    expect(args.to.email).toBe('owner@tenant.com');
+    expect(args.from.name).toBe('ChatForge');
+    expect(args.from.email).toBe('noreply@chatforge.dev');
     expect(args.subject).toContain('Lead webhook delivery failed');
-    // body carries the key fields
+    expect(args.tags).toEqual(['webhook-dead-letter']);
     expect(args.text).toContain('Dr Jane Smith');
     expect(args.text).toContain('jane@example.com');
     expect(args.text).toContain('+919876543210');
@@ -102,6 +116,21 @@ describe('webhookDeadAlertHandler', () => {
     expect(match?.value).toBe(1);
   });
 
+  it('no tenant → warn, no send', async () => {
+    mockTenantFindUnique.mockResolvedValueOnce(null);
+    mockUserFindFirst.mockResolvedValue({ email: 'owner@tenant.com', name: 'Owner' });
+
+    await webhookDeadAlertHandler({
+      leadId: 'lead-missing-tenant',
+      tenantId: 'tenant-gone',
+      email: null,
+      webhookUrl: 'https://hooks.example.com/leads',
+      lastError: 'boom',
+    });
+
+    expect(mockSend).not.toHaveBeenCalled();
+  });
+
   it('no owner → warn, no send', async () => {
     mockUserFindFirst.mockResolvedValue(null);
     mockLeadFindUnique.mockResolvedValue(null);
@@ -114,14 +143,14 @@ describe('webhookDeadAlertHandler', () => {
       lastError: 'boom',
     });
 
-    expect(mockSendEmail).not.toHaveBeenCalled();
+    expect(mockSend).not.toHaveBeenCalled();
     // dead counter still bumped
     const value = await leadWebhookDeadTotal.get();
     const match = value.values.find((v) => v.labels['tenant_id'] === 'tenant-2');
     expect(match?.value).toBe(1);
   });
 
-  it('swallows sendEmail throw — caller sees no exception', async () => {
+  it('swallows provider throw — caller sees no exception', async () => {
     mockUserFindFirst.mockResolvedValue({ email: 'owner@tenant.com', name: 'Owner' });
     mockLeadFindUnique.mockResolvedValue({
       name: 'X',
@@ -132,7 +161,7 @@ describe('webhookDeadAlertHandler', () => {
       score: 10,
       createdAt: new Date(),
     });
-    mockSendEmail.mockRejectedValueOnce(new Error('SMTP outage'));
+    mockSend.mockRejectedValueOnce(new Error('Brevo outage'));
 
     await expect(
       webhookDeadAlertHandler({
@@ -146,10 +175,7 @@ describe('webhookDeadAlertHandler', () => {
     ).resolves.toBeUndefined();
   });
 
-  it('SMTP not configured path → sendEmail resolves quietly; handler completes', async () => {
-    // The real sendEmail() falls through to a log line (no throw) when SMTP
-    // env vars are missing — mirror that behaviour here and assert the
-    // handler returns without error.
+  it('log-only provider path → handler completes cleanly', async () => {
     mockUserFindFirst.mockResolvedValue({ email: 'owner@tenant.com', name: 'Owner' });
     mockLeadFindUnique.mockResolvedValue({
       name: 'X',
@@ -160,7 +186,7 @@ describe('webhookDeadAlertHandler', () => {
       score: 10,
       createdAt: new Date(),
     });
-    mockSendEmail.mockResolvedValueOnce(undefined);
+    mockSend.mockResolvedValueOnce({ messageId: 'log-1', provider: 'log-only' });
 
     await expect(
       webhookDeadAlertHandler({
