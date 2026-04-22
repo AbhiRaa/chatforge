@@ -126,4 +126,27 @@ export class UsageService {
       orderBy: { date: 'desc' },
     });
   }
+
+  /**
+   * Recompute the tenant's current storage footprint as the sum of
+   * KnowledgeDocument.fileSize, and write it to today's TenantUsage row
+   * (upsert). Storage is a point-in-time reading, so we `set` the value
+   * rather than incrementing. Safe to call repeatedly — the idempotent
+   * upsert means historical rows are untouched.
+   */
+  async recomputeStorage(tenantId: string): Promise<void> {
+    const db = getDatabase();
+    const aggregate = await db.knowledgeDocument.aggregate({
+      where: { tenantId },
+      _sum: { fileSize: true },
+    });
+    const totalStorage = aggregate._sum.fileSize ?? 0;
+
+    const date = new Date(new Date().toISOString().slice(0, 10));
+    await db.tenantUsage.upsert({
+      where: { tenantId_date: { tenantId, date } },
+      create: { id: generateId(), tenantId, date, totalStorage },
+      update: { totalStorage },
+    });
+  }
 }

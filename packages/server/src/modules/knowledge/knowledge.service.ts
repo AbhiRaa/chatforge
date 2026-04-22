@@ -16,6 +16,7 @@ import type {
   SearchKnowledgeInput,
   UpdateDocumentInput,
 } from './knowledge.schema.js';
+import { UsageService } from '../usage/usage.service.js';
 
 const logger = pino({ name: 'knowledge-service' });
 
@@ -72,6 +73,7 @@ const POLICY_DOC_TYPES = ['FAQ', 'POLICY', 'CUSTOM'] as const;
 export class KnowledgeService {
   private readonly embeddingProvider: EmbeddingProvider;
   private readonly vectorStore: VectorStore;
+  private readonly usageService: UsageService;
 
   constructor() {
     const env = parseEnv();
@@ -81,6 +83,17 @@ export class KnowledgeService {
       env.EMBEDDING_MODEL,
     );
     this.vectorStore = createVectorStore();
+    this.usageService = new UsageService();
+  }
+
+  /**
+   * Fire-and-forget wrapper for storage recompute so KnowledgeService
+   * mutations never fail on observability errors.
+   */
+  private bumpStorage(tenantId: string): void {
+    this.usageService.recomputeStorage(tenantId).catch((err: unknown) => {
+      logger.warn({ err, tenantId }, 'recomputeStorage failed');
+    });
   }
 
   async ingest(tenantId: string, input: IngestDocumentInput) {
@@ -94,11 +107,14 @@ export class KnowledgeService {
         sourceId: input.sourceId,
         title: input.title,
         content: input.content,
+        fileSize: Buffer.byteLength(input.content, 'utf8'),
         sourceUrl: input.sourceUrl,
         metadata: input.metadata as import('@prisma/client').Prisma.InputJsonValue,
         status: 'processing',
       },
     });
+
+    this.bumpStorage(tenantId);
 
     try {
       const chunks = chunkText(input.content);
@@ -307,6 +323,7 @@ export class KnowledgeService {
         data: {
           title: input.title,
           content: input.content,
+          fileSize: Buffer.byteLength(input.content, 'utf8'),
           type: input.type,
           ...(input.sourceUrl !== undefined ? { sourceUrl: input.sourceUrl } : {}),
           metadata: input.metadata as import('@prisma/client').Prisma.InputJsonValue,
@@ -314,6 +331,8 @@ export class KnowledgeService {
           chunkCount: chunks.length,
         },
       });
+
+      this.bumpStorage(tenantId);
 
       return updated;
     } catch (error) {
@@ -369,6 +388,8 @@ export class KnowledgeService {
     await db.knowledgeDocument.delete({
       where: { id: documentId },
     });
+
+    this.bumpStorage(tenantId);
   }
 
   async listDocuments(tenantId: string) {

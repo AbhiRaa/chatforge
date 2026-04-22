@@ -176,6 +176,7 @@ model KnowledgeDocument {
   sourceId   String?        @map("source_id")
   title      String
   content    String
+  fileSize   Int            @default(0) @map("file_size")
   sourceUrl  String?        @map("source_url")
   metadata   Json           @default("{}")
   status     DocumentStatus @default(pending)
