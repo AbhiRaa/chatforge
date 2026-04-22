@@ -45,19 +45,23 @@ describe('UsageService', () => {
   });
 
   describe('trackMessage', () => {
-    it('should increment Redis counters for messages and tokens', async () => {
+    it('should increment Redis counters for messages, total, input, and output tokens', async () => {
       mockRedis.hincrby.mockResolvedValue(1);
       mockRedis.expire.mockResolvedValue(1);
 
-      await service.trackMessage('tenant-1', 150);
+      await service.trackMessage('tenant-1', { input: 100, output: 50 });
 
-      expect(mockRedis.hincrby).toHaveBeenCalledTimes(2);
+      expect(mockRedis.hincrby).toHaveBeenCalledTimes(4);
       const calls = mockRedis.hincrby.mock.calls;
       expect(calls[0]![0]).toMatch(/^usage:tenant-1:\d{4}-\d{2}-\d{2}$/);
       expect(calls[0]![1]).toBe('messages');
       expect(calls[0]![2]).toBe(1);
       expect(calls[1]![1]).toBe('tokens');
       expect(calls[1]![2]).toBe(150);
+      expect(calls[2]![1]).toBe('inputTokens');
+      expect(calls[2]![2]).toBe(100);
+      expect(calls[3]![1]).toBe('outputTokens');
+      expect(calls[3]![2]).toBe(50);
     });
   });
 
@@ -66,12 +70,16 @@ describe('UsageService', () => {
       mockRedis.hgetall.mockResolvedValue({
         messages: '42',
         tokens: '12500',
+        inputTokens: '9000',
+        outputTokens: '3500',
       });
 
       const result = await service.getRealtimeUsage('tenant-1');
 
       expect(result.messages).toBe(42);
       expect(result.tokens).toBe(12500);
+      expect(result.inputTokens).toBe(9000);
+      expect(result.outputTokens).toBe(3500);
     });
 
     it('should return zeros when no data exists', async () => {
@@ -81,6 +89,8 @@ describe('UsageService', () => {
 
       expect(result.messages).toBe(0);
       expect(result.tokens).toBe(0);
+      expect(result.inputTokens).toBe(0);
+      expect(result.outputTokens).toBe(0);
     });
   });
 

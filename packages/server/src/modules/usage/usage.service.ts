@@ -9,17 +9,29 @@ function todayKey(tenantId: string): string {
   return `usage:${tenantId}:${date}`;
 }
 
+export interface TokenSplit {
+  input: number;
+  output: number;
+}
+
 export class UsageService {
-  async trackMessage(tenantId: string, tokenCount: number): Promise<void> {
+  async trackMessage(tenantId: string, tokens: TokenSplit): Promise<void> {
     const redis = getRedis();
     const key = todayKey(tenantId);
+    const input = Math.max(0, tokens.input | 0);
+    const output = Math.max(0, tokens.output | 0);
+    const total = input + output;
 
     await redis.hincrby(key, 'messages', 1);
-    await redis.hincrby(key, 'tokens', tokenCount);
+    await redis.hincrby(key, 'tokens', total);
+    await redis.hincrby(key, 'inputTokens', input);
+    await redis.hincrby(key, 'outputTokens', output);
     await redis.expire(key, REDIS_KEY_TTL_SECONDS);
   }
 
-  async getRealtimeUsage(tenantId: string): Promise<{ messages: number; tokens: number }> {
+  async getRealtimeUsage(
+    tenantId: string,
+  ): Promise<{ messages: number; tokens: number; inputTokens: number; outputTokens: number }> {
     const redis = getRedis();
     const key = todayKey(tenantId);
     const data = await redis.hgetall(key);
@@ -27,6 +39,8 @@ export class UsageService {
     return {
       messages: parseInt(data['messages'] ?? '0', 10),
       tokens: parseInt(data['tokens'] ?? '0', 10),
+      inputTokens: parseInt(data['inputTokens'] ?? '0', 10),
+      outputTokens: parseInt(data['outputTokens'] ?? '0', 10),
     };
   }
 
@@ -59,6 +73,8 @@ export class UsageService {
       const hash = data as Record<string, string>;
       const messages = parseInt(hash['messages'] ?? '0', 10);
       const tokens = parseInt(hash['tokens'] ?? '0', 10);
+      const inputTokens = parseInt(hash['inputTokens'] ?? '0', 10);
+      const outputTokens = parseInt(hash['outputTokens'] ?? '0', 10);
       if (messages === 0 && tokens === 0) return;
 
       // Parse tenant ID and date from key: usage:{tenantId}:{YYYY-MM-DD}
@@ -69,8 +85,21 @@ export class UsageService {
 
       await db.tenantUsage.upsert({
         where: { tenantId_date: { tenantId, date } },
-        create: { id: generateId(), tenantId, date, totalMessages: messages, totalTokens: tokens },
-        update: { totalMessages: { increment: messages }, totalTokens: { increment: tokens } },
+        create: {
+          id: generateId(),
+          tenantId,
+          date,
+          totalMessages: messages,
+          totalTokens: tokens,
+          inputTokens,
+          outputTokens,
+        },
+        update: {
+          totalMessages: { increment: messages },
+          totalTokens: { increment: tokens },
+          inputTokens: { increment: inputTokens },
+          outputTokens: { increment: outputTokens },
+        },
       });
     });
 

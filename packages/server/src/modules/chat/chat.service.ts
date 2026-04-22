@@ -1116,11 +1116,17 @@ export class ChatService {
         logger.error({ err, conversationId, tenantId }, 'Failed to persist assistant message');
       }
 
-      // Track usage (fire-and-forget)
+      // Track usage (fire-and-forget).
+      // Commit 3 will replace this heuristic with real prompt/completion
+      // tokens from the LLM provider's onUsage callback. Until then,
+      // keep the same observable totalTokens by routing the old estimate
+      // through the `output` field.
       const tokenEstimate = Math.ceil(fullContent.length / 4);
-      usageService.trackMessage(tenantId, tokenEstimate).catch((err: unknown) => {
-        logger.error({ err, tenantId, tokenEstimate }, 'Failed to track usage');
-      });
+      usageService
+        .trackMessage(tenantId, { input: 0, output: tokenEstimate })
+        .catch((err: unknown) => {
+          logger.error({ err, tenantId, tokenEstimate }, 'Failed to track usage');
+        });
 
       // --- Uncertainty handoff (synchronous, user-facing) ---
       // Runs BEFORE lead capture so the canned handoff message yields to the
