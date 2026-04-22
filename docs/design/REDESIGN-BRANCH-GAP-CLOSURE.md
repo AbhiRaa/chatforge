@@ -1586,12 +1586,12 @@ For each: add the new field to `encryptIntegrationSecrets` in `tenant.service.ts
 
 ## TODO-107b — Build Brevo-backed outbound email pipeline
 
-**Status:** `[ ]`
-**Effort:** 4-6 hours
+**Status:** `[x]` Shipped 2026-04-22 on `dashboard-redesign-handoff`. See [email-webhook-audit.md#todo-107b-shipping-notes-2026-04-22](./email-webhook-audit.md#todo-107b-shipping-notes-2026-04-22) for the commit list and coverage matrix.
+**Effort:** 4-6 hours estimated, landed in ~5 hours across 13 commits
 **Type:** New module — legitimate new backend
 **Discovered:** 2026-04-21 during TODO-107 audit
-**Depends on:** TODO-301 (credential encryption for the Brevo API key)
-**Blocks:** TODO-202 (team invites), TODO-204 (async export), TODO-404 (human reply delivery) — all three need an end-user-capable email pipeline
+**Depends on:** TODO-301 (credential encryption for the Brevo API key) — dropped as a hard dep; Brevo API key lives in `BREVO_API_KEY` env var, not `tenant.config`, so encryption-at-rest isn't required for this session. TODO-301 still matters for future per-tenant Brevo sub-accounts.
+**Blocks:** ~~TODO-202 (team invites)~~ **UNBLOCKED** — team invites now dispatch tenant-branded email end-to-end via the `EmailProvider` + `teamInviteTemplate`. TODO-204 (async export) and TODO-404 (human reply delivery) remain blocked only on their own feature work; the email pipeline is ready for both.
 
 **Problem:**
 The ChatForge server currently has `packages/server/src/lib/email.ts` — a thin Nodemailer + generic-SMTP wrapper used by exactly two admin-facing callers (password reset, webhook dead-letter alert). There is no `EmailProvider` abstraction, no template engine, no `EmailConfigSchema`, and no end-user-facing email template. Every feature that wants to email a visitor or an invited teammate is blocked on this module existing.
@@ -1875,9 +1875,9 @@ Total ~10 hours. End of week 2: Every destructive action works safely, core secu
 
 ## Week 3 — Complete the broken pipelines
 
-15. **TODO-107b** (4-6h) — Brevo-backed outbound email pipeline (unblocks team invites, async export, human reply)
+15. **TODO-107b** (4-6h, ~5h actual) — Brevo-backed outbound email pipeline ✅ Shipped 2026-04-22 (unblocks team invites, async export, human reply)
 16. **TODO-108b** (1h) — HMAC signing for outbound webhooks
-17. **TODO-202** (3h) — team invites
+17. ~~**TODO-202** (3h) — team invites~~ — email delivery dimension unblocked by TODO-107b (invite row + accept-invite flow shipped earlier; email dispatch now works end-to-end)
 18. **TODO-204** (2h) — async export
 19. **TODO-208** (2h) — knowledge metrics
 20. **TODO-209** (3h) — analytics/usage/webhook real data
