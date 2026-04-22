@@ -641,6 +641,67 @@ export class AdminService {
     });
   }
 
+  /**
+   * Summary roll-up for the KnowledgePage KPI strip. Single groupBy gives us
+   * total docs + byStatus; chunkCount sum and the 24h "recentlyIndexed" count
+   * come from two small aggregate queries. `updatedAt` is the stand-in for
+   * "last indexed" — `KnowledgeDocument` has no dedicated indexed-at column
+   * and `updatedAt` auto-bumps on the status→indexed transition, which is
+   * close enough in practice.
+   */
+  async getKnowledgeSummary(tenantId: string): Promise<{
+    totalDocuments: number;
+    byStatus: { pending: number; processing: number; indexed: number; failed: number };
+    totalChunks: number;
+    recentlyIndexed: number;
+    lastIndexedAt: string | null;
+  }> {
+    const db = getDatabase();
+    const twentyFourHoursAgo = new Date(Date.now() - 24 * 60 * 60 * 1000);
+
+    const [grouped, chunkAgg, recentlyIndexed, latestIndexed] = await Promise.all([
+      db.knowledgeDocument.groupBy({
+        by: ['status'],
+        where: { tenantId },
+        _count: { _all: true },
+      }),
+      db.knowledgeDocument.aggregate({
+        where: { tenantId },
+        _sum: { chunkCount: true },
+      }),
+      db.knowledgeDocument.count({
+        where: {
+          tenantId,
+          status: 'indexed',
+          updatedAt: { gte: twentyFourHoursAgo },
+        },
+      }),
+      db.knowledgeDocument.findFirst({
+        where: { tenantId, status: 'indexed' },
+        orderBy: { updatedAt: 'desc' },
+        select: { updatedAt: true },
+      }),
+    ]);
+
+    const byStatus = { pending: 0, processing: 0, indexed: 0, failed: 0 };
+    let totalDocuments = 0;
+    for (const row of grouped) {
+      const count = row._count._all;
+      totalDocuments += count;
+      if (row.status in byStatus) {
+        byStatus[row.status as keyof typeof byStatus] = count;
+      }
+    }
+
+    return {
+      totalDocuments,
+      byStatus,
+      totalChunks: chunkAgg._sum.chunkCount ?? 0,
+      recentlyIndexed,
+      lastIndexedAt: latestIndexed?.updatedAt.toISOString() ?? null,
+    };
+  }
+
   async addKnowledgeDocument(tenantId: string, input: IngestDocumentInput) {
     return this.knowledgeService.ingest(tenantId, input);
   }

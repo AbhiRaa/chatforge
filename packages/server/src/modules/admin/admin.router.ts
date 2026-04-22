@@ -59,6 +59,10 @@ export function createAdminRouter(): Router {
     controller.getKnowledgeDocuments(req, res).catch(next);
   });
 
+  router.get('/knowledge/summary', (req, res, next) => {
+    controller.getKnowledgeSummary(req, res).catch(next);
+  });
+
   router.post('/knowledge', requireMemberOrAbove, (req, res, next) => {
     controller.addKnowledgeDocument(req, res).catch(next);
   });

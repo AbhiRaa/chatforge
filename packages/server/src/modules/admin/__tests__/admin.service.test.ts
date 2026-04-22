@@ -52,6 +52,8 @@ const mockDb = {
     findMany: vi.fn(),
     findFirst: vi.fn(),
     count: vi.fn(),
+    groupBy: vi.fn(),
+    aggregate: vi.fn(),
   },
   knowledgeChunk: {
     findMany: vi.fn(),
@@ -360,6 +362,128 @@ describe('AdminService', () => {
 
       expect(result).toHaveLength(1);
       expect(result[0]!.title).toBe('Test Product');
+    });
+  });
+
+  describe('getKnowledgeSummary', () => {
+    it('aggregates byStatus counts, total chunks, recentlyIndexed, and lastIndexedAt', async () => {
+      const lastIndexedDate = new Date('2026-04-22T09:00:00Z');
+      mockDb.knowledgeDocument.groupBy.mockResolvedValue([
+        { status: 'indexed', _count: { _all: 14 } },
+        { status: 'pending', _count: { _all: 3 } },
+        { status: 'processing', _count: { _all: 1 } },
+        { status: 'failed', _count: { _all: 2 } },
+      ]);
+      mockDb.knowledgeDocument.aggregate.mockResolvedValue({ _sum: { chunkCount: 231 } });
+      mockDb.knowledgeDocument.count.mockResolvedValue(5);
+      mockDb.knowledgeDocument.findFirst.mockResolvedValue({ updatedAt: lastIndexedDate });
+
+      const result = await service.getKnowledgeSummary('tenant-1');
+
+      expect(result).toEqual({
+        totalDocuments: 20,
+        byStatus: { pending: 3, processing: 1, indexed: 14, failed: 2 },
+        totalChunks: 231,
+        recentlyIndexed: 5,
+        lastIndexedAt: lastIndexedDate.toISOString(),
+      });
+    });
+
+    it('returns zeros and null for an empty tenant', async () => {
+      mockDb.knowledgeDocument.groupBy.mockResolvedValue([]);
+      mockDb.knowledgeDocument.aggregate.mockResolvedValue({ _sum: { chunkCount: null } });
+      mockDb.knowledgeDocument.count.mockResolvedValue(0);
+      mockDb.knowledgeDocument.findFirst.mockResolvedValue(null);
+
+      const result = await service.getKnowledgeSummary('tenant-empty');
+
+      expect(result).toEqual({
+        totalDocuments: 0,
+        byStatus: { pending: 0, processing: 0, indexed: 0, failed: 0 },
+        totalChunks: 0,
+        recentlyIndexed: 0,
+        lastIndexedAt: null,
+      });
+    });
+
+    it('scopes every underlying query by tenantId', async () => {
+      mockDb.knowledgeDocument.groupBy.mockResolvedValue([]);
+      mockDb.knowledgeDocument.aggregate.mockResolvedValue({ _sum: { chunkCount: 0 } });
+      mockDb.knowledgeDocument.count.mockResolvedValue(0);
+      mockDb.knowledgeDocument.findFirst.mockResolvedValue(null);
+
+      await service.getKnowledgeSummary('tenant-a');
+
+      expect(mockDb.knowledgeDocument.groupBy).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { tenantId: 'tenant-a' } }),
+      );
+      expect(mockDb.knowledgeDocument.aggregate).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { tenantId: 'tenant-a' } }),
+      );
+      const countArg = mockDb.knowledgeDocument.count.mock.calls[0]![0] as {
+        where: { tenantId: string };
+      };
+      expect(countArg.where.tenantId).toBe('tenant-a');
+      const firstArg = mockDb.knowledgeDocument.findFirst.mock.calls[0]![0] as {
+        where: { tenantId: string };
+      };
+      expect(firstArg.where.tenantId).toBe('tenant-a');
+    });
+
+    it('uses a 24h window (status=indexed, updatedAt >= now-24h) for recentlyIndexed', async () => {
+      mockDb.knowledgeDocument.groupBy.mockResolvedValue([]);
+      mockDb.knowledgeDocument.aggregate.mockResolvedValue({ _sum: { chunkCount: 0 } });
+      mockDb.knowledgeDocument.count.mockResolvedValue(0);
+      mockDb.knowledgeDocument.findFirst.mockResolvedValue(null);
+
+      const before = Date.now();
+      await service.getKnowledgeSummary('tenant-1');
+      const after = Date.now();
+
+      const countCall = mockDb.knowledgeDocument.count.mock.calls[0]![0] as {
+        where: {
+          tenantId: string;
+          status: string;
+          updatedAt: { gte: Date };
+        };
+      };
+      expect(countCall.where.status).toBe('indexed');
+      const gte = countCall.where.updatedAt.gte.getTime();
+      // The cutoff must lie between (before - 24h) and (after - 24h).
+      expect(gte).toBeGreaterThanOrEqual(before - 24 * 60 * 60 * 1000);
+      expect(gte).toBeLessThanOrEqual(after - 24 * 60 * 60 * 1000);
+    });
+
+    it('totalDocuments is the sum of all status counts (not just known statuses)', async () => {
+      // groupBy may include an unexpected status string; totalDocuments must
+      // still reflect all rows, even if byStatus only tracks the four we know.
+      mockDb.knowledgeDocument.groupBy.mockResolvedValue([
+        { status: 'indexed', _count: { _all: 5 } },
+        { status: 'mystery_state', _count: { _all: 2 } },
+      ]);
+      mockDb.knowledgeDocument.aggregate.mockResolvedValue({ _sum: { chunkCount: 42 } });
+      mockDb.knowledgeDocument.count.mockResolvedValue(0);
+      mockDb.knowledgeDocument.findFirst.mockResolvedValue(null);
+
+      const result = await service.getKnowledgeSummary('tenant-1');
+
+      expect(result.totalDocuments).toBe(7);
+      expect(result.byStatus).toEqual({ pending: 0, processing: 0, indexed: 5, failed: 0 });
+    });
+
+    it('lastIndexedAt is null when no indexed docs exist', async () => {
+      mockDb.knowledgeDocument.groupBy.mockResolvedValue([
+        { status: 'pending', _count: { _all: 3 } },
+      ]);
+      mockDb.knowledgeDocument.aggregate.mockResolvedValue({ _sum: { chunkCount: 0 } });
+      mockDb.knowledgeDocument.count.mockResolvedValue(0);
+      mockDb.knowledgeDocument.findFirst.mockResolvedValue(null);
+
+      const result = await service.getKnowledgeSummary('tenant-1');
+
+      expect(result.lastIndexedAt).toBeNull();
+      // Even with pending docs, no indexed-at to surface.
+      expect(result.byStatus.pending).toBe(3);
     });
   });
 

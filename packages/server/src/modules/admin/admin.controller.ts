@@ -135,6 +135,12 @@ export class AdminController {
     res.status(HTTP_STATUS.OK).json(documents);
   }
 
+  async getKnowledgeSummary(req: Request, res: Response): Promise<void> {
+    const tenantId = getAuthUser(req).tenantId;
+    const summary = await this.adminService.getKnowledgeSummary(tenantId);
+    res.status(HTTP_STATUS.OK).json(summary);
+  }
+
   async addKnowledgeDocument(req: Request, res: Response): Promise<void> {
     const tenantId = getAuthUser(req).tenantId;
     const input = IngestDocumentSchema.parse(req.body);
