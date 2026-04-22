@@ -1997,6 +1997,66 @@ One commit per trigger under a shared feature flag (`handoff.triggers.*` fields 
 
 ---
 
+## TODO-107d (BACKLOG — deferred, not built) — Centralized Brevo with tenant-verified domains
+
+**Status:** `[ ]` (Backlog — considered and deferred in favor of BYO SMTP model per TODO-107c)
+**Effort estimate:** 6-8 hours implementation + ongoing operational cost
+**Type:** Alternative architecture — NOT currently pursued
+**Discovered:** 2026-04-22 during email architecture design
+
+## What this would be
+
+An alternative to the BYO SMTP model (TODO-107c). Instead of tenants providing their own SMTP credentials, ChatForge would use a single Brevo account for all tenants, with each tenant verifying their own sending domain through ChatForge's dashboard.
+
+Flow:
+1. Tenant enters their sending domain in dashboard (e.g., mail.surgicalshoppe.co.in)
+2. ChatForge calls Brevo's POST /v3/senders/domains to register it
+3. Dashboard shows DKIM/SPF DNS records for tenant to add
+4. Tenant adds records to their DNS provider
+5. ChatForge calls Brevo's PUT /v3/senders/domains/{domain}/authenticate to verify
+6. Once verified, ChatForge creates a sender address on that domain
+7. ChatForge sends emails AS tenant@tenant-domain through ChatForge's Brevo API key
+
+End users receive emails from tenant's own domain. Rule 2 preserved. Centralized operation.
+
+## Why not doing this now
+
+1. **Sending reputation entanglement.** Brevo's shared IP pool means one tenant's spam complaints hurt all tenants' deliverability. Dedicated IPs available as add-on ($251/year each) but doesn't scale per-tenant cheaply.
+
+2. **Brevo's sub-accounts require Enterprise plan ($449-10,000+/month).** Without sub-accounts, all tenants share one sending quota and one reputation bucket. Enterprise pricing unjustifiable at current scale.
+
+3. **ChatForge absorbs all email sending costs.** Instead of tenants paying their own email providers, ChatForge pays one consolidated bill and recoups via product pricing. At low volume this is fine; at scale it becomes a real operational expense.
+
+4. **API key blast radius.** If ChatForge's Brevo key leaks, attacker can send as ANY tenant's domain. BYO SMTP scopes the blast radius to per-tenant credentials.
+
+5. **Locks tenants to Brevo.** If we ever want to switch email providers, tenants need to re-authenticate DNS with new provider. BYO SMTP doesn't have this lock-in.
+
+6. **Inconsistent with ChatForge's other integrations.** WooCommerce, webhook URLs, WhatsApp — all BYO credentials. Email should fit the same pattern for architectural consistency.
+
+## When to revisit
+
+- 20+ tenants where onboarding SMTP per tenant becomes friction
+- Explicit prospect request: "can we verify our domain through your dashboard and not manage SMTP?"
+- Revenue scale where Enterprise Brevo plan is trivially justifiable
+- Shift in product positioning toward "managed email" as a value-add
+
+## Brevo API primitives already verified to support this
+
+- POST /v3/senders/domains — create tenant domain in ChatForge's Brevo account
+- GET /v3/senders/domains/{domainName} — retrieve DNS records + verification status
+- PUT /v3/senders/domains/{domainName}/authenticate — trigger verification
+- POST /v3/senders — create sender address on verified domain
+
+All of these are available on any Brevo plan (Starter and up). Implementation is feasible whenever this TODO unblocks.
+
+## Do not execute without
+
+- Product decision to take on email infrastructure as a managed service
+- Budget for Brevo Enterprise plan (for sub-accounts) or acceptance of shared-reputation risk
+- Commitment to being tenants' email provider going forward
+
+---
+
 ## TODO-500 — Consider promoting Tenant.config subsections to first-class models
 
 **Status:** `[ ]` (Backlog — not before client #3)
