@@ -20,7 +20,6 @@ import {
   SectionHeader,
   KpiCell,
   SegmentedControl,
-  ProgressBar,
 } from '../components/ui/index.js';
 import { AddDocumentModal } from '../components/modals/AddDocumentModal.js';
 import { ReindexKnowledgeModal } from '../components/modals/ReindexKnowledgeModal.js';
@@ -37,6 +36,19 @@ interface KnowledgeDocument {
   sourceUrl: string | null;
   createdAt: string;
   updatedAt: string;
+}
+
+interface KnowledgeSummary {
+  totalDocuments: number;
+  byStatus: {
+    pending: number;
+    processing: number;
+    indexed: number;
+    failed: number;
+  };
+  totalChunks: number;
+  recentlyIndexed: number;
+  lastIndexedAt: string | null;
 }
 
 interface SyncJob {
@@ -129,10 +141,17 @@ export function KnowledgePage() {
     queryFn: () => api.get('/admin/knowledge').then((r) => r.data),
   });
 
+  const { data: summary } = useQuery<KnowledgeSummary>({
+    queryKey: ['knowledge-summary'],
+    queryFn: () => api.get('/admin/knowledge/summary').then((r) => r.data),
+    refetchOnWindowFocus: true,
+  });
+
   const deleteMutation = useMutation({
     mutationFn: (id: string) => api.delete(`/admin/knowledge/${id}`),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['knowledge-documents'] });
+      queryClient.invalidateQueries({ queryKey: ['knowledge-summary'] });
       setDeleteTarget(null);
       setDeleteError(null);
       toast.success('Document deleted');
@@ -153,6 +172,7 @@ export function KnowledgePage() {
     }) => api.post('/admin/knowledge', doc),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['knowledge-documents'] });
+      queryClient.invalidateQueries({ queryKey: ['knowledge-summary'] });
       setShowAdd(false);
       setPrefillTitle(undefined);
       setAddError(null);
@@ -184,6 +204,7 @@ export function KnowledgePage() {
   useEffect(() => {
     if (prevBusyRef.current && !busy) {
       queryClient.invalidateQueries({ queryKey: ['knowledge-documents'] });
+      queryClient.invalidateQueries({ queryKey: ['knowledge-summary'] });
       if (lastFailed && lastFailed.failedReason) {
         toast.error(`Sync failed: ${lastFailed.failedReason}`);
       } else {
@@ -205,7 +226,24 @@ export function KnowledgePage() {
   });
 
   const docs = documents ?? [];
+  // Summary endpoint is authoritative once it has resolved; until then, fall
+  // back to list-derived totals so the KPI strip renders instead of blanking
+  // out during the first paint.
   const stats = useMemo(() => {
+    if (summary) {
+      const total = summary.totalDocuments;
+      const indexed = summary.byStatus.indexed;
+      const coverage = total > 0 ? Math.round((indexed / total) * 100) : 0;
+      return {
+        total,
+        chunks: summary.totalChunks,
+        indexed,
+        failed: summary.byStatus.failed,
+        coverage,
+        recentlyIndexed: summary.recentlyIndexed,
+        lastIndexedAt: summary.lastIndexedAt,
+      };
+    }
     const counts = { total: docs.length, chunks: 0, indexed: 0, failed: 0 };
     for (const d of docs) {
       counts.chunks += d.chunkCount;
@@ -213,8 +251,8 @@ export function KnowledgePage() {
       else if (d.status === 'failed') counts.failed += 1;
     }
     const coverage = counts.total > 0 ? Math.round((counts.indexed / counts.total) * 100) : 0;
-    return { ...counts, coverage };
-  }, [docs]);
+    return { ...counts, coverage, recentlyIndexed: 0, lastIndexedAt: null as string | null };
+  }, [docs, summary]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -282,7 +320,13 @@ export function KnowledgePage() {
           <KpiCell
             kicker="Documents"
             value={formatNumber(stats.total)}
-            sub="across 4 types"
+            sub={
+              stats.recentlyIndexed > 0
+                ? `+${formatNumber(stats.recentlyIndexed)} indexed · 24h`
+                : stats.total > 0
+                  ? 'no new indexes · 24h'
+                  : '—'
+            }
           />
           <KpiCell kicker="Chunks" value={formatNumber(stats.chunks)} sub="embedded" />
           <KpiCell
@@ -360,15 +404,6 @@ export function KnowledgePage() {
                 </tr>
               ) : (
                 filtered.map((doc) => {
-                  // Deterministic placeholder values so the table has shape
-                  // until the backend surfaces per-doc hit / confidence metrics.
-                  const hits = ((doc.chunkCount * 7) % 80) + 4;
-                  const confidence =
-                    doc.status === 'indexed'
-                      ? 65 + ((doc.chunkCount * 13) % 30)
-                      : doc.status === 'failed'
-                        ? 18
-                        : 42;
                   return (
                     <tr key={doc.id} className="hover:bg-bg-sunken">
                       <td className="px-5 py-3">
@@ -394,14 +429,17 @@ export function KnowledgePage() {
                       <td className="py-3 text-right mono tnum text-fg-muted">
                         {doc.chunkCount}
                       </td>
-                      <td className="py-3 text-right mono tnum text-fg-muted">{hits}</td>
-                      <td className="py-3">
-                        <div className="flex items-center gap-2">
-                          <ProgressBar value={confidence} height={4} width={80} />
-                          <span className="mono tnum text-[11.5px] text-fg-subtle">
-                            {confidence}%
-                          </span>
-                        </div>
+                      <td
+                        className="py-3 text-right mono tnum text-fg-subtle"
+                        title="Per-document hit tracking lands in a follow-up release"
+                      >
+                        —
+                      </td>
+                      <td
+                        className="py-3 text-fg-subtle text-[11.5px]"
+                        title="Per-document retrieval confidence lands in a follow-up release"
+                      >
+                        —
                       </td>
                       <td className="px-5 py-3 text-right mono tnum text-[11.5px] text-fg-subtle">
                         {formatDate(doc.updatedAt)}
