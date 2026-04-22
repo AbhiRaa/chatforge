@@ -1503,28 +1503,53 @@ All of these placeholder cards now carry a "Preview" chip + "Sample data · live
 
 ## TODO-209b — Token input/output split tracking
 
-**Status:** `[ ]`
-**Effort:** 3 hours
+**Status:** `[x]`
+**Effort:** 3 hours (~2.5h actual)
 **Type:** Feature + schema change
 **Discovered:** 2026-04-22 during TODO-209 implementation
+**Shipped:** 2026-04-23
 
-**Problem:** `UsagePage` shows input vs output token split (55 / 45). The totals are real but the split is a flat industry-average estimate — `UsageService.trackMessage(tenantId, tokenCount)` records a single merged count (`Math.ceil(fullContent.length / 4)` in `chat.service.ts`), and the OpenAI / Anthropic provider response's real prompt/completion tokens are discarded. The TODO-209 session labeled this clearly in the chart title but deferred the source-level change.
+**Problem:** `UsagePage` showed input vs output token split (55 / 45). The totals were real but the split was a flat industry-average estimate — `UsageService.trackMessage(tenantId, tokenCount)` recorded a single merged count (`Math.ceil(fullContent.length / 4)` in `chat.service.ts`), and the OpenAI / Anthropic provider response's real prompt/completion tokens were discarded. The TODO-209 session labeled this clearly in the chart title but deferred the source-level change.
 
-**Solution:**
+**What shipped:**
 
-1. Extend `TenantUsage` Prisma model — add `inputTokens Int @default(0)` and `outputTokens Int @default(0)` columns. Keep `totalTokens` for backward-compat (computed sum going forward, or drop once no consumer reads it).
-2. Change `UsageService.trackMessage` signature from `(tenantId, tokenCount)` to `(tenantId, { input, output })`. Redis hash gains two new fields; hourly flush worker upserts both columns.
-3. Update `chat.service.ts` call sites (two — one OpenAI path, one Anthropic path) to forward the LLM provider's `usage.prompt_tokens` / `usage.completion_tokens` fields. Both providers already return these; the chat service just wasn't capturing them.
-4. Extend `GET /admin/usage` response shape to include the split.
-5. Update `UsagePage`'s stacked bar chart to use real input/output. Drop the "estimate" disclaimer copy. Fix cost math: input tokens cost `~$0.15/1M` on gpt-4o-mini, output tokens cost `~$0.60/1M` — separate rates, not one blended rate (the current `TOKEN_COST_PER_M_USD` is a single constant).
-6. Backfill strategy: existing rows have no split info; leave them as `inputTokens=0 / outputTokens=0` with `totalTokens` unchanged. Document the cutover date in the UsagePage copy so users don't think old rows had zero activity.
+1. **Schema** — `TenantUsage` now has `inputTokens Int @default(0)` and `outputTokens Int @default(0)`. `totalTokens` is retained for backward compat; new-row invariant is `totalTokens = inputTokens + outputTokens`. Migration `20260422201354_add_input_output_tokens`.
+2. **UsageService** — signature is now `trackMessage(tenantId, { input, output })`. Redis hash fields `inputTokens` + `outputTokens` flow through the hourly flush into the DB upsert's create + update payloads. `getRealtimeUsage` returns the split.
+3. **LLMProvider interface** — added optional `onUsage({ input, output })` callback in `LLMOptions`. Additive change; no existing consumer breaks.
+4. **OpenAI provider** — non-streaming reads `response.usage`; streaming sets `stream_options: { include_usage: true }` and captures the final-chunk usage inside a try/finally. Callback errors are swallowed with a warn log.
+5. **Anthropic provider** — non-streaming reads `response.usage`; streaming captures `input_tokens` from `message_start` and accumulates `output_tokens` from `message_delta` events. Same callback surface.
+6. **ChatService** — `sendMessageStream` (production path) and `sendMessage` (test-only path) both wire the callback and pass the captured values to `trackMessage`. Missing usage falls back to `{ input: 0, output: 0 }` with a warn log so chat never breaks.
+7. **Dashboard** — `UsagePage` reads the real split, drops the `PreviewBadge` and "estimated" caption on the tokens-per-day chart, renders em-dashes for pre-cutover rows, surfaces a subtle italic caption ("Token tracking improved 23 Apr 2026 — values before this date reflect output-length estimates only.") when the visible range spans the cutover.
+8. **Cost math** — `pricing.ts` now exports `OPENAI_RATES` and a `calculateCost({ inputTokens, outputTokens, totalTokens })` helper. gpt-4o-mini rates ($0.15/M input, $0.60/M output) apply to post-cutover rows; the blended `TOKEN_COST_PER_M_USD` remains as the fallback for historical rows with 0/0 split but non-zero totalTokens. CSV export gained `Input tokens` + `Output tokens` columns and updated pricing metadata.
 
-**Tests:**
-- New `trackMessage` signature stores both columns.
-- `GET /admin/usage` returns split in the history array.
-- Cost calculation uses the two separate rates.
+**Corrections to prior assumptions:**
+- The original TODO claimed "two call sites (one OpenAI path, one Anthropic path)" in `chat.service.ts`. In reality there is **one production call site** — the streaming path `sendMessageStream`. The non-streaming `sendMessage` method is dead in production (the `/api/chat/messages` controller always calls `sendMessageStream`); it was updated for parity and to keep tests honest.
+- The TODO suggested `(tenantId, { input, output })` as one of two signature options; confirmed and implemented.
+- `totalTokens` was not dropped. It is still written (as `input + output`) for backward compat with any downstream reader of that field and to keep CSV/legacy aggregates stable.
 
-**Commit:** `"feat(usage): input/output token split tracking"`
+**Backfill:** Option A — zero-fill. Existing rows default to `inputTokens=0 / outputTokens=0` under the `DEFAULT 0` migration clause. Pre-cutover rows render em-dashes in the dashboard table and trigger the cutover caption on the chart.
+
+**Tests (+10):**
+- `totalTokens = input + output` invariant preserved on every trackMessage write.
+- Negative inputs clamped to zero.
+- Tenant isolation — each tenant's Redis key is scoped.
+- Flush upsert includes `inputTokens` + `outputTokens` in both create and update branches.
+- Zero-split (missing usage metadata) flushes correctly.
+- OpenAI non-streaming + streaming (via `include_usage`) invoke onUsage with real counts.
+- OpenAI missing-usage → callback skipped.
+- OpenAI throwing callback → chat still succeeds.
+- Anthropic streaming captures from `message_start` + `message_delta` events.
+- Anthropic non-streaming reads `response.usage`.
+
+**Commits:**
+- `06c622e` — feat(usage): add inputTokens and outputTokens columns to TenantUsage
+- `83afbeb` — refactor(usage): trackMessage accepts input/output token split
+- `f5e60c9` — feat(chat): capture token usage from OpenAI + Anthropic via onUsage callback
+- `10cecc5` — feat(dashboard): render real input/output split on UsagePage
+- `dc3cb88` — test(usage): cover input/output token split tracking and capture
+- (this commit) — docs(tracker): stamp TODO-209b complete
+
+**Followup surfaces left open:** None. Streaming was confirmed low-risk in Phase 1 and shipped in this session; no `TODO-209b-stream` follow-up needed.
 
 ---
 
@@ -2390,6 +2415,7 @@ Total ~10 hours. End of week 2: Every destructive action works safely, core secu
 19. **TODO-208** (2h, ~2h actual) — knowledge metrics ✅ Shipped 2026-04-22 (summary scope only — per-doc tracking moved to TODO-208b)
     - **TODO-208b** (4h, ~3h actual) — KnowledgeHit tracking + per-doc retrieval metrics ✅ Shipped 2026-04-23 (Strategy A on-read groupBy, 90-day retention, fire-and-forget instrumentation; bonus Knowledge Gaps re-scoped as TODO-208c)
 20. **TODO-209** (3h, ~5h actual) — analytics/usage/webhook real data ✅ Shipped 2026-04-22 (209a + 209c wired; 209b / 209c-funnel / 209d re-logged as follow-ups); **TODO-210** honesty pass followed in the same week; **TODO-211** extended the honesty pass to dashboard chrome (sidebar + topbar)
+    - **TODO-209b** (3h, ~2.5h actual) — Real input/output token split via provider usage metadata ✅ Shipped 2026-04-23 (OpenAI include_usage + Anthropic message_start/message_delta capture via onUsage callback; per-token-type cost math; Apr 23 cutover note on UsagePage)
 21. **TODO-303** (2h) — OpenAPI spec
 
 Total ~12 hours. End of week 3: Dashboard shows real data everywhere, full API documented.
