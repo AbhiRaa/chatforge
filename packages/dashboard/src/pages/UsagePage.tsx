@@ -10,8 +10,6 @@ import {
   ProgressBar,
   SegmentedControl,
   useToast,
-  PreviewBadge,
-  PreviewNote,
 } from '../components/ui/index.js';
 import { UpgradePlanModal } from '../components/modals/UpgradePlanModal.js';
 import {
@@ -41,6 +39,7 @@ interface UsageRecord {
   inputTokens?: number;
   outputTokens?: number;
   totalStorage?: number | null;
+  apiCalls?: number;
   createdAt: string;
 }
 
@@ -51,7 +50,15 @@ interface UsageData {
     tokens: number;
     inputTokens?: number;
     outputTokens?: number;
+    apiCalls?: number;
   };
+}
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
 }
 
 type RangeId = '7d' | '30d' | '90d';
@@ -168,6 +175,13 @@ export function UsagePage() {
 
   const totalTokens = sortedAsc.reduce((s, r) => s + r.totalTokens, 0) + today.tokens;
   const totalMessages = sortedAsc.reduce((s, r) => s + r.totalMessages, 0) + today.messages;
+  const totalApiCalls =
+    sortedAsc.reduce((s, r) => s + (r.apiCalls ?? 0), 0) + (today.apiCalls ?? 0);
+  // Storage is a point-in-time reading — use the latest row's value. Fall
+  // back to 0 if no rows exist yet (the /admin/usage GET handler populates
+  // today's row lazily on dashboard load, so this is a cold-start-only
+  // case).
+  const latestStorage = sortedDesc[0]?.totalStorage ?? 0;
   const totalInputTokens =
     sortedAsc.reduce((s, r) => s + (r.inputTokens ?? 0), 0) + (today.inputTokens ?? 0);
   const totalOutputTokens =
@@ -307,19 +321,13 @@ export function UsagePage() {
           />
           <KpiCell
             kicker="Storage"
-            value={<span className="opacity-60">3.2 GB</span>}
-            trend={<PreviewBadge />}
-            sub={<PreviewNote />}
+            value={formatBytes(latestStorage)}
+            sub="Knowledge docs on disk"
           />
           <KpiCell
             kicker="API calls"
-            value={
-              <span className="opacity-60">
-                {formatCompactNumber(Math.round(totalMessages * 3.05))}
-              </span>
-            }
-            trend={<PreviewBadge />}
-            sub={<PreviewNote />}
+            value={formatCompactNumber(totalApiCalls)}
+            sub={`${formatNumber(totalApiCalls)} total`}
           />
         </section>
 
