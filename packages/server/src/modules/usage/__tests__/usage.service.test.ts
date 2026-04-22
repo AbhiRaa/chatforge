@@ -26,6 +26,9 @@ const mockDb = {
     upsert: vi.fn(),
     findMany: vi.fn(),
   },
+  knowledgeDocument: {
+    aggregate: vi.fn(),
+  },
 };
 
 vi.mock('../../../config/redis.js', () => ({
@@ -140,8 +143,8 @@ describe('UsageService', () => {
 
       const hgetallPipeline = createMockPipeline();
       hgetallPipeline.exec.mockResolvedValue([
-        [null, { messages: '10', tokens: '5000', inputTokens: '3500', outputTokens: '1500' }],
-        [null, { messages: '5', tokens: '2000', inputTokens: '1200', outputTokens: '800' }],
+        [null, { messages: '10', tokens: '5000', inputTokens: '3500', outputTokens: '1500', apiCalls: '42' }],
+        [null, { messages: '5', tokens: '2000', inputTokens: '1200', outputTokens: '800', apiCalls: '18' }],
       ]);
       const delPipeline = createMockPipeline();
       delPipeline.exec.mockResolvedValue([[null, 1], [null, 1]]);
@@ -163,10 +166,12 @@ describe('UsageService', () => {
         totalTokens: 5000,
         inputTokens: 3500,
         outputTokens: 1500,
+        apiCalls: 42,
       });
       expect(firstCall.update).toMatchObject({
         inputTokens: { increment: 3500 },
         outputTokens: { increment: 1500 },
+        apiCalls: { increment: 42 },
       });
       expect(hgetallPipeline.hgetall).toHaveBeenCalledTimes(2);
       expect(delPipeline.del).toHaveBeenCalledTimes(2);
@@ -213,6 +218,121 @@ describe('UsageService', () => {
       await service.flushToDatabase();
 
       expect(mockDb.tenantUsage.upsert).not.toHaveBeenCalled();
+    });
+
+    it('should flush rows with only apiCalls (no messages or tokens yet)', async () => {
+      mockRedis.scan.mockResolvedValueOnce(['0', ['usage:tenant-1:2026-04-10']]);
+
+      const hgetallPipeline = createMockPipeline();
+      hgetallPipeline.exec.mockResolvedValue([
+        [null, { messages: '0', tokens: '0', apiCalls: '7' }],
+      ]);
+      const delPipeline = createMockPipeline();
+      delPipeline.exec.mockResolvedValue([[null, 1]]);
+
+      mockRedis.pipeline
+        .mockReturnValueOnce(hgetallPipeline)
+        .mockReturnValueOnce(delPipeline);
+
+      mockDb.tenantUsage.upsert.mockResolvedValue({});
+
+      await service.flushToDatabase();
+
+      const call = mockDb.tenantUsage.upsert.mock.calls[0]![0];
+      expect(call.create.apiCalls).toBe(7);
+    });
+  });
+
+  describe('trackApiCall', () => {
+    it('increments the apiCalls counter for the tenant', async () => {
+      mockRedis.hincrby.mockResolvedValue(1);
+      mockRedis.expire.mockResolvedValue(1);
+
+      await service.trackApiCall('tenant-1');
+
+      expect(mockRedis.hincrby).toHaveBeenCalledTimes(1);
+      const [key, field, delta] = mockRedis.hincrby.mock.calls[0]!;
+      expect(key).toMatch(/^usage:tenant-1:\d{4}-\d{2}-\d{2}$/);
+      expect(field).toBe('apiCalls');
+      expect(delta).toBe(1);
+    });
+
+    it('scopes counters to each tenant', async () => {
+      mockRedis.hincrby.mockResolvedValue(1);
+      mockRedis.expire.mockResolvedValue(1);
+
+      await service.trackApiCall('tenant-a');
+      await service.trackApiCall('tenant-b');
+
+      expect((mockRedis.hincrby.mock.calls[0]![0] as string)).toMatch(/^usage:tenant-a:/);
+      expect((mockRedis.hincrby.mock.calls[1]![0] as string)).toMatch(/^usage:tenant-b:/);
+    });
+  });
+
+  describe('recomputeStorage', () => {
+    it('upserts today row with the SUM of fileSize for the tenant', async () => {
+      mockDb.knowledgeDocument.aggregate.mockResolvedValueOnce({
+        _sum: { fileSize: 12345 },
+      });
+      mockDb.tenantUsage.upsert.mockResolvedValueOnce({});
+
+      await service.recomputeStorage('tenant-1');
+
+      expect(mockDb.knowledgeDocument.aggregate).toHaveBeenCalledWith({
+        where: { tenantId: 'tenant-1' },
+        _sum: { fileSize: true },
+      });
+      const upsert = mockDb.tenantUsage.upsert.mock.calls[0]![0];
+      expect(upsert.create).toMatchObject({ tenantId: 'tenant-1', totalStorage: 12345 });
+      expect(upsert.update).toMatchObject({ totalStorage: 12345 });
+    });
+
+    it('handles a tenant with no documents (sum is null)', async () => {
+      mockDb.knowledgeDocument.aggregate.mockResolvedValueOnce({
+        _sum: { fileSize: null },
+      });
+      mockDb.tenantUsage.upsert.mockResolvedValueOnce({});
+
+      await service.recomputeStorage('empty-tenant');
+
+      const upsert = mockDb.tenantUsage.upsert.mock.calls[0]![0];
+      expect(upsert.create.totalStorage).toBe(0);
+      expect(upsert.update.totalStorage).toBe(0);
+    });
+
+    it('uses absolute set semantics — re-running does not double-count', async () => {
+      mockDb.knowledgeDocument.aggregate.mockResolvedValue({
+        _sum: { fileSize: 5000 },
+      });
+      mockDb.tenantUsage.upsert.mockResolvedValue({});
+
+      await service.recomputeStorage('tenant-1');
+      await service.recomputeStorage('tenant-1');
+
+      const firstUpdate = mockDb.tenantUsage.upsert.mock.calls[0]![0].update;
+      const secondUpdate = mockDb.tenantUsage.upsert.mock.calls[1]![0].update;
+      // Update is `set` (number), not `{ increment }` — re-running yields
+      // the same final value, not a doubled one.
+      expect(firstUpdate.totalStorage).toBe(5000);
+      expect(secondUpdate.totalStorage).toBe(5000);
+      expect(typeof firstUpdate.totalStorage).toBe('number');
+    });
+
+    it('isolates storage by tenant', async () => {
+      mockDb.knowledgeDocument.aggregate
+        .mockResolvedValueOnce({ _sum: { fileSize: 100 } })
+        .mockResolvedValueOnce({ _sum: { fileSize: 999 } });
+      mockDb.tenantUsage.upsert.mockResolvedValue({});
+
+      await service.recomputeStorage('tenant-a');
+      await service.recomputeStorage('tenant-b');
+
+      const a = mockDb.tenantUsage.upsert.mock.calls[0]![0];
+      const b = mockDb.tenantUsage.upsert.mock.calls[1]![0];
+      expect(a.create.tenantId).toBe('tenant-a');
+      expect(a.create.totalStorage).toBe(100);
+      expect(b.create.tenantId).toBe('tenant-b');
+      expect(b.create.totalStorage).toBe(999);
     });
   });
 

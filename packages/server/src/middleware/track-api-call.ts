@@ -3,7 +3,15 @@ import pino from 'pino';
 import { UsageService } from '../modules/usage/usage.service.js';
 
 const logger = pino({ name: 'track-api-call' });
-const usageService = new UsageService();
+
+// Lazy singleton — defer the constructor call until the first request so
+// import-time side effects don't run when the module is imported by tests
+// that mock UsageService.
+let usageService: UsageService | null = null;
+function getUsageService(): UsageService {
+  if (!usageService) usageService = new UsageService();
+  return usageService;
+}
 
 /**
  * Dashboard polls these GET endpoints on an interval. Counting them would
@@ -51,9 +59,11 @@ export const trackApiCall: RequestHandler = (req, res, next) => {
     if (typeof tenantId !== 'string') return;
     if (res.statusCode >= 400) return;
 
-    usageService.trackApiCall(tenantId).catch((err: unknown) => {
-      logger.warn({ err, tenantId }, 'trackApiCall failed');
-    });
+    getUsageService()
+      .trackApiCall(tenantId)
+      .catch((err: unknown) => {
+        logger.warn({ err, tenantId }, 'trackApiCall failed');
+      });
   });
 
   next();

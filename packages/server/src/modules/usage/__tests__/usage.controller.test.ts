@@ -3,11 +3,13 @@ import type { Request, Response } from 'express';
 
 const mockGetUsageHistory = vi.fn().mockResolvedValue([]);
 const mockGetRealtimeUsage = vi.fn().mockResolvedValue({ messages: 0, tokens: 0 });
+const mockRecomputeStorage = vi.fn().mockResolvedValue(undefined);
 
 vi.mock('../usage.service.js', () => ({
   UsageService: vi.fn().mockImplementation(() => ({
     getUsageHistory: mockGetUsageHistory,
     getRealtimeUsage: mockGetRealtimeUsage,
+    recomputeStorage: mockRecomputeStorage,
   })),
 }));
 

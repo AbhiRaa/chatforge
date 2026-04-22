@@ -52,6 +52,9 @@ vi.mock('../../../lib/index.js', () => ({
   },
 }));
 
+const mockAggregate = vi.fn().mockResolvedValue({ _sum: { fileSize: 0 } });
+const mockTenantUsageUpsert = vi.fn().mockResolvedValue({});
+
 vi.mock('../../../config/database.js', () => ({
   getDatabase: () => ({
     knowledgeDocument: {
@@ -60,10 +63,22 @@ vi.mock('../../../config/database.js', () => ({
       findFirst: mockFindFirst,
       findMany: mockFindMany,
       delete: mockDelete,
+      aggregate: mockAggregate,
     },
     knowledgeHit: {
       createMany: mockHitCreateMany,
     },
+    tenantUsage: {
+      upsert: mockTenantUsageUpsert,
+    },
+  }),
+}));
+
+vi.mock('../../../config/redis.js', () => ({
+  getRedis: () => ({
+    hincrby: vi.fn().mockResolvedValue(1),
+    expire: vi.fn().mockResolvedValue(1),
+    hgetall: vi.fn().mockResolvedValue({}),
   }),
 }));
 
@@ -354,6 +369,114 @@ describe('KnowledgeService', () => {
       await expect(service.deleteDocument('tenant-1', 'doc-1')).rejects.toThrow(
         'Document doc-1 not found for tenant tenant-1',
       );
+    });
+  });
+
+  describe('storage tracking', () => {
+    async function flushFireAndForget(): Promise<void> {
+      // bumpStorage runs detached; let two microtask ticks drain.
+      await Promise.resolve();
+      await Promise.resolve();
+    }
+
+    it('sets fileSize from Buffer.byteLength on ingest', async () => {
+      const content = 'Hello, world! 你好';
+      mockCreate.mockResolvedValue({ id: 'doc-1', tenantId: 'tenant-1', status: 'processing' });
+      mockEmbedBatch.mockResolvedValue([[0.1, 0.2]]);
+      mockBatchUpsert.mockResolvedValue(undefined);
+      mockUpdate.mockResolvedValue({ id: 'doc-1' });
+
+      await service.ingest('tenant-1', {
+        type: 'CUSTOM',
+        title: 'Greetings',
+        content,
+        metadata: {},
+      });
+
+      const createCall = mockCreate.mock.calls[0]![0];
+      expect(createCall.data.fileSize).toBe(Buffer.byteLength(content, 'utf8'));
+      // The byte count should exceed the JS string length for the Chinese chars.
+      expect(createCall.data.fileSize).toBeGreaterThan(content.length);
+    });
+
+    it('triggers storage recompute after a successful ingest', async () => {
+      mockAggregate.mockResolvedValueOnce({ _sum: { fileSize: 4096 } });
+      mockCreate.mockResolvedValue({ id: 'doc-1', tenantId: 'tenant-1', status: 'processing' });
+      mockEmbedBatch.mockResolvedValue([[0.1, 0.2]]);
+      mockBatchUpsert.mockResolvedValue(undefined);
+      mockUpdate.mockResolvedValue({ id: 'doc-1' });
+
+      await service.ingest('tenant-1', {
+        type: 'CUSTOM',
+        title: 'X',
+        content: 'small',
+        metadata: {},
+      });
+      await flushFireAndForget();
+
+      expect(mockAggregate).toHaveBeenCalledWith({
+        where: { tenantId: 'tenant-1' },
+        _sum: { fileSize: true },
+      });
+      const upsertCall = mockTenantUsageUpsert.mock.calls[0]![0];
+      expect(upsertCall.update.totalStorage).toBe(4096);
+      expect(upsertCall.create.totalStorage).toBe(4096);
+    });
+
+    it('triggers storage recompute after deleteDocument', async () => {
+      mockAggregate.mockResolvedValueOnce({ _sum: { fileSize: 0 } });
+      mockFindFirst.mockResolvedValue({ id: 'doc-1', tenantId: 'tenant-1' });
+      mockDeleteByDocument.mockResolvedValue(undefined);
+      mockDelete.mockResolvedValue(undefined);
+
+      await service.deleteDocument('tenant-1', 'doc-1');
+      await flushFireAndForget();
+
+      expect(mockAggregate).toHaveBeenCalled();
+      expect(mockTenantUsageUpsert).toHaveBeenCalled();
+      const upsertCall = mockTenantUsageUpsert.mock.calls[0]![0];
+      expect(upsertCall.update.totalStorage).toBe(0);
+    });
+
+    it('does not throw on ingest when recomputeStorage fails', async () => {
+      mockAggregate.mockRejectedValueOnce(new Error('db down'));
+      mockCreate.mockResolvedValue({ id: 'doc-1', tenantId: 'tenant-1', status: 'processing' });
+      mockEmbedBatch.mockResolvedValue([[0.1, 0.2]]);
+      mockBatchUpsert.mockResolvedValue(undefined);
+      mockUpdate.mockResolvedValue({ id: 'doc-1' });
+
+      await expect(
+        service.ingest('tenant-1', {
+          type: 'CUSTOM',
+          title: 'X',
+          content: 'oops',
+          metadata: {},
+        }),
+      ).resolves.toBeDefined();
+
+      await flushFireAndForget();
+      // bumpStorage swallowed the error; ingest still resolved successfully.
+    });
+
+    it('isolates storage recompute by tenant', async () => {
+      mockAggregate
+        .mockResolvedValueOnce({ _sum: { fileSize: 100 } })
+        .mockResolvedValueOnce({ _sum: { fileSize: 999 } });
+      mockCreate.mockResolvedValue({ id: 'doc-1', tenantId: 'tenant-1', status: 'processing' });
+      mockEmbedBatch.mockResolvedValue([[0.1]]);
+      mockBatchUpsert.mockResolvedValue(undefined);
+      mockUpdate.mockResolvedValue({});
+
+      await service.ingest('tenant-A', { type: 'CUSTOM', title: 't', content: 'a', metadata: {} });
+      await flushFireAndForget();
+      await service.ingest('tenant-B', { type: 'CUSTOM', title: 't', content: 'b', metadata: {} });
+      await flushFireAndForget();
+
+      const calls = mockTenantUsageUpsert.mock.calls;
+      const tenantA = calls.find((c) => c[0].create.tenantId === 'tenant-A');
+      const tenantB = calls.find((c) => c[0].create.tenantId === 'tenant-B');
+      expect(tenantA![0].create.totalStorage).toBe(100);
+      expect(tenantB![0].create.totalStorage).toBe(999);
     });
   });
 
