@@ -1,12 +1,17 @@
 import crypto from 'node:crypto';
 import bcrypt from 'bcrypt';
 import jwt from 'jsonwebtoken';
+import pino from 'pino';
 import { generateId } from '@chatforge/core';
 
 import { getDatabase } from '../../config/database.js';
 import { parseEnv } from '../../config/env.js';
 import { AppError } from '../../lib/errors.js';
-import { sendEmail } from '../../lib/email.js';
+import { getEmailProvider } from '../email/email.module.js';
+import { resolveEmailConfig } from '../email/resolve-email-config.js';
+import { passwordResetTemplate } from '../email/templates/index.js';
+
+const logger = pino({ name: 'auth-service' });
 import type {
   LoginInput,
   RegisterInput,
@@ -192,28 +197,28 @@ export class AuthService {
 
     const resetLink = `${env.API_BASE_URL}/reset-password?token=${token}`;
 
-    await sendEmail({
-      to: user.email,
-      subject: 'Password Reset Request',
-      text: [
-        `Hi ${user.name},`,
-        '',
-        'You requested a password reset. Click the link below to reset your password:',
-        '',
-        resetLink,
-        '',
-        'This link expires in 1 hour.',
-        '',
-        'If you did not request this, please ignore this email.',
-      ].join('\n'),
-      html: [
-        `<p>Hi ${user.name},</p>`,
-        '<p>You requested a password reset. Click the link below to reset your password:</p>',
-        `<p><a href="${resetLink}">${resetLink}</a></p>`,
-        '<p>This link expires in 1 hour.</p>',
-        '<p>If you did not request this, please ignore this email.</p>',
-      ].join('\n'),
-    });
+    const vars = { userName: user.name, resetLink };
+    const sender = resolveEmailConfig(tenant, 'admin');
+
+    try {
+      await getEmailProvider().send({
+        to: { email: user.email, name: user.name },
+        from: sender.from,
+        subject: passwordResetTemplate.subject(vars),
+        text: passwordResetTemplate.text(vars),
+        html: passwordResetTemplate.html(vars),
+        tags: [passwordResetTemplate.id],
+      });
+    } catch (err) {
+      // Password-reset deliverability failure MUST NOT surface a distinct
+      // error to the caller — a "email couldn't be sent" response would let
+      // an attacker probe which tenant+email combinations exist. The token
+      // row is already persisted so the user can retry from the UI.
+      logger.warn(
+        { err, userId: user.id, tenantId: tenant.id },
+        'auth.password_reset.email_failed',
+      );
+    }
   }
 
   async changePassword(userId: string, input: ChangePasswordInput): Promise<void> {

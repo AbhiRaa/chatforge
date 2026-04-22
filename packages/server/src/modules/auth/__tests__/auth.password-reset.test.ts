@@ -48,7 +48,8 @@ const mockDb = {
   $transaction: vi.fn(),
 };
 
-const mockSendEmail = vi.fn();
+const mockSend = vi.fn();
+const mockProvider = { name: 'mock' as const, send: mockSend };
 
 vi.mock('../../../config/database.js', () => ({
   getDatabase: () => mockDb,
@@ -61,11 +62,13 @@ vi.mock('../../../config/env.js', () => ({
     REFRESH_TOKEN_EXPIRES_IN: '30d',
     API_BASE_URL: 'http://localhost:3000',
     SMTP_FROM: 'noreply@chatforge.dev',
+    EMAIL_FROM_ADDRESS: 'noreply@chatforge.dev',
+    EMAIL_DOMAIN: 'mail.chatforge.dev',
   }),
 }));
 
-vi.mock('../../../lib/email.js', () => ({
-  sendEmail: (...args: unknown[]) => mockSendEmail(...args),
+vi.mock('../../email/email.module.js', () => ({
+  getEmailProvider: () => mockProvider,
 }));
 
 describe('AuthService — Password Reset', () => {
@@ -89,7 +92,7 @@ describe('AuthService — Password Reset', () => {
       mockDb.user.findUnique.mockResolvedValue(mockUser);
       mockDb.passwordReset.deleteMany.mockResolvedValue({ count: 0 });
       mockDb.passwordReset.create.mockResolvedValue({ id: 'pr-1' });
-      mockSendEmail.mockResolvedValue(undefined);
+      mockSend.mockResolvedValue({ messageId: 'm-1', provider: 'mock' });
 
       await service.requestPasswordReset({ email: 'test@example.com', tenantSlug: 'test-tenant' });
 
@@ -111,19 +114,21 @@ describe('AuthService — Password Reset', () => {
       mockDb.user.findUnique.mockResolvedValue(mockUser);
       mockDb.passwordReset.deleteMany.mockResolvedValue({ count: 0 });
       mockDb.passwordReset.create.mockResolvedValue({ id: 'pr-1' });
-      mockSendEmail.mockResolvedValue(undefined);
+      mockSend.mockResolvedValue({ messageId: 'm-1', provider: 'mock' });
 
       await service.requestPasswordReset({ email: 'test@example.com', tenantSlug: 'test-tenant' });
 
-      expect(mockSendEmail).toHaveBeenCalledTimes(1);
-      const emailArgs = mockSendEmail.mock.calls[0]![0] as {
-        to: string;
+      expect(mockSend).toHaveBeenCalledTimes(1);
+      const emailArgs = mockSend.mock.calls[0]![0] as {
+        to: { email: string };
         subject: string;
         text: string;
+        tags?: string[];
       };
-      expect(emailArgs.to).toBe('test@example.com');
-      expect(emailArgs.subject).toBe('Password Reset Request');
+      expect(emailArgs.to.email).toBe('test@example.com');
+      expect(emailArgs.subject).toBe('Reset your ChatForge password');
       expect(emailArgs.text).toContain('http://localhost:3000/reset-password?token=');
+      expect(emailArgs.tags).toEqual(['password-reset']);
     });
 
     it('should invalidate existing reset tokens before creating a new one', async () => {
@@ -131,7 +136,7 @@ describe('AuthService — Password Reset', () => {
       mockDb.user.findUnique.mockResolvedValue(mockUser);
       mockDb.passwordReset.deleteMany.mockResolvedValue({ count: 1 });
       mockDb.passwordReset.create.mockResolvedValue({ id: 'pr-2' });
-      mockSendEmail.mockResolvedValue(undefined);
+      mockSend.mockResolvedValue({ messageId: 'm-1', provider: 'mock' });
 
       await service.requestPasswordReset({ email: 'test@example.com', tenantSlug: 'test-tenant' });
 
@@ -147,7 +152,7 @@ describe('AuthService — Password Reset', () => {
         service.requestPasswordReset({ email: 'test@example.com', tenantSlug: 'nonexistent' }),
       ).resolves.toBeUndefined();
 
-      expect(mockSendEmail).not.toHaveBeenCalled();
+      expect(mockSend).not.toHaveBeenCalled();
       expect(mockDb.passwordReset.create).not.toHaveBeenCalled();
     });
 
@@ -159,8 +164,24 @@ describe('AuthService — Password Reset', () => {
         service.requestPasswordReset({ email: 'unknown@example.com', tenantSlug: 'test-tenant' }),
       ).resolves.toBeUndefined();
 
-      expect(mockSendEmail).not.toHaveBeenCalled();
+      expect(mockSend).not.toHaveBeenCalled();
       expect(mockDb.passwordReset.create).not.toHaveBeenCalled();
+    });
+
+    it('should still resolve when email delivery throws (token is persisted regardless)', async () => {
+      // Rationale: surfacing "email failed" to the caller would leak user
+      // existence to probing attackers. We log and swallow.
+      mockDb.tenant.findUnique.mockResolvedValue(mockTenant);
+      mockDb.user.findUnique.mockResolvedValue(mockUser);
+      mockDb.passwordReset.deleteMany.mockResolvedValue({ count: 0 });
+      mockDb.passwordReset.create.mockResolvedValue({ id: 'pr-1' });
+      mockSend.mockRejectedValueOnce(new Error('brevo down'));
+
+      await expect(
+        service.requestPasswordReset({ email: 'test@example.com', tenantSlug: 'test-tenant' }),
+      ).resolves.toBeUndefined();
+
+      expect(mockDb.passwordReset.create).toHaveBeenCalledTimes(1);
     });
   });
 
