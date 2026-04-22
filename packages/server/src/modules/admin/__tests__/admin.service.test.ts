@@ -59,6 +59,11 @@ const mockDb = {
     findMany: vi.fn(),
     deleteMany: vi.fn(),
   },
+  knowledgeHit: {
+    groupBy: vi.fn().mockResolvedValue([]),
+    createMany: vi.fn(),
+    deleteMany: vi.fn(),
+  },
   tenant: {
     findUnique: vi.fn(),
     update: vi.fn(),
@@ -357,11 +362,78 @@ describe('AdminService', () => {
         },
       ];
       mockDb.knowledgeDocument.findMany.mockResolvedValue(mockDocs);
+      mockDb.knowledgeHit.groupBy.mockResolvedValue([]);
 
       const result = await service.getKnowledgeDocuments('tenant-1');
 
       expect(result).toHaveLength(1);
       expect(result[0]!.title).toBe('Test Product');
+      expect(result[0]!.hits7d).toBe(0);
+      expect(result[0]!.avgConfidence7d).toBeNull();
+    });
+
+    it('merges per-doc 7-day hit aggregates into list response', async () => {
+      const mockDocs = [
+        {
+          id: 'doc-1',
+          type: 'FAQ',
+          title: 'Shipping FAQ',
+          status: 'indexed',
+          chunkCount: 2,
+          sourceUrl: null,
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        },
+        {
+          id: 'doc-2',
+          type: 'POLICY',
+          title: 'Returns Policy',
+          status: 'indexed',
+          chunkCount: 4,
+          sourceUrl: null,
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        },
+        {
+          id: 'doc-3',
+          type: 'PRODUCT',
+          title: 'Unused Product',
+          status: 'indexed',
+          chunkCount: 1,
+          sourceUrl: null,
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        },
+      ];
+      mockDb.knowledgeDocument.findMany.mockResolvedValue(mockDocs);
+      mockDb.knowledgeHit.groupBy.mockResolvedValue([
+        { documentId: 'doc-1', _count: { _all: 12 }, _avg: { similarityScore: 0.82 } },
+        { documentId: 'doc-2', _count: { _all: 4 }, _avg: { similarityScore: 0.61 } },
+      ]);
+
+      const result = await service.getKnowledgeDocuments('tenant-1');
+
+      expect(result).toHaveLength(3);
+      expect(result[0]).toMatchObject({ id: 'doc-1', hits7d: 12, avgConfidence7d: 0.82 });
+      expect(result[1]).toMatchObject({ id: 'doc-2', hits7d: 4, avgConfidence7d: 0.61 });
+      // Doc with no hits gets 0 / null, never missing from the list.
+      expect(result[2]).toMatchObject({ id: 'doc-3', hits7d: 0, avgConfidence7d: null });
+    });
+
+    it('scopes hit aggregation to the 7-day window and the requested tenant', async () => {
+      mockDb.knowledgeDocument.findMany.mockResolvedValue([]);
+      mockDb.knowledgeHit.groupBy.mockResolvedValue([]);
+
+      await service.getKnowledgeDocuments('tenant-42');
+
+      expect(mockDb.knowledgeHit.groupBy).toHaveBeenCalledTimes(1);
+      const call = mockDb.knowledgeHit.groupBy.mock.calls[0]![0];
+      expect(call.where.tenantId).toBe('tenant-42');
+      expect(call.where.retrievedAt.gte).toBeInstanceOf(Date);
+      const windowMs = Date.now() - (call.where.retrievedAt.gte as Date).getTime();
+      // 7 days ± a few seconds of jitter
+      expect(windowMs).toBeGreaterThan(7 * 24 * 60 * 60 * 1000 - 10_000);
+      expect(windowMs).toBeLessThan(7 * 24 * 60 * 60 * 1000 + 10_000);
     });
   });
 

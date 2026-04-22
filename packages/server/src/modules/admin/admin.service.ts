@@ -627,21 +627,69 @@ export class AdminService {
     return this.tenantService.updateWidgetConfig(tenantId, config);
   }
 
-  async getKnowledgeDocuments(tenantId: string) {
+  async getKnowledgeDocuments(tenantId: string): Promise<
+    Array<{
+      id: string;
+      type: string;
+      title: string;
+      status: string;
+      chunkCount: number;
+      sourceUrl: string | null;
+      createdAt: Date;
+      updatedAt: Date;
+      hits7d: number;
+      avgConfidence7d: number | null;
+    }>
+  > {
     const db = getDatabase();
-    return db.knowledgeDocument.findMany({
-      where: { tenantId },
-      orderBy: { createdAt: 'desc' },
-      select: {
-        id: true,
-        type: true,
-        title: true,
-        status: true,
-        chunkCount: true,
-        sourceUrl: true,
-        createdAt: true,
-        updatedAt: true,
-      },
+    const sevenDaysAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
+
+    // Parallel: full document list + per-doc 7-day rollup. The groupBy uses
+    // the (tenant_id, retrieved_at) + (tenant_id, document_id, retrieved_at)
+    // indexes on knowledge_hits for an index-only scan. Merging in JS
+    // preserves the "zero hits → hits7d=0, avgConfidence7d=null" semantics
+    // without needing a LEFT JOIN; list scale is <500 docs per tenant.
+    const [documents, hitAggregates] = await Promise.all([
+      db.knowledgeDocument.findMany({
+        where: { tenantId },
+        orderBy: { createdAt: 'desc' },
+        select: {
+          id: true,
+          type: true,
+          title: true,
+          status: true,
+          chunkCount: true,
+          sourceUrl: true,
+          createdAt: true,
+          updatedAt: true,
+        },
+      }),
+      db.knowledgeHit.groupBy({
+        by: ['documentId'],
+        where: {
+          tenantId,
+          retrievedAt: { gte: sevenDaysAgo },
+        },
+        _count: { _all: true },
+        _avg: { similarityScore: true },
+      }),
+    ]);
+
+    const metricsByDoc = new Map<string, { hits: number; avgConfidence: number | null }>();
+    for (const row of hitAggregates) {
+      metricsByDoc.set(row.documentId, {
+        hits: row._count._all,
+        avgConfidence: row._avg.similarityScore,
+      });
+    }
+
+    return documents.map((doc) => {
+      const m = metricsByDoc.get(doc.id);
+      return {
+        ...doc,
+        hits7d: m?.hits ?? 0,
+        avgConfidence7d: m?.avgConfidence ?? null,
+      };
     });
   }
 
