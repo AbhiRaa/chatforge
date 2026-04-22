@@ -1576,26 +1576,74 @@ All of these placeholder cards now carry a "Preview" chip + "Sample data · live
 
 ## TODO-209d — Storage + API call usage tracking
 
-**Status:** `[ ]`
-**Effort:** 3 hours
+**Status:** `[x]`
+**Effort:** 3 hours (~3h actual)
 **Type:** Feature + schema change
 **Discovered:** 2026-04-22 during TODO-209 implementation
+**Shipped:** 2026-04-23
 
-**Problem:** `UsagePage` shows Storage ("3.2 GB" hardcoded) and API calls (`totalMessages * 3.05` hardcoded multiplier) KPI tiles. Neither is tracked. Both now carry Preview badges (TODO-210).
+**Problem:** `UsagePage` showed Storage ("3.2 GB" hardcoded) and API calls (`totalMessages * 3.05` hardcoded multiplier) KPI tiles. Neither was tracked. Both carried Preview badges from TODO-210.
 
-**Solution:**
+**What shipped:**
 
-1. **Storage tracking.** Compute from `KnowledgeDocument.content` byte length + any uploaded asset sizes (none today, but schema should accommodate). Cache per-tenant in Redis with a short TTL; refresh on doc add / delete. Could also recompute lazily on `GET /admin/usage`. Extend `TenantUsage` with `storageBytes BigInt @default(0)` or keep it out of the daily table and compute on-demand.
-2. **API call counter.** Increment on every authenticated request to `/admin/*` and on every `/chat/*` dispatch. Already have `UsageService` with Redis-backed hourly counters — add `apiCalls` alongside `messages` and `tokens`. Hourly worker flushes to a new `TenantUsage.apiCalls Int` column.
-3. Extend `GET /admin/usage` with both fields.
-4. Update `UsagePage` KPI tiles to render real values; drop Preview badges.
+1. **Storage scope (Option A).** Storage = `SUM(KnowledgeDocument.fileSize)` per tenant. New `fileSize Int @default(0)` column on KnowledgeDocument. No upload/attachment table exists; KnowledgeDocument is the only tenant-owned content. `Buffer.byteLength(content, 'utf8')` set on ingest/reingest; historical rows backfilled in-migration via Postgres `octet_length(content)`, which yields the same value.
+2. **Storage strategy (Hybrid).** `UsageService.recomputeStorage(tenantId)` aggregates and upserts today's `TenantUsage.totalStorage` (absolute set, not increment). Called fire-and-forget from `KnowledgeService.ingest`, `.reingest`, and `.deleteDocument` — no risk of drift, those are the only mutation entrypoints (admin and integration sync paths route through them). Also called lazily from `/admin/usage` GET handler so today's row is always fresh on dashboard load.
+3. **Storage backfill script.** `packages/server/scripts/backfill-tenant-storage.ts` iterates active tenants and calls `recomputeStorage`. Idempotent (absolute set semantics). Run locally on dev DB: 2 tenants processed, surgicalshoppe = 4,513,001 bytes, acme = 0 bytes. Deployment runbook step:
+   ```
+   pnpm --filter @chatforge/server tsx --env-file=../../.env scripts/backfill-tenant-storage.ts
+   ```
+4. **API call scope (Definition A).** Counts `/api/chat` + `/api/admin/*` only. Skips `/api/auth` (pre-tenant), `/api/widget` (no auth context), `/api/integration` and `/api/tenants` (platform-adjacent, low volume), `/api/analytics/events` (widget-emitted, would inflate), `/api/knowledge` (widget-scoped, unused), `/health`, `/healthz`, `/metrics`.
+5. **API call middleware.** Added `TenantUsage.apiCalls Int @default(0)` column and `UsageService.trackApiCall(tenantId)` (Redis hincrby + hourly flush to DB via the existing BullMQ worker — flush extended to upsert `apiCalls` alongside the other counters). `trackApiCall` Express middleware uses `res.on('finish')` so it fires after the upstream auth middleware has populated `res.locals.tenantId`. Mounted on `/api/chat` (after `resolveTenant`) and `/api/admin` (before all admin subtrees — onboarding, usage, and admin proper). Excludes 4xx/5xx via `statusCode < 400`.
+6. **Self-referential exclusions (gold-plated beyond original spec).** The dashboard polls these GET endpoints on intervals. Counting them would inflate `apiCalls` by hundreds of self-referential hits per open browser tab per hour. The middleware skips them when `req.method === 'GET'`:
+   - `/api/admin/usage` — UsagePage, 30s polling
+   - `/api/admin/dashboard` — DashboardPage 30s + Sidebar 60s
+   - `/api/admin/leads/review` — Sidebar review-queue badge, 60s
+   - `/api/admin/analytics/deltas` — Sidebar 7-day sparkline, 5min
+   - `/api/admin/schedulers` (and subpaths like `/dead-letters`) — SchedulersPage, 15s
+   - `/api/admin/integrations/webhook-deliveries` — IntegrationsPage, 60s
+   POST/PATCH/DELETE on these paths are still counted (e.g. POST `/api/admin/schedulers/:id/run`).
+7. **Dashboard.** UsagePage Storage card reads the latest TenantUsage row's `totalStorage` and renders via a bytes→KB/MB/GB helper. API calls card sums `apiCalls` across the visible range. Both PreviewBadge + PreviewNote stripped (added in TODO-210, now obsolete).
 
-**Tests:**
-- Storage recomputes when a document is added / removed.
-- API call counter increments on an authenticated request.
-- `GET /admin/usage` returns both fields.
+**Tests (+28):**
 
-**Commit:** `"feat(usage): storage and API call tracking"`
+Middleware (16):
+- Counts on POST `/api/chat` and `/api/admin`.
+- Skips 4xx, 5xx, missing-tenant.
+- Skips each of the six auto-polled GET paths (parametrised).
+- Counts non-GET on excluded paths and counts non-excluded admin GETs.
+- Survives counter throw without breaking the request.
+- Per-tenant isolation.
+
+Storage (5 in usage.service):
+- SUM flows through to the upsert (create + update branches).
+- Null sum maps to 0.
+- Absolute set semantics — re-running yields the same value.
+- Per-tenant isolation.
+
+Storage (5 in knowledge.service):
+- `ingest` sets fileSize via `Buffer.byteLength` (Chinese chars verify utf8 byte-vs-char-length).
+- `ingest` and `deleteDocument` trigger `recomputeStorage` with the right tenant.
+- `recomputeStorage` failures don't break the underlying mutation.
+- Tenant isolation across recomputes.
+
+Service additions (2 in usage.service `trackApiCall`):
+- Increments `apiCalls` Redis field.
+- Per-tenant key scoping.
+
+**Corrections to prior assumptions:**
+- The original TODO suggested API tracking on "every authenticated request" without the auto-polled exclusion. Adding the exclusion was a pre-flight Phase 1 modification approved by the user — without it, UsagePage's 30s auto-refetch would pollute its own chart with ~120 self-referential calls per viewing hour.
+- The original TODO suggested `BigInt` for storage. `Int` is fine (max 2.1 GB per tenant on int4 — beyond that we'd need a rethink anyway). Used `Int @default(0)` to match the rest of the columns and avoid the BigInt JSON-serialization gotcha.
+- A failed migration mid-session (the `text::bytea` cast threw `invalid input syntax for type bytea`) required deleting one orphan migration folder + its `_prisma_migrations` row before regenerating with `octet_length(content)` directly. No production impact; documented for future sessions that hit similar Prisma "modified after applied" errors after rollback.
+
+**Commits:**
+- `c6ba8a6` — feat(knowledge+usage): track per-doc fileSize and tenant storage total
+- `fd41651` — feat(usage): one-time backfill script for per-tenant storage aggregates
+- `50e4ede` — feat(usage): track API call counts via Redis-backed middleware
+- `9e9f309` — feat(dashboard): render real storage and API calls on UsagePage
+- `22f3168` — test(usage): cover storage and API call tracking
+- (this commit) — docs(tracker): stamp TODO-209d complete
+
+**Followup surfaces left open:** None.
 
 ---
 
@@ -2416,6 +2464,7 @@ Total ~10 hours. End of week 2: Every destructive action works safely, core secu
     - **TODO-208b** (4h, ~3h actual) — KnowledgeHit tracking + per-doc retrieval metrics ✅ Shipped 2026-04-23 (Strategy A on-read groupBy, 90-day retention, fire-and-forget instrumentation; bonus Knowledge Gaps re-scoped as TODO-208c)
 20. **TODO-209** (3h, ~5h actual) — analytics/usage/webhook real data ✅ Shipped 2026-04-22 (209a + 209c wired; 209b / 209c-funnel / 209d re-logged as follow-ups); **TODO-210** honesty pass followed in the same week; **TODO-211** extended the honesty pass to dashboard chrome (sidebar + topbar)
     - **TODO-209b** (3h, ~2.5h actual) — Real input/output token split via provider usage metadata ✅ Shipped 2026-04-23 (OpenAI include_usage + Anthropic message_start/message_delta capture via onUsage callback; per-token-type cost math; Apr 23 cutover note on UsagePage)
+    - **TODO-209d** (3h, ~3h actual) — Storage + API call usage tracking ✅ Shipped 2026-04-23 (KnowledgeDocument.fileSize with octet_length backfill + recomputeStorage hybrid strategy; trackApiCall middleware on /api/chat + /api/admin with six auto-polled GET exclusions to prevent UsagePage self-inflation)
 21. **TODO-303** (2h) — OpenAPI spec
 
 Total ~12 hours. End of week 3: Dashboard shows real data everywhere, full API documented.
