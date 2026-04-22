@@ -46,6 +46,17 @@ export const EnvSchema = z.object({
   SMTP_USER: z.string().optional(),
   SMTP_PASS: z.string().optional(),
   SMTP_FROM: z.string().default('noreply@chatforge.dev'),
+
+  /**
+   * Brevo transactional email API key. When set, the email module dispatches
+   * through Brevo; when unset the factory falls back to SMTP (if configured)
+   * and finally to the log-only provider. See docs/design/email-webhook-audit.md.
+   */
+  BREVO_API_KEY: z.string().optional(),
+  /** Default `from.email` for admin-facing emails (password reset, dead-letter alerts). */
+  EMAIL_FROM_ADDRESS: z.string().default('noreply@chatforge.dev'),
+  /** Domain used to build tenant-scoped `from` addresses for end-user email. */
+  EMAIL_DOMAIN: z.string().default('mail.chatforge.dev'),
 });
 
 export type Env = z.infer<typeof EnvSchema>;
