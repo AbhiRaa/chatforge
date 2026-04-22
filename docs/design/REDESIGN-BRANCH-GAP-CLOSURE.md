@@ -1423,8 +1423,8 @@ All of these placeholder cards now carry a "Preview" chip + "Sample data · live
 
 ## TODO-208b — KnowledgeHit tracking + per-doc retrieval metrics
 
-**Status:** `[ ]`
-**Effort:** 4 hours
+**Status:** `[x]` 7370a05 + c9c7b8f + 95267f0 + 9177ddf + e3f282e + 5a45eea + d16967c (2026-04-23)
+**Effort:** 4 hours (actual ~3h)
 **Type:** Feature + schema change
 **Discovered:** 2026-04-22 during TODO-208 implementation
 
@@ -1447,13 +1447,13 @@ All of these placeholder cards now carry a "Preview" chip + "Sample data · live
      @@map("knowledge_hits")
    }
    ```
-2. Instrument the RAG retrieval site in `KnowledgeService.retrieveContext` — every returned chunk logs a `KnowledgeHit` with its similarity score. Fire-and-forget so retrieval latency isn't affected.
+2. Instrument the RAG retrieval site in `KnowledgeService.buildContext` — every returned chunk logs a `KnowledgeHit` with its similarity score. Fire-and-forget so retrieval latency isn't affected. *(Original spec said `retrieveContext`; the actual method is `buildContext` — see "Correction" below.)*
 3. Either (a) extend `GET /admin/knowledge` to return per-doc `hits7d` and `avgConfidence7d` computed via a subquery, or (b) add `GET /admin/knowledge/:id/metrics`. Pick (a) — fewer round-trips for the table render.
 4. Daily rollup job to denormalize to `KnowledgeDocument.hits7d` + `KnowledgeDocument.avgConfidence7d` for cheap reads, OR just compute on-the-fly with a parameterized aggregate (measure first).
 5. 90-day retention worker — the table grows per-chunk-per-retrieval, fast.
 6. Remove the `—` fallbacks from `KnowledgePage`; render real values.
 
-**Dependencies:** existing chat service retrieval flow (need to instrument `KnowledgeService.retrieveContext` where the vector store returns chunks).
+**Dependencies:** existing chat service retrieval flow (need to instrument `KnowledgeService.buildContext` where the vector store returns chunks).
 
 **Tests:**
 - Hit logged on each retrieval path.
@@ -1461,9 +1461,43 @@ All of these placeholder cards now carry a "Preview" chip + "Sample data · live
 - 90-day retention prunes rows older than cutoff.
 - `GET /admin/knowledge` returns per-doc hits/confidence.
 
-**Bonus scope (originally the TODO-208 "Bonus"):** Knowledge Gaps card real data — query conversations where no chunk scored > 0.7 similarity in the last 30 days, cluster by theme (weekly LLM job), return top 10 gaps.
+**Bonus scope (originally the TODO-208 "Bonus"):** Knowledge Gaps card real data — query conversations where no chunk scored > 0.7 similarity in the last 30 days, cluster by theme (weekly LLM job), return top 10 gaps. *Not shipped this session — log as TODO-208c if/when it's scheduled.*
 
 **Commit:** `"feat(knowledge): per-document retrieval hit tracking and metrics"`
+
+### Shipped 2026-04-23
+
+**Commits (in order):**
+- `7370a05` — `feat(knowledge): add KnowledgeHit model with tenant+retrieval indexes`
+- `c9c7b8f` — `feat(knowledge): instrument buildContext to record KnowledgeHit rows (fire-and-forget)`
+- `95267f0` — `feat(chat): reorder sendMessage to persist user message before buildContext`
+- `9177ddf` — `feat(knowledge): include 7-day hits and confidence per document in list response`
+- `e3f282e` — `feat(dashboard): render real per-doc hits and confidence on KnowledgePage`
+- `5a45eea` — `feat(knowledge): daily BullMQ job to purge KnowledgeHit older than 90 days`
+- `d16967c` — `test(knowledge): cover KnowledgeHit tracking, aggregation, and retention`
+
+**Correction on the TODO text above.** The original entry said "instrument `KnowledgeService.retrieveContext`" — that method does not exist in the codebase. The one and only RAG retrieval entry point is `KnowledgeService.buildContext` (used by both `chat.service.ts#sendMessage` and `chat.service.ts#sendMessageStream`). Fixed in this revision so future sessions don't repeat the miscommunication. The public `KnowledgeService.search` method on `/api/knowledge/search` is deliberately *not* instrumented — it's a debug/admin route, not chat retrieval.
+
+**Key decisions (vs open decisions in the original spec):**
+
+- **Strategy A — on-read GROUP BY**, not a rollup table. Matches the pattern in `admin.service.getKnowledgeSummary`, `analytics deltas`, and `webhook deliveries`. Volume estimate: 2.5k hits/day for 10 tenants × 10 convs × 5 msgs × 5 hits; 7-day window ≈ 17.5k rows fits an index-backed groupBy trivially. If volume exceeds ~1M hits per 7-day window, migrate to a daily rollup table as a separate TODO.
+- **90-day granular retention**, no daily rollup. Daily BullMQ job at 03:00 UTC does one `deleteMany` against `(tenant_id, retrieved_at)` index. Idempotent — a second run finds no candidates and exits cleanly.
+- **Clamp-at-record**, not read-time normalization. `buildContext`'s `POLICY_BOOST` (+0.15) can push merged policy-hit scores above 1.0 for ranking purposes. `recordHits` does `Math.min(1, Math.max(0, score))` before insert, so "Confidence %" reads are never 115%. Keeps the public `VectorSearchResult` interface unchanged.
+- **Extend existing `GET /admin/knowledge`**, no new endpoint. Per-doc `groupBy` runs in parallel with the existing `findMany`; zero-hit docs still appear with `hits7d=0 / avgConfidence7d=null` so the full corpus renders, not just the retrieved subset.
+- **Reorder `sendMessage` to persist user message before buildContext.** Matches the ordering in `sendMessageStream` so both paths can pass a real `messageId` into hit tracking. Observable LLM behavior unchanged — history is still fetched before persist, and the LLM prompt still receives history plus an explicit trailing user message.
+- **Fire-and-forget enforcement.** `recordHits` is `void`'d by `buildContext` — its internal `await prisma.knowledgeHit.createMany` never contributes to retrieval latency. Its try/catch swallows DB failures into a pino `error` log; the chat path only reads the in-memory sources it already had. Explicit test (`buildContext still returns sources when hit recording throws`) guards against regression.
+- **Schema tweak vs original spec.** Added a `chunkId` column (nullable). Per-chunk granularity is what the vector store already returns on `VectorSearchResult.id`; recording it lets future drill-downs go to the chunk level without a schema change. The `messageId` FK is intentionally not a typed relation (`ChatMessage` has no tenant column) — it's a loose string reference that won't cascade.
+
+**Manual verification (partial):**
+- Migration applied to dev DB; `\d knowledge_hits` confirms both composite indexes and the three FKs (tenant CASCADE, document CASCADE, conversation SET NULL).
+- Instrumented server boots cleanly on `PORT=3099`; startup log shows `"Scheduled knowledge-hit purge daily at 03:00 UTC"`.
+- Empirical chat-induced hit accumulation was NOT verified end-to-end this session. The dev server on `:3000` was already running pre-commit code; starting a second instance on `:3099` to drive a chat would have required enumerating tenant API keys, which was denied as out-of-scope for Phase 2 verification. Next user-driven chat through a restarted server will exercise the pipeline; the `knowledge_hits` row count in Postgres is the check.
+
+**Test coverage:** 13 new server tests. Total server tests: 1,039 passing (was 1,026). Dashboard: 39 passing, 1 KnowledgePage assertion extended for real hit/confidence rendering.
+
+**Follow-ups logged:**
+- **TODO-208c (Knowledge Gaps).** Unshipped original "Bonus" scope — query conversations with no chunk > 0.7 similarity in the last 30 days, weekly LLM clustering into theme groups, top-10 gaps surface on KnowledgePage. Separate session.
+- **(Optional) If hit volume exceeds ~1M rows in a 7-day window**, migrate Strategy A to a daily rollup table (`knowledge_metrics_daily`). Not a TODO yet — a trigger to re-scope.
 
 ---
 
@@ -2354,6 +2388,7 @@ Total ~10 hours. End of week 2: Every destructive action works safely, core secu
 17. ~~**TODO-202** (3h) — team invites~~ — email delivery dimension unblocked by TODO-107b (invite row + accept-invite flow shipped earlier; email dispatch now works end-to-end)
 18. **TODO-204** (2h) — async export
 19. **TODO-208** (2h, ~2h actual) — knowledge metrics ✅ Shipped 2026-04-22 (summary scope only — per-doc tracking moved to TODO-208b)
+    - **TODO-208b** (4h, ~3h actual) — KnowledgeHit tracking + per-doc retrieval metrics ✅ Shipped 2026-04-23 (Strategy A on-read groupBy, 90-day retention, fire-and-forget instrumentation; bonus Knowledge Gaps re-scoped as TODO-208c)
 20. **TODO-209** (3h, ~5h actual) — analytics/usage/webhook real data ✅ Shipped 2026-04-22 (209a + 209c wired; 209b / 209c-funnel / 209d re-logged as follow-ups); **TODO-210** honesty pass followed in the same week; **TODO-211** extended the honesty pass to dashboard chrome (sidebar + topbar)
 21. **TODO-303** (2h) — OpenAPI spec
 
