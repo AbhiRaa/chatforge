@@ -816,7 +816,12 @@ export class ChatService {
 
     const history = await this.getConversationHistory(conversation.id);
 
-    const { context, sources } = await this.knowledgeService.buildContext(tenantId, input.message);
+    const { context, sources } = await this.knowledgeService.buildContext(
+      tenantId,
+      input.message,
+      5,
+      { conversationId: conversation.id },
+    );
 
     const detectedLanguage = detectLanguage(input.message);
 
@@ -887,9 +892,10 @@ export class ChatService {
 
     const detectedLanguage = detectLanguage(input.message);
 
+    const userMessageId = generateId();
     await db.chatMessage.create({
       data: {
-        id: generateId(),
+        id: userMessageId,
         conversationId: conversation.id,
         role: 'user',
         content: input.message,
@@ -952,7 +958,10 @@ export class ChatService {
     // Run product search in parallel with RAG if product intent detected
     const hasProductIntent = detectProductIntent(input.message);
     const [ragResult, productResults] = await Promise.all([
-      this.knowledgeService.buildContext(tenantId, input.message),
+      this.knowledgeService.buildContext(tenantId, input.message, 5, {
+        conversationId: conversation.id,
+        messageId: userMessageId,
+      }),
       hasProductIntent && this.productSearchService
         ? this.productSearchService.searchProducts(tenantId, input.message, 3)
         : Promise.resolve([] as ProductSearchResult[]),

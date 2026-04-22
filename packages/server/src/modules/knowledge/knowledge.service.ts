@@ -1,4 +1,5 @@
 import { generateId } from '@chatforge/core';
+import pino from 'pino';
 
 import { getDatabase } from '../../config/database.js';
 import { parseEnv } from '../../config/env.js';
@@ -16,6 +17,8 @@ import type {
   UpdateDocumentInput,
 } from './knowledge.schema.js';
 
+const logger = pino({ name: 'knowledge-service' });
+
 export interface SearchResult {
   score: number;
   content: string;
@@ -25,6 +28,16 @@ export interface SearchResult {
 export interface BuildContextResult {
   context: string;
   sources: VectorSearchResult[];
+}
+
+/**
+ * Optional caller context threaded into `KnowledgeHit` rows. Both fields are
+ * nullable so bootstrap / test / back-office retrieval paths can call
+ * `buildContext` without manufacturing a conversation.
+ */
+export interface BuildContextMeta {
+  conversationId?: string;
+  messageId?: string;
 }
 
 /**
@@ -145,6 +158,7 @@ export class KnowledgeService {
     tenantId: string,
     query: string,
     topK: number = 5,
+    meta: BuildContextMeta = {},
   ): Promise<BuildContextResult> {
     const queryEmbedding = await this.embeddingProvider.embed(query);
 
@@ -202,7 +216,48 @@ export class KnowledgeService {
       })
       .join('\n');
 
+    // Fire-and-forget hit tracking. Must never block the caller or surface
+    // errors — retrieval latency belongs to the chat flow, not to telemetry.
+    void this.recordHits(tenantId, sources, meta);
+
     return { context, sources };
+  }
+
+  /**
+   * Records one `KnowledgeHit` row per returned source. Scores are clamped to
+   * [0, 1] so the POLICY_BOOST (+0.15) applied upstream doesn't leak into the
+   * confidence metric — downstream aggregation assumes normalized scores.
+   *
+   * Errors are logged and swallowed. A telemetry failure must never break
+   * chat; this method is designed to be `void`'d by the caller.
+   */
+  private async recordHits(
+    tenantId: string,
+    sources: VectorSearchResult[],
+    meta: BuildContextMeta,
+  ): Promise<void> {
+    if (sources.length === 0) return;
+
+    try {
+      const db = getDatabase();
+      await db.knowledgeHit.createMany({
+        data: sources.map((source) => ({
+          id: generateId(),
+          tenantId,
+          documentId: source.documentId,
+          chunkId: source.id,
+          conversationId: meta.conversationId ?? null,
+          messageId: meta.messageId ?? null,
+          similarityScore: Math.min(1, Math.max(0, source.score)),
+        })),
+        skipDuplicates: true,
+      });
+    } catch (err) {
+      logger.error(
+        { err, tenantId, sourceCount: sources.length },
+        'knowledge_hit.record_failed',
+      );
+    }
   }
 
   async reingest(

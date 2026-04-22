@@ -151,7 +151,12 @@ describe('ChatService', () => {
       expect(result.conversation.id).toBe('conv-1');
       expect(result.message.role).toBe('assistant');
       expect(result.sources).toHaveLength(1);
-      expect(mockBuildContext).toHaveBeenCalledWith('tenant-1', 'How much is Product A?');
+      expect(mockBuildContext).toHaveBeenCalledWith(
+        'tenant-1',
+        'How much is Product A?',
+        5,
+        { conversationId: 'conv-1' },
+      );
     });
 
     it('includes tenant name and contact info in system prompt', async () => {
