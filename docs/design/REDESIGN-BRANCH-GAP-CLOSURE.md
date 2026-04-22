@@ -1560,6 +1560,52 @@ All of these placeholder cards now carry a "Preview" chip + "Sample data · live
 
 ---
 
+## TODO-211 — Dashboard chrome honesty pass (sidebar + topbar)
+
+**Status:** `[x]` 6e3f821 + ffeb464 (2026-04-22)
+**Effort:** ~1 hour (actual — investigation + two small commits)
+**Type:** UX honesty + small wire-ups
+**Discovered:** 2026-04-22 by user spot-check after TODO-210 shipped
+
+**Problem:** TODO-210 marked content-area placeholders (AnalyticsPage, UsagePage) as Preview, but missed the dashboard chrome. Every page was loading with:
+
+- Sidebar header subtitle `"acme · production"` — both parts hardcoded. `Sidebar({ tenantSlug = 'acme', env = 'production' })` defaults were never overridden by the AppShell caller.
+- Same `"acme · production"` literal repeated in the mobile drawer header.
+- Nav item badges `Conversations 1.2k`, `Leads 38 new`, `Lead Review 7` — all hardcoded strings in `nav-config.ts`.
+- Sidebar "Assistant live" tile — hardcoded `8,432` 7-day-chats number plus a hand-drawn SVG path masquerading as a sparkline.
+- TopBar "Production" chip with a fake `ChevronDown` icon suggesting a dropdown that doesn't exist.
+
+All of this rendered on every page, so testers would see fake numbers before they ever opened a content page.
+
+**Investigation (Phase 1):**
+
+Every one of these fake surfaces classified as **(a) — backend already returns this data, just wire it up**. No new endpoints needed. Rule 8 check confirmed main's `Layout.tsx` has none of the badges, the "Assistant live" tile, the env subtitle, or the topbar env chip — all seven surfaces are redesign drift.
+
+**Solution — Pattern A (wire real data) for six surfaces, Pattern C (remove) for one:**
+
+*Pattern A (`6e3f821`):*
+- `Sidebar` now fetches `/tenants/:id` for the real slug; env label comes from Vite's `import.meta.env.MODE` (`'development'` under `pnpm dev`, `'production'` in a built bundle). Default-prop hardcodes are gone — the component stops accepting `tenantSlug` / `env` props at all.
+- `nav-config.ts` replaces the hardcoded `meta` / `metaAccent` strings with a typed `badgeSource` discriminator (`'conversationsTotal' | 'leadsToday' | 'leadReviewQueue'`) plus a `badgeAccent` flag. `Sidebar` and the `AppShell` mobile drawer both resolve the discriminator against live queries:
+  - `/admin/dashboard.totalConversations` → Conversations badge (formatted compact: `1,234 → 1.2k`)
+  - `/admin/dashboard.leadsToday` → Leads badge (`"N new"`, accent-tinted)
+  - `/admin/leads/review.total` → Lead Review badge (raw count)
+- Badge render returns `null` when the count is zero — `"0"` on a nav item reads as a broken fetch, not as "no activity".
+- `AssistantLiveTile` component reads the 7-day sparkline from `/admin/analytics/deltas.conversations.sparkline` (endpoint shipped in TODO-209a, `9dfa9f3`). Total is `sparkline.reduce(sum)`, formatted compact.
+- New `Sparkline` subcomponent builds line + area SVG paths procedurally from any numeric array; loading/empty state renders a flat baseline instead of a blank box.
+- Mobile drawer piggybacks on identical react-query keys as the desktop `Sidebar`, so one network round-trip covers both layouts.
+
+*Pattern C (`ffeb464`):*
+- `TopBar` "Production" chip removed. Fake `ChevronDown` implied a dropdown that didn't exist (Rule 7 fake affordance). Main branch has no equivalent chip (Rule 8). Env info is already in the Sidebar subtitle after the Pattern A wire-up. `ChevronDown` import removed; `ChevronRight` kept for breadcrumb separator.
+
+**Commits:**
+
+- `6e3f821` — `feat(dashboard): wire sidebar chrome to real tenant + counts + sparkline`
+- `ffeb464` — `refactor(dashboard): remove topbar production chip (redesign drift)`
+
+**No new tests.** The existing `TopBar.test.tsx` covered the AccountMenu dropdown behavior (untouched); the sidebar had no tests and the changes are pure wire-ups of already-tested endpoints. Adding a Sidebar render test would require stubbing four query keys — more setup than signal for a visual-only change.
+
+---
+
 # Priority 4 — Security hardening before any public deployment
 
 ## TODO-301 — Encrypt integration credentials at rest
@@ -2307,7 +2353,7 @@ Total ~10 hours. End of week 2: Every destructive action works safely, core secu
 17. ~~**TODO-202** (3h) — team invites~~ — email delivery dimension unblocked by TODO-107b (invite row + accept-invite flow shipped earlier; email dispatch now works end-to-end)
 18. **TODO-204** (2h) — async export
 19. **TODO-208** (2h, ~2h actual) — knowledge metrics ✅ Shipped 2026-04-22 (summary scope only — per-doc tracking moved to TODO-208b)
-20. **TODO-209** (3h, ~5h actual) — analytics/usage/webhook real data ✅ Shipped 2026-04-22 (209a + 209c wired; 209b / 209c-funnel / 209d re-logged as follow-ups); **TODO-210** honesty pass followed in the same week
+20. **TODO-209** (3h, ~5h actual) — analytics/usage/webhook real data ✅ Shipped 2026-04-22 (209a + 209c wired; 209b / 209c-funnel / 209d re-logged as follow-ups); **TODO-210** honesty pass followed in the same week; **TODO-211** extended the honesty pass to dashboard chrome (sidebar + topbar)
 21. **TODO-303** (2h) — OpenAPI spec
 
 Total ~12 hours. End of week 3: Dashboard shows real data everywhere, full API documented.
@@ -2326,6 +2372,25 @@ Total ~15 hours. End of week 4: Shopify tenants can onboard, full integration ec
 
 - **TODO-404** — reply endpoint (only if customers actually want to reply from dashboard)
 - **TODO-405** — embedded excerpt (polish)
+
+---
+
+# Prompt-writing lessons learned
+
+Notes on how to scope future prompts so sessions like TODO-210 / TODO-211 don't leave chrome holes behind.
+
+### 2026-04-22 — Honesty audits must grep the whole `components/` tree, not just `pages/`
+
+**Context:** TODO-210 was scoped to "AnalyticsPage and UsagePage placeholders" and shipped cleanly — but the user then spot-checked the dashboard and found seven more fake values in the chrome (sidebar header subtitle, sidebar nav badges `1.2k / 38 new / 7`, sidebar "Assistant live" tile hardcoded to `8,432`, topbar "Production" chip with a fake `ChevronDown`, mobile drawer header duplicate). That required a follow-up TODO-211 to wire up real counts and remove the drifty env chip.
+
+**Lesson:** Placeholder data isn't only in content pages. Every persistent surface — sidebar, topbar, banners, drawer headers, floating status widgets — renders on every page load, so any fake value there is maximally visible to testers. When writing a UX-honesty audit prompt:
+
+1. **Scope to the whole `packages/dashboard/src/components/` tree**, not just `packages/dashboard/src/pages/`. Include `components/layout/`, any nav-config file, any AppShell / drawer / banner component, any persistent status widget.
+2. **Grep broadly, not narrowly.** `grep -rn "Math.random\|hardcoded\|fake" src/components/` catches some things but misses numeric literals like `8,432` or status strings like `"Production"` that look intentional. Better: visually scan every `<span>` / `<div>` with a text literal inside persistent-layout components.
+3. **Rule 8 cross-check applies to chrome too.** When a sidebar tile or topbar chip exists in the redesign branch but not in main's `Layout.tsx`, that's almost always redesign drift — either wire it to real data or remove it; don't let it stay as a plausible-looking fake.
+4. **Default-prop trap.** `function Sidebar({ tenantSlug = 'acme', env = 'production' })` compiles cleanly and looks fine in isolation, but if every caller invokes `<Sidebar />` with no props, the defaults become the displayed value in production. Grep for default props on components that render user-visible text, not just for hardcoded literals.
+
+**Action for future prompts:** when asking Claude Code to do an "honesty pass" or "placeholder audit," explicitly list the chrome files to inspect (`AppShell`, `Sidebar`, `TopBar`, `nav-config`, any `*Banner.tsx` or `*Drawer.tsx`) and say "also grep the whole `components/` tree for numeric literals in user-visible positions." The generic phrase "dashboard placeholders" reliably gets interpreted as "pages only."
 
 ---
 
