@@ -67,6 +67,8 @@ describe('KnowledgePage', () => {
           sourceUrl: null,
           createdAt: '2024-01-01T00:00:00Z',
           updatedAt: '2024-01-02T00:00:00Z',
+          hits7d: 12,
+          avgConfidence7d: 0.82,
         },
         {
           id: '2',
@@ -77,6 +79,8 @@ describe('KnowledgePage', () => {
           sourceUrl: null,
           createdAt: '2024-01-01T00:00:00Z',
           updatedAt: '2024-01-03T00:00:00Z',
+          hits7d: 0,
+          avgConfidence7d: null,
         },
       ],
     });
@@ -89,6 +93,9 @@ describe('KnowledgePage', () => {
     expect(screen.getByText('Return Policy')).toBeInTheDocument();
     expect(screen.getAllByText('FAQ').length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText('indexed')).toBeInTheDocument();
+    // Hit count and confidence render from server-provided fields.
+    expect(screen.getByText('12')).toBeInTheDocument();
+    expect(screen.getByText('82%')).toBeInTheDocument();
   });
 
   it('shows loading state', () => {

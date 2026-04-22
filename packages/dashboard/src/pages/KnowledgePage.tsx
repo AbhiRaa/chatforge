@@ -36,6 +36,8 @@ interface KnowledgeDocument {
   sourceUrl: string | null;
   createdAt: string;
   updatedAt: string;
+  hits7d: number;
+  avgConfidence7d: number | null;
 }
 
 interface KnowledgeSummary {
@@ -429,17 +431,20 @@ export function KnowledgePage() {
                       <td className="py-3 text-right mono tnum text-fg-muted">
                         {doc.chunkCount}
                       </td>
-                      <td
-                        className="py-3 text-right mono tnum text-fg-subtle"
-                        title="Per-document hit tracking lands in a follow-up release"
-                      >
-                        —
+                      <td className="py-3 text-right mono tnum text-fg">
+                        {doc.hits7d.toLocaleString()}
                       </td>
-                      <td
-                        className="py-3 text-fg-subtle text-[11.5px]"
-                        title="Per-document retrieval confidence lands in a follow-up release"
-                      >
-                        —
+                      <td className="py-3 text-fg-muted text-[11.5px] mono tnum">
+                        {doc.avgConfidence7d !== null
+                          ? `${Math.round(doc.avgConfidence7d * 100)}%`
+                          : (
+                            <span
+                              className="text-fg-subtle"
+                              title="No retrievals in the last 7 days"
+                            >
+                              —
+                            </span>
+                          )}
                       </td>
                       <td className="px-5 py-3 text-right mono tnum text-[11.5px] text-fg-subtle">
                         {formatDate(doc.updatedAt)}
