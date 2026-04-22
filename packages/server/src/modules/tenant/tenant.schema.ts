@@ -82,3 +82,27 @@ export const IntegrationsConfigSchema = z.object({
 });
 
 export type IntegrationsConfigInput = z.infer<typeof IntegrationsConfigSchema>;
+
+// -----------------------------------------------------------------------------
+// Email — tenant-branded sender config surfaced on end-user-facing templates
+// (team invites today; lead confirmations later). Admin-facing emails
+// (password reset, dead-letter, workspace deletion) bypass this config and
+// stay ChatForge-branded. See resolveEmailConfig() in modules/email/.
+// -----------------------------------------------------------------------------
+export const EmailConfigSchema = z
+  .object({
+    /** Display name on `From`. Defaults to the tenant's name. */
+    senderName: z.string().min(1).max(100).optional(),
+    /** Reply-to address the tenant actually monitors (not the send-only sender). */
+    replyTo: z.string().email().optional(),
+    /** Optional brand color — reserved for later template surfaces. */
+    brandColor: z
+      .string()
+      .regex(/^#[0-9a-fA-F]{6}$/, 'Must be a 6-digit hex color like #ff0088')
+      .optional(),
+    /** Plain-text footer injected into end-user templates. */
+    footerText: z.string().max(500).optional(),
+  })
+  .optional();
+
+export type EmailConfigInput = z.infer<typeof EmailConfigSchema>;

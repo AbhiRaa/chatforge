@@ -8,6 +8,7 @@ import { encrypt, isEncrypted } from '../../lib/encryption.js';
 import { AppError } from '../../lib/errors.js';
 import { sendEmail } from '../../lib/email.js';
 import {
+  EmailConfigSchema,
   IntegrationsConfigSchema,
   WooCommerceConfigSchema,
   type CreateTenantInput,
@@ -98,6 +99,14 @@ export class TenantService {
       if (!parsed.success) {
         const message = parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ');
         throw new AppError(`Invalid integrations config: ${message}`, 400, 'INVALID_INTEGRATIONS_CONFIG');
+      }
+    }
+
+    if (input.config && 'email' in input.config) {
+      const parsed = EmailConfigSchema.safeParse(input.config['email']);
+      if (!parsed.success) {
+        const message = parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ');
+        throw new AppError(`Invalid email config: ${message}`, 400, 'INVALID_EMAIL_CONFIG');
       }
     }
 
