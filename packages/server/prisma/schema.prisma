@@ -269,6 +269,7 @@ model Lead {
   @@index([tenantId, type], map: "leads_tenant_id_lead_type_idx")
   @@index([visitorId, tenantId])
   @@index([tenantId, lastActivityAt])
+  @@index([tenantId, webhookLastAttemptAt])
   @@map("leads")
 }
 

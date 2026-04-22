@@ -1137,4 +1137,167 @@ describe('AdminService', () => {
       expect(mockUpdateDocumentMetadata).not.toHaveBeenCalled();
     });
   });
+
+  // The reference "now" is pinned so the hour bucket boundaries are
+  // deterministic across test runs. 2026-04-22T15:42:31Z → anchor hour is
+  // 15:00:00Z. Window of 24h spans [14:00 yesterday, 15:00 today] (exclusive
+  // of "current" incomplete hour is a product choice — we include it so
+  // fresh events show up immediately).
+  describe('getWebhookDeliveries', () => {
+    const NOW = new Date('2026-04-22T15:42:31Z');
+
+    beforeEach(() => {
+      mockDb.lead.findMany.mockReset();
+    });
+
+    it('returns 24 contiguous hourly buckets with totals for a quiet tenant', async () => {
+      mockDb.lead.findMany.mockResolvedValue([]);
+
+      const result = await service.getWebhookDeliveries('tenant-1', 24, NOW);
+
+      expect(result.bucketSize).toBe('hour');
+      expect(result.windowHours).toBe(24);
+      expect(result.buckets).toHaveLength(24);
+      expect(result.totals).toEqual({ delivered: 0, failed: 0, dead: 0, queued: 0 });
+
+      // Every bucket pre-seeded with zeros.
+      for (const bucket of result.buckets) {
+        expect(bucket).toEqual({
+          hourStart: bucket.hourStart,
+          delivered: 0,
+          failed: 0,
+          dead: 0,
+          queued: 0,
+        });
+      }
+
+      // Hour starts march by one hour increments.
+      const firstHour = new Date(result.buckets[0]!.hourStart).getTime();
+      const lastHour = new Date(result.buckets[23]!.hourStart).getTime();
+      expect(lastHour - firstHour).toBe(23 * 60 * 60 * 1000);
+      expect(new Date(result.buckets[23]!.hourStart).toISOString()).toBe(
+        '2026-04-22T15:00:00.000Z',
+      );
+    });
+
+    it('groups rows into the correct hour bucket and splits by status', async () => {
+      mockDb.lead.findMany.mockResolvedValue([
+        // 15:30Z — current hour (bucket index 23).
+        { webhookStatus: 'delivered', webhookLastAttemptAt: new Date('2026-04-22T15:30:00Z') },
+        { webhookStatus: 'delivered', webhookLastAttemptAt: new Date('2026-04-22T15:32:00Z') },
+        { webhookStatus: 'failed_retrying', webhookLastAttemptAt: new Date('2026-04-22T15:33:00Z') },
+        // 12:00Z — bucket index 20.
+        { webhookStatus: 'dead', webhookLastAttemptAt: new Date('2026-04-22T12:10:00Z') },
+        { webhookStatus: 'queued', webhookLastAttemptAt: new Date('2026-04-22T12:45:00Z') },
+        // 14:00Z yesterday — bucket index 0 (oldest in the window).
+        { webhookStatus: 'delivered', webhookLastAttemptAt: new Date('2026-04-21T16:05:00Z') },
+      ]);
+
+      const result = await service.getWebhookDeliveries('tenant-1', 24, NOW);
+
+      // 15:00Z bucket (today, current hour).
+      expect(result.buckets[23]).toMatchObject({
+        hourStart: '2026-04-22T15:00:00.000Z',
+        delivered: 2,
+        failed: 1,
+        dead: 0,
+        queued: 0,
+      });
+      // 12:00Z bucket.
+      expect(result.buckets[20]).toMatchObject({
+        hourStart: '2026-04-22T12:00:00.000Z',
+        dead: 1,
+        queued: 1,
+      });
+      // 16:00Z yesterday — oldest bucket in the window.
+      expect(result.buckets[0]).toMatchObject({
+        hourStart: '2026-04-21T16:00:00.000Z',
+        delivered: 1,
+      });
+
+      expect(result.totals).toEqual({
+        delivered: 3,
+        failed: 1,
+        dead: 1,
+        queued: 1,
+      });
+    });
+
+    it('excludes rows outside the window and rows without webhookLastAttemptAt', async () => {
+      // Two rows would be excluded at the DB layer in production (the `gte`
+      // filter on webhookLastAttemptAt) but we also defend against a row
+      // returning null from a race with a delete.
+      mockDb.lead.findMany.mockResolvedValue([
+        { webhookStatus: 'delivered', webhookLastAttemptAt: null },
+        { webhookStatus: 'delivered', webhookLastAttemptAt: new Date('2026-04-22T14:15:00Z') },
+      ]);
+
+      const result = await service.getWebhookDeliveries('tenant-1', 24, NOW);
+
+      expect(result.totals.delivered).toBe(1);
+    });
+
+    it('ignores "none" and unknown statuses (they do not contribute to any bucket)', async () => {
+      mockDb.lead.findMany.mockResolvedValue([
+        { webhookStatus: 'none', webhookLastAttemptAt: new Date('2026-04-22T10:00:00Z') },
+        { webhookStatus: 'wat', webhookLastAttemptAt: new Date('2026-04-22T10:00:00Z') },
+      ]);
+
+      const result = await service.getWebhookDeliveries('tenant-1', 24, NOW);
+
+      expect(result.totals).toEqual({ delivered: 0, failed: 0, dead: 0, queued: 0 });
+    });
+
+    it('scopes the lead query by tenantId and by a cutoff aligned to the oldest bucket boundary', async () => {
+      mockDb.lead.findMany.mockResolvedValue([]);
+
+      await service.getWebhookDeliveries('tenant-z', 24, NOW);
+
+      const call = mockDb.lead.findMany.mock.calls[0]![0] as {
+        where: { tenantId: string; webhookLastAttemptAt: { gte: Date } };
+      };
+      expect(call.where.tenantId).toBe('tenant-z');
+      // NOW = 15:42:31Z → anchor hour = 15:00Z → oldest bucket (24h window)
+      // is 2026-04-21T16:00:00Z. DB cutoff aligns with that boundary so no
+      // row survives the filter without a matching bucket.
+      expect(call.where.webhookLastAttemptAt.gte.toISOString()).toBe(
+        '2026-04-21T16:00:00.000Z',
+      );
+    });
+
+    it('clamps the hours parameter to [1, 168]', async () => {
+      mockDb.lead.findMany.mockResolvedValue([]);
+
+      const tiny = await service.getWebhookDeliveries('tenant-1', 0, NOW);
+      expect(tiny.windowHours).toBe(1);
+      expect(tiny.buckets).toHaveLength(1);
+
+      const huge = await service.getWebhookDeliveries('tenant-1', 999, NOW);
+      expect(huge.windowHours).toBe(168);
+      expect(huge.buckets).toHaveLength(168);
+    });
+
+    it('includes a row at the oldest bucket boundary but excludes a row 1 minute earlier', async () => {
+      // The DB cutoff aligns with the oldest bucket's hourStart. The service
+      // defends against future DB drift by also dropping rows that don't map
+      // to any bucket — the out-of-range row here exercises that path.
+      mockDb.lead.findMany.mockResolvedValue([
+        {
+          webhookStatus: 'delivered',
+          // Oldest bucket hourStart = anchor(15:00Z) - 23h = 2026-04-21T16:00:00Z.
+          webhookLastAttemptAt: new Date('2026-04-21T16:00:00Z'),
+        },
+        {
+          webhookStatus: 'delivered',
+          webhookLastAttemptAt: new Date('2026-04-21T15:59:00Z'),
+        },
+      ]);
+
+      const result = await service.getWebhookDeliveries('tenant-1', 24, NOW);
+
+      // Only the on-boundary row lands in a bucket; the 15:59Z row has no
+      // matching hour and is silently dropped.
+      expect(result.totals.delivered).toBe(1);
+    });
+  });
 });

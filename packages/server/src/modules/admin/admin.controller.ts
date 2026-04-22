@@ -189,6 +189,15 @@ export class AdminController {
     res.status(HTTP_STATUS.OK).json(status);
   }
 
+  async getWebhookDeliveries(req: Request, res: Response): Promise<void> {
+    const tenantId = getAuthUser(req).tenantId;
+    const hoursParam = req.query['hours'];
+    const hours =
+      typeof hoursParam === 'string' ? Number(hoursParam) || 24 : 24;
+    const result = await this.adminService.getWebhookDeliveries(tenantId, hours);
+    res.status(HTTP_STATUS.OK).json(result);
+  }
+
   async getLeads(req: Request, res: Response): Promise<void> {
     const tenantId = getAuthUser(req).tenantId;
     const parsed = ListLeadsQuerySchema.parse(req.query);

@@ -866,6 +866,127 @@ export class AdminService {
     });
   }
 
+  /**
+   * Webhook delivery heatmap — 24 one-hour buckets over the last 24h, each
+   * split by webhook lifecycle status. Reads from the Lead table (the lead
+   * webhook pipeline is the only outbound webhook we ship today). The query
+   * is served by the (tenantId, webhookLastAttemptAt) composite index
+   * introduced in the 20260422_add_lead_webhook_last_attempt_idx migration.
+   *
+   * The dashboard renders hourly cells (not 30-minute buckets as the
+   * original heatmap placeholder implied) — a 24-cell grid is easier to
+   * read, and half-hour precision is noise at the delivery volumes we ship
+   * at today.
+   */
+  async getWebhookDeliveries(
+    tenantId: string,
+    hours: number = 24,
+    now: Date = new Date(),
+  ): Promise<{
+    bucketSize: 'hour';
+    windowHours: number;
+    generatedAt: string;
+    buckets: Array<{
+      hourStart: string;
+      delivered: number;
+      failed: number;
+      dead: number;
+      queued: number;
+    }>;
+    totals: { delivered: number; failed: number; dead: number; queued: number };
+  }> {
+    const db = getDatabase();
+    const cappedHours = Math.min(Math.max(hours, 1), 168); // 1h..7d
+    const HOUR_MS = 60 * 60 * 1000;
+
+    // Anchor the newest bucket at the current hour floor (e.g. 15:42 → 15:00)
+    // and tile `cappedHours` buckets backwards. Aligning the DB cutoff with
+    // the oldest bucket's hourStart (rather than "now - cappedHours h") keeps
+    // the returned rows in a 1:1 mapping with our bucket grid — no row
+    // survives the filter only to be dropped for lack of a matching bucket.
+    const anchorMs = Math.floor(now.getTime() / HOUR_MS) * HOUR_MS;
+    const oldestBucketMs = anchorMs - (cappedHours - 1) * HOUR_MS;
+    const cutoff = new Date(oldestBucketMs);
+
+    const rows = await db.lead.findMany({
+      where: {
+        tenantId,
+        webhookLastAttemptAt: { gte: cutoff },
+      },
+      select: {
+        webhookStatus: true,
+        webhookLastAttemptAt: true,
+      },
+    });
+
+    // Pre-seed the bucket array so cells without activity render as zeros
+    // rather than being omitted (the dashboard needs a contiguous timeline).
+    const buckets: Array<{
+      hourStart: string;
+      delivered: number;
+      failed: number;
+      dead: number;
+      queued: number;
+    }> = [];
+    for (let i = cappedHours - 1; i >= 0; i -= 1) {
+      buckets.push({
+        hourStart: new Date(anchorMs - i * HOUR_MS).toISOString(),
+        delivered: 0,
+        failed: 0,
+        dead: 0,
+        queued: 0,
+      });
+    }
+    const indexByHour = new Map<number, number>();
+    buckets.forEach((b, idx) => {
+      indexByHour.set(new Date(b.hourStart).getTime(), idx);
+    });
+
+    const totals = { delivered: 0, failed: 0, dead: 0, queued: 0 };
+
+    for (const row of rows) {
+      if (!row.webhookLastAttemptAt) continue;
+      const hourMs =
+        Math.floor(row.webhookLastAttemptAt.getTime() / (60 * 60 * 1000)) *
+        60 *
+        60 *
+        1000;
+      const idx = indexByHour.get(hourMs);
+      if (idx === undefined) continue;
+
+      const bucket = buckets[idx]!;
+      switch (row.webhookStatus) {
+        case 'delivered':
+          bucket.delivered += 1;
+          totals.delivered += 1;
+          break;
+        case 'failed_retrying':
+          bucket.failed += 1;
+          totals.failed += 1;
+          break;
+        case 'dead':
+          bucket.dead += 1;
+          totals.dead += 1;
+          break;
+        case 'queued':
+          bucket.queued += 1;
+          totals.queued += 1;
+          break;
+        default:
+          // 'none' or unrecognized statuses don't contribute to any bucket.
+          break;
+      }
+    }
+
+    return {
+      bucketSize: 'hour',
+      windowHours: cappedHours,
+      generatedAt: now.toISOString(),
+      buckets,
+      totals,
+    };
+  }
+
   async getIntegrationStatus(tenantId: string) {
     const db = getDatabase();
     const [tenant, productCount] = await Promise.all([
