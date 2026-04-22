@@ -182,6 +182,34 @@ These are deliberate product choices that affect implementation across multiple 
 
 **Lesson for future audits:** When auditing redesign-added UI surfaces, ask not just "does this work end-to-end?" but also "does main have this, and if not, why are we adding it?" New features need product justification, not just functional implementation.
 
+## 2026-04-22 — Email categories: Category A (ChatForge ops) vs Category B (tenant product emails)
+
+**Decision:** Every outbound email in ChatForge is classified as Category A or Category B. The category drives **which sender infrastructure the email flows through**, not just the branding of the body.
+
+- **Category A — ChatForge operational emails.** Sender: ChatForge's Brevo account. Recipient: a ChatForge customer admin (tenant owner, admin, member, or viewer). Subject matter: the ChatForge product itself — the workspace, the account, the service. Examples shipped in TODO-107b: password reset, team invite to a new admin, workspace-deletion notice, webhook dead-letter alert. These stay ChatForge-branded; the recipient expects it.
+- **Category B — Tenant product emails.** Sender: the tenant's own SMTP (their Brevo sub-account, SendGrid, Mailgun, corporate SMTP — whatever their business email runs on). Recipient: the tenant's end customer — a visitor who chatted with the widget, a lead, a buyer. Subject matter: the tenant's business — their order, their back-in-stock product, their support reply. Examples (not yet shipped): lead confirmation, OOS notification, human reply follow-up (TODO-404), async export delivery link (TODO-204, edge case). These must originate from the tenant's domain per Rule 2.
+
+**Why this matters architecturally.** TODO-107b's `resolveEmailConfig(tenant, 'admin' | 'end-user')` got the *display-name and subject* branding right — end-user emails use the tenant name, not "ChatForge". But the actual network send still went through ChatForge's Brevo account, which means the `From` domain was `@mail.chatforge.dev`. For an admin invite that's correct; for a lead confirmation to a customer who just asked about a surgical chair, it's a Rule 2 leak — the sending domain is part of the tenant's brand identity.
+
+**Implementation mandate:** every email caller must explicitly declare its category via the `kind: 'admin' | 'end-user'` parameter on the provider lookup. Code review catches Category misclassification at the point of send, not months later when a customer asks "why did I get email from chatforge dot dev". TODO-107c adds the `PerTenantSmtpProvider` + `getEmailProviderForTenant(tenant, kind)` factory that actually routes Category B through tenant SMTP; until that ships, no Category B email should be wired up.
+
+**Categorization rubric for future emails.** If in doubt:
+
+1. Is the recipient a ChatForge customer admin? → Category A.
+2. Is the recipient a tenant's end customer (visitor, lead, buyer)? → Category B.
+3. Does the email body talk about the ChatForge workspace/account/service? → Category A.
+4. Does the email body talk about the tenant's business (their order, their product, their support)? → Category B.
+5. If 1+3 agree: Category A. If 2+4 agree: Category B. If they disagree (e.g. an onboarding reminder sent to a tenant admin but rendered as if it came from their own brand), the caller has to pick, and the default is Category A — when unsure, send through ChatForge infrastructure because that's the path that always works; escalate if the tenant pushes back.
+
+**Implications for every new email caller.** Before adding a new `.send()` call:
+
+1. Write down the category (in a code comment is fine).
+2. Use `resolveEmailConfig(tenant, kind)` for branding (TODO-107b).
+3. Use `getEmailProviderForTenant(tenant, kind)` for sender infrastructure (TODO-107c, when shipped).
+4. Add a test asserting "no ChatForge leak" on Category B bodies and subject.
+
+**Follow-up TODO:** [TODO-107c](#todo-107c--per-tenant-smtp-for-end-user-facing-emails-category-b) operationalizes the infrastructure side. TODO-204 and TODO-404 both depend on TODO-107c — their implementations must NOT fall back to the singleton provider for end-user sends.
+
 ---
 
 ## How Claude Code should approach each TODO
@@ -1591,7 +1619,9 @@ For each: add the new field to `encryptIntegrationSecrets` in `tenant.service.ts
 **Type:** New module — legitimate new backend
 **Discovered:** 2026-04-21 during TODO-107 audit
 **Depends on:** TODO-301 (credential encryption for the Brevo API key) — dropped as a hard dep; Brevo API key lives in `BREVO_API_KEY` env var, not `tenant.config`, so encryption-at-rest isn't required for this session. TODO-301 still matters for future per-tenant Brevo sub-accounts.
-**Blocks:** ~~TODO-202 (team invites)~~ **UNBLOCKED** — team invites now dispatch tenant-branded email end-to-end via the `EmailProvider` + `teamInviteTemplate`. TODO-204 (async export) and TODO-404 (human reply delivery) remain blocked only on their own feature work; the email pipeline is ready for both.
+**Blocks:** ~~TODO-202 (team invites)~~ **UNBLOCKED** — team invites are Category A (admin-to-admin via ChatForge infra) and dispatch tenant-branded email end-to-end via the `EmailProvider` + `teamInviteTemplate`. TODO-204 (async export) and TODO-404 (human reply delivery) are **still blocked** — they're Category B (tenant-to-end-user) and must route through the tenant's own SMTP per the 2026-04-22 Category A / Category B product decision. That plumbing ships in [TODO-107c](#todo-107c--per-tenant-smtp-for-end-user-facing-emails-category-b), not here.
+
+**Category coverage:** TODO-107b ships Category A end-to-end (every shipped caller — password reset, team invite, dead-letter alert, workspace deletion — is Category A). Category B needs the per-tenant SMTP provider from TODO-107c before any caller can send.
 
 **Problem:**
 The ChatForge server currently has `packages/server/src/lib/email.ts` — a thin Nodemailer + generic-SMTP wrapper used by exactly two admin-facing callers (password reset, webhook dead-letter alert). There is no `EmailProvider` abstraction, no template engine, no `EmailConfigSchema`, and no end-user-facing email template. Every feature that wants to email a visitor or an invited teammate is blocked on this module existing.
@@ -1643,6 +1673,157 @@ The ChatForge server currently has `packages/server/src/lib/email.ts` — a thin
 - Password reset for the Acme admin user still works (SmtpEmailProvider path).
 
 **Commit strategy:** split into at least three commits — (1) interface + providers + migrate old callers, (2) first end-user template + `EmailConfigSchema` + `resolveEmail` + dashboard UI, (3) prototype sync + tracker.
+
+---
+
+## TODO-107c — Per-tenant SMTP for end-user-facing emails (Category B)
+
+**Status:** `[ ]`  (Not blocking; landed as follow-up to TODO-107b)
+**Effort:** 3-4 hours
+**Type:** Feature — extends email pipeline for tenant-branded sends
+**Discovered:** 2026-04-22, surfaced by tenant owner feedback
+
+## Problem
+
+TODO-107b shipped a Brevo-backed email pipeline that works correctly for **Category A emails** — ChatForge operational emails sent to tenant admins about their ChatForge workspace (password reset, team invite, workspace deletion notification, dead-letter alert). These correctly send from ChatForge's infrastructure and recipients (tenant admins) expect them to come from a ChatForge-branded sender.
+
+However, **Category B emails** — emails sent from a tenant's business to their own end users — need to originate from the tenant's own domain, not from ChatForge's. Examples:
+- Lead confirmation to visitors who captured themselves via the widget
+- Out-of-stock back-in-stock notifications to customers  
+- Human reply follow-ups from tenant's support team (TODO-404)
+- Async export delivery link to tenant admin (TODO-204) — edge case, could be either
+
+Rule 2 (white-label is non-negotiable) applies: if a Surgical Shoppe customer receives a follow-up email from `@mail.chatforge.io` after chatting with the bot, that's a Rule 2 violation just as surely as if the widget header said "Powered by ChatForge". The sender domain is part of the tenant's brand identity.
+
+## Solution
+
+Add per-tenant SMTP configuration. Tenants provide their own SMTP credentials (Brevo, SendGrid, Mailgun, corporate SMTP — whatever they use for business email). ChatForge sends Category B emails through tenant SMTP. Emails originate from the tenant's domain.
+
+## Scope
+
+### Schema extension
+
+Extend `tenant.config.email` (defined in TODO-107b for admin-side email config — this builds on that) with an SMTP sub-object:
+
+```typescript
+export const TenantSmtpSchema = z.object({
+  host: z.string().min(1).max(255),
+  port: z.number().int().min(1).max(65535).default(587),
+  secure: z.boolean().default(false),  // TLS on port 465, STARTTLS on 587 (default)
+  user: z.string().min(1).max(255),
+  password: z.string().min(1).max(1024),  // ENCRYPTED per TODO-301 pattern
+  fromAddress: z.string().email(),
+  fromName: z.string().min(1).max(100),
+  replyTo: z.string().email().optional(),
+}).optional();
+```
+
+Encrypt `password` at rest using the encryption helper from TODO-301 (`encryptIntegrationSecrets` already handles generic sensitive fields — extend it to cover `config.email.smtp.password`).
+
+### Provider architecture
+
+Add `PerTenantSmtpProvider` to the email module. Unlike the singleton providers (Brevo, SMTP, Log-only), this one is constructed PER SEND with the tenant's credentials:
+
+```typescript
+export class PerTenantSmtpProvider implements EmailProvider {
+  constructor(private readonly tenantSmtpConfig: ResolvedTenantSmtp) {}
+  
+  async send(input: SendEmailInput): Promise<SendEmailResult> {
+    // Construct nodemailer transport from tenant credentials
+    // Decrypt password on construction
+    // Send via tenant's SMTP
+    // Return result with provider: 'tenant-smtp'
+  }
+}
+
+// Factory helper
+export async function getEmailProviderForTenant(
+  tenant: Tenant,
+  kind: 'admin' | 'end-user'
+): Promise<EmailProvider> {
+  if (kind === 'admin') {
+    return getEmailProvider();  // existing singleton (ChatForge's Brevo)
+  }
+  // kind === 'end-user'
+  const smtp = (tenant.config as any)?.email?.smtp;
+  if (!smtp) {
+    throw new Error(
+      `Tenant "${tenant.slug}" has no SMTP configured for end-user emails. Admin must configure SMTP in Settings → Email before this feature can be used.`
+    );
+  }
+  return new PerTenantSmtpProvider(smtp);
+}
+```
+
+Callers of Category B emails use `getEmailProviderForTenant(tenant, 'end-user')` instead of the singleton. If tenant hasn't configured SMTP, the feature is effectively honest-disabled at the service layer — attempts to send throw a clear error that the dashboard surfaces as "SMTP not configured for this tenant."
+
+### Dashboard UI
+
+Add "SMTP" section to the Settings → Email card built in TODO-107b:
+
+- Host (text input)
+- Port (number, default 587)
+- Security: Radio "STARTTLS on 587 (default)" / "TLS on 465" / "Unencrypted (not recommended)"
+- Username (text input)
+- Password (password input, masked)
+- From address (email input)
+- From name (text input)
+- Reply-to (email input, optional)
+- "Test connection" button — fires a synthetic email to the logged-in admin, confirms SMTP credentials work
+- Status indicator showing "SMTP configured" / "Not configured — Category B emails disabled"
+
+Save via `PATCH /tenants/:id` using the existing deep-merge pattern. Password gets encrypted before persist via the TODO-301 pipeline.
+
+### Test endpoint
+
+`POST /admin/email/test-tenant-smtp` — takes current tenant's configured SMTP, sends a test email to the requesting admin, returns success or detailed error.
+
+### Caller updates
+
+**No caller updates in THIS TODO.** Currently no Category B emails are sent by ChatForge. When TODO-204 (async export), TODO-404 (human reply), or future lead-confirmation emails land, they'll use `getEmailProviderForTenant(tenant, 'end-user')`.
+
+### Tests (target 15-20)
+
+- PerTenantSmtpProvider constructs transport correctly from config
+- Password is decrypted on send, not persisted in memory post-send
+- Transport close after send (no connection leaks)
+- getEmailProviderForTenant returns singleton for admin emails
+- getEmailProviderForTenant returns PerTenantSmtpProvider for end-user emails
+- Throws clear error if tenant has no SMTP configured and kind=end-user
+- Encryption roundtrip for tenant SMTP password
+- Dashboard test-connection endpoint sends and reports status
+- Invalid SMTP credentials → clear error surfaced to admin
+- Port 465 uses TLS, port 587 uses STARTTLS, config respects `secure` flag
+
+### Commits
+
+1. `feat(email): TenantSmtpSchema + encryption for tenant SMTP password`
+2. `feat(email): PerTenantSmtpProvider with per-send transport construction`
+3. `feat(email): getEmailProviderForTenant selects singleton vs per-tenant`
+4. `feat(admin): POST /admin/email/test-tenant-smtp endpoint`
+5. `feat(dashboard): Tenant SMTP configuration UI in Email Settings card`
+6. `docs(design): update email-webhook-audit.md with Category A / Category B split`
+7. `docs(tracker): stamp TODO-107c complete`
+
+### Depends on / unblocks
+
+- Depends on TODO-301 (encryption for SMTP password) — already shipped
+- Depends on TODO-107b (email provider interface + Email Settings UI foundation) — already shipped
+- Unblocks: TODO-204 (async export — delivery email sends via tenant SMTP)
+- Unblocks: TODO-404 (human reply composer — replies send via tenant SMTP)
+- Unblocks future: lead confirmation emails, OOS notifications, any end-user-facing email
+
+### Product framing
+
+This TODO operationalizes the Category A / Category B distinction:
+- **Category A (ChatForge ops):** password reset, team invite, workspace deletion, dead-letter alert → ChatForge's Brevo singleton (already shipped in TODO-107b)
+- **Category B (tenant's product emails):** lead confirmation, OOS notification, human replies, export delivery → Tenant's own SMTP via PerTenantSmtpProvider (this TODO)
+
+Every email caller explicitly declares its category via `kind: 'admin' | 'end-user'`. This prevents future mistakes where a Category B email accidentally sends from ChatForge's domain.
+
+### Product decision to document
+
+Also update the "Product decisions" section of this tracker with a new entry dated 2026-04-22 capturing the Category A / Category B split as a deliberate architectural choice, not just an implementation detail.
 
 ---
 
