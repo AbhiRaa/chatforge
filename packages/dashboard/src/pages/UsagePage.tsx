@@ -20,8 +20,17 @@ import {
   formatUsd,
   formatRelative,
 } from '../lib/format.js';
-import { estimateTokenCostUsd, TOKEN_COST_PER_M_USD } from '../lib/pricing.js';
+import {
+  calculateCost,
+  OPENAI_RATES,
+  DEFAULT_MODEL,
+} from '../lib/pricing.js';
 import { downloadReport } from '../lib/csv.js';
+
+// Date (UTC) from which inputTokens/outputTokens are captured from the LLM
+// provider's usage metadata. Before this, totalTokens was an output-length
+// heuristic, so rows pre-cutover render with 0/0 split and a UI note.
+const TOKEN_SPLIT_CUTOVER = '2026-04-23';
 
 interface UsageRecord {
   id: string;
@@ -29,6 +38,8 @@ interface UsageRecord {
   date: string;
   totalMessages: number;
   totalTokens: number;
+  inputTokens?: number;
+  outputTokens?: number;
   totalStorage?: number | null;
   createdAt: string;
 }
@@ -38,6 +49,8 @@ interface UsageData {
   today: {
     messages: number;
     tokens: number;
+    inputTokens?: number;
+    outputTokens?: number;
   };
 }
 
@@ -97,30 +110,39 @@ export function UsagePage() {
     [history],
   );
 
-  // Input/output token split is approximated with a 55/45 industry-average
-  // ratio because the server's UsageService only records a single merged
-  // token count per message (see chat.service.ts → usageService.trackMessage).
-  // Splitting requires extending TenantUsage + the trackMessage signature +
-  // capturing LLM usage metadata — tracked as a follow-up TODO; for now the
-  // chart is honest about what it represents via the legend note below.
+  // Real input/output split comes from TenantUsage.inputTokens /
+  // outputTokens (captured from the LLM provider's usage metadata since
+  // 2026-04-23). Rows dated before the cutover have 0/0 split but a real
+  // totalTokens heuristic — we render those as a solid output-only bar and
+  // surface a caption explaining the transition.
   const tokenBars = useMemo(() => {
     if (sortedAsc.length === 0) return [];
     const maxTotal = Math.max(...sortedAsc.map((r) => r.totalTokens), 1);
     return sortedAsc.slice(-30).map((record) => {
-      const pct = (record.totalTokens / maxTotal) * 100;
-      const inputPct = pct * 0.55;
-      const outputPct = pct * 0.45;
+      const input = record.inputTokens ?? 0;
+      const output = record.outputTokens ?? 0;
+      const hasSplit = input + output > 0;
+      const inputPct = hasSplit ? (input / maxTotal) * 100 : 0;
+      const outputPct = hasSplit
+        ? (output / maxTotal) * 100
+        : (record.totalTokens / maxTotal) * 100;
       return {
         date: record.date,
         messages: record.totalMessages,
         tokens: record.totalTokens,
-        inputTokens: Math.round(record.totalTokens * 0.55),
-        outputTokens: Math.round(record.totalTokens * 0.45),
+        inputTokens: input,
+        outputTokens: output,
+        hasSplit,
         inputPct,
         outputPct,
       };
     });
   }, [sortedAsc]);
+
+  const spansCutover = useMemo(
+    () => sortedAsc.some((r) => r.date.slice(0, 10) < TOKEN_SPLIT_CUTOVER),
+    [sortedAsc],
+  );
 
   if (isLoading) {
     return (
@@ -146,7 +168,15 @@ export function UsagePage() {
 
   const totalTokens = sortedAsc.reduce((s, r) => s + r.totalTokens, 0) + today.tokens;
   const totalMessages = sortedAsc.reduce((s, r) => s + r.totalMessages, 0) + today.messages;
-  const spendToDate = estimateTokenCostUsd(totalTokens);
+  const totalInputTokens =
+    sortedAsc.reduce((s, r) => s + (r.inputTokens ?? 0), 0) + (today.inputTokens ?? 0);
+  const totalOutputTokens =
+    sortedAsc.reduce((s, r) => s + (r.outputTokens ?? 0), 0) + (today.outputTokens ?? 0);
+  const spendToDate = calculateCost({
+    inputTokens: totalInputTokens,
+    outputTokens: totalOutputTokens,
+    totalTokens,
+  });
 
   const cycle = cycleRange();
   const projected = (spendToDate / cycle.elapsedDays) * cycle.totalDays;
@@ -161,6 +191,7 @@ export function UsagePage() {
     const rangeStart = new Date(Date.now() - (days - 1) * 86_400_000)
       .toISOString()
       .slice(0, 10);
+    const rates = OPENAI_RATES[DEFAULT_MODEL]!;
     downloadReport(`chatforge-usage-${days}d-${todayIso}.csv`, {
       title: 'ChatForge Usage Report',
       meta: [
@@ -168,17 +199,26 @@ export function UsagePage() {
         ['Range', `Last ${days} days`],
         ['From', rangeStart],
         ['To', todayIso],
-        ['Pricing', `$${TOKEN_COST_PER_M_USD.toFixed(2)} per 1M tokens`],
+        [
+          'Pricing',
+          `${DEFAULT_MODEL}: $${rates.input.toFixed(2)}/M input · $${rates.output.toFixed(2)}/M output`,
+        ],
       ],
       sections: [
         {
           title: 'Daily Breakdown',
-          columns: ['Date', 'Messages', 'Tokens', 'Est. Cost (USD)'],
+          columns: ['Date', 'Messages', 'Input tokens', 'Output tokens', 'Total tokens', 'Est. Cost (USD)'],
           rows: sortedAsc.map((r) => [
             r.date.slice(0, 10),
             r.totalMessages,
+            r.inputTokens ?? 0,
+            r.outputTokens ?? 0,
             r.totalTokens,
-            estimateTokenCostUsd(r.totalTokens).toFixed(4),
+            calculateCost({
+              inputTokens: r.inputTokens ?? 0,
+              outputTokens: r.outputTokens ?? 0,
+              totalTokens: r.totalTokens,
+            }).toFixed(4),
           ]),
         },
       ],
@@ -287,19 +327,16 @@ export function UsagePage() {
         <section className="cf-card p-5">
           <div className="flex items-start justify-between mb-2 gap-3">
             <div>
-              <div className="flex items-center gap-2">
-                <span className="lbl">Tokens per day</span>
-                <PreviewBadge
-                  title="Totals are real. Input / output split is a 55 / 45 estimate — per-call split tracking lands in v1.1."
-                />
-              </div>
+              <div className="lbl">Tokens per day</div>
               <div className="text-[14.5px] font-medium mt-0.5">
                 Total tokens · {Math.min(30, tokenBars.length)} days
               </div>
-              <div className="text-[11px] text-fg-subtle mt-0.5 italic">
-                Totals are real; input / output split estimated at 55 / 45 ·
-                per-call split tracking in v1.1
-              </div>
+              {spansCutover && (
+                <div className="text-[11px] text-fg-subtle mt-0.5 italic">
+                  Token tracking improved 23 Apr 2026 — values before this date
+                  reflect output-length estimates only.
+                </div>
+              )}
             </div>
             <div className="flex items-center gap-3 text-[11.5px] text-fg-muted">
               <span className="flex items-center gap-1.5">
@@ -307,14 +344,14 @@ export function UsagePage() {
                   className="w-2.5 h-2.5 rounded-sm"
                   style={{ background: 'var(--fg)' }}
                 />
-                input (est.)
+                input
               </span>
               <span className="flex items-center gap-1.5">
                 <span
                   className="w-2.5 h-2.5 rounded-sm"
                   style={{ background: 'var(--accent)' }}
                 />
-                output (est.)
+                output
               </span>
             </div>
           </div>
@@ -403,9 +440,14 @@ export function UsagePage() {
                 </tr>
               ) : (
                 dailyRows.map((record) => {
-                  const input = Math.round(record.totalTokens * 0.55);
-                  const output = record.totalTokens - input;
-                  const cost = estimateTokenCostUsd(record.totalTokens);
+                  const input = record.inputTokens ?? 0;
+                  const output = record.outputTokens ?? 0;
+                  const cost = calculateCost({
+                    inputTokens: input,
+                    outputTokens: output,
+                    totalTokens: record.totalTokens,
+                  });
+                  const splitMissing = input + output === 0 && record.totalTokens > 0;
                   const vsAvgPct =
                     avgMessages > 0
                       ? Math.round(
@@ -427,10 +469,10 @@ export function UsagePage() {
                         {formatNumber(record.totalMessages)}
                       </td>
                       <td className="py-2.5 text-right mono tnum text-fg-muted">
-                        {formatNumber(input)}
+                        {splitMissing ? '—' : formatNumber(input)}
                       </td>
                       <td className="py-2.5 text-right mono tnum text-fg-muted">
-                        {formatNumber(output)}
+                        {splitMissing ? '—' : formatNumber(output)}
                       </td>
                       <td className="py-2.5 text-right mono tnum text-fg">
                         {formatUsd(cost, 4)}
