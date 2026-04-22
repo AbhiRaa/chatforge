@@ -1,8 +1,9 @@
 # Email + webhook white-label audit
 
-**TODOs:** [TODO-107](./REDESIGN-BRANCH-GAP-CLOSURE.md#todo-107--audit-email-templates-for-chatforge-brand-leaks) · [TODO-108](./REDESIGN-BRANCH-GAP-CLOSURE.md#todo-108--audit-webhook-payloads-for-chatforge-references)
+**TODOs:** [TODO-107](./REDESIGN-BRANCH-GAP-CLOSURE.md#todo-107--audit-email-templates-for-chatforge-brand-leaks) · [TODO-107b](./REDESIGN-BRANCH-GAP-CLOSURE.md#todo-107b--build-brevo-backed-outbound-email-pipeline) · [TODO-108](./REDESIGN-BRANCH-GAP-CLOSURE.md#todo-108--audit-webhook-payloads-for-chatforge-references)
 **Branch:** `dashboard-redesign-handoff`
 **Created:** 2026-04-21
+**TODO-107b shipped:** 2026-04-22 — audit context below preserved for history; outbound email pipeline landed per [TODO-107b post-shipping notes](#todo-107b-shipping-notes-2026-04-22) at the bottom of this doc.
 **Methodology:** `grep` every string/module that could touch an email or an outbound webhook in `packages/server/src/`, then trace each call site to (a) whether real dispatch happens today, (b) who the recipient is (end-user vs. tenant admin), (c) whether the outgoing bytes contain any ChatForge-branded string that a non-admin could see.
 
 > Per Ground Rule 2 (white-label is non-negotiable), any bytes an end user sees must be tenant-configured. Admin-facing surfaces (password reset for a tenant's own owner, dead-letter alert to the tenant's own owner) are allowed to stay ChatForge-branded because only a ChatForge customer admin ever reads them.
@@ -160,3 +161,63 @@ Per Scenario C (email) + D (webhook), the scope narrows to the webhook track plu
 5. This audit document itself (`docs/design/email-webhook-audit.md`).
 
 **Out of scope:** any change to the two existing Nodemailer sends, any Brevo code, HMAC signing, `EmailConfigSchema` / `resolveEmail` helpers (owned by TODO-107b), Settings-page Email section (owned by TODO-107b).
+
+---
+
+## TODO-107b shipping notes (2026-04-22)
+
+TODO-107b landed in 13 commits on `dashboard-redesign-handoff` and moves the email track out of Scenario C (partially implemented) into Scenario D (fully implemented + white-label clean).
+
+### What shipped
+
+- `packages/server/src/modules/email/` — new module:
+  - `providers/email-provider.ts` — vendor-agnostic `EmailProvider` interface.
+  - `providers/brevo-email-provider.ts` — Brevo transactional API (`https://api.brevo.com/v3/smtp/email`), 10s timeout, throws `BrevoApiError` with full response body on failure.
+  - `providers/smtp-email-provider.ts` — preserves the legacy Nodemailer behavior for BYO-SMTP dev setups (Mailpit, etc.).
+  - `providers/mock-email-provider.ts` — in-memory recorder for tests.
+  - `providers/log-only-email-provider.ts` — writes to pino when nothing is configured; matches the pre-TODO-107b `lib/email.ts` fallback.
+  - `email.module.ts` — `getEmailProvider()` singleton, resolution order: `test -> mock`, `BREVO_API_KEY -> brevo`, `SMTP_HOST+USER+PASS -> smtp`, else `log-only`.
+  - `resolve-email-config.ts` — `resolveEmailConfig(tenant, 'admin' | 'end-user')` splits ChatForge-branded admin emails from tenant-branded end-user emails (Rule 2).
+  - `templates/` — typed template objects for `password-reset`, `webhook-dead-letter`, `team-invite`, `workspace-deletion-scheduled`.
+
+- `tenant.schema.ts` gains `EmailConfigSchema` with `senderName`, `replyTo`, `brandColor`, `footerText`. `TenantService.update` validates it. The field gate in `tenant.controller.ts#assertMemberUpdate` leaves `config.email` out of the member allowlist, so only owner/admin can edit.
+
+- Callers migrated to the new provider interface:
+  - `auth.service.ts#requestPasswordReset` — password reset now uses `passwordResetTemplate` + admin-kind sender. Email failure is caught silently so "reset flow exists" never leaks user existence to probing attackers.
+  - `webhook-alerting.ts#webhookDeadAlertHandler` — dead-letter alert uses `webhookDeadLetterTemplate` + admin-kind sender. Full swallow-all-errors contract preserved.
+  - `tenant.service.ts#sendDeletionEmail` — workspace-deletion notice uses `workspaceDeletionScheduledTemplate` + admin-kind sender.
+  - **`members.service.ts#sendInviteEmail`** — team invite now uses `teamInviteTemplate` + **end-user-kind** sender. TODO-202 is now fully wired end-to-end: invite row persists, email dispatches via Brevo, invitee receives a tenant-branded message with the accept-invite link.
+
+- `packages/server/src/lib/email.ts` — deleted. All callers are on the new provider module.
+
+- New admin endpoints:
+  - `GET /api/admin/email/status` — returns the selected provider + whether BREVO_API_KEY/SMTP are configured. No secrets.
+  - `POST /api/admin/email/test` — dispatches a password-reset-flavoured test email to the acting admin's own inbox through the real provider, returns `{ provider, messageId, to }`.
+
+- Dashboard `SettingsPage` has a new "Email" card:
+  - Shows the resolved provider via the status chip.
+  - Honest-disabled Callout when neither BREVO_API_KEY nor SMTP is configured.
+  - Admin+ fields: sender name, reply-to, readonly sending address (`<slug>@<EMAIL_DOMAIN>`).
+  - "Send test email" button hits `/admin/email/test`.
+
+- `.env.example` documents `BREVO_API_KEY`, `EMAIL_FROM_ADDRESS`, `EMAIL_DOMAIN`, and the SMTP fallback.
+
+### Rule coverage
+
+- **Rule 1 (backend is truth):** `EmailConfigSchema` is the authority. Dashboard does loose client-side checks; server Zod is the gate.
+- **Rule 2 (white-label):** team invite `from` is `<slug>@mail.chatforge.dev` with `tenant.name` as the display name; subject is `You've been invited to {tenant}` (no ChatForge string). Admin emails (password reset, dead-letter, deletion) stay ChatForge-branded because the recipient is always a tenant admin.
+- **Rule 4 (only new backend when needed):** `EmailConfigSchema` + `resolveEmailConfig` + provider factory are all genuinely new. The two admin `/email/*` endpoints piggyback on the existing admin router; no new module or service.
+- **Rule 5 (verify before commit):** per-commit `pnpm test` + `pnpm typecheck` + `pnpm build` green.
+
+### Out of scope (logged as future TODOs)
+
+- `TODO-107c` — Brevo inbound webhooks for bounce / spam / delivery notifications. Valuable but orthogonal to outbound; adds a webhook ingest endpoint + Prisma `EmailDeliveryEvent` model. Not wired yet.
+- Email sending queue. Brevo free tier is 300/day and current volume is low; synchronous dispatch is fine. A queue lands if we start seeing rate-limit failures or need to retry in the background.
+- Per-tenant Brevo sub-accounts with tenant-controlled sender domains. Would need credential encryption at rest (TODO-301 groundwork already exists for WooCommerce). Not on the critical path.
+- Future end-user templates (lead confirmation, OOS back-in-stock) will be added when the features that send them land — the template system is ready; no speculative scaffolding shipped.
+
+### Unblocked
+
+- **TODO-202** — team invites now actually deliver email. No longer a dead-code UI; admins can invite teammates and they receive a working accept-invite link.
+- **TODO-204** (async conversation export) can land — when it delivers the download link via `sendEmail`, it'll use the new `EmailProvider` with its own template.
+- **TODO-404** (human reply composer) can land — when it sends replies through email, it plugs into the same pipeline.
