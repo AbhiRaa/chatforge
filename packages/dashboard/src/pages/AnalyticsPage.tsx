@@ -18,6 +18,8 @@ import {
   KpiCell,
   SegmentedControl,
   ProgressBar,
+  PreviewBadge,
+  PreviewNote,
 } from '../components/ui/index.js';
 import { ExportConversationsModal } from '../components/modals/ExportConversationsModal.js';
 import { formatNumber, formatCompactNumber } from '../lib/format.js';
@@ -228,21 +230,17 @@ export function AnalyticsPage() {
           />
           <KpiCell
             kicker="Avg session"
-            value={formatDuration(avgSessionSec)}
-            sub={
-              <span className="mono text-[11px] text-fg-subtle">
-                tracking lands in v1.1
-              </span>
+            value={
+              <span className="opacity-60">{formatDuration(avgSessionSec)}</span>
             }
+            trend={<PreviewBadge />}
+            sub={<PreviewNote />}
           />
           <KpiCell
             kicker="Deflection rate"
-            value={`${deflectionRate}%`}
-            sub={
-              <span className="mono text-[11px] text-fg-subtle">
-                tracking lands in v1.1
-              </span>
-            }
+            value={<span className="opacity-60">{`${deflectionRate}%`}</span>}
+            trend={<PreviewBadge />}
+            sub={<PreviewNote />}
           />
         </section>
 
@@ -358,17 +356,31 @@ export function AnalyticsPage() {
         {/* Conversion funnel + answer quality */}
         <section className="grid grid-cols-12 gap-6">
           <div className="col-span-12 lg:col-span-6 cf-card p-5">
-            <div className="lbl mb-3">Conversion funnel</div>
-            <ConversionFunnel totalChats={totalChats} />
+            <div className="flex items-center justify-between mb-1">
+              <span className="lbl">Conversion funnel</span>
+              <PreviewBadge />
+            </div>
+            <div className="mb-3">
+              <PreviewNote />
+            </div>
+            <div className="opacity-70">
+              <ConversionFunnel totalChats={totalChats} />
+            </div>
           </div>
           <div className="col-span-12 lg:col-span-6 cf-card p-5">
-            <div className="lbl mb-3">Answer quality</div>
-            <div className="grid grid-cols-3 gap-3">
+            <div className="flex items-center justify-between mb-1">
+              <span className="lbl">Answer quality</span>
+              <PreviewBadge />
+            </div>
+            <div className="mb-3">
+              <PreviewNote />
+            </div>
+            <div className="grid grid-cols-3 gap-3 opacity-70">
               <QualityTile value="82%" label="high confidence" color="success" />
               <QualityTile value="14%" label="low confidence" color="warning" />
               <QualityTile value="4%" label="escalated" color="danger" />
             </div>
-            <div className="mt-4">
+            <div className="mt-4 opacity-70">
               <div className="lbl mb-1">Feedback</div>
               <div className="flex items-end gap-3">
                 <div className="flex-1">

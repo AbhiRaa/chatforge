@@ -10,6 +10,8 @@ import {
   ProgressBar,
   SegmentedControl,
   useToast,
+  PreviewBadge,
+  PreviewNote,
 } from '../components/ui/index.js';
 import { UpgradePlanModal } from '../components/modals/UpgradePlanModal.js';
 import {
@@ -263,25 +265,40 @@ export function UsagePage() {
             value={formatCompactNumber(totalTokens)}
             sub={`${formatNumber(totalTokens)} total`}
           />
-          <KpiCell kicker="Storage" value="3.2 GB" sub="across tenant blob" />
+          <KpiCell
+            kicker="Storage"
+            value={<span className="opacity-60">3.2 GB</span>}
+            trend={<PreviewBadge />}
+            sub={<PreviewNote />}
+          />
           <KpiCell
             kicker="API calls"
-            value={formatCompactNumber(Math.round(totalMessages * 3.05))}
-            sub="≈ 3 calls per message"
+            value={
+              <span className="opacity-60">
+                {formatCompactNumber(Math.round(totalMessages * 3.05))}
+              </span>
+            }
+            trend={<PreviewBadge />}
+            sub={<PreviewNote />}
           />
         </section>
 
         {/* Tokens per day chart */}
         <section className="cf-card p-5">
-          <div className="flex items-start justify-between mb-2">
+          <div className="flex items-start justify-between mb-2 gap-3">
             <div>
-              <div className="lbl">Tokens per day</div>
+              <div className="flex items-center gap-2">
+                <span className="lbl">Tokens per day</span>
+                <PreviewBadge
+                  title="Totals are real. Input / output split is a 55 / 45 estimate — per-call split tracking lands in v1.1."
+                />
+              </div>
               <div className="text-[14.5px] font-medium mt-0.5">
                 Total tokens · {Math.min(30, tokenBars.length)} days
               </div>
-              <div className="text-[11px] text-fg-subtle mt-0.5">
-                Input / output split estimated at 55 / 45 · per-call split
-                tracking lands in v1.1
+              <div className="text-[11px] text-fg-subtle mt-0.5 italic">
+                Totals are real; input / output split estimated at 55 / 45 ·
+                per-call split tracking in v1.1
               </div>
             </div>
             <div className="flex items-center gap-3 text-[11.5px] text-fg-muted">
