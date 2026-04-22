@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import {
   requireAuth,
+  requireAdminOrAbove,
   requireMemberOrAbove,
   requireViewerOrAbove,
   requireActiveTenant,
@@ -96,6 +97,17 @@ export function createAdminRouter(): Router {
 
   router.get('/lead-mismatches', (req, res, next) => {
     controller.getLeadMismatches(req, res).catch(next);
+  });
+
+  // Email delivery surface for the Settings page. GET status is viewer-safe
+  // (no secrets returned — just provider selection), POST test-send is
+  // admin+ because it actually dispatches mail through Brevo.
+  router.get('/email/status', (req, res, next) => {
+    controller.getEmailStatus(req, res).catch(next);
+  });
+
+  router.post('/email/test', requireAdminOrAbove, (req, res, next) => {
+    controller.sendTestEmail(req, res).catch(next);
   });
 
   return router;

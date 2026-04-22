@@ -1,13 +1,22 @@
 import type { Request, Response } from 'express';
+import pino from 'pino';
 import { z } from 'zod';
 import { HTTP_STATUS } from '@chatforge/core';
+import { getDatabase } from '../../config/database.js';
+import { parseEnv } from '../../config/env.js';
+import { AppError } from '../../lib/errors.js';
 import { getAuthUser } from '../../lib/request-context.js';
+import { getEmailProvider } from '../email/email.module.js';
+import { resolveEmailConfig } from '../email/resolve-email-config.js';
+import { passwordResetTemplate } from '../email/templates/index.js';
 import { AdminService } from './admin.service.js';
 import { WidgetConfigSchema } from '../tenant/tenant.schema.js';
 import {
   IngestDocumentSchema,
   UpdateDocumentSchema,
 } from '../knowledge/knowledge.schema.js';
+
+const emailLogger = pino({ name: 'admin-email' });
 
 const ListConversationsQuerySchema = z.object({
   page: z.coerce.number().int().min(1).default(1),
@@ -232,5 +241,76 @@ export class AdminController {
       ...(parsed.since ? { since: parsed.since } : {}),
     });
     res.status(HTTP_STATUS.OK).json(result);
+  }
+
+  /**
+   * Surface the resolved email delivery state so the dashboard Settings page
+   * can show "Configured via Brevo" / "Log-only in dev" banners. No secrets
+   * are returned — only the provider name + whether BREVO_API_KEY is set.
+   */
+  async getEmailStatus(_req: Request, res: Response): Promise<void> {
+    const env = parseEnv();
+    const provider = getEmailProvider();
+    res.status(HTTP_STATUS.OK).json({
+      provider: provider.name,
+      brevoConfigured: Boolean(env.BREVO_API_KEY),
+      smtpConfigured: Boolean(env.SMTP_HOST && env.SMTP_USER && env.SMTP_PASS),
+      fromAddress: env.EMAIL_FROM_ADDRESS,
+      emailDomain: env.EMAIL_DOMAIN,
+    });
+  }
+
+  /**
+   * Send a password-reset-style test email to the acting admin's own address.
+   * Verifies end-to-end delivery through the resolved provider. Rate-limited
+   * by the global admin rate limiter; no extra throttle here.
+   */
+  async sendTestEmail(req: Request, res: Response): Promise<void> {
+    const authUser = getAuthUser(req);
+    const db = getDatabase();
+
+    const [tenant, user] = await Promise.all([
+      db.tenant.findUnique({ where: { id: authUser.tenantId } }),
+      db.user.findUnique({ where: { id: authUser.userId } }),
+    ]);
+    if (!tenant) throw new AppError('Tenant not found', 404, 'TENANT_NOT_FOUND');
+    if (!user) throw new AppError('User not found', 404, 'USER_NOT_FOUND');
+
+    const vars = {
+      userName: user.name,
+      // Synthetic link — this is a test send, not a real reset token.
+      resetLink: `${parseEnv().API_BASE_URL}/reset-password?token=TEST-ONLY`,
+    };
+    const sender = resolveEmailConfig(tenant, 'admin');
+
+    try {
+      const result = await getEmailProvider().send({
+        to: { email: user.email, name: user.name },
+        from: sender.from,
+        subject: `[Test] ${passwordResetTemplate.subject(vars)}`,
+        text: `This is a test email from the ChatForge Settings page.\n\n${passwordResetTemplate.text(vars)}`,
+        html: `<p><em>This is a test email from the ChatForge Settings page.</em></p>\n${passwordResetTemplate.html(vars)}`,
+        tags: ['test-email'],
+      });
+      emailLogger.info(
+        { userId: user.id, tenantId: tenant.id, provider: result.provider },
+        'admin.email.test.dispatched',
+      );
+      res.status(HTTP_STATUS.OK).json({
+        ok: true,
+        provider: result.provider,
+        messageId: result.messageId,
+        to: user.email,
+      });
+    } catch (err) {
+      emailLogger.error({ err, userId: user.id, tenantId: tenant.id }, 'admin.email.test.failed');
+      const message =
+        err instanceof Error ? err.message : 'Test email delivery failed';
+      throw new AppError(
+        `Test email failed: ${message}`,
+        502,
+        'EMAIL_TEST_SEND_FAILED',
+      );
+    }
   }
 }
