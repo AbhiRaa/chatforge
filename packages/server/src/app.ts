@@ -32,6 +32,10 @@ import {
   startTenantPurgeWorker,
   scheduleTenantPurge,
 } from './modules/tenant/tenant-purge.worker.js';
+import {
+  startKnowledgeHitPurgeWorker,
+  scheduleKnowledgeHitPurge,
+} from './modules/knowledge/knowledge-hit-purge.worker.js';
 
 export function createApp(): { app: Express; logger: pino.Logger; env: Env } {
   const env = parseEnv();
@@ -135,6 +139,11 @@ const server = app.listen(env.PORT, () => {
     startTenantPurgeWorker();
     scheduleTenantPurge().catch((err) => {
       logger.error({ error: err }, 'Failed to schedule tenant purge job');
+    });
+
+    startKnowledgeHitPurgeWorker();
+    scheduleKnowledgeHitPurge().catch((err) => {
+      logger.error({ error: err }, 'Failed to schedule knowledge-hit purge job');
     });
   }
 });

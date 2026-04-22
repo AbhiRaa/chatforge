@@ -9,6 +9,7 @@ export const QUEUE_NAMES = {
   WEBHOOK: 'webhook',
   LEAD_DECAY: 'lead-decay',
   TENANT_PURGE: 'tenant-purge',
+  KNOWLEDGE_HIT_PURGE: 'knowledge-hit-purge',
 } as const;
 
 let connection: { host: string; port: number } | undefined;
