@@ -17,13 +17,25 @@ import {
 
 type IconComponent = ComponentType<{ size?: number; className?: string }>;
 
+/**
+ * Which live counter drives this nav item's badge. The Sidebar component
+ * reads the resolved value from its data hooks and formats it — config
+ * stays pure, so nav-config.ts never has to import react-query.
+ */
+export type NavBadgeSource =
+  | 'conversationsTotal'
+  | 'leadsToday'
+  | 'leadReviewQueue';
+
 export interface NavItem {
   id: string;
   label: string;
   to: string;
   icon: IconComponent;
-  meta?: string;
-  metaAccent?: string;
+  /** Live counter source; Sidebar wires this to the real backend value. */
+  badgeSource?: NavBadgeSource;
+  /** Whether the badge should use the accent (callout) tint vs subtle. */
+  badgeAccent?: boolean;
 }
 
 export interface NavSection {
@@ -38,9 +50,28 @@ export const NAV_SECTIONS: NavSection[] = [
     label: 'Operate',
     items: [
       { id: 'overview', label: 'Overview', to: '/', icon: LayoutDashboard },
-      { id: 'conversations', label: 'Conversations', to: '/conversations', icon: MessageSquare, meta: '1.2k' },
-      { id: 'leads', label: 'Leads', to: '/leads', icon: Users, metaAccent: '38 new' },
-      { id: 'leadReview', label: 'Lead Review', to: '/leads/review', icon: ShieldAlert, meta: '7' },
+      {
+        id: 'conversations',
+        label: 'Conversations',
+        to: '/conversations',
+        icon: MessageSquare,
+        badgeSource: 'conversationsTotal',
+      },
+      {
+        id: 'leads',
+        label: 'Leads',
+        to: '/leads',
+        icon: Users,
+        badgeSource: 'leadsToday',
+        badgeAccent: true,
+      },
+      {
+        id: 'leadReview',
+        label: 'Lead Review',
+        to: '/leads/review',
+        icon: ShieldAlert,
+        badgeSource: 'leadReviewQueue',
+      },
     ],
   },
   {

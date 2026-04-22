@@ -1,13 +1,17 @@
 import { useEffect, useState } from 'react';
 import { NavLink, Outlet, useLocation } from 'react-router-dom';
+import { useQuery } from '@tanstack/react-query';
 import { X } from 'lucide-react';
+import { api } from '../../api/client.js';
+import { useAuth } from '../../hooks/use-auth.js';
+import { formatCompactNumber } from '../../lib/format.js';
 import { FlameMark } from '../ui/FlameMark.js';
 import { Sidebar } from './Sidebar.js';
 import { TopBar } from './TopBar.js';
 import { CommandPalette } from './CommandPalette.js';
 import { CommandPaletteProvider } from './command-palette-context.js';
 import { DeletionBanner } from './DeletionBanner.js';
-import { NAV_SECTIONS } from './nav-config.js';
+import { NAV_SECTIONS, type NavBadgeSource } from './nav-config.js';
 
 export function AppShell() {
   return (
@@ -17,13 +21,82 @@ export function AppShell() {
   );
 }
 
+interface TenantInfo {
+  id: string;
+  slug: string;
+}
+
+interface DashboardMetrics {
+  totalConversations: number;
+  leadsToday: number;
+}
+
+interface LeadReviewQueue {
+  total: number;
+}
+
+function resolveMobileBadge(
+  source: NavBadgeSource,
+  metrics: DashboardMetrics | undefined,
+  reviewQueue: LeadReviewQueue | undefined,
+): string | null {
+  switch (source) {
+    case 'conversationsTotal': {
+      const n = metrics?.totalConversations ?? 0;
+      return n > 0 ? formatCompactNumber(n) : null;
+    }
+    case 'leadsToday': {
+      const n = metrics?.leadsToday ?? 0;
+      return n > 0 ? `${n} new` : null;
+    }
+    case 'leadReviewQueue': {
+      const n = reviewQueue?.total ?? 0;
+      return n > 0 ? String(n) : null;
+    }
+  }
+}
+
+function resolveEnvLabel(): string {
+  const mode = import.meta.env.MODE;
+  return mode === 'production' ? 'production' : 'development';
+}
+
 function AppShellInner() {
   const [mobileOpen, setMobileOpen] = useState(false);
   const location = useLocation();
+  const { user } = useAuth();
+  const tenantId = user?.tenantId;
+
+  // Mobile drawer reuses the same queries as the desktop Sidebar so
+  // react-query serves them from cache; no extra network.
+  const { data: tenant } = useQuery<TenantInfo>({
+    queryKey: ['sidebar-tenant', tenantId],
+    queryFn: () => api.get(`/tenants/${tenantId}`).then((r) => r.data),
+    enabled: !!tenantId && mobileOpen,
+    staleTime: 5 * 60_000,
+  });
+
+  const { data: metrics } = useQuery<DashboardMetrics>({
+    queryKey: ['sidebar-dashboard-metrics'],
+    queryFn: () => api.get('/admin/dashboard').then((r) => r.data),
+    enabled: !!tenantId && mobileOpen,
+  });
+
+  const { data: reviewQueue } = useQuery<LeadReviewQueue>({
+    queryKey: ['sidebar-review-queue'],
+    queryFn: () =>
+      api
+        .get('/admin/leads/review', { params: { limit: 1 } })
+        .then((r) => r.data),
+    enabled: !!tenantId && mobileOpen,
+  });
 
   useEffect(() => {
     setMobileOpen(false);
   }, [location.pathname]);
+
+  const tenantSlug = tenant?.slug ?? '…';
+  const envLabel = resolveEnvLabel();
 
   return (
     <div className="flex h-screen bg-bg text-fg">
@@ -43,7 +116,7 @@ function AppShellInner() {
               <div className="leading-none flex-1 min-w-0">
                 <div className="text-[15px] font-semibold tracking-tight truncate">ChatForge</div>
                 <div className="text-[10.5px] mono uppercase tracking-wider text-fg-subtle mt-0.5 truncate">
-                  acme · production
+                  {tenantSlug} · {envLabel}
                 </div>
               </div>
               <button
@@ -64,6 +137,13 @@ function AppShellInner() {
                   <div className="space-y-0.5">
                     {section.items.map((item) => {
                       const Icon = item.icon;
+                      const badge = item.badgeSource
+                        ? resolveMobileBadge(
+                            item.badgeSource,
+                            metrics,
+                            reviewQueue,
+                          )
+                        : null;
                       return (
                         <NavLink
                           key={item.id}
@@ -75,12 +155,16 @@ function AppShellInner() {
                         >
                           <Icon size={15} />
                           <span className="flex-1">{item.label}</span>
-                          {item.metaAccent ? (
-                            <span className="inline-flex items-center gap-1 text-[10.5px] mono text-accent-ink bg-accent-weak rounded px-1.5 py-0.5">
-                              {item.metaAccent}
-                            </span>
-                          ) : item.meta ? (
-                            <span className="text-[10.5px] mono text-fg-subtle">{item.meta}</span>
+                          {badge ? (
+                            item.badgeAccent ? (
+                              <span className="inline-flex items-center gap-1 text-[10.5px] mono text-accent-ink bg-accent-weak rounded px-1.5 py-0.5">
+                                {badge}
+                              </span>
+                            ) : (
+                              <span className="text-[10.5px] mono text-fg-subtle">
+                                {badge}
+                              </span>
+                            )
                           ) : null}
                         </NavLink>
                       );
