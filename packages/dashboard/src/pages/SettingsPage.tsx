@@ -9,6 +9,7 @@ import { ChangePasswordModal } from '../components/modals/ChangePasswordModal.js
 import { DeleteWorkspaceModal } from '../components/modals/DeleteWorkspaceModal.js';
 import { InviteTeammateModal, type InvitePayload } from '../components/modals/InviteTeammateModal.js';
 import { BotScheduleSection } from '../components/settings/BotScheduleSection.js';
+import { EmailSection } from '../components/settings/EmailSection.js';
 import { MembersSection } from '../components/settings/MembersSection.js';
 import { canManageTeam } from '../lib/role-helpers.js';
 import {
@@ -34,6 +35,7 @@ const NAV_ITEMS = [
   { id: 'account', label: 'Account' },
   { id: 'members', label: 'Members' },
   { id: 'bot-schedule', label: 'Bot schedule' },
+  { id: 'email', label: 'Email' },
   { id: 'password', label: 'Password' },
   { id: 'danger', label: 'Danger zone' },
 ] as const;
@@ -383,6 +385,13 @@ export function SettingsPage() {
 
           {/* Bot schedule */}
           <BotScheduleSection />
+
+          {/* Email */}
+          <EmailSection
+            tenantId={user?.tenantId ?? ''}
+            tenantSlug={tenant?.slug ?? ''}
+            tenantConfig={tenant?.config ?? {}}
+          />
 
           {/* Password */}
           <section id="settings-password" className="cf-card p-6">
