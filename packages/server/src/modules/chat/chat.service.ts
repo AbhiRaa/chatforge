@@ -4,7 +4,7 @@ import { generateId } from '@chatforge/core';
 import { getDatabase } from '../../config/database.js';
 import { parseEnv } from '../../config/env.js';
 import { AppError } from '../../lib/errors.js';
-import { createLLMProvider, type LLMProvider, type LLMMessage } from '../../lib/index.js';
+import { createLLMProvider, type LLMProvider, type LLMMessage, type LLMUsage } from '../../lib/index.js';
 import { KnowledgeService, type BuildContextResult } from '../knowledge/knowledge.service.js';
 import {
   OrderTrackingService,
@@ -855,7 +855,12 @@ export class ChatService {
       { role: 'user' as const, content: input.message },
     ];
 
-    const assistantContent = await this.llmProvider.chat(messages);
+    let capturedUsage: LLMUsage | undefined;
+    const assistantContent = await this.llmProvider.chat(messages, {
+      onUsage: (usage) => {
+        capturedUsage = usage;
+      },
+    });
 
     const assistantMessage = await db.chatMessage.create({
       data: {
@@ -873,6 +878,15 @@ export class ChatService {
         },
       },
     });
+
+    this.usageService
+      .trackMessage(tenantId, {
+        input: capturedUsage?.input ?? 0,
+        output: capturedUsage?.output ?? 0,
+      })
+      .catch((err: unknown) => {
+        logger.error({ err, tenantId }, 'Failed to track usage');
+      });
 
     return {
       conversation,
@@ -1061,7 +1075,12 @@ export class ChatService {
       { role: 'user' as const, content: input.message },
     ];
 
-    const llmStream = this.llmProvider.chatStream(messages);
+    let capturedUsage: LLMUsage | undefined;
+    const llmStream = this.llmProvider.chatStream(messages, {
+      onUsage: (usage) => {
+        capturedUsage = usage;
+      },
+    });
     const conversationId = conversation.id;
     const resolvedHandoff = resolveHandoff(tenantConfig);
     const currentFailedAttempts = failedAttempts;
@@ -1116,16 +1135,19 @@ export class ChatService {
         logger.error({ err, conversationId, tenantId }, 'Failed to persist assistant message');
       }
 
-      // Track usage (fire-and-forget).
-      // Commit 3 will replace this heuristic with real prompt/completion
-      // tokens from the LLM provider's onUsage callback. Until then,
-      // keep the same observable totalTokens by routing the old estimate
-      // through the `output` field.
-      const tokenEstimate = Math.ceil(fullContent.length / 4);
+      // Track usage (fire-and-forget). Real input/output tokens come from
+      // the provider's onUsage callback (OpenAI stream_options.include_usage;
+      // Anthropic message_start + message_delta events). Falls back to 0/0
+      // if usage never arrived so chat never breaks on observability.
+      const inputTokens = capturedUsage?.input ?? 0;
+      const outputTokens = capturedUsage?.output ?? 0;
+      if (!capturedUsage) {
+        logger.warn({ tenantId, conversationId }, 'LLM usage metadata missing; recording 0/0');
+      }
       usageService
-        .trackMessage(tenantId, { input: 0, output: tokenEstimate })
+        .trackMessage(tenantId, { input: inputTokens, output: outputTokens })
         .catch((err: unknown) => {
-          logger.error({ err, tenantId, tokenEstimate }, 'Failed to track usage');
+          logger.error({ err, tenantId, inputTokens, outputTokens }, 'Failed to track usage');
         });
 
       // --- Uncertainty handoff (synchronous, user-facing) ---
