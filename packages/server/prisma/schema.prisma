@@ -431,6 +431,7 @@ model TenantUsage {
   inputTokens   Int      @default(0) @map("input_tokens")
   outputTokens  Int      @default(0) @map("output_tokens")
   totalStorage  Int      @default(0) @map("total_storage")
+  apiCalls      Int      @default(0) @map("api_calls")
   createdAt     DateTime @default(now()) @map("created_at")
 
   tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)

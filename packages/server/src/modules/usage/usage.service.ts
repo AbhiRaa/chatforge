@@ -29,9 +29,22 @@ export class UsageService {
     await redis.expire(key, REDIS_KEY_TTL_SECONDS);
   }
 
+  async trackApiCall(tenantId: string): Promise<void> {
+    const redis = getRedis();
+    const key = todayKey(tenantId);
+    await redis.hincrby(key, 'apiCalls', 1);
+    await redis.expire(key, REDIS_KEY_TTL_SECONDS);
+  }
+
   async getRealtimeUsage(
     tenantId: string,
-  ): Promise<{ messages: number; tokens: number; inputTokens: number; outputTokens: number }> {
+  ): Promise<{
+    messages: number;
+    tokens: number;
+    inputTokens: number;
+    outputTokens: number;
+    apiCalls: number;
+  }> {
     const redis = getRedis();
     const key = todayKey(tenantId);
     const data = await redis.hgetall(key);
@@ -41,6 +54,7 @@ export class UsageService {
       tokens: parseInt(data['tokens'] ?? '0', 10),
       inputTokens: parseInt(data['inputTokens'] ?? '0', 10),
       outputTokens: parseInt(data['outputTokens'] ?? '0', 10),
+      apiCalls: parseInt(data['apiCalls'] ?? '0', 10),
     };
   }
 
@@ -75,7 +89,8 @@ export class UsageService {
       const tokens = parseInt(hash['tokens'] ?? '0', 10);
       const inputTokens = parseInt(hash['inputTokens'] ?? '0', 10);
       const outputTokens = parseInt(hash['outputTokens'] ?? '0', 10);
-      if (messages === 0 && tokens === 0) return;
+      const apiCalls = parseInt(hash['apiCalls'] ?? '0', 10);
+      if (messages === 0 && tokens === 0 && apiCalls === 0) return;
 
       // Parse tenant ID and date from key: usage:{tenantId}:{YYYY-MM-DD}
       const parts = key.split(':');
@@ -93,12 +108,14 @@ export class UsageService {
           totalTokens: tokens,
           inputTokens,
           outputTokens,
+          apiCalls,
         },
         update: {
           totalMessages: { increment: messages },
           totalTokens: { increment: tokens },
           inputTokens: { increment: inputTokens },
           outputTokens: { increment: outputTokens },
+          apiCalls: { increment: apiCalls },
         },
       });
     });
