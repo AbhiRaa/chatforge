@@ -289,15 +289,40 @@ const AVAILABLE_INTEGRATIONS: AvailableIntegration[] = [
   },
 ];
 
-/** Deterministic 48-cell heatmap for 24h webhook deliveries. Placeholder until backend surfaces real data. */
-const HEATMAP_CELLS = Array.from({ length: 48 }, (_, i) => {
-  const isFail = [3, 22, 39].includes(i);
-  const isPartial = [7, 31].includes(i);
-  if (isFail) return 'fail' as const;
-  if (isPartial) return 'partial' as const;
-  if (i < 4) return 'none' as const;
-  return 'success' as const;
-});
+interface WebhookHeatmapBucket {
+  hourStart: string;
+  delivered: number;
+  failed: number;
+  dead: number;
+  queued: number;
+}
+
+interface WebhookHeatmapData {
+  bucketSize: 'hour';
+  windowHours: number;
+  generatedAt: string;
+  buckets: WebhookHeatmapBucket[];
+  totals: { delivered: number; failed: number; dead: number; queued: number };
+}
+
+type HeatmapCellKind = 'success' | 'partial' | 'fail' | 'none';
+
+function classifyBucket(bucket: WebhookHeatmapBucket): HeatmapCellKind {
+  const total =
+    bucket.delivered + bucket.failed + bucket.dead + bucket.queued;
+  if (total === 0) return 'none';
+  const hasHardFailure = bucket.dead > 0;
+  const hasRetrying = bucket.failed > 0 || bucket.queued > 0;
+  if (hasHardFailure && bucket.delivered === 0) return 'fail';
+  if (hasHardFailure || hasRetrying) return 'partial';
+  return 'success';
+}
+
+function formatHourLabel(iso: string): string {
+  const d = new Date(iso);
+  const hh = d.getHours().toString().padStart(2, '0');
+  return `${hh}:00`;
+}
 
 export function IntegrationsPage() {
   const queryClient = useQueryClient();
@@ -322,6 +347,16 @@ export function IntegrationsPage() {
   });
 
   const jobStatus = useTenantJobStatus(user?.tenantId);
+
+  const { data: webhookHeatmap } = useQuery<WebhookHeatmapData>({
+    queryKey: ['webhook-deliveries', 24],
+    queryFn: () =>
+      api
+        .get('/admin/integrations/webhook-deliveries', { params: { hours: 24 } })
+        .then((r) => r.data),
+    refetchInterval: 60_000,
+    refetchOnWindowFocus: true,
+  });
 
   const [wooForm, setWooForm] = useState<WooForm>(EMPTY_FORM);
   const [showDisconnect, setShowDisconnect] = useState(false);
@@ -978,39 +1013,7 @@ export function IntegrationsPage() {
         </section>
 
         {/* Webhook deliveries heatmap */}
-        <section className="cf-card p-5">
-          <div className="flex items-center justify-between mb-3">
-            <div>
-              <div className="lbl">Webhook deliveries · last 24h</div>
-              <div className="text-[14px] font-medium mt-0.5">98.4% success</div>
-            </div>
-            <span className="text-[11.5px] mono text-fg-subtle">48 windows · 30m each</span>
-          </div>
-          <div
-            className="gap-1"
-            style={{
-              display: 'grid',
-              gridTemplateColumns: 'repeat(24, minmax(0, 1fr))',
-            }}
-          >
-            {HEATMAP_CELLS.map((kind, i) => (
-              <span
-                key={i}
-                className="h-5 rounded-sm w-full"
-                title={`${Math.floor(i / 2)
-                  .toString()
-                  .padStart(2, '0')}:${i % 2 === 0 ? '00' : '30'} · ${kind}`}
-                style={{ background: heatmapColor(kind) }}
-              />
-            ))}
-          </div>
-          <div className="mt-3 flex items-center gap-4 text-[11.5px] text-fg-subtle">
-            <LegendSwatch color={heatmapColor('success')} label="success" />
-            <LegendSwatch color={heatmapColor('partial')} label="partial" />
-            <LegendSwatch color={heatmapColor('fail')} label="fail" />
-            <LegendSwatch color={heatmapColor('none')} label="no activity" />
-          </div>
-        </section>
+        <WebhookHeatmapCard data={webhookHeatmap} />
       </div>
 
       <ConnectIntegrationModal
@@ -1056,6 +1059,82 @@ function heatmapColor(kind: 'success' | 'partial' | 'fail' | 'none'): string {
     default:
       return 'var(--bg-sunken)';
   }
+}
+
+function WebhookHeatmapCard({ data }: { data: WebhookHeatmapData | undefined }) {
+  const totals = data?.totals ?? { delivered: 0, failed: 0, dead: 0, queued: 0 };
+  const attempts =
+    totals.delivered + totals.failed + totals.dead + totals.queued;
+  const successPct = attempts > 0
+    ? Math.round((totals.delivered / attempts) * 1000) / 10
+    : null;
+
+  const columnCount = data?.buckets.length ?? 24;
+
+  return (
+    <section className="cf-card p-5">
+      <div className="flex items-center justify-between mb-3">
+        <div>
+          <div className="lbl">Webhook deliveries · last 24h</div>
+          <div className="text-[14px] font-medium mt-0.5">
+            {attempts === 0
+              ? 'no deliveries yet'
+              : successPct !== null
+                ? `${successPct.toFixed(1)}% delivered · ${attempts.toLocaleString()} attempt${attempts === 1 ? '' : 's'}`
+                : 'no deliveries yet'}
+          </div>
+        </div>
+        <span className="text-[11.5px] mono text-fg-subtle">
+          {columnCount} windows · 1h each
+        </span>
+      </div>
+      <div
+        className="gap-1"
+        style={{
+          display: 'grid',
+          gridTemplateColumns: `repeat(${columnCount}, minmax(0, 1fr))`,
+        }}
+      >
+        {(data?.buckets ?? Array.from({ length: 24 }, () => null)).map(
+          (bucket, i) => {
+            if (!bucket) {
+              return (
+                <span
+                  key={i}
+                  className="h-5 rounded-sm w-full"
+                  style={{ background: heatmapColor('none') }}
+                />
+              );
+            }
+            const kind = classifyBucket(bucket);
+            const total =
+              bucket.delivered + bucket.failed + bucket.dead + bucket.queued;
+            const tooltipParts = [
+              `${formatHourLabel(bucket.hourStart)} · ${total} attempt${total === 1 ? '' : 's'}`,
+            ];
+            if (bucket.delivered > 0) tooltipParts.push(`${bucket.delivered} delivered`);
+            if (bucket.failed > 0) tooltipParts.push(`${bucket.failed} retrying`);
+            if (bucket.dead > 0) tooltipParts.push(`${bucket.dead} dead`);
+            if (bucket.queued > 0) tooltipParts.push(`${bucket.queued} queued`);
+            return (
+              <span
+                key={bucket.hourStart}
+                className="h-5 rounded-sm w-full"
+                title={tooltipParts.join(' · ')}
+                style={{ background: heatmapColor(kind) }}
+              />
+            );
+          },
+        )}
+      </div>
+      <div className="mt-3 flex items-center gap-4 text-[11.5px] text-fg-subtle">
+        <LegendSwatch color={heatmapColor('success')} label="all delivered" />
+        <LegendSwatch color={heatmapColor('partial')} label="retrying or mixed" />
+        <LegendSwatch color={heatmapColor('fail')} label="dead" />
+        <LegendSwatch color={heatmapColor('none')} label="no activity" />
+      </div>
+    </section>
+  );
 }
 
 function LegendSwatch({ color, label }: { color: string; label: string }) {
