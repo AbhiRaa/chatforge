@@ -56,11 +56,6 @@ function resolveMobileBadge(
   }
 }
 
-function resolveEnvLabel(): string {
-  const mode = import.meta.env.MODE;
-  return mode === 'production' ? 'production' : 'development';
-}
-
 function AppShellInner() {
   const [mobileOpen, setMobileOpen] = useState(false);
   const location = useLocation();
@@ -96,7 +91,6 @@ function AppShellInner() {
   }, [location.pathname]);
 
   const tenantSlug = tenant?.slug ?? '…';
-  const envLabel = resolveEnvLabel();
 
   return (
     <div className="flex h-screen bg-bg text-fg">
@@ -116,7 +110,7 @@ function AppShellInner() {
               <div className="leading-none flex-1 min-w-0">
                 <div className="text-[15px] font-semibold tracking-tight truncate">ChatForge</div>
                 <div className="text-[10.5px] mono uppercase tracking-wider text-fg-subtle mt-0.5 truncate">
-                  {tenantSlug} · {envLabel}
+                  {tenantSlug}
                 </div>
               </div>
               <button

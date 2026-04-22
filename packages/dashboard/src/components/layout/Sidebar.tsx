@@ -57,18 +57,6 @@ function resolveBadge(
   }
 }
 
-/**
- * Dev/prod indicator surfaced in the header subtitle. Vite exposes the
- * build mode via `import.meta.env.MODE` — 'development' during `pnpm dev`
- * and 'production' in a built bundle. That's all the info the header
- * needs; richer environment detection (staging, preview) can be added
- * later when we actually have those environments.
- */
-function resolveEnvLabel(): string {
-  const mode = import.meta.env.MODE;
-  return mode === 'production' ? 'production' : 'development';
-}
-
 export function Sidebar() {
   const palette = useCommandPalette();
   const { user } = useAuth();
@@ -115,7 +103,6 @@ export function Sidebar() {
   });
 
   const tenantSlug = tenant?.slug ?? '…';
-  const envLabel = resolveEnvLabel();
 
   return (
     <aside className="hidden lg:flex flex-col w-[232px] shrink-0 border-r border-line bg-bg-elev">
@@ -125,7 +112,7 @@ export function Sidebar() {
         <div className="leading-none min-w-0">
           <div className="text-[15px] font-semibold tracking-tight text-fg truncate">ChatForge</div>
           <div className="text-[10.5px] mono uppercase tracking-wider text-fg-subtle mt-0.5 truncate">
-            {tenantSlug} · {envLabel}
+            {tenantSlug}
           </div>
         </div>
       </div>

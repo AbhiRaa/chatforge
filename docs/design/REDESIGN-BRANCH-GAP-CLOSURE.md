@@ -1584,7 +1584,8 @@ Every one of these fake surfaces classified as **(a) — backend already returns
 **Solution — Pattern A (wire real data) for six surfaces, Pattern C (remove) for one:**
 
 *Pattern A (`6e3f821`):*
-- `Sidebar` now fetches `/tenants/:id` for the real slug; env label comes from Vite's `import.meta.env.MODE` (`'development'` under `pnpm dev`, `'production'` in a built bundle). Default-prop hardcodes are gone — the component stops accepting `tenantSlug` / `env` props at all.
+- `Sidebar` now fetches `/tenants/:id` for the real slug. Default-prop hardcodes are gone — the component stops accepting `tenantSlug` / `env` props at all.
+- The env label (originally wired to Vite's `import.meta.env.MODE`) was removed in a follow-up — the container carries `truncate`, so `{tenantSlug} · {envLabel}` silently clipped the suffix for longer slugs, which is worse than not showing it. Tenant admins know their environment from the URL, so no product value was lost.
 - `nav-config.ts` replaces the hardcoded `meta` / `metaAccent` strings with a typed `badgeSource` discriminator (`'conversationsTotal' | 'leadsToday' | 'leadReviewQueue'`) plus a `badgeAccent` flag. `Sidebar` and the `AppShell` mobile drawer both resolve the discriminator against live queries:
   - `/admin/dashboard.totalConversations` → Conversations badge (formatted compact: `1,234 → 1.2k`)
   - `/admin/dashboard.leadsToday` → Leads badge (`"N new"`, accent-tinted)
