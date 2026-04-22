@@ -47,6 +47,10 @@ export function createAdminRouter(): Router {
     controller.getAnalytics(req, res).catch(next);
   });
 
+  router.get('/analytics/deltas', (req, res, next) => {
+    controller.getAnalyticsDeltas(req, res).catch(next);
+  });
+
   router.get('/widget-config', (req, res, next) => {
     controller.getWidgetConfig(req, res).catch(next);
   });

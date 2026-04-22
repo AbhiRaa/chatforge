@@ -116,6 +116,12 @@ export class AdminController {
     res.status(HTTP_STATUS.OK).json(data);
   }
 
+  async getAnalyticsDeltas(req: Request, res: Response): Promise<void> {
+    const tenantId = getAuthUser(req).tenantId;
+    const deltas = await this.adminService.getAnalyticsDeltas(tenantId);
+    res.status(HTTP_STATUS.OK).json(deltas);
+  }
+
   async getWidgetConfig(req: Request, res: Response): Promise<void> {
     const tenantId = getAuthUser(req).tenantId;
     const config = await this.adminService.getWidgetConfig(tenantId);

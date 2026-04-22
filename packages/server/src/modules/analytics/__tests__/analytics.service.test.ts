@@ -11,6 +11,8 @@ const mockKnowledgeDocumentCount = vi.fn();
 const mockChatMessageFindMany = vi.fn();
 const mockAnalyticsDailyFindMany = vi.fn();
 const mockLeadCount = vi.fn();
+const mockLeadFindMany = vi.fn();
+const mockBotScheduleFindUnique = vi.fn();
 
 vi.mock('../../../config/database.js', () => ({
   getDatabase: () => ({
@@ -35,6 +37,10 @@ vi.mock('../../../config/database.js', () => ({
     },
     lead: {
       count: mockLeadCount,
+      findMany: mockLeadFindMany,
+    },
+    botSchedule: {
+      findUnique: mockBotScheduleFindUnique,
     },
   }),
 }));
@@ -553,6 +559,199 @@ describe('AnalyticsService', () => {
       const result = await service.getDailyAggregates(TENANT_ID);
 
       expect(result).toEqual([]);
+    });
+  });
+
+  // ─── getDeltas ──────────────────────────────────────────────────────
+  //
+  // Deltas aggregate the last 7 days of conversations/leads/handoffs in the
+  // tenant's timezone. "now" is injected so fixtures can pin the clock.
+  describe('getDeltas', () => {
+    // Pin now to 2026-04-22T15:00:00Z — which is the same UTC date for UTC
+    // and for Asia/Kolkata (UTC+05:30, local 20:30 on 2026-04-22).
+    const NOW = new Date('2026-04-22T15:00:00Z');
+
+    function d(iso: string): Date {
+      return new Date(iso);
+    }
+
+    beforeEach(() => {
+      mockBotScheduleFindUnique.mockReset();
+      mockConversationFindMany.mockReset();
+      mockLeadFindMany.mockReset();
+    });
+
+    it('returns zeroed windows with deltaPercent=0 for a tenant with no activity', async () => {
+      mockBotScheduleFindUnique.mockResolvedValue(null);
+      mockConversationFindMany.mockResolvedValue([]);
+      mockLeadFindMany.mockResolvedValue([]);
+
+      const result = await service.getDeltas(TENANT_ID, NOW);
+
+      expect(result.timezone).toBe('UTC');
+      expect(result.conversations).toEqual({
+        today: 0,
+        yesterday: 0,
+        deltaPercent: 0,
+        sparkline: [0, 0, 0, 0, 0, 0, 0],
+      });
+      expect(result.leads.sparkline).toEqual([0, 0, 0, 0, 0, 0, 0]);
+      expect(result.handoffs.sparkline).toEqual([0, 0, 0, 0, 0, 0, 0]);
+    });
+
+    it('buckets timestamps by local calendar date and computes today/yesterday deltas in UTC', async () => {
+      mockBotScheduleFindUnique.mockResolvedValue({ timezone: 'UTC' });
+      // 3 today (2026-04-22), 2 yesterday (2026-04-21), 1 six days ago (2026-04-16).
+      mockConversationFindMany.mockResolvedValueOnce([
+        { startedAt: d('2026-04-22T01:00:00Z') },
+        { startedAt: d('2026-04-22T10:00:00Z') },
+        { startedAt: d('2026-04-22T14:59:59Z') },
+        { startedAt: d('2026-04-21T00:30:00Z') },
+        { startedAt: d('2026-04-21T23:59:00Z') },
+        { startedAt: d('2026-04-16T10:00:00Z') },
+      ]);
+      // Handoff subset (for conversations): none.
+      mockConversationFindMany.mockResolvedValueOnce([]);
+      mockLeadFindMany.mockResolvedValue([]);
+
+      const result = await service.getDeltas(TENANT_ID, NOW);
+
+      expect(result.conversations.today).toBe(3);
+      expect(result.conversations.yesterday).toBe(2);
+      // (3-2)/2 = 50%.
+      expect(result.conversations.deltaPercent).toBe(50);
+      // oldest-first: 2026-04-16..2026-04-22 → [1, 0, 0, 0, 0, 2, 3].
+      expect(result.conversations.sparkline).toEqual([1, 0, 0, 0, 0, 2, 3]);
+    });
+
+    it('honors BotSchedule.timezone when bucketing (Asia/Kolkata, UTC+05:30)', async () => {
+      mockBotScheduleFindUnique.mockResolvedValue({ timezone: 'Asia/Kolkata' });
+      // NOW = 2026-04-22T15:00:00Z = 2026-04-22T20:30+05:30 (today IST).
+      // Timestamps designed to land on different local dates vs UTC.
+      mockConversationFindMany.mockResolvedValueOnce([
+        // 2026-04-21T20:00Z = 2026-04-22T01:30 IST → TODAY (IST), YESTERDAY (UTC).
+        { startedAt: d('2026-04-21T20:00:00Z') },
+        // 2026-04-22T00:00Z = 2026-04-22T05:30 IST → TODAY (IST), TODAY (UTC).
+        { startedAt: d('2026-04-22T00:00:00Z') },
+        // 2026-04-20T19:00Z = 2026-04-21T00:30 IST → YESTERDAY (IST), TWO-DAYS-AGO (UTC).
+        { startedAt: d('2026-04-20T19:00:00Z') },
+      ]);
+      mockConversationFindMany.mockResolvedValueOnce([]);
+      mockLeadFindMany.mockResolvedValue([]);
+
+      const result = await service.getDeltas(TENANT_ID, NOW);
+
+      expect(result.timezone).toBe('Asia/Kolkata');
+      expect(result.conversations.today).toBe(2);
+      expect(result.conversations.yesterday).toBe(1);
+      expect(result.conversations.deltaPercent).toBe(100);
+    });
+
+    it('returns deltaPercent=null when yesterday baseline is zero but today has activity', async () => {
+      mockBotScheduleFindUnique.mockResolvedValue({ timezone: 'UTC' });
+      mockConversationFindMany.mockResolvedValueOnce([
+        { startedAt: d('2026-04-22T10:00:00Z') },
+        { startedAt: d('2026-04-22T11:00:00Z') },
+      ]);
+      mockConversationFindMany.mockResolvedValueOnce([]);
+      mockLeadFindMany.mockResolvedValue([]);
+
+      const result = await service.getDeltas(TENANT_ID, NOW);
+
+      expect(result.conversations.today).toBe(2);
+      expect(result.conversations.yesterday).toBe(0);
+      expect(result.conversations.deltaPercent).toBeNull();
+    });
+
+    it('returns deltaPercent=0 when both today and yesterday are zero', async () => {
+      mockBotScheduleFindUnique.mockResolvedValue({ timezone: 'UTC' });
+      mockConversationFindMany.mockResolvedValueOnce([
+        { startedAt: d('2026-04-18T10:00:00Z') }, // 4 days ago, doesn't affect today/yesterday.
+      ]);
+      mockConversationFindMany.mockResolvedValueOnce([]);
+      mockLeadFindMany.mockResolvedValue([]);
+
+      const result = await service.getDeltas(TENANT_ID, NOW);
+
+      expect(result.conversations.today).toBe(0);
+      expect(result.conversations.yesterday).toBe(0);
+      expect(result.conversations.deltaPercent).toBe(0);
+    });
+
+    it('returns a negative delta when yesterday exceeded today', async () => {
+      mockBotScheduleFindUnique.mockResolvedValue({ timezone: 'UTC' });
+      mockConversationFindMany.mockResolvedValueOnce([
+        { startedAt: d('2026-04-22T09:00:00Z') },
+        { startedAt: d('2026-04-21T09:00:00Z') },
+        { startedAt: d('2026-04-21T10:00:00Z') },
+        { startedAt: d('2026-04-21T11:00:00Z') },
+        { startedAt: d('2026-04-21T12:00:00Z') },
+      ]);
+      mockConversationFindMany.mockResolvedValueOnce([]);
+      mockLeadFindMany.mockResolvedValue([]);
+
+      const result = await service.getDeltas(TENANT_ID, NOW);
+
+      expect(result.conversations.today).toBe(1);
+      expect(result.conversations.yesterday).toBe(4);
+      expect(result.conversations.deltaPercent).toBe(-75);
+    });
+
+    it('scopes all three source queries by tenantId with a 7-day lower bound', async () => {
+      mockBotScheduleFindUnique.mockResolvedValue({ timezone: 'UTC' });
+      mockConversationFindMany.mockResolvedValue([]);
+      mockLeadFindMany.mockResolvedValue([]);
+
+      await service.getDeltas(TENANT_ID, NOW);
+
+      const sevenDaysAgo = new Date(NOW.getTime() - 7 * 24 * 60 * 60 * 1000);
+
+      // Conversation findMany is called twice (all + handoffs).
+      for (const call of mockConversationFindMany.mock.calls) {
+        expect(call[0].where.tenantId).toBe(TENANT_ID);
+        expect((call[0].where.startedAt.gte as Date).getTime()).toBe(
+          sevenDaysAgo.getTime(),
+        );
+      }
+      // The second conversation call also carries the handoff metadata filter.
+      const handoffCall = mockConversationFindMany.mock.calls[1]![0];
+      expect(handoffCall.where.metadata).toEqual({
+        path: ['needsHuman'],
+        equals: true,
+      });
+
+      const leadCall = mockLeadFindMany.mock.calls[0]![0];
+      expect(leadCall.where.tenantId).toBe(TENANT_ID);
+      expect((leadCall.where.createdAt.gte as Date).getTime()).toBe(
+        sevenDaysAgo.getTime(),
+      );
+    });
+
+    it('falls back to UTC when BotSchedule is missing (typical for tenants without schedule configured)', async () => {
+      mockBotScheduleFindUnique.mockResolvedValue(null);
+      mockConversationFindMany.mockResolvedValue([]);
+      mockLeadFindMany.mockResolvedValue([]);
+
+      const result = await service.getDeltas(TENANT_ID, NOW);
+
+      expect(result.timezone).toBe('UTC');
+    });
+
+    it('does not include data from >7 days ago in the sparkline', async () => {
+      mockBotScheduleFindUnique.mockResolvedValue({ timezone: 'UTC' });
+      // 7 days from 2026-04-22 is 2026-04-16 — anything earlier was already
+      // filtered out at the DB layer, so the service shouldn't see it. We
+      // nonetheless assert the service tolerates a row on the edge.
+      mockConversationFindMany.mockResolvedValueOnce([
+        { startedAt: d('2026-04-16T00:00:01Z') },
+        { startedAt: d('2026-04-22T12:00:00Z') },
+      ]);
+      mockConversationFindMany.mockResolvedValueOnce([]);
+      mockLeadFindMany.mockResolvedValue([]);
+
+      const result = await service.getDeltas(TENANT_ID, NOW);
+
+      expect(result.conversations.sparkline.reduce((a, b) => a + b, 0)).toBe(2);
     });
   });
 });

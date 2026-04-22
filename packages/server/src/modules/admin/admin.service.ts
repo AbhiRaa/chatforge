@@ -301,6 +301,10 @@ export class AdminService {
     return { chatsOverTime, popularQuestions, busiestHours, dailyAggregates };
   }
 
+  async getAnalyticsDeltas(tenantId: string) {
+    return this.analyticsService.getDeltas(tenantId);
+  }
+
   async getLeads(tenantId: string, options: ListLeadsOptions = {}) {
     const db = getDatabase();
     const page = options.page ?? 1;

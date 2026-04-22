@@ -31,6 +31,26 @@ export interface AnalyticsQueryResult {
   total: number;
 }
 
+export interface DeltaWindow {
+  today: number;
+  yesterday: number;
+  /**
+   * Integer percentage change from yesterday to today. `null` when the
+   * yesterday baseline was zero but today is non-zero (technically infinite —
+   * the dashboard renders this as a "new" badge rather than "+∞%").
+   */
+  deltaPercent: number | null;
+  /** Oldest-first seven-day count array ending with today. */
+  sparkline: number[];
+}
+
+export interface AnalyticsDeltas {
+  timezone: string;
+  conversations: DeltaWindow;
+  leads: DeltaWindow;
+  handoffs: DeltaWindow;
+}
+
 export class AnalyticsService {
   async track(tenantId: string, input: TrackEventInput) {
     const db = getDatabase();
@@ -250,4 +270,120 @@ export class AnalyticsService {
       orderBy: { date: 'asc' },
     });
   }
+
+  /**
+   * Today / yesterday / 7-day sparkline counts for the three KPIs that the
+   * AnalyticsPage surfaces (conversations, leads, handoffs).
+   *
+   * "Today" is resolved in the tenant's configured BotSchedule.timezone (UTC
+   * fallback) so a 09:00-to-18:00 Asia/Kolkata tenant sees their local
+   * calendar day rather than a UTC boundary that cuts their business day in
+   * half. AnalyticsDaily is not used here because its rows are keyed by UTC
+   * date and the "today" row doesn't exist until the daily worker runs at
+   * 00:05 UTC — so we aggregate from raw Conversation and Lead tables,
+   * which are both indexed by (tenantId, startedAt/createdAt) and cheap over
+   * a 7-day window.
+   */
+  async getDeltas(tenantId: string, now: Date = new Date()): Promise<AnalyticsDeltas> {
+    const db = getDatabase();
+
+    const [schedule, conversations, leads, handoffConvs] = await Promise.all([
+      db.botSchedule.findUnique({
+        where: { tenantId },
+        select: { timezone: true },
+      }),
+      db.conversation.findMany({
+        where: {
+          tenantId,
+          startedAt: { gte: new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000) },
+        },
+        select: { startedAt: true },
+      }),
+      db.lead.findMany({
+        where: {
+          tenantId,
+          createdAt: { gte: new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000) },
+        },
+        select: { createdAt: true },
+      }),
+      db.conversation.findMany({
+        where: {
+          tenantId,
+          startedAt: { gte: new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000) },
+          metadata: { path: ['needsHuman'], equals: true },
+        },
+        select: { startedAt: true },
+      }),
+    ]);
+
+    const tz = schedule?.timezone ?? 'UTC';
+
+    return {
+      timezone: tz,
+      conversations: buildDeltaWindow(
+        conversations.map((c) => c.startedAt),
+        tz,
+        now,
+      ),
+      leads: buildDeltaWindow(
+        leads.map((l) => l.createdAt),
+        tz,
+        now,
+      ),
+      handoffs: buildDeltaWindow(
+        handoffConvs.map((c) => c.startedAt),
+        tz,
+        now,
+      ),
+    };
+  }
+}
+
+/**
+ * Bucket timestamps into local-calendar-date counts using the tenant's
+ * timezone and produce today/yesterday totals plus a 7-day sparkline (oldest
+ * first, ending with today). Date arithmetic uses the `now - i * 86_400_000`
+ * approximation, which is correct to a 1-hour edge only around DST
+ * transitions — acceptable for a dashboard KPI strip.
+ */
+function buildDeltaWindow(
+  timestamps: Date[],
+  tz: string,
+  now: Date,
+): DeltaWindow {
+  const dayFormatter = new Intl.DateTimeFormat('en-CA', {
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    timeZone: tz,
+  });
+
+  const counts = new Map<string, number>();
+  for (const ts of timestamps) {
+    const key = dayFormatter.format(ts);
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+
+  const DAY_MS = 24 * 60 * 60 * 1000;
+  const sparkline: number[] = [];
+  for (let i = 6; i >= 0; i -= 1) {
+    const key = dayFormatter.format(new Date(now.getTime() - i * DAY_MS));
+    sparkline.push(counts.get(key) ?? 0);
+  }
+
+  const today = sparkline[6] ?? 0;
+  const yesterday = sparkline[5] ?? 0;
+
+  let deltaPercent: number | null;
+  if (yesterday === 0) {
+    // Cannot compute a meaningful percentage against a zero baseline. If
+    // both are zero, the period is flat (0%); if today is non-zero, the
+    // delta is technically infinite — return null so the dashboard can
+    // render "new" instead of "+∞%" or "+NaN%".
+    deltaPercent = today === 0 ? 0 : null;
+  } else {
+    deltaPercent = Math.round(((today - yesterday) / yesterday) * 100);
+  }
+
+  return { today, yesterday, deltaPercent, sparkline };
 }
