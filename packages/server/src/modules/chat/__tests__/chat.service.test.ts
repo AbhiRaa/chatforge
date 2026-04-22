@@ -155,7 +155,7 @@ describe('ChatService', () => {
         'tenant-1',
         'How much is Product A?',
         5,
-        { conversationId: 'conv-1' },
+        { conversationId: 'conv-1', messageId: expect.any(String) },
       );
     });
 

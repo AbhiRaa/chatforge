@@ -816,30 +816,34 @@ export class ChatService {
 
     const history = await this.getConversationHistory(conversation.id);
 
+    const detectedLanguage = detectLanguage(input.message);
+
+    // Persist the user message first so downstream retrieval instrumentation
+    // (KnowledgeHit) and any future per-message telemetry can attach to a
+    // real `messageId`. Mirrors the ordering in `sendMessageStream`.
+    const userMessageId = generateId();
+    await db.chatMessage.create({
+      data: {
+        id: userMessageId,
+        conversationId: conversation.id,
+        role: 'user',
+        content: input.message,
+        metadata: { detectedLanguage },
+      },
+    });
+
     const { context, sources } = await this.knowledgeService.buildContext(
       tenantId,
       input.message,
       5,
-      { conversationId: conversation.id },
+      { conversationId: conversation.id, messageId: userMessageId },
     );
-
-    const detectedLanguage = detectLanguage(input.message);
 
     const systemPrompt = buildSystemPrompt({
       tenantName: tenantConfig.name,
       context,
       contactInfo: tenantConfig.contactInfo,
       detectedLanguage,
-    });
-
-    await db.chatMessage.create({
-      data: {
-        id: generateId(),
-        conversationId: conversation.id,
-        role: 'user',
-        content: input.message,
-        metadata: { detectedLanguage },
-      },
     });
 
     const messages: LLMMessage[] = [
