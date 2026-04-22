@@ -1,6 +1,6 @@
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
-import { ChevronRight, ChevronDown, Menu } from 'lucide-react';
+import { ChevronRight, Menu } from 'lucide-react';
 import { useAuth } from '../../hooks/use-auth.js';
 import { AccountMenu } from '../ui/AccountMenu.js';
 import { ThemeToggle } from '../ui/ThemeToggle.js';
@@ -58,15 +58,6 @@ export function TopBar({ onOpenMobileSidebar }: TopBarProps) {
       </div>
 
       <div className="ml-auto flex items-center gap-2">
-        <button
-          type="button"
-          className="hidden md:flex items-center gap-2 h-8 px-2.5 rounded-md border border-line text-[12.5px] text-fg-muted hover:text-fg"
-        >
-          <span className="inline-block w-1.5 h-1.5 rounded-full bg-accent" />
-          Production
-          <ChevronDown size={12} className="text-fg-subtle" />
-        </button>
-
         <ThemeToggle />
 
         <AccountMenu
