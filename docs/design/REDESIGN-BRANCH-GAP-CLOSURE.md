@@ -1294,7 +1294,7 @@ Mock Shopify API responses for:
 
 ## TODO-208 — Real Knowledge per-document metrics
 
-**Status:** `[ ]`
+**Status:** `[x]` c2aaaed + 88b35c4 (2026-04-22, summary scope)
 **Effort:** 2 hours
 **Type:** New tracking + rollup job — legitimate new backend
 **Context:** KnowledgePage shows hardcoded "Hits" and "Confidence" per document.
@@ -1337,11 +1337,24 @@ Mock Shopify API responses for:
 
 **Commit:** `"feat(knowledge): real per-document hit tracking and confidence metrics"`
 
+### Shipped 2026-04-22 — Week 4
+
+**Commits:** c2aaaed, 88b35c4
+
+- `GET /admin/knowledge/summary` aggregation endpoint: `totalDocuments`, `byStatus` (pending / processing / indexed / failed), `totalChunks`, `recentlyIndexed` (24h window), `lastIndexedAt`.
+- Single `groupBy` query for status split; `aggregate _sum` for chunk totals; secondary `count` for the 24h window and `findFirst` for the most-recent timestamp. All four run in parallel.
+- `KnowledgePage` KPI strip wired to the new endpoint; "Documents" sub updated from the stale "across 4 types" copy to "+N indexed · 24h" when activity is present.
+- Per-doc `Hits · 7d` and `Confidence` columns were fake (chunkCount-modulo arithmetic); replaced with honest `—` + a tooltip. Full per-doc tracking is deferred to **TODO-208b** (the originally-scoped work: new `KnowledgeHit` model, retrieval instrumentation in `KnowledgeService.retrieveContext`, daily rollup job, 90-day retention).
+- 6 new unit tests (groupBy aggregation, empty-tenant zero case, tenant isolation, 24h window bounds, unknown-status resilience, null `lastIndexedAt` path).
+- No schema change. `KnowledgeDocument.updatedAt` stands in for "last indexed" — it bumps on the `status→indexed` transition and is accurate enough for a KPI strip.
+
+**Scope narrowed vs original TODO-208.** The original spec included per-doc hit tracking (`KnowledgeHit` model), a daily rollup job, a 90-day retention worker, and the bonus Knowledge Gaps card. That full scope is now **TODO-208b**; this session shipped the summary layer only because that's what the per-session prompt explicitly asked for.
+
 ---
 
 ## TODO-209 — Real Analytics deltas, Usage token split, webhook heatmap
 
-**Status:** `[ ]`
+**Status:** `[x]` 9dfa9f3 + edcd089 + 5c93ece + 391a6aa + 8d04b70 (2026-04-22)
 **Effort:** 3 hours (bundled)
 **Type:** Backend extensions — legitimate new data
 
@@ -1371,6 +1384,179 @@ Three separate placeholder replacements, bundled because they're all "extend exi
 - Update `IntegrationsPage` heatmap to render real data with hover tooltip
 
 **Commit:** `"feat(dashboard): real data replacing placeholder analytics/usage/webhook metrics"`
+
+### Shipped 2026-04-22 — Week 4
+
+**Commits:** 9dfa9f3, edcd089, 5c93ece, 391a6aa, 8d04b70
+
+**209a — Analytics deltas:**
+- `GET /admin/analytics/deltas` returns timezone-aware today / yesterday / 7-day-sparkline triples for conversations, leads, and handoffs.
+- Timezone resolution: tenant `BotSchedule.timezone`, UTC fallback. "Today" is computed against the tenant's local calendar date so an Asia/Kolkata tenant isn't cut in half by the UTC boundary.
+- Aggregation runs off raw `Conversation` and `Lead` tables (not `AnalyticsDaily`) because AnalyticsDaily rows are UTC-day-bucketed and the "today" row doesn't exist until the 00:05-UTC worker fires.
+- Delta edge cases: `deltaPercent=null` when yesterday=0 and today>0 (dashboard renders "new"), `0` when both are zero, signed negative when yesterday > today.
+- `AnalyticsPage` KPI strip wired: Total chats + Leads tiles render real today counts with signed delta badges. The stale `uniqueVisitors = Math.round(totalChats * 0.62)` fake is gone — Leads replaces it.
+- 9 new unit tests (empty tenant, UTC bucketing, Asia/Kolkata tz translation, null-deltaPercent edge, both-zero, negative delta, query scoping, UTC fallback, 7-day boundary).
+
+**209b — Usage token split:** honest-labeled, not tracked.
+- `UsageService.trackMessage(tenantId, tokenCount)` currently records a single merged count (`Math.ceil(fullContent.length / 4)` in `chat.service.ts`) with no split between prompt and completion tokens.
+- Splitting retroactively is impossible; source-level tracking changes were explicitly out of scope this session.
+- `UsagePage`'s input/output bar chart now labels the 55/45 split as an estimate in the title caption and legend; the totals stay real. Follow-up: **TODO-209b** (re-logged below as the actual implementation TODO).
+
+**209c — Webhook delivery heatmap:**
+- `GET /admin/integrations/webhook-deliveries?hours=24` returns contiguous **one-hour** buckets (not 30-minute — the original spec's 48 × 30-min grid was noise at current delivery volumes). Each bucket is split by lead webhook lifecycle status (`delivered` / `failed_retrying` / `dead` / `queued`) plus totals.
+- Bucket anchor at current-hour floor (e.g. 15:42 → 15:00); DB cutoff aligned with the oldest bucket's `hourStart` so no row survives the filter without a matching bucket.
+- New composite index `leads_tenant_id_webhook_last_attempt_at_idx` on `Lead(tenantId, webhookLastAttemptAt)` — migration `20260422122819_add_lead_webhook_last_attempt_idx`, applied to dev DB (migrations are gitignored per repo convention).
+- `IntegrationsPage` heatmap renders 24 one-hour cells from real data with per-bucket tooltips showing delivered / retrying / dead / queued. Success percentage in the card header reads off real totals instead of the hardcoded "98.4%".
+- Auto-refreshes every 60 s so an operator watching a recovery sees buckets fill in real time.
+- 7 new unit tests (empty tenant, bucket placement, status split, partial-row tolerance, scoping, 1-168h clamp, oldest-bucket boundary).
+
+**Placeholders left intentionally (flagged as follow-up TODOs):**
+- Avg session duration, Deflection rate, Conversion funnel, Answer quality + Feedback counters → **TODO-209c** (suite of source-tracking features)
+- Storage, API-call count → **TODO-209d**
+- Input / output token split → **TODO-209b**
+
+All of these placeholder cards now carry a "Preview" chip + "Sample data · live tracking in v1.1" caption + dimmed values (TODO-210) so testers don't mistake layout copy for real data.
+
+**Totals across the TODO-209 session:** 16 new server tests (9 analytics deltas + 7 webhook heatmap), 0 new dashboard tests (no rendering tests exist on AnalyticsPage / IntegrationsPage today).
+
+---
+
+## TODO-208b — KnowledgeHit tracking + per-doc retrieval metrics
+
+**Status:** `[ ]`
+**Effort:** 4 hours
+**Type:** Feature + schema change
+**Discovered:** 2026-04-22 during TODO-208 implementation
+
+**Problem:** `KnowledgePage` shows per-doc `Hits · 7d` and `Confidence` columns. These were added during the redesign but no source tracking exists — the session that shipped TODO-208 replaced the fake values with honest `—` placeholders. The columns need real numbers for the table to deliver on its promise.
+
+**Solution:**
+
+1. New Prisma model:
+   ```
+   model KnowledgeHit {
+     id              String   @id @default(uuid())
+     tenantId        String   @map("tenant_id")
+     documentId      String   @map("document_id")
+     conversationId  String?  @map("conversation_id")
+     messageId       String?  @map("message_id")
+     similarityScore Float    @map("similarity_score")
+     retrievedAt     DateTime @default(now()) @map("retrieved_at")
+     @@index([documentId, retrievedAt])
+     @@index([tenantId, retrievedAt])
+     @@map("knowledge_hits")
+   }
+   ```
+2. Instrument the RAG retrieval site in `KnowledgeService.retrieveContext` — every returned chunk logs a `KnowledgeHit` with its similarity score. Fire-and-forget so retrieval latency isn't affected.
+3. Either (a) extend `GET /admin/knowledge` to return per-doc `hits7d` and `avgConfidence7d` computed via a subquery, or (b) add `GET /admin/knowledge/:id/metrics`. Pick (a) — fewer round-trips for the table render.
+4. Daily rollup job to denormalize to `KnowledgeDocument.hits7d` + `KnowledgeDocument.avgConfidence7d` for cheap reads, OR just compute on-the-fly with a parameterized aggregate (measure first).
+5. 90-day retention worker — the table grows per-chunk-per-retrieval, fast.
+6. Remove the `—` fallbacks from `KnowledgePage`; render real values.
+
+**Dependencies:** existing chat service retrieval flow (need to instrument `KnowledgeService.retrieveContext` where the vector store returns chunks).
+
+**Tests:**
+- Hit logged on each retrieval path.
+- Daily rollup produces correct 7-day counts.
+- 90-day retention prunes rows older than cutoff.
+- `GET /admin/knowledge` returns per-doc hits/confidence.
+
+**Bonus scope (originally the TODO-208 "Bonus"):** Knowledge Gaps card real data — query conversations where no chunk scored > 0.7 similarity in the last 30 days, cluster by theme (weekly LLM job), return top 10 gaps.
+
+**Commit:** `"feat(knowledge): per-document retrieval hit tracking and metrics"`
+
+---
+
+## TODO-209b — Token input/output split tracking
+
+**Status:** `[ ]`
+**Effort:** 3 hours
+**Type:** Feature + schema change
+**Discovered:** 2026-04-22 during TODO-209 implementation
+
+**Problem:** `UsagePage` shows input vs output token split (55 / 45). The totals are real but the split is a flat industry-average estimate — `UsageService.trackMessage(tenantId, tokenCount)` records a single merged count (`Math.ceil(fullContent.length / 4)` in `chat.service.ts`), and the OpenAI / Anthropic provider response's real prompt/completion tokens are discarded. The TODO-209 session labeled this clearly in the chart title but deferred the source-level change.
+
+**Solution:**
+
+1. Extend `TenantUsage` Prisma model — add `inputTokens Int @default(0)` and `outputTokens Int @default(0)` columns. Keep `totalTokens` for backward-compat (computed sum going forward, or drop once no consumer reads it).
+2. Change `UsageService.trackMessage` signature from `(tenantId, tokenCount)` to `(tenantId, { input, output })`. Redis hash gains two new fields; hourly flush worker upserts both columns.
+3. Update `chat.service.ts` call sites (two — one OpenAI path, one Anthropic path) to forward the LLM provider's `usage.prompt_tokens` / `usage.completion_tokens` fields. Both providers already return these; the chat service just wasn't capturing them.
+4. Extend `GET /admin/usage` response shape to include the split.
+5. Update `UsagePage`'s stacked bar chart to use real input/output. Drop the "estimate" disclaimer copy. Fix cost math: input tokens cost `~$0.15/1M` on gpt-4o-mini, output tokens cost `~$0.60/1M` — separate rates, not one blended rate (the current `TOKEN_COST_PER_M_USD` is a single constant).
+6. Backfill strategy: existing rows have no split info; leave them as `inputTokens=0 / outputTokens=0` with `totalTokens` unchanged. Document the cutover date in the UsagePage copy so users don't think old rows had zero activity.
+
+**Tests:**
+- New `trackMessage` signature stores both columns.
+- `GET /admin/usage` returns split in the history array.
+- Cost calculation uses the two separate rates.
+
+**Commit:** `"feat(usage): input/output token split tracking"`
+
+---
+
+## TODO-209c — Session duration + funnel + feedback tracking
+
+**Status:** `[ ]`
+**Effort:** Multi-day (split into sub-TODOs when scheduled)
+**Type:** Feature suite + schema changes
+**Discovered:** 2026-04-22 during TODO-209 implementation
+
+**Problem:** `AnalyticsPage` shows avg session duration, conversion funnel, and answer quality (with thumbs-up / thumbs-down feedback). None are tracked at source — all three are honest-preview placeholders today (dimmed + "Preview" badge, TODO-210).
+
+**Solution:** this is a suite of three separable features. Each gets its own sub-TODO when scheduled:
+
+1. **Session duration.** `Conversation.startedAt` already exists; `Conversation.endedAt` is set on explicit close. Most conversations don't close explicitly today — need a heuristic ("no activity for 15 min → ended") or rely on widget-reported end events. Aggregate into `AnalyticsDaily.avgSessionDurationMs` in the daily worker.
+2. **Conversion funnel.** Define stages: `widget_opened → first_message → multi_turn_3plus → lead_captured → converted`. Emit `AnalyticsEvent` rows from the widget + chat service + lead capture flow. Aggregate to per-day funnel counts in `AnalyticsDaily`. Wire to `AnalyticsPage`'s ConversionFunnel component.
+3. **Answer quality / Feedback.** Add `MessageFeedback` model: `{ messageId, conversationId, tenantId, rating: 'positive' | 'negative', feedback?, createdAt }`. Widget posts to `POST /chat/messages/:id/feedback`. Aggregate per-day feedback counts + derive answer-quality tiers from message metadata (existing `uncertain` flag drives low-confidence count).
+
+**Each sub-feature is independent** and can ship on its own schedule. Session duration is cheapest; feedback is highest user value; funnel is most invasive (widget instrumentation). Pick based on product priority at the time.
+
+**Commit (suite):** `"feat(analytics): session duration + funnel + feedback tracking"`, or individual commits per sub-feature.
+
+---
+
+## TODO-209d — Storage + API call usage tracking
+
+**Status:** `[ ]`
+**Effort:** 3 hours
+**Type:** Feature + schema change
+**Discovered:** 2026-04-22 during TODO-209 implementation
+
+**Problem:** `UsagePage` shows Storage ("3.2 GB" hardcoded) and API calls (`totalMessages * 3.05` hardcoded multiplier) KPI tiles. Neither is tracked. Both now carry Preview badges (TODO-210).
+
+**Solution:**
+
+1. **Storage tracking.** Compute from `KnowledgeDocument.content` byte length + any uploaded asset sizes (none today, but schema should accommodate). Cache per-tenant in Redis with a short TTL; refresh on doc add / delete. Could also recompute lazily on `GET /admin/usage`. Extend `TenantUsage` with `storageBytes BigInt @default(0)` or keep it out of the daily table and compute on-demand.
+2. **API call counter.** Increment on every authenticated request to `/admin/*` and on every `/chat/*` dispatch. Already have `UsageService` with Redis-backed hourly counters — add `apiCalls` alongside `messages` and `tokens`. Hourly worker flushes to a new `TenantUsage.apiCalls Int` column.
+3. Extend `GET /admin/usage` with both fields.
+4. Update `UsagePage` KPI tiles to render real values; drop Preview badges.
+
+**Tests:**
+- Storage recomputes when a document is added / removed.
+- API call counter increments on an authenticated request.
+- `GET /admin/usage` returns both fields.
+
+**Commit:** `"feat(usage): storage and API call tracking"`
+
+---
+
+## TODO-210 — Mark remaining placeholder data as Preview (honesty pass)
+
+**Status:** `[x]` e3f924f (2026-04-22)
+**Effort:** ~1 hour (actual)
+**Type:** UX honesty pass
+**Discovered:** 2026-04-22 as missed scope from the TODO-208 / TODO-209 session
+
+**Problem:** The TODO-208 / TODO-209 session shipped real aggregation for KPI strips on KnowledgePage, AnalyticsPage, and IntegrationsPage, but left several cards with fake numbers in place (AvgSession, Deflection rate, Conversion funnel, Answer quality, Feedback counters on AnalyticsPage; Storage, API calls, input/output token split on UsagePage). No visual distinction existed between real and illustrative values — testers would file bugs on content they thought was live.
+
+**Solution:**
+
+- New reusable UI primitives `PreviewBadge` and `PreviewNote` in `components/ui/PreviewBadge.tsx`. Visual language mirrors the existing `FeaturePreviewCallout` (chip-accent + "in v1.1" copy) so redesign-era honest-disabled surfaces stay internally consistent.
+- `AnalyticsPage`: Avg session + Deflection rate KPI tiles now carry the Preview chip (via `KpiCell.trend`), the PreviewNote sub-caption, and 60% opacity on the illustrative numbers. Conversion funnel + Answer quality section cards carry a PreviewBadge next to the label + a PreviewNote immediately below + `opacity-70` wrapping the illustrative children (including the Feedback sub-block with its hardcoded 1,284 / 48 counters).
+- `UsagePage`: Storage + API calls KPI tiles carry the same KpiCell treatment. Tokens-per-day chart gets a PreviewBadge next to the label (tooltip explicitly calls out that totals are real and only the 55 / 45 split is the illustrative part) + a caption line that restates this honestly.
+- No card removed, no data removed, no interaction removed (Rule 7). Visual-only change.
+
+**Commit:** `e3f924f` — `"feat(dashboard): mark remaining placeholder analytics + usage cards as Preview"`
 
 ---
 
@@ -2120,8 +2306,8 @@ Total ~10 hours. End of week 2: Every destructive action works safely, core secu
 16. **TODO-108b** (1h) — HMAC signing for outbound webhooks
 17. ~~**TODO-202** (3h) — team invites~~ — email delivery dimension unblocked by TODO-107b (invite row + accept-invite flow shipped earlier; email dispatch now works end-to-end)
 18. **TODO-204** (2h) — async export
-19. **TODO-208** (2h) — knowledge metrics
-20. **TODO-209** (3h) — analytics/usage/webhook real data
+19. **TODO-208** (2h, ~2h actual) — knowledge metrics ✅ Shipped 2026-04-22 (summary scope only — per-doc tracking moved to TODO-208b)
+20. **TODO-209** (3h, ~5h actual) — analytics/usage/webhook real data ✅ Shipped 2026-04-22 (209a + 209c wired; 209b / 209c-funnel / 209d re-logged as follow-ups); **TODO-210** honesty pass followed in the same week
 21. **TODO-303** (2h) — OpenAPI spec
 
 Total ~12 hours. End of week 3: Dashboard shows real data everywhere, full API documented.
