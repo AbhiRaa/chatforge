@@ -95,6 +95,12 @@ export function UsagePage() {
     [history],
   );
 
+  // Input/output token split is approximated with a 55/45 industry-average
+  // ratio because the server's UsageService only records a single merged
+  // token count per message (see chat.service.ts → usageService.trackMessage).
+  // Splitting requires extending TenantUsage + the trackMessage signature +
+  // capturing LLM usage metadata — tracked as a follow-up TODO; for now the
+  // chart is honest about what it represents via the legend note below.
   const tokenBars = useMemo(() => {
     if (sortedAsc.length === 0) return [];
     const maxTotal = Math.max(...sortedAsc.map((r) => r.totalTokens), 1);
@@ -271,7 +277,11 @@ export function UsagePage() {
             <div>
               <div className="lbl">Tokens per day</div>
               <div className="text-[14.5px] font-medium mt-0.5">
-                Input vs output · {Math.min(30, tokenBars.length)} days
+                Total tokens · {Math.min(30, tokenBars.length)} days
+              </div>
+              <div className="text-[11px] text-fg-subtle mt-0.5">
+                Input / output split estimated at 55 / 45 · per-call split
+                tracking lands in v1.1
               </div>
             </div>
             <div className="flex items-center gap-3 text-[11.5px] text-fg-muted">
@@ -280,14 +290,14 @@ export function UsagePage() {
                   className="w-2.5 h-2.5 rounded-sm"
                   style={{ background: 'var(--fg)' }}
                 />
-                input
+                input (est.)
               </span>
               <span className="flex items-center gap-1.5">
                 <span
                   className="w-2.5 h-2.5 rounded-sm"
                   style={{ background: 'var(--accent)' }}
                 />
-                output
+                output (est.)
               </span>
             </div>
           </div>
