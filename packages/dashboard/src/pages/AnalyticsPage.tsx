@@ -30,6 +30,20 @@ interface AnalyticsData {
   busiestHours: Array<{ hour: number; count: number }>;
 }
 
+interface DeltaWindow {
+  today: number;
+  yesterday: number;
+  deltaPercent: number | null;
+  sparkline: number[];
+}
+
+interface AnalyticsDeltas {
+  timezone: string;
+  conversations: DeltaWindow;
+  leads: DeltaWindow;
+  handoffs: DeltaWindow;
+}
+
 type RangeId = '7d' | '30d' | '90d';
 const RANGES: ReadonlyArray<{ id: RangeId; label: string; days: number }> = [
   { id: '7d', label: '7d', days: 7 },
@@ -46,6 +60,12 @@ export function AnalyticsPage() {
   const { data, isLoading, isError, error, refetch } = useQuery<AnalyticsData>({
     queryKey: ['analytics', days],
     queryFn: () => api.get('/admin/analytics', { params: { days } }).then((r) => r.data),
+    refetchOnWindowFocus: true,
+  });
+
+  const { data: deltas } = useQuery<AnalyticsDeltas>({
+    queryKey: ['analytics-deltas'],
+    queryFn: () => api.get('/admin/analytics/deltas').then((r) => r.data),
     refetchOnWindowFocus: true,
   });
 
@@ -85,14 +105,11 @@ export function AnalyticsPage() {
   const topKeywords = popularQuestions.slice(0, 8);
   const maxKeywordCount = topKeywords[0]?.count ?? 1;
 
-  // Derived KPI deltas (placeholder — server doesn't return comparison windows yet)
-  const kpiDeltas = {
-    totalChats: '+22%',
-    uniqueVisitors: '+14%',
-    avgSession: '+0:18',
-    deflection: '+4%',
-  };
-  const uniqueVisitors = Math.max(1, Math.round(totalChats * 0.62));
+  // Today/yesterday deltas come from /admin/analytics/deltas, which is
+  // tenant-timezone aware. Avg session and deflection rate aren't tracked
+  // yet — their tiles render a "tracking lands in v1.1" sub.
+  const conversationsDelta = deltas?.conversations ?? null;
+  const leadsDelta = deltas?.leads ?? null;
   const avgSessionSec = 222; // 3m 42s placeholder
   const deflectionRate = 71;
 
@@ -188,22 +205,44 @@ export function AnalyticsPage() {
           <KpiCell
             kicker="Total chats"
             value={formatNumber(totalChats)}
-            sub={<DeltaBadge label={kpiDeltas.totalChats} />}
+            sub={
+              conversationsDelta ? (
+                <DeltaBadge delta={conversationsDelta} metric="chats" />
+              ) : (
+                <span className="text-[11px] text-fg-subtle">loading…</span>
+              )
+            }
           />
           <KpiCell
-            kicker="Unique visitors"
-            value={formatNumber(uniqueVisitors)}
-            sub={<DeltaBadge label={kpiDeltas.uniqueVisitors} />}
+            kicker="Leads"
+            value={
+              leadsDelta ? formatNumber(leadsDelta.today) : formatNumber(0)
+            }
+            sub={
+              leadsDelta ? (
+                <DeltaBadge delta={leadsDelta} metric="leads" />
+              ) : (
+                <span className="text-[11px] text-fg-subtle">today vs yesterday</span>
+              )
+            }
           />
           <KpiCell
             kicker="Avg session"
             value={formatDuration(avgSessionSec)}
-            sub={<DeltaBadge label={kpiDeltas.avgSession} />}
+            sub={
+              <span className="mono text-[11px] text-fg-subtle">
+                tracking lands in v1.1
+              </span>
+            }
           />
           <KpiCell
             kicker="Deflection rate"
             value={`${deflectionRate}%`}
-            sub={<DeltaBadge label={kpiDeltas.deflection} />}
+            sub={
+              <span className="mono text-[11px] text-fg-subtle">
+                tracking lands in v1.1
+              </span>
+            }
           />
         </section>
 
@@ -479,15 +518,42 @@ function QualityTile({
   );
 }
 
-function DeltaBadge({ label }: { label: string }) {
-  const positive = label.startsWith('+');
+function DeltaBadge({
+  delta,
+  metric,
+}: {
+  delta: DeltaWindow;
+  metric: string;
+}) {
+  // Server sends `deltaPercent: null` when yesterday was zero but today is
+  // not — a technically-infinite percentage. Render as "new" badge instead.
+  if (delta.deltaPercent === null) {
+    return (
+      <span className="mono text-[11px] text-[color:var(--success)]">
+        new {metric} today
+      </span>
+    );
+  }
+  if (delta.deltaPercent === 0 && delta.today === 0 && delta.yesterday === 0) {
+    return (
+      <span className="mono text-[11px] text-fg-subtle">
+        no activity · 48h
+      </span>
+    );
+  }
+  const pct = delta.deltaPercent;
+  const positive = pct > 0;
+  const neutral = pct === 0;
+  const colorClass = neutral
+    ? 'text-fg-subtle'
+    : positive
+      ? 'text-[color:var(--success)]'
+      : 'text-[color:var(--danger)]';
+  const sign = positive ? '+' : pct < 0 ? '' : '';
   return (
-    <span
-      className={`mono text-[11px] ${
-        positive ? 'text-[color:var(--success)]' : 'text-[color:var(--danger)]'
-      }`}
-    >
-      {label} vs prev period
+    <span className={`mono text-[11px] ${colorClass}`.trim()}>
+      {sign}
+      {pct}% vs yesterday
     </span>
   );
 }
