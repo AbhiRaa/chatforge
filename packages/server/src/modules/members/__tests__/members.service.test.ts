@@ -50,7 +50,7 @@ const mockDb = {
   $transaction: vi.fn(),
 };
 
-const mockSendEmail = vi.fn();
+const mockSend = vi.fn();
 
 vi.mock('../../../config/database.js', () => ({
   getDatabase: () => mockDb,
@@ -59,11 +59,16 @@ vi.mock('../../../config/database.js', () => ({
 vi.mock('../../../config/env.js', () => ({
   parseEnv: () => ({
     API_BASE_URL: 'http://localhost:3000',
+    EMAIL_FROM_ADDRESS: 'noreply@chatforge.dev',
+    EMAIL_DOMAIN: 'mail.chatforge.dev',
   }),
 }));
 
-vi.mock('../../../lib/email.js', () => ({
-  sendEmail: (...args: unknown[]) => mockSendEmail(...args),
+vi.mock('../../email/email.module.js', () => ({
+  getEmailProvider: () => ({
+    name: 'mock',
+    send: (...args: unknown[]) => mockSend(...args),
+  }),
 }));
 
 describe('MembersService', () => {
@@ -137,7 +142,7 @@ describe('MembersService', () => {
     mockDb.$transaction.mockImplementation(async (fn: (tx: typeof mockDb) => Promise<unknown>) => {
       return fn(mockDb);
     });
-    mockSendEmail.mockResolvedValue(undefined);
+    mockSend.mockResolvedValue({ messageId: 'm-1', provider: 'mock' });
   });
 
   describe('invite', () => {
@@ -156,13 +161,22 @@ describe('MembersService', () => {
       expect(created.data.tokenHash).toMatch(/^[a-f0-9]{64}$/);
       expect(created.data.tokenHash.length).toBe(64); // sha256 hex
       expect(created.data.expiresAt.getTime()).toBeGreaterThan(Date.now());
-      expect(mockSendEmail).toHaveBeenCalledTimes(1);
-      const email = mockSendEmail.mock.calls[0]![0];
-      expect(email.to).toBe('new@acme.test');
-      expect(email.subject).toMatch(/invited to Acme on ChatForge/i);
+      expect(mockSend).toHaveBeenCalledTimes(1);
+      const email = mockSend.mock.calls[0]![0];
+      expect(email.to.email).toBe('new@acme.test');
+      // Tenant-branded subject: no ChatForge string, just the tenant name
+      expect(email.subject).toBe("You've been invited to Acme");
+      expect(email.subject.toLowerCase()).not.toContain('chatforge');
+      expect(email.tags).toEqual(['team-invite']);
+      // End-user-kind sender: from = <slug>@mail.chatforge.dev, name = tenant.name
+      expect(email.from.email).toBe('acme@mail.chatforge.dev');
+      expect(email.from.name).toBe('Acme');
       // Raw token, not the hash, is in the accept-invite link
       expect(email.text).toMatch(/accept-invite\?token=[a-f0-9]{64}/);
       expect(email.text).not.toContain(created.data.tokenHash);
+      // No ChatForge leak anywhere in the body
+      expect(email.text.toLowerCase()).not.toContain('chatforge');
+      expect(email.html.toLowerCase()).not.toContain('chatforge');
     });
 
     it('rejects an admin trying to invite another admin', async () => {
@@ -261,7 +275,7 @@ describe('MembersService', () => {
     });
 
     it('swallows email-send failures so the invite still persists', async () => {
-      mockSendEmail.mockRejectedValue(new Error('smtp down'));
+      mockSend.mockRejectedValue(new Error('provider down'));
       const invite = await service.invite({
         tenantId: 'tenant-1',
         actor: { id: 'owner-1', role: 'owner' },
@@ -296,7 +310,7 @@ describe('MembersService', () => {
       expect(updateCall.data.tokenHash).not.toBe('oldhash');
       expect(updateCall.data.tokenHash).toMatch(/^[a-f0-9]{64}$/);
       expect(updateCall.data.expiresAt.getTime()).toBeGreaterThan(Date.now() + INVITE_TTL_MS - 2000);
-      expect(mockSendEmail).toHaveBeenCalled();
+      expect(mockSend).toHaveBeenCalled();
     });
 
     it('blocks resend of an already-accepted invite', async () => {

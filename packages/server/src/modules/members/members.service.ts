@@ -2,12 +2,14 @@ import crypto from 'node:crypto';
 import bcrypt from 'bcrypt';
 import pino from 'pino';
 import { generateId } from '@chatforge/core';
-import type { MemberInvite, User, UserRole } from '@prisma/client';
+import type { MemberInvite, Tenant, User, UserRole } from '@prisma/client';
 
 import { getDatabase } from '../../config/database.js';
 import { parseEnv } from '../../config/env.js';
 import { AppError } from '../../lib/errors.js';
-import { sendEmail } from '../../lib/email.js';
+import { getEmailProvider } from '../email/email.module.js';
+import { resolveEmailConfig } from '../email/resolve-email-config.js';
+import { teamInviteTemplate } from '../email/templates/index.js';
 import type {
   AcceptInviteInput,
   InvitableRole,
@@ -123,7 +125,7 @@ export class MembersService {
 
     await this.sendInviteEmail({
       invite,
-      tenantName: tenant.name,
+      tenant,
       rawToken,
       inviterName: invite.invitedBy.name,
     });
@@ -189,7 +191,7 @@ export class MembersService {
 
     await this.sendInviteEmail({
       invite: updated,
-      tenantName: tenant.name,
+      tenant,
       rawToken,
       inviterName: updated.invitedBy.name,
     });
@@ -435,12 +437,12 @@ export class MembersService {
 
   private async sendInviteEmail(params: {
     invite: MemberInvite & { invitedBy: Pick<User, 'id' | 'name' | 'email'> };
-    tenantName: string;
+    tenant: Tenant;
     rawToken: string;
     inviterName: string;
   }): Promise<void> {
     const env = parseEnv();
-    const { invite, tenantName, rawToken, inviterName } = params;
+    const { invite, tenant, rawToken, inviterName } = params;
 
     // Link format per TODO-202 spec: dashboard route /accept-invite?token=xxx.
     // API_BASE_URL doubles as the dashboard origin in the single-origin dev
@@ -450,37 +452,35 @@ export class MembersService {
       1,
       Math.round((invite.expiresAt.getTime() - Date.now()) / (24 * 60 * 60 * 1000)),
     );
+    const expiresInText = `in ${expiresInDays} day${expiresInDays === 1 ? '' : 's'}`;
+
+    const vars = {
+      inviterName,
+      tenantName: tenant.name,
+      roleDescription: describeRole(invite.role),
+      acceptUrl,
+      expiresInText,
+    };
+    // End-user-kind: the invitee is joining the TENANT's workspace, so the
+    // email is tenant-branded (Rule 2 — no ChatForge strings in visible
+    // surfaces a non-admin end user will read).
+    const sender = resolveEmailConfig(tenant, 'end-user');
 
     try {
-      await sendEmail({
-        to: invite.email,
-        subject: `You've been invited to ${tenantName} on ChatForge`,
-        text: [
-          `Hi,`,
-          ``,
-          `${inviterName} invited you to join ${tenantName} on ChatForge as ${describeRole(invite.role)}.`,
-          ``,
-          `Click the link below to set your password and get started:`,
-          ``,
-          acceptUrl,
-          ``,
-          `This invitation expires in ${expiresInDays} day${expiresInDays === 1 ? '' : 's'}.`,
-          ``,
-          `If you weren't expecting this, you can safely ignore the email.`,
-        ].join('\n'),
-        html: [
-          `<p>Hi,</p>`,
-          `<p>${escapeHtml(inviterName)} invited you to join <strong>${escapeHtml(tenantName)}</strong> on ChatForge as <strong>${describeRole(invite.role)}</strong>.</p>`,
-          `<p>Click the link below to set your password and get started:</p>`,
-          `<p><a href="${acceptUrl}">${acceptUrl}</a></p>`,
-          `<p>This invitation expires in ${expiresInDays} day${expiresInDays === 1 ? '' : 's'}.</p>`,
-          `<p>If you weren't expecting this, you can safely ignore the email.</p>`,
-        ].join('\n'),
+      await getEmailProvider().send({
+        to: { email: invite.email },
+        from: sender.from,
+        replyTo: sender.replyTo,
+        subject: teamInviteTemplate.subject(vars),
+        text: teamInviteTemplate.text(vars),
+        html: teamInviteTemplate.html(vars),
+        tags: [teamInviteTemplate.id],
       });
     } catch (err) {
       // Emailing the invitee is best-effort. The row is already persisted so
       // the admin can resend from the UI. We log + swallow so the HTTP caller
-      // still gets a 201 and can copy the link manually during SMTP outages.
+      // still gets a 201 and can copy the link manually during provider
+      // outages.
       logger.error({ err, inviteId: invite.id }, 'Failed to send invite email');
     }
   }
@@ -555,11 +555,3 @@ function describeRole(role: UserRole): string {
   }
 }
 
-function escapeHtml(value: string): string {
-  return value
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
-}
