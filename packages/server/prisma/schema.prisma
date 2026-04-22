@@ -28,6 +28,7 @@ model Tenant {
   conversations  Conversation[]
   documents      KnowledgeDocument[]
   chunks         KnowledgeChunk[]
+  knowledgeHits  KnowledgeHit[]
   events         AnalyticsEvent[]
   leads          Lead[]
   analyticsDaily AnalyticsDaily[]
@@ -139,6 +140,7 @@ model Conversation {
   leads    Lead[]
   signals  LeadSignal[]
   auditLog LeadAuditLog[]
+  knowledgeHits KnowledgeHit[]
 
   @@index([tenantId])
   @@index([visitorId])
@@ -183,6 +185,7 @@ model KnowledgeDocument {
 
   tenant Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   chunks KnowledgeChunk[]
+  hits   KnowledgeHit[]
 
   @@index([tenantId])
   @@index([tenantId, type])
@@ -432,4 +435,23 @@ model TenantUsage {
   @@unique([tenantId, date])
   @@index([tenantId])
   @@map("tenant_usage")
+}
+
+model KnowledgeHit {
+  id              String   @id @default(uuid())
+  tenantId        String   @map("tenant_id")
+  documentId      String   @map("document_id")
+  chunkId         String?  @map("chunk_id")
+  conversationId  String?  @map("conversation_id")
+  messageId       String?  @map("message_id")
+  similarityScore Float    @map("similarity_score")
+  retrievedAt     DateTime @default(now()) @map("retrieved_at")
+
+  tenant       Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  document     KnowledgeDocument  @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  conversation Conversation?      @relation(fields: [conversationId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, retrievedAt])
+  @@index([tenantId, documentId, retrievedAt])
+  @@map("knowledge_hits")
 }
