@@ -435,6 +435,21 @@ describe('AdminService', () => {
       expect(windowMs).toBeGreaterThan(7 * 24 * 60 * 60 * 1000 - 10_000);
       expect(windowMs).toBeLessThan(7 * 24 * 60 * 60 * 1000 + 10_000);
     });
+
+    it('scopes document list and hit aggregation by the same tenantId (isolation)', async () => {
+      mockDb.knowledgeDocument.findMany.mockResolvedValue([]);
+      mockDb.knowledgeHit.groupBy.mockResolvedValue([]);
+
+      await service.getKnowledgeDocuments('tenant-alpha');
+
+      // Both queries filter by tenant-alpha; neither leaks across tenants.
+      expect(mockDb.knowledgeDocument.findMany.mock.calls[0]![0].where.tenantId).toBe(
+        'tenant-alpha',
+      );
+      expect(mockDb.knowledgeHit.groupBy.mock.calls[0]![0].where.tenantId).toBe(
+        'tenant-alpha',
+      );
+    });
   });
 
   describe('getKnowledgeSummary', () => {

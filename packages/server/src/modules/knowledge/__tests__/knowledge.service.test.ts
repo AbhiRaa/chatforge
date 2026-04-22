@@ -13,6 +13,7 @@ const mockUpdate = vi.fn();
 const mockFindFirst = vi.fn();
 const mockFindMany = vi.fn();
 const mockDelete = vi.fn();
+const mockHitCreateMany = vi.fn();
 
 vi.mock('../../../config/env.js', () => ({
   parseEnv: () => ({
@@ -60,8 +61,19 @@ vi.mock('../../../config/database.js', () => ({
       findMany: mockFindMany,
       delete: mockDelete,
     },
+    knowledgeHit: {
+      createMany: mockHitCreateMany,
+    },
   }),
 }));
+
+// Wait for fire-and-forget hit recording to drain after `buildContext`
+// returns. Two microtasks is enough because `recordHits` awaits exactly
+// one Prisma call.
+async function flushHitRecording(): Promise<void> {
+  await Promise.resolve();
+  await Promise.resolve();
+}
 
 vi.mock('@chatforge/core', () => ({
   generateId: () => 'test-uuid',
@@ -204,6 +216,120 @@ describe('KnowledgeService', () => {
 
       expect(context).toBe('');
       expect(sources).toHaveLength(0);
+    });
+  });
+
+  describe('KnowledgeHit instrumentation', () => {
+    it('records one hit per source with tenantId, documentId, chunkId, and clamped score', async () => {
+      mockEmbed.mockResolvedValue([0.1, 0.2, 0.3]);
+      mockSearch.mockResolvedValue([
+        {
+          id: 'chunk-1',
+          documentId: 'doc-1',
+          score: 0.92,
+          content: 'first',
+          metadata: { title: 'One' },
+        },
+        {
+          id: 'chunk-2',
+          documentId: 'doc-2',
+          score: 0.71,
+          content: 'second',
+          metadata: { title: 'Two' },
+        },
+      ]);
+      mockHitCreateMany.mockResolvedValue({ count: 2 });
+
+      await service.buildContext('tenant-1', 'user question', 5, {
+        conversationId: 'conv-1',
+        messageId: 'msg-1',
+      });
+      await flushHitRecording();
+
+      expect(mockHitCreateMany).toHaveBeenCalledTimes(1);
+      const arg = mockHitCreateMany.mock.calls[0]![0];
+      expect(arg.data).toHaveLength(2);
+      expect(arg.data[0]).toMatchObject({
+        tenantId: 'tenant-1',
+        documentId: 'doc-1',
+        chunkId: 'chunk-1',
+        conversationId: 'conv-1',
+        messageId: 'msg-1',
+        similarityScore: 0.92,
+      });
+      expect(arg.data[1]).toMatchObject({
+        tenantId: 'tenant-1',
+        documentId: 'doc-2',
+        chunkId: 'chunk-2',
+        similarityScore: 0.71,
+      });
+    });
+
+    it('clamps out-of-range scores to [0, 1] (policy boost + floating-point drift)', async () => {
+      mockEmbed.mockResolvedValue([0.1, 0.2, 0.3]);
+      mockSearch.mockResolvedValue([
+        // Post-boost score > 1.0 (simulates POLICY_BOOST pushing past 1.0)
+        { id: 'c-hi', documentId: 'd-hi', score: 1.14, content: '', metadata: {} },
+        // Negative score (floating-point edge case)
+        { id: 'c-lo', documentId: 'd-lo', score: -0.02, content: '', metadata: {} },
+        // In-range score passes through unchanged.
+        { id: 'c-mid', documentId: 'd-mid', score: 0.55, content: '', metadata: {} },
+      ]);
+      mockHitCreateMany.mockResolvedValue({ count: 3 });
+
+      // Use a query the POLICY_INTENT_REGEX does NOT match so the single-
+      // search branch runs and preserves the mock's ordering. This test is
+      // about clamp behavior, not merge behavior.
+      await service.buildContext('tenant-1', 'tell me about widgets');
+      await flushHitRecording();
+
+      const rows = mockHitCreateMany.mock.calls[0]![0].data;
+      expect(rows).toHaveLength(3);
+      const byDoc = new Map(rows.map((r: { documentId: string; similarityScore: number }) => [r.documentId, r.similarityScore]));
+      expect(byDoc.get('d-hi')).toBe(1);
+      expect(byDoc.get('d-lo')).toBe(0);
+      expect(byDoc.get('d-mid')).toBe(0.55);
+    });
+
+    it('accepts null conversation/message context (bootstrap + back-office retrieval)', async () => {
+      mockEmbed.mockResolvedValue([0.1]);
+      mockSearch.mockResolvedValue([
+        { id: 'c1', documentId: 'd1', score: 0.9, content: '', metadata: {} },
+      ]);
+      mockHitCreateMany.mockResolvedValue({ count: 1 });
+
+      await service.buildContext('tenant-1', 'bootstrap retrieval');
+      await flushHitRecording();
+
+      const row = mockHitCreateMany.mock.calls[0]![0].data[0];
+      expect(row.conversationId).toBeNull();
+      expect(row.messageId).toBeNull();
+    });
+
+    it('does NOT record hits when retrieval returns zero sources', async () => {
+      mockEmbed.mockResolvedValue([0.1]);
+      mockSearch.mockResolvedValue([]);
+
+      await service.buildContext('tenant-1', 'nothing');
+      await flushHitRecording();
+
+      expect(mockHitCreateMany).not.toHaveBeenCalled();
+    });
+
+    it('buildContext still returns sources when hit recording throws (fire-and-forget)', async () => {
+      mockEmbed.mockResolvedValue([0.1]);
+      mockSearch.mockResolvedValue([
+        { id: 'c1', documentId: 'd1', score: 0.8, content: 'body', metadata: { title: 'T' } },
+      ]);
+      mockHitCreateMany.mockRejectedValueOnce(new Error('db down'));
+
+      // If fire-and-forget is ever broken, this will either reject or
+      // dangle an unhandled rejection — both surface as test failures.
+      const result = await service.buildContext('tenant-1', 'query');
+      await flushHitRecording();
+
+      expect(result.sources).toHaveLength(1);
+      expect(result.context).toContain('body');
     });
   });
 
