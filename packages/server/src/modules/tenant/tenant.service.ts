@@ -6,7 +6,9 @@ import { getDatabase } from '../../config/database.js';
 import { getRedis } from '../../config/redis.js';
 import { encrypt, isEncrypted } from '../../lib/encryption.js';
 import { AppError } from '../../lib/errors.js';
-import { sendEmail } from '../../lib/email.js';
+import { getEmailProvider } from '../email/email.module.js';
+import { resolveEmailConfig } from '../email/resolve-email-config.js';
+import { workspaceDeletionScheduledTemplate } from '../email/templates/index.js';
 import {
   EmailConfigSchema,
   IntegrationsConfigSchema,
@@ -260,7 +262,7 @@ export class TenantService {
   }
 
   private async sendDeletionEmail(
-    tenant: { id: string; name: string; slug: string },
+    tenant: { id: string; name: string; slug: string; config: unknown },
     actorUserId: string,
     purgeAt: Date,
   ): Promise<void> {
@@ -274,27 +276,30 @@ export class TenantService {
     });
     if (owners.length === 0) return;
 
-    const purgeReadable = purgeAt.toUTCString();
-    const subject = `Your ChatForge workspace "${tenant.name}" is scheduled for deletion`;
-    const text =
-      `Hi,\n\n` +
-      `Your ChatForge workspace "${tenant.name}" was just deleted and is ` +
-      `scheduled for permanent removal on ${purgeReadable}.\n\n` +
-      `If you didn't mean to do this, log into the ChatForge dashboard ` +
-      `within the next 7 days and click Restore on the banner at the top ` +
-      `of any page. After the 7-day grace period, the workspace and all ` +
-      `its data (conversations, leads, API keys, knowledge documents) ` +
-      `will be permanently deleted and cannot be recovered.\n\n` +
-      `— ChatForge`;
+    const vars = {
+      tenantName: tenant.name,
+      purgeAtHuman: purgeAt.toUTCString(),
+    };
+    const sender = resolveEmailConfig(tenant, 'admin');
+    const provider = getEmailProvider();
 
     await Promise.all(
       owners.map((o) =>
-        sendEmail({ to: o.email, subject, text }).catch((err) => {
-          logger.warn(
-            { err, tenantId: tenant.id, to: o.email },
-            'tenant.soft_delete.email_send_failed',
-          );
-        }),
+        provider
+          .send({
+            to: { email: o.email, name: o.name },
+            from: sender.from,
+            subject: workspaceDeletionScheduledTemplate.subject(vars),
+            text: workspaceDeletionScheduledTemplate.text(vars),
+            html: workspaceDeletionScheduledTemplate.html(vars),
+            tags: [workspaceDeletionScheduledTemplate.id],
+          })
+          .catch((err) => {
+            logger.warn(
+              { err, tenantId: tenant.id, to: o.email },
+              'tenant.soft_delete.email_send_failed',
+            );
+          }),
       ),
     );
   }

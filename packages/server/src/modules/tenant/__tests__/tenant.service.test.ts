@@ -15,7 +15,7 @@ const mockApiKeyFindMany = vi.fn();
 const mockUserFindMany = vi.fn();
 const mockTransaction = vi.fn();
 const mockRedisDel = vi.fn();
-const mockSendEmail = vi.fn();
+const mockSend = vi.fn();
 
 vi.mock('../../../config/database.js', () => ({
   getDatabase: () => ({
@@ -39,8 +39,18 @@ vi.mock('../../../config/redis.js', () => ({
   }),
 }));
 
-vi.mock('../../../lib/email.js', () => ({
-  sendEmail: (...args: unknown[]) => mockSendEmail(...args),
+vi.mock('../../email/email.module.js', () => ({
+  getEmailProvider: () => ({
+    name: 'mock',
+    send: (...args: unknown[]) => mockSend(...args),
+  }),
+}));
+
+vi.mock('../../../config/env.js', () => ({
+  parseEnv: () => ({
+    EMAIL_FROM_ADDRESS: 'noreply@chatforge.dev',
+    EMAIL_DOMAIN: 'mail.chatforge.dev',
+  }),
 }));
 
 vi.mock('@chatforge/core', async () => {
@@ -310,7 +320,7 @@ describe('TenantService', () => {
       mockApiKeyFindMany.mockResolvedValue([]);
       mockUserFindMany.mockResolvedValue([]);
       mockRedisDel.mockResolvedValue(0);
-      mockSendEmail.mockResolvedValue(undefined);
+      mockSend.mockResolvedValue({ messageId: 'm-1', provider: 'mock' });
       mockTransaction.mockImplementation(async (ops: Promise<unknown>[]) =>
         Promise.all(ops),
       );
@@ -401,6 +411,7 @@ describe('TenantService', () => {
         id: 't1',
         name: 'Acme',
         slug: 'acme',
+        config: {},
         deletedAt: new Date(),
       });
       mockRefreshTokenDeleteMany.mockResolvedValueOnce({ count: 0 });
@@ -411,10 +422,15 @@ describe('TenantService', () => {
 
       await service.softDelete('t1', 'u1');
 
-      expect(mockSendEmail).toHaveBeenCalledTimes(2);
-      expect(mockSendEmail.mock.calls[0]![0]).toMatchObject({
-        to: 'a@acme.com',
+      expect(mockSend).toHaveBeenCalledTimes(2);
+      expect(mockSend.mock.calls[0]![0]).toMatchObject({
+        to: { email: 'a@acme.com' },
         subject: expect.stringContaining('Acme'),
+        tags: ['workspace-deletion-scheduled'],
+      });
+      // Admin-kind sender stays ChatForge-branded
+      expect(mockSend.mock.calls[0]![0].from).toMatchObject({
+        name: 'ChatForge',
       });
     });
 
@@ -424,11 +440,12 @@ describe('TenantService', () => {
         id: 't1',
         name: 'Acme',
         slug: 'acme',
+        config: {},
         deletedAt: new Date(),
       });
       mockRefreshTokenDeleteMany.mockResolvedValueOnce({ count: 0 });
       mockUserFindMany.mockResolvedValueOnce([{ email: 'a@acme.com', name: 'A' }]);
-      mockSendEmail.mockRejectedValueOnce(new Error('smtp down'));
+      mockSend.mockRejectedValueOnce(new Error('provider down'));
 
       await expect(service.softDelete('t1', 'u1')).resolves.toMatchObject({
         id: 't1',
