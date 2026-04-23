@@ -2157,6 +2157,56 @@ None expected. If H3's schema change triggers an unrelated data-migration issue 
 
 ---
 
+## TODO-243 — Segmented-control active button visually misaligned
+
+**Status:** `[ ]` (in progress)
+**Effort:** ~2 minutes — one-line CSS change in tokens.css
+**Type:** UX-bug (visual polish)
+**Priority:** Low — cosmetic but distracting on the chart metric + range selectors on /
+**Discovered:** 2026-04-24 from user review of Overview post-TODO-242
+
+### Context
+
+`.seg button.is-active` in `packages/dashboard/src/styles/tokens.css:161-165` stacks two shadows:
+
+```css
+box-shadow: 0 1px 0 var(--line), 0 0 0 1px var(--line);
+```
+
+The first shadow (`0 1px 0 var(--line)`) draws a 1px line *below* the active button. Inside a `.seg` container with `padding: 2px` + a `1px` border, that extra line breaks out past the container's inner edge — the active pill looks like it's sitting one pixel low, giving the "not centered" appearance the user flagged on the Chats/Leads/Handoffs selector.
+
+The second shadow (`0 0 0 1px var(--line)`) is the intentional ring around the active pill — that's what gives it the selected outline. Keep this.
+
+### Fix
+
+Drop the first shadow:
+
+```css
+.seg button.is-active {
+  background: var(--bg-elev);
+  color: var(--fg);
+  box-shadow: 0 0 0 1px var(--line);
+}
+```
+
+Fixes both segmented controls on / (range selector + chart metric selector) and any other `.seg` usages globally — let me grep to confirm there are no other consumers relying on the extra line.
+
+### Commit plan
+
+| # | Commit |
+|---|---|
+| 0 | `docs(tracker): log TODO-243 before fix` |
+| 1 | `fix(dashboard): drop misaligning bottom shadow from .seg active button` |
+| 2 | `docs(tracker): stamp TODO-243 complete with hashes` |
+
+### Hard constraints
+
+- `pnpm typecheck && pnpm test && pnpm build` green.
+- No new dependencies, no HTML changes.
+- Touch only the `.is-active` rule — don't alter inactive button styling.
+
+---
+
 ## TODO-242 — Overview: remove Top Questions card (restore main's 2-col), compact Recent Leads rows, fix AnalyticsPage field-name regression
 
 **Status:** `[x]` Shipped 2026-04-24 on `dashboard-redesign-handoff`
