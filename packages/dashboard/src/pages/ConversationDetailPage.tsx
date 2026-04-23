@@ -213,9 +213,14 @@ export function ConversationDetailPage() {
   const titleOrg = leadOrg ? ` · ${leadOrg}` : '';
 
   return (
-    <div className="cf-page">
+    // Viewport-bounded layout: the page fills #app-scroll exactly and
+    // never overflows — scrolling happens inside the transcript message
+    // region and (if needed) the right aside. See TODO-236 in the
+    // redesign tracker for why the earlier sticky-on-aside fix was
+    // insufficient.
+    <div className="cf-page flex flex-col h-full min-h-0">
       {/* Header */}
-      <div className="px-8 pt-8 pb-5 border-b border-line bg-bg-elev">
+      <div className="px-8 pt-8 pb-5 border-b border-line bg-bg-elev flex-shrink-0">
         <div className="flex items-start gap-4 flex-wrap">
           <button
             type="button"
@@ -297,10 +302,10 @@ export function ConversationDetailPage() {
         </div>
       </div>
 
-      <div className="px-8 py-6 grid grid-cols-12 gap-4">
+      <div className="px-8 py-6 grid grid-cols-12 gap-4 flex-1 min-h-0">
         {/* Transcript */}
-        <div className="col-span-12 lg:col-span-8 cf-card overflow-hidden flex flex-col">
-          <div className="px-5 py-3.5 border-b border-line flex items-center justify-between">
+        <div className="col-span-12 lg:col-span-8 cf-card overflow-hidden flex flex-col min-h-0">
+          <div className="px-5 py-3.5 border-b border-line flex items-center justify-between flex-shrink-0">
             <div>
               <div className="text-[11px] mono uppercase tracking-wider text-fg-subtle">
                 Transcript
@@ -315,7 +320,7 @@ export function ConversationDetailPage() {
             </div>
           </div>
 
-          <div className="p-5 space-y-4 overflow-y-auto max-h-[calc(100vh-360px)]">
+          <div className="p-5 space-y-4 overflow-y-auto flex-1 min-h-0">
             {visible.length === 0 ? (
               <div className="text-center text-[13px] text-fg-subtle py-8">
                 No messages yet.
@@ -325,7 +330,7 @@ export function ConversationDetailPage() {
             )}
           </div>
 
-          <div className="border-t border-line bg-bg-sunken rounded-b-[10px]">
+          <div className="border-t border-line bg-bg-sunken rounded-b-[10px] flex-shrink-0">
             <div className="px-3 pt-2.5 flex items-center justify-between">
               <div className="text-[11px] mono uppercase tracking-wider text-fg-subtle">
                 Reply composer
@@ -377,13 +382,13 @@ export function ConversationDetailPage() {
           </div>
         </div>
 
-        {/* Right rail — `lg:sticky lg:top-6 lg:self-start` mirrors the
-            WidgetConfigPage preview pattern: `self-start` stops the grid row
-            from stretching this column to match the transcript's height, and
-            `sticky top-6` pins the rail 24px from the top of #app-scroll
-            while the page scrolls so lead context stays visible through long
-            transcripts. */}
-        <aside className="col-span-12 lg:col-span-4 space-y-4 lg:sticky lg:top-6 lg:self-start">
+        {/* Right rail — viewport-bounded by the grid row (which is
+            `flex-1 min-h-0`), so the rail scrolls internally if its
+            content (LeadScore + Enrichment + Activity) exceeds the
+            available height. The earlier sticky approach was replaced
+            with internal scrolling because the page itself no longer
+            scrolls. */}
+        <aside className="col-span-12 lg:col-span-4 space-y-4 overflow-y-auto min-h-0">
           {data.lead ? (
             <LeadScoreCard lead={data.lead} />
           ) : (
