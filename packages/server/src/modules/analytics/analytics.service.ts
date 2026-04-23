@@ -44,11 +44,21 @@ export interface DeltaWindow {
   sparkline: number[];
 }
 
+export interface SessionDurationStats {
+  /** Arithmetic mean of durationSec over closed conversations in the window. 0 when no closed conversations. */
+  avgSessionSec: number;
+  /** Median of durationSec (more robust to handoff outliers). 0 when no closed conversations. */
+  medianSessionSec: number;
+  /** Count of closed conversations the stats are computed over. */
+  count: number;
+}
+
 export interface AnalyticsDeltas {
   timezone: string;
   conversations: DeltaWindow;
   leads: DeltaWindow;
   handoffs: DeltaWindow;
+  sessionDuration: SessionDurationStats;
 }
 
 export class AnalyticsService {
@@ -287,7 +297,9 @@ export class AnalyticsService {
   async getDeltas(tenantId: string, now: Date = new Date()): Promise<AnalyticsDeltas> {
     const db = getDatabase();
 
-    const [schedule, conversations, leads, handoffConvs] = await Promise.all([
+    const windowStart = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
+
+    const [schedule, conversations, leads, handoffConvs, closedDurations] = await Promise.all([
       db.botSchedule.findUnique({
         where: { tenantId },
         select: { timezone: true },
@@ -295,24 +307,35 @@ export class AnalyticsService {
       db.conversation.findMany({
         where: {
           tenantId,
-          startedAt: { gte: new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000) },
+          startedAt: { gte: windowStart },
         },
         select: { startedAt: true },
       }),
       db.lead.findMany({
         where: {
           tenantId,
-          createdAt: { gte: new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000) },
+          createdAt: { gte: windowStart },
         },
         select: { createdAt: true },
       }),
       db.conversation.findMany({
         where: {
           tenantId,
-          startedAt: { gte: new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000) },
+          startedAt: { gte: windowStart },
           metadata: { path: ['needsHuman'], equals: true },
         },
         select: { startedAt: true },
+      }),
+      // Windowed by `endedAt` so a conversation started earlier but closed
+      // inside the window still contributes — "sessions that ended in the
+      // last 7 days" is what the dashboard tile represents.
+      db.conversation.findMany({
+        where: {
+          tenantId,
+          endedAt: { gte: windowStart, not: null },
+          durationSec: { not: null },
+        },
+        select: { durationSec: true },
       }),
     ]);
 
@@ -335,8 +358,28 @@ export class AnalyticsService {
         tz,
         now,
       ),
+      sessionDuration: computeSessionDurationStats(
+        closedDurations
+          .map((c) => c.durationSec)
+          .filter((d): d is number => d !== null),
+      ),
     };
   }
+}
+
+function computeSessionDurationStats(durations: number[]): SessionDurationStats {
+  if (durations.length === 0) {
+    return { avgSessionSec: 0, medianSessionSec: 0, count: 0 };
+  }
+  const sum = durations.reduce((acc, d) => acc + d, 0);
+  const avgSessionSec = Math.round(sum / durations.length);
+  const sorted = [...durations].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  const medianSessionSec =
+    sorted.length % 2 === 0
+      ? Math.round((sorted[mid - 1]! + sorted[mid]!) / 2)
+      : sorted[mid]!;
+  return { avgSessionSec, medianSessionSec, count: durations.length };
 }
 
 /**

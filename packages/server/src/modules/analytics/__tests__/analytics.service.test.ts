@@ -612,6 +612,8 @@ describe('AnalyticsService', () => {
       ]);
       // Handoff subset (for conversations): none.
       mockConversationFindMany.mockResolvedValueOnce([]);
+      // Closed-durations for sessionDuration stats: none.
+      mockConversationFindMany.mockResolvedValueOnce([]);
       mockLeadFindMany.mockResolvedValue([]);
 
       const result = await service.getDeltas(TENANT_ID, NOW);
@@ -637,6 +639,7 @@ describe('AnalyticsService', () => {
         { startedAt: d('2026-04-20T19:00:00Z') },
       ]);
       mockConversationFindMany.mockResolvedValueOnce([]);
+      mockConversationFindMany.mockResolvedValueOnce([]);
       mockLeadFindMany.mockResolvedValue([]);
 
       const result = await service.getDeltas(TENANT_ID, NOW);
@@ -654,6 +657,7 @@ describe('AnalyticsService', () => {
         { startedAt: d('2026-04-22T11:00:00Z') },
       ]);
       mockConversationFindMany.mockResolvedValueOnce([]);
+      mockConversationFindMany.mockResolvedValueOnce([]);
       mockLeadFindMany.mockResolvedValue([]);
 
       const result = await service.getDeltas(TENANT_ID, NOW);
@@ -668,6 +672,7 @@ describe('AnalyticsService', () => {
       mockConversationFindMany.mockResolvedValueOnce([
         { startedAt: d('2026-04-18T10:00:00Z') }, // 4 days ago, doesn't affect today/yesterday.
       ]);
+      mockConversationFindMany.mockResolvedValueOnce([]);
       mockConversationFindMany.mockResolvedValueOnce([]);
       mockLeadFindMany.mockResolvedValue([]);
 
@@ -688,6 +693,7 @@ describe('AnalyticsService', () => {
         { startedAt: d('2026-04-21T12:00:00Z') },
       ]);
       mockConversationFindMany.mockResolvedValueOnce([]);
+      mockConversationFindMany.mockResolvedValueOnce([]);
       mockLeadFindMany.mockResolvedValue([]);
 
       const result = await service.getDeltas(TENANT_ID, NOW);
@@ -697,7 +703,7 @@ describe('AnalyticsService', () => {
       expect(result.conversations.deltaPercent).toBe(-75);
     });
 
-    it('scopes all three source queries by tenantId with a 7-day lower bound', async () => {
+    it('scopes all source queries by tenantId with a 7-day lower bound', async () => {
       mockBotScheduleFindUnique.mockResolvedValue({ timezone: 'UTC' });
       mockConversationFindMany.mockResolvedValue([]);
       mockLeadFindMany.mockResolvedValue([]);
@@ -706,10 +712,13 @@ describe('AnalyticsService', () => {
 
       const sevenDaysAgo = new Date(NOW.getTime() - 7 * 24 * 60 * 60 * 1000);
 
-      // Conversation findMany is called twice (all + handoffs).
-      for (const call of mockConversationFindMany.mock.calls) {
-        expect(call[0].where.tenantId).toBe(TENANT_ID);
-        expect((call[0].where.startedAt.gte as Date).getTime()).toBe(
+      // Conversation findMany is called 3 times: all + handoffs (by startedAt)
+      // + closed-durations (by endedAt).
+      expect(mockConversationFindMany).toHaveBeenCalledTimes(3);
+      for (let i = 0; i < 2; i++) {
+        const call = mockConversationFindMany.mock.calls[i]![0];
+        expect(call.where.tenantId).toBe(TENANT_ID);
+        expect((call.where.startedAt.gte as Date).getTime()).toBe(
           sevenDaysAgo.getTime(),
         );
       }
@@ -719,6 +728,13 @@ describe('AnalyticsService', () => {
         path: ['needsHuman'],
         equals: true,
       });
+
+      // The third call windows by endedAt for closed-session-duration stats.
+      const durationCall = mockConversationFindMany.mock.calls[2]![0];
+      expect(durationCall.where.tenantId).toBe(TENANT_ID);
+      expect((durationCall.where.endedAt.gte as Date).getTime()).toBe(
+        sevenDaysAgo.getTime(),
+      );
 
       const leadCall = mockLeadFindMany.mock.calls[0]![0];
       expect(leadCall.where.tenantId).toBe(TENANT_ID);
@@ -747,11 +763,85 @@ describe('AnalyticsService', () => {
         { startedAt: d('2026-04-22T12:00:00Z') },
       ]);
       mockConversationFindMany.mockResolvedValueOnce([]);
+      mockConversationFindMany.mockResolvedValueOnce([]);
       mockLeadFindMany.mockResolvedValue([]);
 
       const result = await service.getDeltas(TENANT_ID, NOW);
 
       expect(result.conversations.sparkline.reduce((a, b) => a + b, 0)).toBe(2);
+    });
+
+    it('returns zeroed sessionDuration stats when no closed conversations exist', async () => {
+      mockBotScheduleFindUnique.mockResolvedValue({ timezone: 'UTC' });
+      mockConversationFindMany.mockResolvedValue([]);
+      mockLeadFindMany.mockResolvedValue([]);
+
+      const result = await service.getDeltas(TENANT_ID, NOW);
+
+      expect(result.sessionDuration).toEqual({
+        avgSessionSec: 0,
+        medianSessionSec: 0,
+        count: 0,
+      });
+    });
+
+    it('computes avg and median session duration from closed conversations', async () => {
+      mockBotScheduleFindUnique.mockResolvedValue({ timezone: 'UTC' });
+      mockConversationFindMany.mockResolvedValueOnce([]); // all (startedAt)
+      mockConversationFindMany.mockResolvedValueOnce([]); // handoffs
+      // Closed durations: [60, 120, 180, 240, 300] → avg=180, median=180.
+      mockConversationFindMany.mockResolvedValueOnce([
+        { durationSec: 60 },
+        { durationSec: 120 },
+        { durationSec: 180 },
+        { durationSec: 240 },
+        { durationSec: 300 },
+      ]);
+      mockLeadFindMany.mockResolvedValue([]);
+
+      const result = await service.getDeltas(TENANT_ID, NOW);
+
+      expect(result.sessionDuration.count).toBe(5);
+      expect(result.sessionDuration.avgSessionSec).toBe(180);
+      expect(result.sessionDuration.medianSessionSec).toBe(180);
+    });
+
+    it('median is robust to outliers (handoff/long sessions)', async () => {
+      mockBotScheduleFindUnique.mockResolvedValue({ timezone: 'UTC' });
+      mockConversationFindMany.mockResolvedValueOnce([]);
+      mockConversationFindMany.mockResolvedValueOnce([]);
+      // 4 short + 1 outlier → mean pulled up, median stable.
+      mockConversationFindMany.mockResolvedValueOnce([
+        { durationSec: 30 },
+        { durationSec: 40 },
+        { durationSec: 50 },
+        { durationSec: 60 },
+        { durationSec: 6000 },
+      ]);
+      mockLeadFindMany.mockResolvedValue([]);
+
+      const result = await service.getDeltas(TENANT_ID, NOW);
+
+      expect(result.sessionDuration.medianSessionSec).toBe(50);
+      expect(result.sessionDuration.avgSessionSec).toBeGreaterThan(1000);
+    });
+
+    it('averages the two middle values for even-count datasets', async () => {
+      mockBotScheduleFindUnique.mockResolvedValue({ timezone: 'UTC' });
+      mockConversationFindMany.mockResolvedValueOnce([]);
+      mockConversationFindMany.mockResolvedValueOnce([]);
+      // Even count → median = (100 + 200) / 2 = 150.
+      mockConversationFindMany.mockResolvedValueOnce([
+        { durationSec: 50 },
+        { durationSec: 100 },
+        { durationSec: 200 },
+        { durationSec: 400 },
+      ]);
+      mockLeadFindMany.mockResolvedValue([]);
+
+      const result = await service.getDeltas(TENANT_ID, NOW);
+
+      expect(result.sessionDuration.medianSessionSec).toBe(150);
     });
   });
 });
