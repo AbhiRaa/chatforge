@@ -179,7 +179,11 @@ export function DashboardPage() {
 
   const { data: leadsData } = useQuery<RecentLeadsResponse>({
     queryKey: ['dashboard-recent-leads'],
-    queryFn: () => api.get('/admin/leads', { params: { limit: 5 } }).then((r) => r.data),
+    // sort=recent so the dashboard shows the 5 most-recently-captured leads
+    // regardless of score; /admin/leads defaults to score-ranked for the
+    // /leads triage page (admin.service getLeads).
+    queryFn: () =>
+      api.get('/admin/leads', { params: { limit: 5, sort: 'recent' } }).then((r) => r.data),
   });
 
   const recentConversations = conversationsData?.conversations ?? [];

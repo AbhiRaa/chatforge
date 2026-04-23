@@ -55,6 +55,7 @@ const ListLeadsQuerySchema = z.object({
     .enum(['none', 'queued', 'delivered', 'failed_retrying', 'dead'])
     .optional(),
   search: z.string().trim().min(1).optional(),
+  sort: z.enum(['score', 'recent']).optional(),
 });
 
 const LeadReviewQuerySchema = z.object({
@@ -236,6 +237,7 @@ export class AdminController {
       ...(parsed.reviewed !== undefined ? { reviewed: parsed.reviewed } : {}),
       ...(parsed.webhookStatus ? { webhookStatus: parsed.webhookStatus } : {}),
       ...(parsed.search ? { search: parsed.search } : {}),
+      ...(parsed.sort ? { sort: parsed.sort } : {}),
     });
     res.status(HTTP_STATUS.OK).json(result);
   }

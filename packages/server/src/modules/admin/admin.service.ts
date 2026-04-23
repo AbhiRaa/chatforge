@@ -90,6 +90,13 @@ export interface ListLeadsOptions {
   reviewed?: boolean;
   webhookStatus?: 'none' | 'queued' | 'delivered' | 'failed_retrying' | 'dead';
   search?: string;
+  /**
+   * 'score' (default) — rank by score desc, then createdAt desc. Used by the
+   * /leads triage page where operators want the highest-scored leads first.
+   * 'recent' — pure createdAt desc. Used by the dashboard "Recent leads" card
+   * which shows the 5 most-recently-captured leads regardless of score.
+   */
+  sort?: 'score' | 'recent';
 }
 
 export interface ConversationDetail {
@@ -478,7 +485,10 @@ export class AdminService {
     ] = await Promise.all([
       db.lead.findMany({
         where,
-        orderBy: [{ score: 'desc' as const }, { createdAt: 'desc' as const }],
+        orderBy:
+          options.sort === 'recent'
+            ? [{ createdAt: 'desc' as const }]
+            : [{ score: 'desc' as const }, { createdAt: 'desc' as const }],
         skip,
         take: limit,
       }),
