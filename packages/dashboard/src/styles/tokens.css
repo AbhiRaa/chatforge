@@ -161,7 +161,11 @@ html.dark .flame-mark { background: linear-gradient(180deg, #1c1b18, #0b0b0a); }
 .seg button.is-active {
   background: var(--bg-elev);
   color: var(--fg);
-  box-shadow: 0 1px 0 var(--line), 0 0 0 1px var(--line);
+  /* Single 1px ring. The earlier `0 1px 0 var(--line)` drop-shadow below the
+     button broke out past the container's inner padding and made the active
+     pill look one pixel low — see TODO-243. The ring alone is enough
+     selection affordance. */
+  box-shadow: 0 0 0 1px var(--line);
 }
 
 /* --- Rail accents (attention list rows) --------------------- */
