@@ -2345,11 +2345,12 @@ None. If the LeadsPage or other pages need the same viewport-bounded treatment i
 
 ## TODO-240 — ConversationDetail citation chips aren't clickable
 
-**Status:** `[ ]` (in progress)
-**Effort:** ~3 minutes — wrap the existing `<span>` in a Link when documentId is present
+**Status:** `[x]` Shipped 2026-04-24 on `dashboard-redesign-handoff`
+**Effort:** ~3 minutes — span → Link ternary with hover affordance
 **Type:** UX-regression (feature-drop)
 **Priority:** Medium
 **Discovered:** 2026-04-24 from user review of /conversations/:id — "cited: xxx" chips under assistant replies used to be clickable on main
+**Shipped:** 2026-04-24
 
 ### Context
 
@@ -2382,21 +2383,53 @@ Mirror main's ternary exactly, adapted to the redesign's chip styling:
 No server change, no new route, no new dep. Link component already
 imported (ConversationDetailPage.tsx:2).
 
-### Commit plan
+### Commits
 
-| # | Commit |
-|---|---|
-| 0 | `docs(tracker): log TODO-240 before fix` |
-| 1 | `fix(dashboard): wire citation chips as Links to /knowledge/:id` |
-| 2 | `docs(tracker): stamp TODO-240 complete with hashes` |
+| # | Commit | Hash |
+|---|---|---|
+| 0 | `docs(tracker): log TODO-240 before fix` | [`5dd60a4`](../../commit/5dd60a4) |
+| 1 | `fix(dashboard): wire citation chips as Links to /knowledge/:id` | [`f25ac19`](../../commit/f25ac19) |
+| 2 | `docs(tracker): stamp TODO-240 complete with hashes` | _this commit_ |
 
-### Hard constraints
+### What shipped
 
-- `pnpm typecheck && pnpm test && pnpm build` green.
-- Don't change the redesign's chip visual style.
-- Don't break the existing `slice(0, 3)` cap — that's a rendering
-  decision, orthogonal to the link wiring.
-- Unknown-source chips (no documentId) must remain non-clickable.
+In `TranscriptBubble` on `packages/dashboard/src/pages/ConversationDetailPage.tsx`,
+the citation chip map swapped from an inline `<span>` to a ternary:
+
+- When `s.documentId` is set → `<Link to={/knowledge/${docId}}>` with the same chip
+  classes the span used (`mono text-fg-subtle bg-bg-sunken px-1.5 py-0.5 rounded`)
+  plus a hover state (`hover:bg-bg-elev hover:text-fg transition-colors`) so the
+  click affordance is visible.
+- When `s.documentId` is absent → plain `<span>` fallback renders
+  "cited: unknown" uninteractively (same as before, just moved inside the ternary).
+
+`title` attr now carries the full documentId + optional score
+(e.g. `182e6d9d-8abc-… · score 0.842`) so hover reveals the full
+id for copy/cross-reference without widening the visible label.
+`slice(0, 3)` cap stays — that's a separate rendering decision.
+
+### Verification
+
+- `pnpm typecheck && pnpm test && pnpm build` green
+- 50 dashboard tests pass
+- **Visual smoke test pending** — load any assistant reply that
+  cites knowledge sources, click a "cited: xxx" chip, confirm
+  navigation to `/knowledge/:id` and the detail page loads.
+
+### Surprises during implementation
+
+None. Textbook Rule 7 miss from the redesign drop — same class of
+regression as the TopBar signout dropdown (which Rule 7 was
+codified for in the first place), and the `TagPill` drop that
+surfaced during TODO-233. Three interaction-preservation misses
+from the 4-session redesign have been fixed across TODO-233 and
+TODO-240; there may be more lurking.
+
+### Follow-ups logged
+
+None. If a future pass wants to surface all N citations (not just
+the first 3), or add inline tooltips with chunk previews, those are
+standalone polish concerns.
 
 ---
 
