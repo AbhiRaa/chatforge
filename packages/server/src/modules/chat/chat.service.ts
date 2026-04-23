@@ -1233,6 +1233,46 @@ export class ChatService {
           contactForm: emitted,
         };
       }
+
+      // TODO-232 M3: clear the sticky `needsHuman` flag when the carry-
+      // forward guard finds the lead is now complete (emit returned null
+      // specifically because `getContactFormPrefill` reported
+      // `complete: true`). Without this, `needsHuman` stays `true` in
+      // metadata forever once Site 2 sets it — every subsequent turn
+      // pays a full `getContactFormPrefill` DB lookup and any admin UI
+      // that filters on `metadata.needsHuman` sees a stale flag.
+      //
+      // We re-check completeness here (one indexed lead lookup) to avoid
+      // clearing the flag when emit's null was a race-loss or a failed
+      // transaction — in those cases the flag must stay set so the next
+      // turn retries. No extra conversation read: `conversation.metadata`
+      // is already in-hand from `getOrCreateConversation` above.
+      const { complete: leadComplete } = await getContactFormPrefill(
+        tenantId,
+        input.visitorId,
+      );
+      if (leadComplete) {
+        try {
+          const freshMeta = (await db.conversation.findUnique({
+            where: { id: conversation.id },
+            select: { metadata: true },
+          }))?.metadata as Record<string, unknown> | null;
+          await db.conversation.update({
+            where: { id: conversation.id },
+            data: {
+              metadata: {
+                ...(freshMeta ?? {}),
+                needsHuman: false,
+              } as Record<string, string | number | boolean>,
+            },
+          });
+        } catch (err) {
+          logger.warn(
+            { err, conversationId: conversation.id },
+            'carry-forward guard: failed to clear sticky needsHuman flag; will retry next turn',
+          );
+        }
+      }
     }
 
     // --- Bot suppression (TODO-220 Commit 6) ---
