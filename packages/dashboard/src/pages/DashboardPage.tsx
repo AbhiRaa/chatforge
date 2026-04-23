@@ -44,11 +44,31 @@ interface ConversationItem {
 
 interface AnalyticsData {
   chatsOverTime: { date: string; count: number }[];
+  leadsOverTime: { date: string; count: number }[];
+  handoffsOverTime: { date: string; count: number }[];
   popularQuestions: { question: string; count: number }[];
   busiestHours: { hour: number; count: number }[];
 }
 
 type Range = 'today' | '7d' | '30d';
+type ChartMetric = 'Chats' | 'Leads' | 'Handoffs';
+
+const RANGE_TO_DAYS: Record<Range, number> = { today: 1, '7d': 7, '30d': 30 };
+const RANGE_LABEL: Record<Range, string> = {
+  today: 'Today',
+  '7d': 'Last 7 days',
+  '30d': 'Last 30 days',
+};
+const METRIC_SERIES_KEY: Record<ChartMetric, keyof Pick<AnalyticsData, 'chatsOverTime' | 'leadsOverTime' | 'handoffsOverTime'>> = {
+  Chats: 'chatsOverTime',
+  Leads: 'leadsOverTime',
+  Handoffs: 'handoffsOverTime',
+};
+const METRIC_EMPTY_MESSAGE: Record<ChartMetric, string> = {
+  Chats: 'No chat activity yet.',
+  Leads: 'No leads captured yet.',
+  Handoffs: 'No handoffs triggered yet.',
+};
 
 function formatDateKicker(d: Date): string {
   try {
@@ -116,7 +136,7 @@ export function DashboardPage() {
   const navigate = useNavigate();
   const { user } = useAuth();
   const [range, setRange] = useState<Range>('today');
-  const [chartMetric, setChartMetric] = useState<'Chats' | 'Leads' | 'Handoffs'>('Chats');
+  const [chartMetric, setChartMetric] = useState<ChartMetric>('Chats');
 
   const { data: metrics, isLoading, isError, error, refetch } = useQuery<DashboardMetrics>({
     queryKey: ['dashboard-metrics'],
@@ -124,9 +144,11 @@ export function DashboardPage() {
     refetchInterval: 30000,
   });
 
+  const days = RANGE_TO_DAYS[range];
   const { data: analytics } = useQuery<AnalyticsData>({
-    queryKey: ['dashboard-analytics'],
-    queryFn: () => api.get('/admin/analytics', { params: { days: 14 } }).then((r) => r.data),
+    queryKey: ['dashboard-analytics', range],
+    queryFn: () =>
+      api.get('/admin/analytics', { params: { days } }).then((r) => r.data),
   });
 
   const { data: conversationsData } = useQuery<{ conversations: ConversationItem[]; total: number }>({
@@ -140,12 +162,13 @@ export function DashboardPage() {
   const name = user?.name ? firstName(user.name) : 'there';
 
   const chartData = useMemo(() => {
-    const series = analytics?.chatsOverTime ?? [];
+    const seriesKey = METRIC_SERIES_KEY[chartMetric];
+    const series = analytics?.[seriesKey] ?? [];
     return series.map((d) => ({
       date: new Date(d.date).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }),
       value: d.count,
     }));
-  }, [analytics]);
+  }, [analytics, chartMetric]);
 
   const peakPoint = useMemo(() => {
     if (chartData.length === 0) return null;
@@ -352,9 +375,9 @@ export function DashboardPage() {
             <div className="flex items-start justify-between gap-4 mb-2 flex-wrap">
               <div className="min-w-0">
                 <div className="text-[11px] mono uppercase tracking-wider text-fg-subtle">
-                  Chats over time
+                  {chartMetric} over time
                 </div>
-                <div className="text-[14.5px] font-medium mt-1 text-fg">Last 14 days</div>
+                <div className="text-[14.5px] font-medium mt-1 text-fg">{RANGE_LABEL[range]}</div>
               </div>
               <div className="seg flex h-7 p-0.5 text-[11px] shrink-0">
                 {(['Chats', 'Leads', 'Handoffs'] as const).map((c) => (
@@ -396,7 +419,7 @@ export function DashboardPage() {
             <div className="h-[240px]" data-chart="main">
               {chartData.length === 0 ? (
                 <div className="h-full flex items-center justify-center text-[13px] text-fg-subtle">
-                  No chat activity yet.
+                  {METRIC_EMPTY_MESSAGE[chartMetric]}
                 </div>
               ) : (
                 <ResponsiveContainer width="100%" height="100%">
