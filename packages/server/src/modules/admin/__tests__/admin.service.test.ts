@@ -306,6 +306,7 @@ describe('AdminService', () => {
             phone: null,
             organization: null,
             score: 72,
+            scoreBreakdown: { email: 15, bulkInquiry: 15, productInterest: 10, handoff: 20 },
             priority: 'high',
             type: 'contact',
             tags: ['bulk_inquiry', 'exit_intent'],
@@ -326,6 +327,12 @@ describe('AdminService', () => {
       expect(result.lead).not.toBeNull();
       expect(result.lead!.id).toBe('lead-42');
       expect(result.lead!.score).toBe(72);
+      expect(result.lead!.scoreBreakdown).toEqual({
+        email: 15,
+        bulkInquiry: 15,
+        productInterest: 10,
+        handoff: 20,
+      });
       expect(result.lead!.tags).toEqual(['bulk_inquiry', 'exit_intent']);
       expect(result.lead!.productInterests).toEqual(['stethoscope']);
     });

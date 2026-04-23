@@ -58,6 +58,7 @@ export interface ConversationDetailLead {
   phone: string | null;
   organization: string | null;
   score: number;
+  scoreBreakdown: Record<string, number> | null;
   priority: string;
   type: string;
   tags: string[];
@@ -263,6 +264,7 @@ export class AdminService {
           phone: leadRow.phone,
           organization: leadRow.organization,
           score: leadRow.score,
+          scoreBreakdown: (leadRow.scoreBreakdown ?? null) as Record<string, number> | null,
           priority: leadRow.priority,
           type: leadRow.type,
           tags: leadRow.tags,
