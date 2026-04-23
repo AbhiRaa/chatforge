@@ -53,12 +53,28 @@ export interface SessionDurationStats {
   count: number;
 }
 
+export interface FeedbackStats {
+  /** Count of rating=+1 rows created in the window. */
+  positive: number;
+  /** Count of rating=-1 rows created in the window. */
+  negative: number;
+  /** positive + negative. */
+  total: number;
+  /**
+   * positive / total as a 0–1 fraction. `null` when total is 0 (no
+   * feedback yet) so the dashboard can render an empty state rather
+   * than a misleading 0%.
+   */
+  positiveRate: number | null;
+}
+
 export interface AnalyticsDeltas {
   timezone: string;
   conversations: DeltaWindow;
   leads: DeltaWindow;
   handoffs: DeltaWindow;
   sessionDuration: SessionDurationStats;
+  feedback: FeedbackStats;
 }
 
 export class AnalyticsService {
@@ -299,7 +315,15 @@ export class AnalyticsService {
 
     const windowStart = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
 
-    const [schedule, conversations, leads, handoffConvs, closedDurations] = await Promise.all([
+    const [
+      schedule,
+      conversations,
+      leads,
+      handoffConvs,
+      closedDurations,
+      feedbackPositive,
+      feedbackNegative,
+    ] = await Promise.all([
       db.botSchedule.findUnique({
         where: { tenantId },
         select: { timezone: true },
@@ -337,6 +361,12 @@ export class AnalyticsService {
         },
         select: { durationSec: true },
       }),
+      db.messageFeedback.count({
+        where: { tenantId, rating: 1, createdAt: { gte: windowStart } },
+      }),
+      db.messageFeedback.count({
+        where: { tenantId, rating: -1, createdAt: { gte: windowStart } },
+      }),
     ]);
 
     const tz = schedule?.timezone ?? 'UTC';
@@ -363,8 +393,18 @@ export class AnalyticsService {
           .map((c) => c.durationSec)
           .filter((d): d is number => d !== null),
       ),
+      feedback: computeFeedbackStats(feedbackPositive, feedbackNegative),
     };
   }
+}
+
+function computeFeedbackStats(
+  positive: number,
+  negative: number,
+): FeedbackStats {
+  const total = positive + negative;
+  const positiveRate = total === 0 ? null : positive / total;
+  return { positive, negative, total, positiveRate };
 }
 
 function computeSessionDurationStats(durations: number[]): SessionDurationStats {

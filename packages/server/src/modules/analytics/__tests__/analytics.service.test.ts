@@ -13,6 +13,7 @@ const mockAnalyticsDailyFindMany = vi.fn();
 const mockLeadCount = vi.fn();
 const mockLeadFindMany = vi.fn();
 const mockBotScheduleFindUnique = vi.fn();
+const mockMessageFeedbackCount = vi.fn();
 
 vi.mock('../../../config/database.js', () => ({
   getDatabase: () => ({
@@ -41,6 +42,9 @@ vi.mock('../../../config/database.js', () => ({
     },
     botSchedule: {
       findUnique: mockBotScheduleFindUnique,
+    },
+    messageFeedback: {
+      count: mockMessageFeedbackCount,
     },
   }),
 }));
@@ -579,6 +583,8 @@ describe('AnalyticsService', () => {
       mockBotScheduleFindUnique.mockReset();
       mockConversationFindMany.mockReset();
       mockLeadFindMany.mockReset();
+      mockMessageFeedbackCount.mockReset();
+      mockMessageFeedbackCount.mockResolvedValue(0);
     });
 
     it('returns zeroed windows with deltaPercent=0 for a tenant with no activity', async () => {
@@ -842,6 +848,62 @@ describe('AnalyticsService', () => {
       const result = await service.getDeltas(TENANT_ID, NOW);
 
       expect(result.sessionDuration.medianSessionSec).toBe(150);
+    });
+
+    it('returns positiveRate=null when no feedback has been left', async () => {
+      mockBotScheduleFindUnique.mockResolvedValue({ timezone: 'UTC' });
+      mockConversationFindMany.mockResolvedValue([]);
+      mockLeadFindMany.mockResolvedValue([]);
+      mockMessageFeedbackCount.mockResolvedValue(0);
+
+      const result = await service.getDeltas(TENANT_ID, NOW);
+
+      expect(result.feedback).toEqual({
+        positive: 0,
+        negative: 0,
+        total: 0,
+        positiveRate: null,
+      });
+    });
+
+    it('computes positive/negative feedback counts + positiveRate', async () => {
+      mockBotScheduleFindUnique.mockResolvedValue({ timezone: 'UTC' });
+      mockConversationFindMany.mockResolvedValue([]);
+      mockLeadFindMany.mockResolvedValue([]);
+      // First call = positive rating, second = negative rating.
+      mockMessageFeedbackCount
+        .mockResolvedValueOnce(18)
+        .mockResolvedValueOnce(2);
+
+      const result = await service.getDeltas(TENANT_ID, NOW);
+
+      expect(result.feedback.positive).toBe(18);
+      expect(result.feedback.negative).toBe(2);
+      expect(result.feedback.total).toBe(20);
+      expect(result.feedback.positiveRate).toBeCloseTo(0.9, 5);
+    });
+
+    it('windows feedback by createdAt with a 7-day lower bound', async () => {
+      mockBotScheduleFindUnique.mockResolvedValue({ timezone: 'UTC' });
+      mockConversationFindMany.mockResolvedValue([]);
+      mockLeadFindMany.mockResolvedValue([]);
+      mockMessageFeedbackCount.mockResolvedValue(0);
+
+      await service.getDeltas(TENANT_ID, NOW);
+
+      const sevenDaysAgo = new Date(NOW.getTime() - 7 * 24 * 60 * 60 * 1000);
+
+      expect(mockMessageFeedbackCount).toHaveBeenCalledTimes(2);
+      for (const call of mockMessageFeedbackCount.mock.calls) {
+        expect(call[0].where.tenantId).toBe(TENANT_ID);
+        expect((call[0].where.createdAt.gte as Date).getTime()).toBe(
+          sevenDaysAgo.getTime(),
+        );
+      }
+      const ratings = mockMessageFeedbackCount.mock.calls.map(
+        (c) => c[0].where.rating,
+      );
+      expect(ratings).toEqual(expect.arrayContaining([1, -1]));
     });
   });
 });
