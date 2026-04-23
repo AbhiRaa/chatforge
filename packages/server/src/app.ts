@@ -15,7 +15,7 @@ import {
   trackApiCall,
 } from './middleware/index.js';
 import { createAuthRouter } from './modules/auth/auth.router.js';
-import { createChatRouter } from './modules/chat/chat.router.js';
+import { createChatRouter, createChatStreamRouter } from './modules/chat/chat.router.js';
 import { createTenantRouter } from './modules/tenant/tenant.router.js';
 import { createAnalyticsRouter } from './modules/analytics/analytics.router.js';
 import { createKnowledgeRouter } from './modules/knowledge/knowledge.router.js';
@@ -86,6 +86,13 @@ export function createApp(): { app: Express; logger: pino.Logger; env: Env } {
   const chatRateLimiter = createRateLimiter(3600000, 60);
 
   app.use('/api/auth', createAuthRouter());
+  // Persistent SSE channel (TODO-220 Commit 7). Mounted BEFORE the main
+  // chat router so it bypasses `chatRateLimiter` — one long-lived
+  // EventSource connection should not count as 60 rate-limit hits. Auth
+  // flows via `resolveTenant` (header or `?key=` query param for
+  // EventSource). `trackApiCall` is skipped too: a persistent subscriber
+  // isn't an "api call" in the usage-metering sense.
+  app.use('/api/chat/stream', resolveTenant, createChatStreamRouter());
   app.use('/api/chat', resolveTenant, chatRateLimiter, trackApiCall, createChatRouter());
   app.use('/api/tenants', createTenantRouter());
   app.use('/api/analytics', createAnalyticsRouter());

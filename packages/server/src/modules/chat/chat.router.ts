@@ -7,6 +7,25 @@ import { ChatController } from './chat.controller.js';
 import { ChatService } from './chat.service.js';
 import { ProductSearchService } from './productSearch.service.js';
 
+/**
+ * Builds a standalone GET /:conversationId handler for the persistent SSE
+ * channel. Mounted at `/api/chat/stream` in app.ts BEFORE the main chat
+ * router so it bypasses the 60/hr rate limiter — a long-lived connection
+ * should not count as a rate-limit bucket hit. `resolveTenant` is still
+ * applied at the mount point so publishable-key auth (via `?key=` query
+ * param for EventSource) enforces tenant scope.
+ */
+export function createChatStreamRouter(): Router {
+  const router = Router();
+  const controller = new ChatController(new ChatService());
+
+  router.get('/:conversationId', (req, res, next) => {
+    controller.stream(req, res).catch(next);
+  });
+
+  return router;
+}
+
 export function createChatRouter(): Router {
   const router = Router();
 

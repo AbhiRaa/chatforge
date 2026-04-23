@@ -17,9 +17,22 @@ interface CachedApiKey {
 
 export const resolveTenant: RequestHandler = async (req, res, next) => {
   try {
-    const apiKey = req.headers['x-api-key'];
+    // Header-first so the normal widget/admin paths keep their existing
+    // auth contract. Query-param fallback exists specifically for the
+    // persistent SSE endpoint (EventSource in browsers cannot set custom
+    // headers) — other callers should keep sending the header.
+    const headerKey = req.headers['x-api-key'];
+    // Optional chaining so the middleware tolerates request shapes that
+    // omit `query` (mock-test shapes; real Express always populates it).
+    const queryKey = req.query?.['key'];
+    const apiKey =
+      typeof headerKey === 'string'
+        ? headerKey
+        : typeof queryKey === 'string'
+          ? queryKey
+          : null;
 
-    if (!apiKey || typeof apiKey !== 'string') {
+    if (!apiKey) {
       res.status(HTTP_STATUS.UNAUTHORIZED).json({ error: 'API key required' });
       return;
     }

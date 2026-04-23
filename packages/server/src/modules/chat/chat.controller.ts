@@ -36,6 +36,7 @@ import {
   validatePhone,
   DEFAULT_COUNTRY_CODE_BY_TENANT,
 } from './lead-intel.validators.js';
+import { streamBroker, encodeEvent } from './stream-broker.js';
 
 function extractTenantConfig(res: Response): { tenantId: string; tenantConfig: TenantConfig } {
   const tenantId = getTenantId(res);
@@ -363,6 +364,138 @@ export class ChatController {
     );
 
     res.status(HTTP_STATUS.OK).json({ results });
+  }
+
+  /**
+   * Persistent per-conversation SSE channel (TODO-220 Commit 7). The widget
+   * opens one `EventSource` per mounted conversation and keeps it alive for
+   * the conversation lifetime; agent replies fan out from the admin reply
+   * endpoint (Commit 9) via `streamBroker.publish`.
+   *
+   * Auth: `resolveTenant` resolves the publishable key from `?key=` query
+   * param (EventSource cannot set headers in browsers). Cross-tenant
+   * conversation access returns 404 — not 403 — to avoid leaking existence
+   * via the response code. Route is mounted outside `/api/chat`'s rate
+   * limiter because a long-lived connection should not count as 60 hits.
+   *
+   * Reconnect contract: each message frame carries its ChatMessage id in
+   * the SSE `id:` field; EventSource sends that back as `Last-Event-ID` on
+   * auto-reconnect, and we replay every ChatMessage newer than that row's
+   * `createdAt` before switching to live fan-out.
+   *
+   * Heartbeat: 20-second cadence as `event: ping` — matches the tracker
+   * spec and stays under common proxy idle timeouts.
+   */
+  async stream(req: Request, res: Response): Promise<void> {
+    const conversationId = req.params['conversationId'];
+    if (typeof conversationId !== 'string' || !conversationId) {
+      res.status(HTTP_STATUS.NOT_FOUND).json({ error: 'Not found' });
+      return;
+    }
+    const tenantId = getTenantId(res);
+    const db = getDatabase();
+
+    // Cross-tenant safety: unknown conversation OR conversation belongs to
+    // another tenant → 404. Same pattern as admin.service.getConversation.
+    const conversation = await db.conversation.findFirst({
+      where: { id: conversationId, tenantId },
+      select: { id: true, agentTakenOverAt: true, endedAt: true },
+    });
+    if (!conversation) {
+      res.status(HTTP_STATUS.NOT_FOUND).json({ error: 'Not found' });
+      return;
+    }
+
+    res.setHeader('Content-Type', 'text/event-stream');
+    res.setHeader('Cache-Control', 'no-cache');
+    res.setHeader('Connection', 'keep-alive');
+    res.flushHeaders();
+
+    // --- Replay on reconnect via Last-Event-ID ---
+    const lastEventId = req.headers['last-event-id'];
+    if (typeof lastEventId === 'string' && lastEventId.length > 0) {
+      try {
+        const last = await db.chatMessage.findUnique({
+          where: { id: lastEventId },
+          select: { conversationId: true, createdAt: true },
+        });
+        // Only replay when the Last-Event-ID actually belongs to this
+        // conversation — a malicious client swapping ids shouldn't pivot
+        // us into another tenant's transcript.
+        if (last && last.conversationId === conversationId) {
+          const newer = await db.chatMessage.findMany({
+            where: { conversationId, createdAt: { gt: last.createdAt } },
+            orderBy: { createdAt: 'asc' },
+            take: 200,
+          });
+          for (const msg of newer) {
+            res.write(
+              encodeEvent({
+                event: 'message',
+                id: msg.id,
+                data: {
+                  id: msg.id,
+                  role: msg.role,
+                  content: msg.content,
+                  metadata: msg.metadata,
+                  createdAt: msg.createdAt.toISOString(),
+                },
+              }),
+            );
+          }
+        }
+      } catch {
+        // Replay is best-effort; a failure shouldn't deny live delivery.
+      }
+    }
+
+    // --- Initial state ---
+    if (conversation.agentTakenOverAt) {
+      res.write(
+        encodeEvent({
+          event: 'agent-takeover',
+          data: {
+            agentTakenOverAt: conversation.agentTakenOverAt.toISOString(),
+          },
+        }),
+      );
+    }
+    if (conversation.endedAt) {
+      // If the conversation closed (e.g., stale-close via TODO-209c), tell
+      // the widget right away so it can stop showing "active" state. We
+      // still leave the subscription open — clients that want to keep
+      // listening on a re-opened thread can reconnect after a new visitor
+      // message recreates the conversation.
+      res.write(
+        encodeEvent({
+          event: 'closed',
+          data: {
+            endedAt: conversation.endedAt.toISOString(),
+            reason: 'ended',
+          },
+        }),
+      );
+    }
+
+    // --- Subscribe for live fan-out ---
+    const unsubscribe = streamBroker.subscribe(conversationId, res);
+
+    // 20s heartbeat keeps intermediate proxies from idling the connection
+    // and lets the client surface silent drops quickly.
+    const heartbeat = setInterval(() => {
+      try {
+        res.write(
+          encodeEvent({ event: 'ping', data: { t: Date.now() } }),
+        );
+      } catch {
+        // Connection dropped; close handler will clean up.
+      }
+    }, 20_000);
+
+    req.on('close', () => {
+      clearInterval(heartbeat);
+      unsubscribe();
+    });
   }
 
   /**
