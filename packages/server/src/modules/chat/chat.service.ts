@@ -262,6 +262,49 @@ interface SystemPromptOptions {
   isExitIntent?: boolean;
   customerName?: string;
   leadCaptureAsked?: boolean;
+  /**
+   * IANA timezone for the tenant (e.g. `Asia/Kolkata`). Used to stamp the
+   * current-context block with the correct local day/time so the LLM never
+   * guesses the day-of-week. Falls back to `Asia/Kolkata` when omitted.
+   */
+  timezone?: string;
+  /**
+   * Reference instant for the current-context block. Defaults to `new Date()`.
+   * Exposed for deterministic testing; production calls omit it.
+   */
+  now?: Date;
+}
+
+const DEFAULT_TIMEZONE = 'Asia/Kolkata';
+
+/**
+ * Format a "Current context" block stamped with the tenant-local day, date,
+ * and time plus a disputation safety net. Locale is pinned to `en-IN` so the
+ * day name is always English regardless of the Node process locale.
+ */
+function formatCurrentContext(timezone: string | undefined, now: Date = new Date()): string {
+  const tz = timezone ?? DEFAULT_TIMEZONE;
+  const dateFormatted = new Intl.DateTimeFormat('en-IN', {
+    timeZone: tz,
+    weekday: 'long',
+    year: 'numeric',
+    month: 'long',
+    day: 'numeric',
+  }).format(now);
+  const timeFormatted = new Intl.DateTimeFormat('en-IN', {
+    timeZone: tz,
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).format(now);
+  return (
+    `Current context:\n` +
+    `- Today is ${dateFormatted}.\n` +
+    `- Current local time is ${timeFormatted} (${tz}).\n\n` +
+    `If the user disputes the current day or date, acknowledge that you may be mistaken, ` +
+    `and ask them to confirm before answering any time-sensitive question about store hours, ` +
+    `scheduled events, or availability.\n\n`
+  );
 }
 
 function buildSystemPrompt(options: SystemPromptOptions): string {
@@ -269,11 +312,13 @@ function buildSystemPrompt(options: SystemPromptOptions): string {
     tenantName, context, contactInfo, handoffContact, productContext,
     failedAttempts, detectedLanguage, hasContactInfo, hasBulkInquiry,
     outOfStockProducts, isExitIntent, customerName, leadCaptureAsked,
+    timezone, now,
   } = options;
   const contactSuffix = contactInfo ? ` at ${contactInfo}` : '';
   const handoffSuffix = handoffContact ?? contactInfo ?? '';
 
   let prompt =
+    formatCurrentContext(timezone, now) +
     `You are ${tenantName}'s helpful shopping assistant. Answer based ONLY on the provided context.\n\n` +
     `## Handling Customer Information\n` +
     `- When a customer shares their name, email, phone number, or any contact details, acknowledge it warmly.\n` +
@@ -876,6 +921,8 @@ export {
   scanConversationMessagesForLeadData,
   isValidNameOrOrg,
   buildSystemPrompt,
+  formatCurrentContext,
+  DEFAULT_TIMEZONE,
 };
 
 export class ChatService {
@@ -908,6 +955,23 @@ export class ChatService {
     this.botScheduleService = new BotScheduleService();
     this.leadReducer = new LeadReducer();
     this.leadIntelExtractor = new LeadIntelExtractor(this.llmProvider);
+  }
+
+  /**
+   * Resolve the tenant's IANA timezone for stamping the system prompt's
+   * current-context block. Reads `BotSchedule.timezone` (canonical per-tenant
+   * timezone, shared with TODO-209 analytics windowing) and falls back to the
+   * Surgical Shoppe default when the tenant has no schedule row yet or the
+   * lookup fails. One indexed single-row query per call.
+   */
+  private async resolveTenantTimezone(tenantId: string): Promise<string> {
+    try {
+      const schedule = await this.botScheduleService.get(tenantId);
+      return schedule?.timezone ?? DEFAULT_TIMEZONE;
+    } catch (err) {
+      logger.warn({ err, tenantId }, 'Failed to resolve tenant timezone; using default');
+      return DEFAULT_TIMEZONE;
+    }
   }
 
   /**
@@ -973,18 +1037,22 @@ export class ChatService {
       },
     });
 
-    const { context, sources } = await this.knowledgeService.buildContext(
-      tenantId,
-      input.message,
-      5,
-      { conversationId: conversation.id, messageId: userMessageId },
-    );
+    const [{ context, sources }, timezone] = await Promise.all([
+      this.knowledgeService.buildContext(
+        tenantId,
+        input.message,
+        5,
+        { conversationId: conversation.id, messageId: userMessageId },
+      ),
+      this.resolveTenantTimezone(tenantId),
+    ]);
 
     const systemPrompt = buildSystemPrompt({
       tenantName: tenantConfig.name,
       context,
       contactInfo: tenantConfig.contactInfo,
       detectedLanguage,
+      timezone,
     });
 
     const messages: LLMMessage[] = [
@@ -1181,9 +1249,11 @@ export class ChatService {
       this.countFailedAttempts(conversation.id),
     ]);
 
-    // Run product search in parallel with RAG if product intent detected
+    // Run product search in parallel with RAG if product intent detected.
+    // Timezone resolution piggybacks on the same fan-out so the prompt build
+    // below doesn't pay a sequential DB hit for BotSchedule lookup.
     const hasProductIntent = detectProductIntent(input.message);
-    const [ragResult, productResults] = await Promise.all([
+    const [ragResult, productResults, timezone] = await Promise.all([
       this.knowledgeService.buildContext(tenantId, input.message, 5, {
         conversationId: conversation.id,
         messageId: userMessageId,
@@ -1191,6 +1261,7 @@ export class ChatService {
       hasProductIntent && this.productSearchService
         ? this.productSearchService.searchProducts(tenantId, input.message, 3)
         : Promise.resolve([] as ProductSearchResult[]),
+      this.resolveTenantTimezone(tenantId),
     ]);
 
     const { context, sources } = ragResult;
@@ -1258,6 +1329,7 @@ export class ChatService {
       isExitIntent,
       customerName,
       leadCaptureAsked,
+      timezone,
     });
 
     // Mark leadCaptureAsked if we included lead capture sections
