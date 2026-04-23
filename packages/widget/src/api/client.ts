@@ -73,6 +73,30 @@ export class ApiClient {
   }
 
   /**
+   * Fire-and-forget visit beacon. Feeds the Visited stage at the top of the
+   * conversion funnel. Callers wrap this in a session-idempotency check —
+   * the client itself makes no attempt to deduplicate.
+   *
+   * Must never throw to the caller on a network failure; visit tracking
+   * outages are invisible to the end user by design.
+   */
+  async recordVisit(sessionId?: string): Promise<void> {
+    try {
+      const body = sessionId ? JSON.stringify({ sessionId }) : '{}';
+      await fetch(`${this.baseUrl}/api/chat/visit`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-api-key': this.apiKey,
+        },
+        body,
+      });
+    } catch {
+      // swallow — visit tracking never breaks the widget
+    }
+  }
+
+  /**
    * Posts a thumbs up/down rating for an assistant message. Best-effort: the
    * caller is expected to swallow errors silently so a broken feedback call
    * never surfaces to the end user.

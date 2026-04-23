@@ -8,7 +8,12 @@ import type {
   FeedbackRating,
 } from './types';
 import { ApiClient } from './api/client';
-import { getOrCreateVisitorId, getOrCreateSessionId, storage } from './lib/storage';
+import {
+  getOrCreateVisitorId,
+  getOrCreateSessionId,
+  sessionStore,
+  storage,
+} from './lib/storage';
 import { getStyles } from './styles';
 import { createBubble } from './ui/bubble';
 import { createChatWindow } from './ui/chat-window';
@@ -84,9 +89,11 @@ export class ChatWidget {
     this.shadow.appendChild(styleEl);
 
     // fetch tenant config
+    let configOk = true;
     try {
       this.tenantConfig = await this.api.fetchConfig();
     } catch {
+      configOk = false;
       // use defaults if config fetch fails
       this.tenantConfig = {
         tenantName: 'Support',
@@ -99,6 +106,13 @@ export class ChatWidget {
         welcomeMessage: 'Hi! How can I help you?',
         quickActions: [],
       };
+    }
+
+    // Fire visit beacon once per browser session. Only when config fetch
+    // succeeded — a failed fetch likely means bad tenant key or network
+    // out, neither of which should count as a genuine visit.
+    if (configOk) {
+      void this.recordVisit();
     }
 
     // Personalize welcome for logged-in customers
@@ -185,6 +199,25 @@ export class ChatWidget {
       this.darkModeMq.removeEventListener('change', this.darkModeHandler);
     }
     this.host.remove();
+  }
+
+  /**
+   * Session-idempotent visit beacon. Fired once per browser session (per
+   * tenant) from `mount()`. The `cf_visited_<tenantKey>` key in
+   * sessionStorage deduplicates reloads and in-site navigation; the key
+   * naturally clears on tab close so a new session counts again.
+   *
+   * If sessionStorage is unavailable (disabled / quota exceeded / private
+   * mode in some browsers), the beacon fires on every mount — that's an
+   * acceptable over-count, and `sessionStore` swallows the access error
+   * silently. Network failures inside `api.recordVisit` are also silent
+   * by design; visit tracking must never crash the widget.
+   */
+  private async recordVisit(): Promise<void> {
+    const key = `visited_${this.config.tenantKey}`;
+    if (sessionStore.get(key)) return;
+    sessionStore.set(key, '1');
+    await this.api.recordVisit(this.state.sessionId);
   }
 
   private async recoverSession(): Promise<void> {
