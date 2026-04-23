@@ -14,9 +14,9 @@ import { formatDuration } from '../lib/format.js';
 import { useAuth } from '../hooks/use-auth.js';
 import { canWrite } from '../lib/role-helpers.js';
 
-type ContactFormField = 'firstName' | 'lastName' | 'email' | 'phone';
+export type ContactFormField = 'firstName' | 'lastName' | 'email' | 'phone';
 
-interface ContactFormPromptMeta {
+export interface ContactFormPromptMeta {
   type: 'contact-form';
   state: 'pending' | 'submitted';
   fields: ContactFormField[];
@@ -24,7 +24,7 @@ interface ContactFormPromptMeta {
   prefilled?: Partial<Record<ContactFormField, string>>;
 }
 
-interface ContactFormResponseMeta {
+export interface ContactFormResponseMeta {
   type: 'contact-form-response';
   parentMessageId: string;
   values: Partial<Record<ContactFormField, string>>;
@@ -55,7 +55,7 @@ interface MessageMetadata {
   agentName?: string;
 }
 
-interface Message {
+export interface Message {
   id: string;
   role: string;
   content: string;
@@ -467,10 +467,19 @@ function TranscriptBubble({ msg }: { msg: Message }) {
   );
 }
 
-function ContactFormPromptBubble({ msg, meta }: { msg: Message; meta: ContactFormPromptMeta }) {
-  const stateChip =
-    meta.state === 'submitted' ? 'chip chip-success' : 'chip';
-  const stateLabel = meta.state === 'submitted' ? 'submitted' : 'awaiting response';
+export function ContactFormPromptBubble({
+  msg,
+  meta,
+}: {
+  msg: Message;
+  meta: ContactFormPromptMeta;
+}) {
+  // The prompt bubble represents the *request* for contact details, so its
+  // label is fixed at "requested" regardless of whether the same row's
+  // metadata.state has since been flipped to 'submitted' by the filled
+  // response. The receipt bubble's presence in the transcript is the
+  // submission signal — a state-dependent chip here made the prompt bubble
+  // look like it was "submitted" once the visitor filled the form (TODO-231).
   return (
     <div className="flex gap-3">
       <FlameMark size={28} />
@@ -479,11 +488,8 @@ function ContactFormPromptBubble({ msg, meta }: { msg: Message; meta: ContactFor
           Assistant · {formatClock(msg.createdAt)}
         </div>
         <div className="bubble-bot rounded-lg rounded-tl-sm px-3.5 py-2.5 text-[13.5px] max-w-[70%]">
-          <div className="mb-2 flex items-center gap-2 flex-wrap">
-            <span className="text-[11px] mono uppercase tracking-wider text-fg-subtle">
-              Contact form
-            </span>
-            <span className={stateChip}>{stateLabel}</span>
+          <div className="mb-2 text-[11px] mono uppercase tracking-wider text-fg-subtle">
+            Contact form · requested
           </div>
           <div className="whitespace-pre-wrap">{msg.content}</div>
           <div className="mt-2 text-[11.5px] text-fg-muted mono">
@@ -518,7 +524,7 @@ function HumanReplyBubble({ msg, agentName }: { msg: Message; agentName: string 
   );
 }
 
-function ContactFormReceiptBubble({
+export function ContactFormReceiptBubble({
   msg,
   meta,
 }: {
@@ -540,7 +546,7 @@ function ContactFormReceiptBubble({
         </div>
         <div className="bubble-user rounded-lg rounded-tl-sm px-3.5 py-2.5 text-[13.5px] max-w-[70%]">
           <div className="mb-2 text-[11px] mono uppercase tracking-wider text-fg-subtle">
-            Contact form submitted
+            Contact form · submitted
           </div>
           {entries.length === 0 ? (
             <div className="text-fg-subtle">No values captured.</div>
