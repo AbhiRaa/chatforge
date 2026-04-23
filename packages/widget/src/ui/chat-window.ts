@@ -1,6 +1,6 @@
 import type { ChatMessage, HandoffConfig, TenantWidgetConfig } from '../types';
 import { createHeader } from './header';
-import { createMessageList } from './message-list';
+import { createMessageList, type SubmitFeedbackFn } from './message-list';
 import { createInputArea } from './input-area';
 import { createQuickActions } from './quick-actions';
 
@@ -8,6 +8,7 @@ export function createChatWindow(
   tenantConfig: TenantWidgetConfig,
   onSend: (message: string) => void,
   onClose: () => void,
+  onFeedback?: SubmitFeedbackFn,
 ): {
   element: HTMLElement;
   show: () => void;
@@ -16,7 +17,7 @@ export function createChatWindow(
   clearWelcome: () => void;
   clearQuickActions: () => void;
   updateStreamingMessage: (content: string) => void;
-  finishStreaming: () => void;
+  finishStreaming: (messageId?: string) => void;
   showTyping: () => void;
   hideTyping: () => void;
   disableInput: () => void;
@@ -35,7 +36,7 @@ export function createChatWindow(
   const botLabel = tenantConfig.botName ?? tenantConfig.tenantName;
   const headerLabel = tenantConfig.headerTitle ?? botLabel;
   let header = createHeader(headerLabel, tenantConfig.avatar, onClose);
-  const messageList = createMessageList();
+  const messageList = createMessageList(onFeedback);
   const inputArea = createInputArea(onSend);
 
   container.appendChild(header);

@@ -326,6 +326,46 @@ export function getStyles(): string {
   text-align: right;
 }
 
+/* ===== Feedback thumbs ===== */
+.cf-feedback-row {
+  display: flex;
+  gap: 4px;
+  margin-top: 4px;
+  padding: 0 4px;
+}
+
+.cf-feedback-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--cf-text-secondary);
+  cursor: pointer;
+  transition: color var(--cf-transition), background var(--cf-transition),
+    border-color var(--cf-transition);
+}
+
+.cf-feedback-btn:hover {
+  color: var(--cf-primary);
+  background: var(--cf-primary-light);
+}
+
+.cf-feedback-btn:focus-visible {
+  outline: none;
+  border-color: var(--cf-primary);
+}
+
+.cf-feedback-btn.is-active {
+  color: var(--cf-primary);
+  background: var(--cf-primary-light);
+  border-color: var(--cf-primary);
+}
+
 /* markdown inside messages */
 .cf-message-bubble p {
   margin: 0;

@@ -1,4 +1,10 @@
-import type { TenantWidgetConfig, SSEChunk, HistoryResponse, CustomerData } from '../types';
+import type {
+  TenantWidgetConfig,
+  SSEChunk,
+  HistoryResponse,
+  CustomerData,
+  FeedbackRating,
+} from '../types';
 import { readSSEStream } from './sse-parser';
 
 export class ApiClient {
@@ -64,5 +70,28 @@ export class ApiClient {
     }
 
     await readSSEStream(res, onChunk, signal);
+  }
+
+  /**
+   * Posts a thumbs up/down rating for an assistant message. Best-effort: the
+   * caller is expected to swallow errors silently so a broken feedback call
+   * never surfaces to the end user.
+   */
+  async submitFeedback(messageId: string, rating: FeedbackRating): Promise<void> {
+    const res = await fetch(
+      `${this.baseUrl}/api/chat/messages/${encodeURIComponent(messageId)}/feedback`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-api-key': this.apiKey,
+        },
+        body: JSON.stringify({ rating }),
+      },
+    );
+
+    if (!res.ok) {
+      throw new Error(`Feedback request failed: ${res.status}`);
+    }
   }
 }

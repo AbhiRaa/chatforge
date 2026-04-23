@@ -85,9 +85,13 @@ export interface SSEChunk {
   token?: string;
   done?: boolean;
   conversationId?: string;
+  /** Server-side ChatMessage id for the assistant response. Present on the done chunk. */
+  messageId?: string;
   needsHandoff?: boolean;
   error?: string;
 }
+
+export type FeedbackRating = 1 | -1;
 
 export interface HistoryMessage {
   id: string;

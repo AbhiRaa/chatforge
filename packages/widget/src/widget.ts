@@ -5,6 +5,7 @@ import type {
   ChatMessage,
   SSEChunk,
   CustomerData,
+  FeedbackRating,
 } from './types';
 import { ApiClient } from './api/client';
 import { getOrCreateVisitorId, getOrCreateSessionId, storage } from './lib/storage';
@@ -121,6 +122,7 @@ export class ChatWidget {
       this.tenantConfig,
       (msg) => this.sendMessage(msg),
       () => this.close(),
+      (messageId, rating) => this.submitFeedback(messageId, rating),
     );
     this.shadow.appendChild(this.chatWindow.element);
 
@@ -246,6 +248,7 @@ export class ChatWidget {
 
     this.abortController = new AbortController();
     let fullContent = '';
+    let assistantMessageId: string | undefined;
 
     try {
       await this.api.sendMessage(
@@ -269,6 +272,9 @@ export class ChatWidget {
             if (this.config.persistSession !== false) {
               storage.set('conversation_id', chunk.conversationId);
             }
+            if (chunk.messageId) {
+              assistantMessageId = chunk.messageId;
+            }
             // Render the tenant's configured WhatsApp button after the
             // final bot token. Server sets `needsHandoff: true` on the
             // done event when the chat's canned handoff branch fires.
@@ -287,13 +293,13 @@ export class ChatWidget {
       // finalize the streamed message
       if (fullContent) {
         const botMsg: ChatMessage = {
-          id: crypto.randomUUID(),
+          id: assistantMessageId ?? crypto.randomUUID(),
           role: 'assistant',
           content: fullContent,
           timestamp: Date.now(),
         };
         this.state.messages.push(botMsg);
-        this.chatWindow?.finishStreaming();
+        this.chatWindow?.finishStreaming(assistantMessageId);
 
         // increment unread if window is closed
         if (!this.state.open) {
@@ -312,6 +318,17 @@ export class ChatWidget {
       this.chatWindow?.enableInput();
       this.abortController = null;
     }
+  }
+
+  /**
+   * Best-effort thumbs-feedback submission. Errors are swallowed so a broken
+   * feedback call never shows the end user a toast — the rating is a
+   * quality-signal nice-to-have, not load-bearing.
+   */
+  private submitFeedback(messageId: string, rating: FeedbackRating): void {
+    this.api.submitFeedback(messageId, rating).catch(() => {
+      // silent
+    });
   }
 
   private applyTheme(theme: TenantWidgetConfig['theme']): void {
