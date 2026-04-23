@@ -2343,6 +2343,63 @@ None. If the LeadsPage or other pages need the same viewport-bounded treatment i
 
 ---
 
+## TODO-240 — ConversationDetail citation chips aren't clickable
+
+**Status:** `[ ]` (in progress)
+**Effort:** ~3 minutes — wrap the existing `<span>` in a Link when documentId is present
+**Type:** UX-regression (feature-drop)
+**Priority:** Medium
+**Discovered:** 2026-04-24 from user review of /conversations/:id — "cited: xxx" chips under assistant replies used to be clickable on main
+
+### Context
+
+Under each assistant reply on `/conversations/:id`, up to three
+citation chips are rendered ("cited: 182e6d9d-8" etc.). On the
+`dashboard-redesign-handoff` branch these are inert `<span>`
+elements (packages/dashboard/src/pages/ConversationDetailPage.tsx
+around line 462-466). On main they were `<Link to={/knowledge/${docId}}>`
+so admins could jump from a cited chunk directly to the underlying
+knowledge document detail page. The route target still exists —
+App.tsx:62 `<Route path="/knowledge/:id" element={<KnowledgeDetailPage />} />`.
+
+Redesign dropped the click-through without a tracker note; one of
+many "visual-only rewrite lost an interaction" issues the Rule 7
+checklist should have caught.
+
+### Fix direction
+
+Mirror main's ternary exactly, adapted to the redesign's chip styling:
+
+- If `s.documentId` is present → wrap label in
+  `<Link to={/knowledge/${documentId}}>` with hover styling matching
+  other interactive elements in the aside.
+- If absent → keep the plain `<span>` fallback (unknown source).
+- Preserve the existing truncation to 10 chars and the
+  `mono text-fg-subtle` styling; only add the clickable affordance.
+- Add a title attr with the full documentId so hover reveals the
+  full id + optional score.
+
+No server change, no new route, no new dep. Link component already
+imported (ConversationDetailPage.tsx:2).
+
+### Commit plan
+
+| # | Commit |
+|---|---|
+| 0 | `docs(tracker): log TODO-240 before fix` |
+| 1 | `fix(dashboard): wire citation chips as Links to /knowledge/:id` |
+| 2 | `docs(tracker): stamp TODO-240 complete with hashes` |
+
+### Hard constraints
+
+- `pnpm typecheck && pnpm test && pnpm build` green.
+- Don't change the redesign's chip visual style.
+- Don't break the existing `slice(0, 3)` cap — that's a rendering
+  decision, orthogonal to the link wiring.
+- Unknown-source chips (no documentId) must remain non-clickable.
+
+---
+
 ## TODO-239 — LeadScoreCard slice(0,5) hides contributing signals from the bar list
 
 **Status:** `[x]` Shipped 2026-04-24 on `dashboard-redesign-handoff`
