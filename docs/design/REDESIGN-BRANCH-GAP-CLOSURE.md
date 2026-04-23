@@ -2244,6 +2244,156 @@ as its own TODO.
 
 ---
 
+## TODO-235 — Widget markdown renderer audit (numbered lists, bold, links)
+
+**Status:** `[ ]` (in progress)
+**Effort:** Low-to-medium — depends on whether widget uses a library (marked / markdown-it) or a custom parser
+**Type:** UX-bug (rendering)
+**Priority:** High
+**Discovered:** 2026-04-23 from manual widget smoke test post-TODO-233
+
+> **Numbering note:** this task was originally drafted as TODO-234
+> in the session prompt; renumbered to TODO-235 at log time because
+> TODO-234 (ConversationDetail right-rail sticky fix) was already
+> allocated and shipped earlier the same day.
+
+### Context
+
+Real conversation captured on Surgical Shoppe dev widget on 23 Apr.
+
+Visitor asked about Littmann stethoscopes. Bot's raw markdown output
+(visible verbatim in the dashboard transcript):
+
+    We have a few 3M Littmann Stethoscopes available. Here's what I
+    found:
+
+    1. **3M Littmann Cardiology IV Diagnostic Stethoscope Champagne
+       finish with Burgundy Tube 6176**
+       - Price: ₹18,393
+       - Availability: Out of stock
+       - [View Product](https://surgicalshoppe.co.in/product/3m-...)
+
+    2. **3M Littmann Cardiology IV Diagnostic Stethoscope Black &
+       Black - Blue Stem 6201**
+       - Price: ₹17,768
+       - Availability: Out of stock
+       - [View Product](https://surgicalshoppe.co.in/product/3m-...)
+
+    3. **3M Littmann Classic III Stethoscope Navy Blue with Mirror
+       Finish 5863**
+       - Price: ₹10,000
+       - Availability: In stock
+       - [View Product](https://surgicalshoppe.co.in/product/...)
+
+    Please let me know if you would like more details on any of
+    these! ...
+
+What the visitor sees in the widget:
+
+    1. 3M Littmann Cardiology IV ... 6176
+       * Price: ₹18,393
+       * Availability: Out of stock
+       * __View Product__
+
+    1. 3M Littmann Cardiology IV ... 6201          ← should be 2
+       * Price: ₹17,768
+       ...
+
+    1. 3M Littmann Classic III ... 5863            ← should be 3
+       ...
+
+Three bugs visible, user-confirmed scope covers all three:
+
+1. **Ordered-list numbering resets.** Every item renders as "1."
+   instead of 1, 2, 3. Strong hypothesis: the markdown parser
+   interprets the nested sub-bullets between numbered items as
+   closing the outer `<ol>`, then opens a new `<ol>` for the next
+   numbered item, restarting the counter at 1. Each item ends up
+   in its own single-item ordered list.
+
+2. **Bold stripped.** Bot emits `**product name**` but the widget
+   shows the product names as plain text. Dashboard shows them
+   styled correctly via its own markdown-preserving render path.
+
+3. **Link rendering.** `[View Product](url)` appears to render as
+   `__View Product__` (possibly underlined styled link, possibly
+   just plain text with underscores). Phase 1 needs to confirm
+   whether links actually navigate or are pure decoration.
+
+Dashboard transcript renders the same raw markdown correctly in
+text-preservation mode (wrapped single block). Data is correct at
+the source; widget renderer is wrong.
+
+### Fix direction
+
+Subject to Phase 1 findings. Most likely shapes, in order of
+probability:
+
+**Shape A — library config fix (highest probability).** The widget
+uses `marked` / `markdown-it` / similar, and a config option like
+`breaks: false` / `commonmark: true` / `gfm: true` or a specific
+list-handling flag was missed in the redesign. One or two lines of
+config change.
+
+**Shape B — post-processing interference.** The parser produces
+correct HTML but a downstream sanitizer (DOMPurify, a custom
+scrubber) strips bold/links or merges adjacent lists incorrectly.
+Fix: adjust the sanitizer allowlist.
+
+**Shape C — CSS interference.** Parser + sanitizer output is correct
+HTML, but widget CSS hides `<strong>` / restyles `<ol>` / etc. Fix
+is CSS-only.
+
+**Shape D — hand-rolled parser bug.** If the widget uses a custom
+parser, the list-walker logic incorrectly closes `<ol>` on nested
+bullet detection. Fix: rewrite the list-handling branch.
+
+**Shape E — library swap.** Last resort. Only if A-D are all
+infeasible. Adjudicate with the user before proceeding.
+
+Regardless of shape:
+
+- `<a>` tags produced by the renderer MUST have
+  `target="_blank" rel="noopener noreferrer"` — non-negotiable
+  security requirement for LLM-emitted URLs.
+- Sanitization MUST strip `javascript:` / `data:` URIs.
+- Existing widget rendering for plain-text messages (no markdown)
+  MUST not regress. Specifically: the handoff button, the
+  contact-form prompt bubble, the human-reply byline bubble all
+  render through the same path — they must still look correct
+  post-fix.
+
+### Commit plan
+
+| # | Commit |
+|---|---|
+| 0 | `docs(tracker): log TODO-235 before investigation` |
+| 1 | `fix(widget): <specific-fix-shape per Phase 1>` |
+| 2 | `test(widget): cover numbered-list numbering, bold, link rendering` |
+| 3 | `(conditional) fix(widget): security hardening on renderer output` |
+| 4 | `docs(tracker): stamp TODO-235 complete with hashes` |
+
+### Hard constraints
+
+- `pnpm typecheck && pnpm test && pnpm build` green after every
+  commit. Pre-commit hook runs test but not build; run `pnpm build`
+  manually between commits.
+- No new markdown library installed unless adjudicated with user.
+- Do NOT touch the dashboard markdown render path
+  (ConversationDetailPage.tsx TranscriptBubble). Dashboard already
+  renders correctly.
+- Do NOT touch the contact-form prompt bubble, human-reply byline
+  bubble, or handoff button. Those are separate render paths from
+  markdown body content.
+- Rule 2 grep: final widget build contains no new `chatforge`
+  strings.
+- Scope fence: fix numbered lists, bold, links. Do not add new
+  markdown features (tables, strikethrough, images, code fences,
+  etc.) even if the library supports them out of the box. Extra
+  features are future work.
+
+---
+
 ## TODO-233 — Leads page Interests column: restore chip rendering
 
 **Status:** `[x]` Shipped 2026-04-23 on `dashboard-redesign-handoff`
