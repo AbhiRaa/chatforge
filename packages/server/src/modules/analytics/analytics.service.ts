@@ -85,6 +85,31 @@ export interface FeedbackStats {
   positiveRate: number | null;
 }
 
+export interface DeflectionStats {
+  /**
+   * Fraction of conversations in the window the bot resolved without handoff
+   * (0–1). `null` when the window has no conversations — the dashboard renders
+   * an em-dash rather than a misleading 0%.
+   *
+   * "Deflected" = conversation without `metadata.needsHuman = true`. Higher
+   * rate ⇒ bot handled more questions independently.
+   */
+  rate: number | null;
+  /**
+   * Percentage-point change between today's rate and yesterday's rate, rounded
+   * to an integer (e.g., 80% today vs 75% yesterday → `+5`). `null` when
+   * either day had zero conversations (no rate to compare).
+   *
+   * This is a *percentage-point* delta, not a percent-change — the tile reads
+   * "deflection went up 5 points," not "deflection went up 6.7%."
+   */
+  deltaPercent: number | null;
+  /** Total conversations in the window (denominator). */
+  totalConversations: number;
+  /** Conversations without `needsHuman` in the window (numerator). */
+  deflectedConversations: number;
+}
+
 export interface AnalyticsDeltas {
   timezone: string;
   conversations: DeltaWindow;
@@ -93,6 +118,7 @@ export interface AnalyticsDeltas {
   sessionDuration: SessionDurationStats;
   feedback: FeedbackStats;
   funnel: FunnelStats;
+  deflection: DeflectionStats;
 }
 
 export class AnalyticsService {
@@ -415,6 +441,12 @@ export class AnalyticsService {
       ),
       feedback: computeFeedbackStats(feedbackPositive, feedbackNegative),
       funnel,
+      deflection: computeDeflectionStats(
+        conversations.map((c) => c.startedAt),
+        handoffConvs.map((c) => c.startedAt),
+        tz,
+        now,
+      ),
     };
   }
 }
@@ -491,6 +523,78 @@ export async function computeFunnelStats(
   });
 
   return { stages };
+}
+
+/**
+ * Compute deflection rate stats over the 7-day window plus a day-over-day
+ * percentage-point delta.
+ *
+ * We derive "deflected" by subtraction (total − handoff) rather than a Prisma
+ * `NOT: { metadata: { path: ['needsHuman'], equals: true } }` filter. Postgres
+ * three-valued logic: if the `needsHuman` key is absent, `metadata -> 'needsHuman'`
+ * is NULL, `NULL = true` is NULL, `NOT NULL` is NULL — which Postgres treats
+ * as not-matching. That would wrongly exclude conversations with no flag set,
+ * i.e. the deflected ones we want to count. Subtraction sidesteps the whole
+ * issue and costs zero extra queries (both inputs are already fetched).
+ *
+ * The `needsHuman` flag is set-only: once written to `true` by the handoff
+ * paths in `chat.service.ts`, there is no code that unsets or flips it to
+ * `false`. So "conversations with `needsHuman === true`" is a monotonic
+ * subset of all conversations in a window — no reset-handling required.
+ */
+function computeDeflectionStats(
+  allStartedAt: Date[],
+  handoffStartedAt: Date[],
+  tz: string,
+  now: Date,
+): DeflectionStats {
+  const totalWindow = allStartedAt.length;
+  const handoffWindow = handoffStartedAt.length;
+  const deflectedWindow = totalWindow - handoffWindow;
+  const rate = totalWindow === 0 ? null : deflectedWindow / totalWindow;
+
+  const dayFormatter = new Intl.DateTimeFormat('en-CA', {
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    timeZone: tz,
+  });
+
+  const totalByDay = new Map<string, number>();
+  for (const ts of allStartedAt) {
+    const key = dayFormatter.format(ts);
+    totalByDay.set(key, (totalByDay.get(key) ?? 0) + 1);
+  }
+  const handoffByDay = new Map<string, number>();
+  for (const ts of handoffStartedAt) {
+    const key = dayFormatter.format(ts);
+    handoffByDay.set(key, (handoffByDay.get(key) ?? 0) + 1);
+  }
+
+  const DAY_MS = 24 * 60 * 60 * 1000;
+  const todayKey = dayFormatter.format(now);
+  const yesterdayKey = dayFormatter.format(new Date(now.getTime() - DAY_MS));
+
+  const totalToday = totalByDay.get(todayKey) ?? 0;
+  const totalYesterday = totalByDay.get(yesterdayKey) ?? 0;
+  const handoffToday = handoffByDay.get(todayKey) ?? 0;
+  const handoffYesterday = handoffByDay.get(yesterdayKey) ?? 0;
+
+  const rateToday = totalToday === 0 ? null : (totalToday - handoffToday) / totalToday;
+  const rateYesterday =
+    totalYesterday === 0 ? null : (totalYesterday - handoffYesterday) / totalYesterday;
+
+  const deltaPercent =
+    rateToday === null || rateYesterday === null
+      ? null
+      : Math.round((rateToday - rateYesterday) * 100);
+
+  return {
+    rate,
+    deltaPercent,
+    totalConversations: totalWindow,
+    deflectedConversations: deflectedWindow,
+  };
 }
 
 function computeSessionDurationStats(durations: number[]): SessionDurationStats {
