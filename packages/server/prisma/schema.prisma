@@ -141,6 +141,10 @@ model Conversation {
   /// messages. TODO-209c stale-close (30m inactivity) handles re-engagement
   /// by creating a fresh conversation with this field null.
   agentTakenOverAt DateTime? @map("agent_taken_over_at")
+  /// TODO-232 H3: set-once guard for the contact-form prompt. Atomic claim
+  /// via `updateMany where formShown: false` so concurrent handoff triggers
+  /// can never double-emit the form. Mirrors the `agentTakenOverAt` pattern.
+  formShown        Boolean   @default(false) @map("form_shown")
 
   tenant   Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   messages ChatMessage[]

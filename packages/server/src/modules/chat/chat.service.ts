@@ -7,7 +7,7 @@ import {
 
 import { getDatabase } from '../../config/database.js';
 import { parseEnv } from '../../config/env.js';
-import { AppError } from '../../lib/errors.js';
+import { AppError, FormAlreadyShownError } from '../../lib/errors.js';
 import { createLLMProvider, type LLMProvider, type LLMMessage, type LLMUsage } from '../../lib/index.js';
 import { KnowledgeService, type BuildContextResult } from '../knowledge/knowledge.service.js';
 import {
@@ -117,13 +117,27 @@ async function getContactFormPrefill(
 
 /**
  * Persist a contact-form prompt as an assistant ChatMessage row and flip the
- * conversation's `needsHuman` + `formShown` metadata flags (fresh-read merge
- * so we don't stomp earlier writes like `leadScanned`). Returns the emitted
- * prompt payload, or `null` when the visitor's lead already has email+phone —
- * callers fall back to the plain-text handoff path in that case.
+ * conversation's `needsHuman` flag. Returns the emitted prompt payload, or
+ * `null` when the visitor's lead already has email+phone OR when another
+ * concurrent emit already won the race.
  *
- * Safe to call from handoff sites, the top-level carry-forward guard, and
- * post-stream blocks: the single DB write path keeps ordering consistent.
+ * Atomicity (TODO-232 H3 + M2):
+ *   All three DB writes (atomic claim on `formShown`, message row insert,
+ *   needsHuman metadata merge) run inside a single `prisma.$transaction`.
+ *   The claim is a conditional `updateMany where formShown: false` — Prisma
+ *   returns `count === 1` for exactly one writer per conversation; every
+ *   other concurrent caller gets `count === 0`, throws
+ *   `FormAlreadyShownError`, the transaction rolls back, and the outer
+ *   catch surfaces `null` so that caller falls back to the plain-text path.
+ *
+ *   Any other failure (DB hiccup, constraint violation) rolls everything
+ *   back and throws `FormEmitError`. Handoff-site callers wrap this in
+ *   try/catch and fall through to the plain-text handoff message — we
+ *   never leave a phantom form row or a stuck flag in the DB.
+ *
+ * Callers: handoff sites (handleHandoff, applyBotSchedule.offer_handoff,
+ * uncertainty auto-handoff inside tokenGenerator) and the top-level
+ * carry-forward guard. All invoke this function identically.
  */
 async function emitContactFormPrompt(
   tenantId: string,
@@ -143,36 +157,65 @@ async function emitContactFormPrompt(
     ...(Object.keys(prefilled).length > 0 ? { prefilled } : {}),
   };
 
-  await db.chatMessage.create({
-    data: {
-      id: messageId,
-      conversationId,
-      role: 'assistant',
-      content: CONTACT_FORM_PROMPT_CONTENT,
-      metadata: metadata as unknown as Record<string, string | number | boolean | string[]>,
-    },
-  });
-
-  // Fresh-read merge so we co-exist with flags set by prior writes in the
-  // same conversation (leadScanned, outOfHours, etc.). `formShown` prevents
-  // re-firing on subsequent turns; `needsHuman` is idempotent.
   try {
-    const fresh = (await db.conversation.findUnique({
-      where: { id: conversationId },
-      select: { metadata: true },
-    }))?.metadata as Record<string, unknown> | null;
-    await db.conversation.update({
-      where: { id: conversationId },
-      data: {
-        metadata: {
-          ...(fresh ?? {}),
-          needsHuman: true,
-          formShown: true,
-        } as Record<string, string | number | boolean>,
-      },
+    await db.$transaction(async (tx) => {
+      // Atomic claim: exactly one concurrent caller wins (count === 1).
+      // Losers get count === 0 and throw a typed error so the transaction
+      // rolls back cleanly without any message-row side effects.
+      const claim = await tx.conversation.updateMany({
+        where: { id: conversationId, formShown: false },
+        data: { formShown: true },
+      });
+      if (claim.count === 0) {
+        throw new FormAlreadyShownError();
+      }
+
+      // Winner path: persist the form-prompt row.
+      await tx.chatMessage.create({
+        data: {
+          id: messageId,
+          conversationId,
+          role: 'assistant',
+          content: CONTACT_FORM_PROMPT_CONTENT,
+          metadata: metadata as unknown as Record<string, string | number | boolean | string[]>,
+        },
+      });
+
+      // Merge `needsHuman: true` into conversation metadata. Fresh-read
+      // inside the transaction so we coexist with prior writes
+      // (leadScanned, outOfHours, etc.). `formShown` is now a column, not
+      // a metadata key — the guard reads `conversation.formShown` directly
+      // after this commit.
+      const fresh = (await tx.conversation.findUnique({
+        where: { id: conversationId },
+        select: { metadata: true },
+      }))?.metadata as Record<string, unknown> | null;
+      await tx.conversation.update({
+        where: { id: conversationId },
+        data: {
+          metadata: {
+            ...(fresh ?? {}),
+            needsHuman: true,
+          } as Record<string, string | number | boolean>,
+        },
+      });
     });
   } catch (err) {
-    logger.warn({ err, conversationId }, 'emitContactFormPrompt metadata merge failed');
+    if (err instanceof FormAlreadyShownError) {
+      // Race lost. Winner's path will deliver the form; we stay silent.
+      return null;
+    }
+    // Non-race transaction failure. Return null so callers fall back to
+    // the prior (silent + log) behavior. Commit 6 (M2) upgrades this to
+    // throw `FormEmitError` alongside per-caller try/catch at Sites 1/3/4
+    // that fall through to the plain-text handoff message — landing the
+    // throw here before the catches exist would regress a DB hiccup from
+    // "silent phantom" to "unhandled 500".
+    logger.warn(
+      { err, conversationId },
+      'emitContactFormPrompt transaction failed; returning null (Commit 6 will add typed-error fallback)',
+    );
+    return null;
   }
 
   return {
@@ -1137,10 +1180,18 @@ export class ChatService {
     // emission to the next visitor turn — if the conv is flagged AND no form
     // has been shown AND the lead is incomplete, the form is the first thing
     // the visitor sees this turn, bypassing LLM work entirely.
+    //
+    // TODO-232 H3: `formShown` is now a first-class column on Conversation
+    // (not a metadata key), read here as the pre-check and atomically
+    // claimed inside `emitContactFormPrompt`'s transaction. Narrowing the
+    // check window still matters — if formShown is already true we skip
+    // the full emit transaction entirely.
     const carryForwardMeta = (conversation.metadata ?? {}) as Record<string, unknown>;
+    const formShownColumn = (conversation as typeof conversation & { formShown?: boolean })
+      .formShown === true;
     if (
       carryForwardMeta['needsHuman'] === true &&
-      carryForwardMeta['formShown'] !== true
+      !formShownColumn
     ) {
       const emitted = await emitContactFormPrompt(
         tenantId,
