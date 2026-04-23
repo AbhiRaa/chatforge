@@ -2242,6 +2242,81 @@ at all, both columns with independent internal scroll — the
 IDE/inbox pattern), that's a larger layout refactor and would land
 as its own TODO.
 
+**Update 2026-04-23:** the "follow-up" predicted above is now
+TODO-236 — sticky alone was insufficient because the aside can be
+taller than viewport, so the page body still scrolls and pulls the
+transcript card's header/composer along with it.
+
+---
+
+## TODO-236 — ConversationDetail: viewport-bounded layout with independent column scroll
+
+**Status:** `[ ]` (in progress)
+**Effort:** Small — layout class swap across the page root, grid row, transcript card, and aside
+**Type:** UX-regression (layout) — supersedes TODO-234
+**Priority:** High (TODO-234 shipped an incomplete fix)
+**Discovered:** 2026-04-23 from manual re-test after TODO-234 stamp
+
+### Context
+
+TODO-234 added `lg:sticky lg:top-6 lg:self-start` to the right aside
+in an attempt to keep the enrichment panel visible when the page
+scrolled. The fix was incomplete: because the aside's content
+(LeadScoreCard + EnrichmentCard + ActivityCard) can exceed viewport
+height, the PAGE itself still scrolls, and when the page scrolls the
+transcript card's header + composer move up out of view and the
+aside — despite `sticky top-6` — also eventually scrolls past its
+containing-block row.
+
+User symptom (verbatim): *"this transcript card is still scrolling
+like crazy"*. Screenshot shows the page-level header ("CONVERSATION
+· B06A8B1E · Rohan Gupta · BLK Hospital") scrolled completely out of
+view, the transcript card's own header scrolled away, and the
+composer pushed up into the transcript message flow — classic sign
+that the page root has no height constraint and the whole content
+stack is scrolling as one.
+
+### Fix direction
+
+Mirror the IDE/inbox pattern: the page does not scroll at all.
+Viewport-bounded root, both columns scroll independently.
+
+- Page root: `cf-page flex flex-col h-full min-h-0` — fills
+  `#app-scroll`'s height exactly, no overflow.
+- Top header (`Operate › Conversations` + Rohan Gupta title + chips
+  + action buttons): `flex-shrink-0` so it never shrinks.
+- Main grid row: `flex-1 min-h-0` so it takes all remaining vertical
+  space and children can be constrained.
+- Transcript card: keep `cf-card overflow-hidden flex flex-col`, add
+  `min-h-0`. Inner card-header and composer get `flex-shrink-0`;
+  the transcript message region swaps
+  `overflow-y-auto max-h-[calc(100vh-360px)]` for
+  `overflow-y-auto flex-1 min-h-0` — the explicit calc() was a hack
+  to approximate viewport minus chrome, now the flex system solves
+  for it exactly.
+- Aside: drop `lg:sticky lg:top-6 lg:self-start` (dead in the new
+  layout because `#app-scroll` no longer scrolls). Add
+  `overflow-y-auto min-h-0` so the rail scrolls internally if its
+  content ever exceeds available height.
+
+### Commit plan
+
+| # | Commit |
+|---|---|
+| 0 | `docs(tracker): log TODO-236 before fix` |
+| 1 | `fix(dashboard): viewport-bound ConversationDetail layout; both columns scroll internally` |
+| 2 | `docs(tracker): stamp TODO-236 complete with hashes` |
+
+### Hard constraints
+
+- `pnpm typecheck && pnpm test && pnpm build` green.
+- No changes to other pages — this is a local refactor of
+  ConversationDetailPage's root structure only.
+- No new component, no new dep.
+- TODO-234's sticky classes come off (dead code in the new layout).
+- Composer stays pinned at the transcript card's bottom edge
+  regardless of message count. Page header stays pinned at top.
+
 ---
 
 ## TODO-235 — Widget markdown renderer audit (numbered lists, bold, links)
