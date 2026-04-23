@@ -4,7 +4,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Download, Search, SlidersHorizontal } from 'lucide-react';
 import { api } from '../api/client.js';
 import { ErrorBanner } from '../components/ErrorBanner.js';
-import { LoadingSkeleton, SectionHeader } from '../components/ui/index.js';
+import { LoadingSkeleton, Popover, SectionHeader } from '../components/ui/index.js';
 import { ExportConversationsModal } from '../components/modals/ExportConversationsModal.js';
 import { formatDuration, formatNumber } from '../lib/format.js';
 
@@ -37,6 +37,8 @@ interface ConversationsResponse {
 }
 
 type TabId = 'all' | 'active' | 'handoff' | 'withLead' | 'ended';
+type StatusFilter = 'all' | 'active' | 'ended';
+type FlagFilter = 'any' | 'handoff' | 'hasLead';
 
 const TABS: Array<{ id: TabId; label: string }> = [
   { id: 'all', label: 'All' },
@@ -45,6 +47,22 @@ const TABS: Array<{ id: TabId; label: string }> = [
   { id: 'withLead', label: 'With lead' },
   { id: 'ended', label: 'Ended' },
 ];
+
+// Tabs are presets that set both filter states; the popover refines within.
+const TAB_TO_STATUS: Record<TabId, StatusFilter> = {
+  all: 'all',
+  active: 'active',
+  ended: 'ended',
+  handoff: 'all',
+  withLead: 'all',
+};
+const TAB_TO_FLAG: Record<TabId, FlagFilter> = {
+  all: 'any',
+  active: 'any',
+  ended: 'any',
+  handoff: 'handoff',
+  withLead: 'hasLead',
+};
 
 function relativeTime(iso: string): string {
   const diff = Date.now() - new Date(iso).getTime();
@@ -66,11 +84,18 @@ export function ConversationsPage() {
   const [search, setSearch] = useState(() => searchParams.get('search') ?? '');
   const [page, setPage] = useState(1);
   const [exportOpen, setExportOpen] = useState(false);
+  // Popover filter state — source of truth for the query. Tabs and the
+  // Filter popover both write here; tabs act as presets that set both
+  // values at once, the popover refines within a tab.
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
+  const [flagFilter, setFlagFilter] = useState<FlagFilter>('any');
+  const [filterOpen, setFilterOpen] = useState(false);
   // Bulk-selection state. Persists across pages by id; select-all only
   // affects current-page rows — matches typical admin-UI UX.
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const searchRef = useRef<HTMLInputElement>(null);
   const selectAllRef = useRef<HTMLInputElement>(null);
+  const filterBtnRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
@@ -93,15 +118,31 @@ export function ConversationsPage() {
 
   const params: Record<string, string | number> = { page, limit: 20 };
   if (search.trim()) params['search'] = search.trim();
-  if (tab === 'active') params['status'] = 'active';
-  if (tab === 'ended') params['status'] = 'ended';
-  if (tab === 'handoff') params['handoff'] = 'true';
-  if (tab === 'withLead') params['hasLead'] = 'true';
+  if (statusFilter !== 'all') params['status'] = statusFilter;
+  if (flagFilter === 'handoff') params['handoff'] = 'true';
+  if (flagFilter === 'hasLead') params['hasLead'] = 'true';
 
   const { data, isLoading, isError, error, refetch } = useQuery<ConversationsResponse>({
-    queryKey: ['conversations', page, search, tab],
+    queryKey: ['conversations', page, search, statusFilter, flagFilter],
     queryFn: () => api.get('/admin/conversations', { params }).then((r) => r.data),
   });
+
+  const selectTab = (next: TabId) => {
+    setTab(next);
+    setStatusFilter(TAB_TO_STATUS[next]);
+    setFlagFilter(TAB_TO_FLAG[next]);
+    setPage(1);
+  };
+
+  const clearFilters = () => {
+    setStatusFilter('all');
+    setFlagFilter('any');
+    setTab('all');
+    setPage(1);
+  };
+
+  const activeFilterCount =
+    (statusFilter !== 'all' ? 1 : 0) + (flagFilter !== 'any' ? 1 : 0);
 
   const counts = data?.counts ?? { total: 0, active: 0, ended: 0, handoff: 0, withLead: 0 };
   const totalPages = Math.max(1, Math.ceil((data?.total ?? 0) / 20));
@@ -159,10 +200,7 @@ export function ConversationsPage() {
                 <button
                   key={t.id}
                   type="button"
-                  onClick={() => {
-                    setTab(t.id);
-                    setPage(1);
-                  }}
+                  onClick={() => selectTab(t.id)}
                   className={`${tab === t.id ? 'is-active' : ''} px-3 rounded-[5px]`.trim()}
                 >
                   {t.label}
@@ -175,9 +213,93 @@ export function ConversationsPage() {
                 </button>
               ))}
             </div>
-            <button type="button" className="btn btn-ghost">
-              <SlidersHorizontal size={14} /> Filter
-            </button>
+            <div className="relative">
+              <button
+                ref={filterBtnRef}
+                type="button"
+                className={`btn btn-ghost${filterOpen ? ' is-active' : ''}`}
+                onClick={() => setFilterOpen((v) => !v)}
+                aria-expanded={filterOpen}
+                aria-haspopup="dialog"
+              >
+                <SlidersHorizontal size={14} /> Filter
+                {activeFilterCount > 0 && (
+                  <span className="ml-1.5 chip chip-accent">{activeFilterCount}</span>
+                )}
+              </button>
+              <Popover
+                open={filterOpen}
+                onClose={() => setFilterOpen(false)}
+                triggerRef={filterBtnRef}
+                align="end"
+                width={260}
+              >
+                <div className="space-y-3">
+                  <div>
+                    <label
+                      htmlFor="conv-filter-status"
+                      className="text-[11px] mono uppercase tracking-wider text-fg-subtle block mb-1"
+                    >
+                      Status
+                    </label>
+                    <select
+                      id="conv-filter-status"
+                      className="input w-full"
+                      value={statusFilter}
+                      onChange={(e) => {
+                        setStatusFilter(e.target.value as StatusFilter);
+                        setPage(1);
+                      }}
+                    >
+                      <option value="all">All</option>
+                      <option value="active">Active</option>
+                      <option value="ended">Ended</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="conv-filter-flag"
+                      className="text-[11px] mono uppercase tracking-wider text-fg-subtle block mb-1"
+                    >
+                      Flag
+                    </label>
+                    <select
+                      id="conv-filter-flag"
+                      className="input w-full"
+                      value={flagFilter}
+                      onChange={(e) => {
+                        setFlagFilter(e.target.value as FlagFilter);
+                        setPage(1);
+                      }}
+                    >
+                      <option value="any">Any</option>
+                      <option value="handoff">Handoff requested</option>
+                      <option value="hasLead">With lead</option>
+                    </select>
+                  </div>
+                  <div className="pt-2 flex items-center justify-between border-t border-line">
+                    <button
+                      type="button"
+                      className="text-[12px] text-fg-muted hover:text-fg"
+                      onClick={() => {
+                        clearFilters();
+                        setFilterOpen(false);
+                      }}
+                      disabled={activeFilterCount === 0}
+                    >
+                      Clear
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-primary text-[12px]"
+                      onClick={() => setFilterOpen(false)}
+                    >
+                      Done
+                    </button>
+                  </div>
+                </div>
+              </Popover>
+            </div>
             <button
               type="button"
               className="btn btn-ghost"
