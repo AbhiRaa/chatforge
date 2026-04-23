@@ -459,11 +459,30 @@ function TranscriptBubble({ msg }: { msg: Message }) {
         </div>
         {sources.length > 0 && (
           <div className="text-[11px] mono text-fg-subtle mt-1.5 flex gap-2 flex-wrap">
-            {sources.slice(0, 3).map((s, i) => (
-              <span key={`${s.documentId ?? 'x'}-${i}`} className="px-1.5 py-0.5 rounded bg-bg-sunken">
-                cited: {(s.documentId ?? 'unknown').slice(0, 10)}
-              </span>
-            ))}
+            {sources.slice(0, 3).map((s, i) => {
+              const docId = s.documentId ?? '';
+              const label = `cited: ${(docId || 'unknown').slice(0, 10)}`;
+              const title =
+                docId +
+                (typeof s.score === 'number' ? ` · score ${s.score.toFixed(3)}` : '');
+              return docId ? (
+                <Link
+                  key={`${docId}-${i}`}
+                  to={`/knowledge/${docId}`}
+                  title={title || undefined}
+                  className="px-1.5 py-0.5 rounded bg-bg-sunken hover:bg-bg-elev hover:text-fg transition-colors"
+                >
+                  {label}
+                </Link>
+              ) : (
+                <span
+                  key={`unknown-${i}`}
+                  className="px-1.5 py-0.5 rounded bg-bg-sunken"
+                >
+                  {label}
+                </span>
+              );
+            })}
           </div>
         )}
         {uncertain && (
