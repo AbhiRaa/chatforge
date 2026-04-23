@@ -2157,6 +2157,71 @@ None expected. If H3's schema change triggers an unrelated data-migration issue 
 
 ---
 
+## TODO-246 — Conversations page audit: email passthrough + Filter popover + checkbox selection + real Export
+
+**Status:** `[ ]` (in progress)
+**Effort:** ~3-4h estimated across 10 commits
+**Type:** Mixed — server field passthrough, Rule-7 interaction restoration, new feature (server export endpoint + checkbox selection + filter UI)
+**Priority:** Medium — /conversations is functional but missing interactions and has silently broken wiring
+**Discovered:** 2026-04-24 — second page of the branch-wide audit after Overview (TODO-241 → TODO-245)
+
+### Context
+
+Audit surfaced 7 issues on `/conversations`. User adjudicated Tier A + B + D (skip Tier C — no stat tiles, no help modal). Checkboxes get WIRED (not removed). Large-export path stays synchronous for this branch; async+email deferred to a future TODO.
+
+### Findings
+
+| # | Severity | Finding |
+|---|---|---|
+| 1 | BLOCKER | `email` field mismatch — dashboard reads `c.email`, server mapper at `admin.service.ts:216-227` omits it despite `firstLead` being already selected |
+| 2 | BLOCKER | Dead Filter button at `ConversationsPage.tsx:138-140` — renders without onClick |
+| 3 | MEDIUM | Dead checkboxes (select-all + per-row) — no selection state, no handlers |
+| 4 | MEDIUM | Granular filter dropdowns dropped from main (status + flag selects) |
+| 5 | LOW | Export modal is `featurePreview` stub — no real server endpoint |
+| — | skip | Stat tiles above tabs (Tier C) |
+| — | skip | Help modal (Tier C) |
+
+### Fix direction (Tier A + B + D + checkbox wiring K)
+
+**A1 — server email passthrough.** One-line mapper change + test.
+
+**K1-K5 — wire checkboxes.** `selectedIds: Set<string>` state; per-row `checked={selectedIds.has(c.id)}` + toggle with `stopPropagation`; select-all tri-state (unchecked/indeterminate/checked) for current-page rows; "N selected — Clear, Export selected" toolbar visible only when selection non-empty.
+
+**B1-B4 — filter popover.** New `Popover` UI primitive (absolute-positioned under trigger, click-outside + ESC + focus return). Filter button at `ConversationsPage.tsx:138-140` opens it; popover contains Status (`all/active/ended`) + Flag (`any/handoff/hasLead`) + Clear. State joins useQuery key + params. Server `hasLead: boolean` filter added (handoff already exists). Tabs + popover combine via AND.
+
+**D1-D4 — real export.** `POST /admin/conversations/export` streams CSV/JSON/JSONL; tenant-scoped; respects search/status/flag/handoff/hasLead/type/dateRange/ids + include toggles (visitor/messages/leadScores/feedback). Sync-only — modal callout copy updated from "email when ready" to "may take a moment." Dashboard `onSubmit` posts payload, reads blob, triggers anchor download. Selected-rows mode disables Range selector with "Exporting N selected rows" note.
+
+### Commits
+
+| # | Commit | Hash |
+|---|---|---|
+| 0 | `docs(tracker): log TODO-246 before fix` | _this commit_ |
+| 1 | `fix(server): expose lead email on listConversations response` | TBD |
+| 2 | `feat(dashboard): wire row + select-all checkboxes with selection state and toolbar` | TBD |
+| 3 | `feat(dashboard): add Popover ui primitive` | TBD |
+| 4 | `feat(server): add hasLead filter to listConversations` | TBD |
+| 5 | `feat(dashboard): wire Filter popover with status + flag dropdowns on Conversations` | TBD |
+| 6 | `feat(server): add POST /admin/conversations/export streaming CSV/JSON/JSONL` | TBD |
+| 7 | `feat(dashboard): wire Export modal to real endpoint with filter + selection payload` | TBD |
+| 8 | `test(dashboard): cover selection, filter popover, export submit on Conversations` | TBD |
+| 9 | `docs(tracker): stamp TODO-246 complete with hashes` | TBD |
+
+### Hard constraints
+
+- `pnpm typecheck && pnpm test && pnpm build` green after every commit.
+- No schema change. No new top-level deps.
+- Default `/admin/conversations` response shape stays additive (`email` the only new optional field).
+- Tenant scoping on every new endpoint.
+- Preserve keyboard-nav parity on rows.
+
+### Follow-ups logged
+
+- Async export via BullMQ + email once tenant sizes warrant it. Queue factory at `packages/server/src/lib/queue/index.ts` makes this a standalone addition.
+- Stat tiles restoration on /conversations (Tier C).
+- Help modal restoration on /conversations (Tier C).
+
+---
+
 ## TODO-245 — Overview: Recent Leads is score-ranked (should be recent-first) + Attention mixes handoff/lead rows
 
 **Status:** `[x]` Shipped 2026-04-24 on `dashboard-redesign-handoff`
