@@ -25,6 +25,7 @@ import { createAdminRouter } from './modules/admin/admin.router.js';
 import { createOnboardingRouter } from './modules/onboarding/onboarding.router.js';
 import { createUsageRouter } from './modules/usage/usage.router.js';
 import { closeAllQueues } from './lib/queue/index.js';
+import { streamBroker } from './modules/chat/stream-broker.js';
 import { startSyncWorker, scheduleProductSyncForAllTenants } from './modules/integration/sync.worker.js';
 import {
   startContentSyncWorker,
@@ -178,6 +179,13 @@ function gracefulShutdown(signal: string): void {
 
   server.close(async () => {
     try {
+      // Drain persistent SSE subscribers first so their long-lived
+      // connections don't keep the Node process alive past
+      // `server.close()`'s intended window. TODO-232 H2: closeAll was
+      // defined on the broker but never wired here, so widgets waited
+      // for the 10s force-exit timeout instead of getting an immediate
+      // drop + Last-Event-ID replay against the new instance.
+      streamBroker.closeAll();
       await closeAllQueues();
       await getDatabase().$disconnect();
       await getRedis().quit();
