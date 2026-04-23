@@ -2159,11 +2159,12 @@ None expected. If H3's schema change triggers an unrelated data-migration issue 
 
 ## TODO-234 — ConversationDetail right rail scrolls away with page
 
-**Status:** `[ ]` (in progress)
-**Effort:** Minimum — single CSS class addition on the aside
+**Status:** `[x]` Shipped 2026-04-23 on `dashboard-redesign-handoff`
+**Effort:** ~10 minutes — single CSS class addition on the aside
 **Type:** UX-regression (layout)
 **Priority:** Medium
 **Discovered:** 2026-04-23 from manual review of /conversations/:id after TODO-233 shipped
+**Shipped:** 2026-04-23
 
 ### Context
 
@@ -2194,21 +2195,52 @@ Mirror exactly on the ConversationDetailPage aside at
 change to the transcript's internal scroll (composer stays pinned
 at card bottom). Single-line className edit.
 
-### Commit plan
+### Commits
 
-| # | Commit |
-|---|---|
-| 0 | `docs(tracker): log TODO-234 before fix` |
-| 1 | `fix(dashboard): pin ConversationDetail right rail via sticky` |
-| 2 | `docs(tracker): stamp TODO-234 complete with hashes` |
+| # | Commit | Hash |
+|---|---|---|
+| 0 | `docs(tracker): log TODO-234 before fix` | [`a8625cf`](../../commit/a8625cf) |
+| 1 | `fix(dashboard): pin ConversationDetail right rail via sticky` | [`cef7854`](../../commit/cef7854) |
+| 2 | `docs(tracker): stamp TODO-234 complete with hashes` | _this commit_ |
 
-### Hard constraints
+### What shipped
 
-- `pnpm typecheck && pnpm test && pnpm build` green.
-- No changes to transcript internal scroll / composer behavior.
-- No new component, no refactor — single className edit.
-- Mirror WidgetConfigPage pattern literally; don't invent a new
-  layout idiom.
+One-line className addition on the aside at
+`packages/dashboard/src/pages/ConversationDetailPage.tsx:381` —
+`lg:sticky lg:top-6 lg:self-start` appended to the existing
+`col-span-12 lg:col-span-4 space-y-4`. Added an inline comment
+pointing at the mirrored WidgetConfigPage pattern at
+`packages/dashboard/src/pages/WidgetConfigPage.tsx:873` so the next
+reader understands *why* `self-start` is there (without it, the grid
+row stretches the column to match the transcript's height and there's
+no slide room for the sticky behavior).
+
+Transcript card (`overflow-y-auto max-h-[calc(100vh-360px)]` inside
+`cf-card overflow-hidden flex flex-col`) untouched — composer still
+pinned at the card's bottom edge, transcript messages still scroll
+inside the card.
+
+### Verification
+
+`pnpm typecheck && pnpm test && pnpm build` green across all
+packages. Full test suite ran on every commit via the pre-commit
+hook. No new tests — `lg:sticky` is a pure layout class and a unit
+test asserting its presence would be tautological.
+
+**Visual smoke test:** not performed in-browser (no dev-server boot
+this pass). Worth eyeballing at `/conversations/:id` with a long
+transcript to confirm the right rail stays pinned at top as the
+page body scrolls. If the rail's total height ever exceeds viewport,
+a follow-up can add `lg:max-h-[calc(100vh-3rem)] lg:overflow-y-auto`
+for internal rail scrolling — not needed today (LeadScore +
+Enrichment + Activity fit comfortably on standard viewports).
+
+### Follow-ups logged
+
+None. If the page-scroll UX ever needs to go further (no page scroll
+at all, both columns with independent internal scroll — the
+IDE/inbox pattern), that's a larger layout refactor and would land
+as its own TODO.
 
 ---
 
