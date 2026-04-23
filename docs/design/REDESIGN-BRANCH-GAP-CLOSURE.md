@@ -2157,6 +2157,61 @@ None expected. If H3's schema change triggers an unrelated data-migration issue 
 
 ---
 
+## TODO-234 — ConversationDetail right rail scrolls away with page
+
+**Status:** `[ ]` (in progress)
+**Effort:** Minimum — single CSS class addition on the aside
+**Type:** UX-regression (layout)
+**Priority:** Medium
+**Discovered:** 2026-04-23 from manual review of /conversations/:id after TODO-233 shipped
+
+### Context
+
+On ConversationDetailPage (`/conversations/:id`), the right rail
+(LeadScoreCard + EnrichmentCard + ActivityCard) scrolls with the page
+when the transcript or aside overflows viewport height. The left
+transcript card already has internal scrolling via
+`overflow-y-auto max-h-[calc(100vh-360px)]`, but the aside has no
+sticky/scroll behavior — it gets carried along when the page body
+scrolls, eventually moving out of view.
+
+User asked for WidgetConfigPage's pattern: left column scrolls
+naturally, right column stays fixed (sticky) so the lead context
+(score, enrichment, signals/tags) stays visible while reviewing a
+long transcript.
+
+### Fix direction
+
+WidgetConfigPage's right preview column at
+`packages/dashboard/src/pages/WidgetConfigPage.tsx:873` uses the
+pattern `lg:sticky lg:top-6 lg:self-start` — `self-start` stops the
+grid row from stretching the column to match the left column's
+height, and `sticky top-6` pins it 24px from the top of the scroll
+container (`#app-scroll` in AppShell) while the page scrolls.
+
+Mirror exactly on the ConversationDetailPage aside at
+`packages/dashboard/src/pages/ConversationDetailPage.tsx:381`. No
+change to the transcript's internal scroll (composer stays pinned
+at card bottom). Single-line className edit.
+
+### Commit plan
+
+| # | Commit |
+|---|---|
+| 0 | `docs(tracker): log TODO-234 before fix` |
+| 1 | `fix(dashboard): pin ConversationDetail right rail via sticky` |
+| 2 | `docs(tracker): stamp TODO-234 complete with hashes` |
+
+### Hard constraints
+
+- `pnpm typecheck && pnpm test && pnpm build` green.
+- No changes to transcript internal scroll / composer behavior.
+- No new component, no refactor — single className edit.
+- Mirror WidgetConfigPage pattern literally; don't invent a new
+  layout idiom.
+
+---
+
 ## TODO-233 — Leads page Interests column: restore chip rendering
 
 **Status:** `[x]` Shipped 2026-04-23 on `dashboard-redesign-handoff`
