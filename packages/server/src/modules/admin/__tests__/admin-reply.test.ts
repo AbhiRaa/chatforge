@@ -129,6 +129,48 @@ describe('AdminService.replyToConversation', () => {
     expect(createCall.data.metadata.agentUserId).toBe('user-1');
   });
 
+  it('TODO-232 L2: falls back to "Support" when user.name is empty string', async () => {
+    // `??` only falls back on null/undefined; pre-fix an empty-string name
+    // produced a blank byline. Post-fix uses `|| 'Support'` with trim.
+    mockConversationFindFirst.mockResolvedValue({
+      id: 'conv-1',
+      agentTakenOverAt: new Date('2026-04-23T10:00:00Z'),
+    });
+    mockUserFindUnique.mockResolvedValue({ name: '' });
+
+    await service.replyToConversation({
+      tenantId: 'tenant-1',
+      conversationId: 'conv-1',
+      userId: 'user-empty-name',
+      content: 'hi',
+    });
+
+    const createCall = mockMessageCreate.mock.calls[0]![0]! as {
+      data: { metadata: { agentName: string } };
+    };
+    expect(createCall.data.metadata.agentName).toBe('Support');
+  });
+
+  it('TODO-232 L2: trims whitespace-only user.name to "Support"', async () => {
+    mockConversationFindFirst.mockResolvedValue({
+      id: 'conv-1',
+      agentTakenOverAt: new Date('2026-04-23T10:00:00Z'),
+    });
+    mockUserFindUnique.mockResolvedValue({ name: '   ' });
+
+    await service.replyToConversation({
+      tenantId: 'tenant-1',
+      conversationId: 'conv-1',
+      userId: 'user-whitespace-name',
+      content: 'hi',
+    });
+
+    const createCall = mockMessageCreate.mock.calls[0]![0]! as {
+      data: { metadata: { agentName: string } };
+    };
+    expect(createCall.data.metadata.agentName).toBe('Support');
+  });
+
   it('falls back to "Support" when the user row is missing — Rule 2 clean', async () => {
     mockConversationFindFirst.mockResolvedValue({
       id: 'conv-1',
