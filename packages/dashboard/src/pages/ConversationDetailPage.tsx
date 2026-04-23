@@ -1,6 +1,6 @@
-import { useState, type ReactNode } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChevronLeft } from 'lucide-react';
 import { api } from '../api/client.js';
 import { ErrorBanner } from '../components/ErrorBanner.js';
@@ -11,6 +11,8 @@ import {
   useToast,
 } from '../components/ui/index.js';
 import { formatDuration } from '../lib/format.js';
+import { useAuth } from '../hooks/use-auth.js';
+import { canWrite } from '../lib/role-helpers.js';
 
 type ContactFormField = 'firstName' | 'lastName' | 'email' | 'phone';
 
@@ -47,6 +49,10 @@ interface MessageMetadata {
   prefilled?: Partial<Record<ContactFormField, string>>;
   parentMessageId?: string;
   values?: Partial<Record<ContactFormField, string>>;
+  /** Human-reply discriminator — set on agent-sent assistant messages. */
+  source?: 'human_reply';
+  agentUserId?: string;
+  agentName?: string;
 }
 
 interface Message {
@@ -106,24 +112,79 @@ function relativeTime(iso: string): string {
   return `${d}d ago`;
 }
 
-const COMPOSER_DISABLED_TITLE = 'Human reply endpoint not yet available. Ships in v1.1.';
-const COMPOSER_TOAST =
-  'Replying to conversations from the dashboard is coming in v1.1. For now, reply to the customer via WhatsApp or email.';
+const EXPORT_DISABLED_TITLE = 'Conversation export ships in TODO-204';
+const ASSIGN_DISABLED_TITLE = 'Agent assignment ships in TODO-223';
+const COMPOSER_READONLY_TITLE = 'Viewer role cannot reply. Ask an admin or member to respond.';
 
 export function ConversationDetailPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const [reply, setReply] = useState('');
+  const [sendError, setSendError] = useState<string | null>(null);
   const { toast } = useToast();
+  const { user } = useAuth();
+  const queryClient = useQueryClient();
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+
+  const canReply = canWrite(user?.role);
 
   const { data, isLoading, isError, error, refetch } = useQuery<ConversationDetail>({
     queryKey: ['conversation', id],
     queryFn: () => api.get(`/admin/conversations/${id}`).then((r) => r.data),
     enabled: !!id,
+    // Poll every 10s so visitor replies picked up by the widget arrive in
+    // the admin's transcript without a manual refresh. Background-false
+    // keeps idle tabs from driving load — agents on inactive tabs don't
+    // need real-time updates (TODO-220 Adjustment E).
+    refetchInterval: 10_000,
+    refetchIntervalInBackground: false,
+  });
+
+  const sendReply = useMutation({
+    mutationFn: async (content: string) => {
+      const res = await api.post<{ messageId: string; agentTakenOverAt: string }>(
+        `/admin/conversations/${id}/reply`,
+        { content },
+      );
+      return res.data;
+    },
+    onSuccess: (result, content) => {
+      setReply('');
+      setSendError(null);
+      // Optimistic append: insert the new assistant message into the
+      // cached conversation so the admin sees it immediately, without
+      // waiting for the next 10s poll.
+      queryClient.setQueryData<ConversationDetail>(['conversation', id], (prev) => {
+        if (!prev) return prev;
+        const optimistic: Message = {
+          id: result.messageId,
+          role: 'assistant',
+          content,
+          createdAt: new Date().toISOString(),
+          metadata: {
+            source: 'human_reply',
+            agentName: user?.name ?? 'Support',
+            agentUserId: user?.id ?? '',
+          } as unknown as MessageMetadata,
+        };
+        return { ...prev, messages: [...prev.messages, optimistic] };
+      });
+    },
+    onError: (err) => {
+      const message = (err as Error)?.message ?? 'Could not send reply';
+      setSendError(message);
+      toast.error(message);
+    },
   });
 
   function handleSend() {
-    toast.info(COMPOSER_TOAST);
+    const content = reply.trim();
+    if (!content || !canReply || sendReply.isPending) return;
+    sendReply.mutate(content);
+  }
+
+  function focusComposer() {
+    textareaRef.current?.focus();
   }
 
   if (isLoading) return <LoadingSkeleton variant="page" />;
@@ -203,13 +264,31 @@ export function ConversationDetailPage() {
             </p>
           </div>
           <div className="flex items-center gap-2">
-            <button type="button" className="btn btn-ghost">
+            <button
+              type="button"
+              className="btn btn-ghost disabled:cursor-not-allowed disabled:opacity-60"
+              disabled
+              title={EXPORT_DISABLED_TITLE}
+              aria-label="Export conversation"
+            >
               Export
             </button>
-            <button type="button" className="btn btn-ghost">
+            <button
+              type="button"
+              className="btn btn-ghost disabled:cursor-not-allowed disabled:opacity-60"
+              disabled
+              title={ASSIGN_DISABLED_TITLE}
+              aria-label="Assign conversation"
+            >
               Assign
             </button>
-            <button type="button" className="btn btn-accent">
+            <button
+              type="button"
+              className="btn btn-accent"
+              onClick={focusComposer}
+              title="Focus the reply composer"
+              aria-label="Focus reply composer"
+            >
               Reply in chat
             </button>
           </div>
@@ -249,16 +328,15 @@ export function ConversationDetailPage() {
               <div className="text-[11px] mono uppercase tracking-wider text-fg-subtle">
                 Reply composer
               </div>
-              <span
-                className="chip"
-                title={COMPOSER_DISABLED_TITLE}
-                aria-label="Preview feature"
-              >
-                Preview
-              </span>
+              {sendError && (
+                <span className="text-[11px] mono text-warning" role="alert">
+                  {sendError}
+                </span>
+              )}
             </div>
             <div className="p-3 pt-2 flex items-end gap-2">
               <textarea
+                ref={textareaRef}
                 rows={2}
                 value={reply}
                 onChange={(e) => setReply(e.target.value)}
@@ -268,20 +346,30 @@ export function ConversationDetailPage() {
                     handleSend();
                   }
                 }}
-                placeholder="Replying from the dashboard ships in v1.1…"
-                readOnly
-                aria-disabled="true"
-                title={COMPOSER_DISABLED_TITLE}
-                className="flex-1 bg-transparent text-[13.5px] outline-none resize-none placeholder:text-fg-subtle text-fg opacity-60 cursor-not-allowed"
+                placeholder={
+                  canReply
+                    ? 'Type a reply and press ⌘↵ to send…'
+                    : 'Viewer role cannot reply'
+                }
+                readOnly={!canReply}
+                aria-disabled={!canReply}
+                title={canReply ? undefined : COMPOSER_READONLY_TITLE}
+                className={`flex-1 bg-transparent text-[13.5px] outline-none resize-none placeholder:text-fg-subtle text-fg ${
+                  canReply ? '' : 'opacity-60 cursor-not-allowed'
+                }`}
               />
               <button
                 type="button"
                 onClick={handleSend}
-                disabled
-                title={COMPOSER_DISABLED_TITLE}
+                disabled={!canReply || reply.trim().length === 0 || sendReply.isPending}
+                title={
+                  canReply
+                    ? 'Send reply (⌘↵)'
+                    : COMPOSER_READONLY_TITLE
+                }
                 className="btn btn-primary disabled:cursor-not-allowed disabled:opacity-60"
               >
-                Send ⌘↵
+                {sendReply.isPending ? 'Sending…' : 'Send ⌘↵'}
               </button>
             </div>
           </div>
@@ -320,6 +408,9 @@ function TranscriptBubble({ msg }: { msg: Message }) {
   }
   if (meta.type === 'contact-form-response') {
     return <ContactFormReceiptBubble msg={msg} meta={meta as ContactFormResponseMeta} />;
+  }
+  if (meta.source === 'human_reply') {
+    return <HumanReplyBubble msg={msg} agentName={meta.agentName ?? 'Support'} />;
   }
 
   const isAssistant = msg.role === 'assistant';
@@ -401,6 +492,26 @@ function ContactFormPromptBubble({ msg, meta }: { msg: Message; meta: ContactFor
               .map((f) => (meta.required.includes(f) ? `${FIELD_LABELS[f]}*` : FIELD_LABELS[f]))
               .join(' · ')}
           </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function HumanReplyBubble({ msg, agentName }: { msg: Message; agentName: string }) {
+  return (
+    <div className="flex gap-3">
+      <div className="w-7 h-7 shrink-0 rounded-full bg-accent/10 border border-accent/40 grid place-items-center text-[11px] font-medium text-accent-ink">
+        {agentName.charAt(0).toUpperCase()}
+      </div>
+      <div className="flex-1 min-w-0">
+        <div className="text-[11.5px] text-fg-subtle mono mb-1 flex items-center gap-2">
+          <span>{agentName}</span>
+          <span className="chip chip-accent">agent</span>
+          <span className="text-fg-subtle">· {formatClock(msg.createdAt)}</span>
+        </div>
+        <div className="bubble-bot rounded-lg rounded-tl-sm px-3.5 py-2.5 text-[13.5px] max-w-[70%] whitespace-pre-wrap border-l-2 border-accent">
+          {msg.content}
         </div>
       </div>
     </div>
