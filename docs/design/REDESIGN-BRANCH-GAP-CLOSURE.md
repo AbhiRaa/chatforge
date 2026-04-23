@@ -2157,6 +2157,80 @@ None expected. If H3's schema change triggers an unrelated data-migration issue 
 
 ---
 
+## TODO-242 — Overview: remove Top Questions card (restore main's 2-col), compact Recent Leads rows, fix AnalyticsPage field-name regression
+
+**Status:** `[ ]` (in progress)
+**Effort:** ~15 minutes — presentation tweaks + one cross-page field-rename fix
+**Type:** UX rescope + latent-bug fix from TODO-241
+**Priority:** Medium (Overview UX; AnalyticsPage regression is real though)
+**Discovered:** 2026-04-24 — user rescope on /, surfaced AnalyticsPage regression during grep for TopQuestions consumers
+
+### Context
+
+After TODO-241 shipped the 3-column bottom row on / (Recent
+conversations | Recent leads | Top questions), user decided Top
+Questions doesn't belong on the home page — main only had Recent
+conversations + Recent leads. User also flagged that Recent Leads
+rows take too much vertical space because productInterests render
+on a separate row below name+score, so at 5 leads the card gets
+taller than its siblings.
+
+While grepping for TopQuestions consumers, found a regression
+I introduced in TODO-241 Commit 1: `AnalyticsPage.tsx` still
+declares `popularQuestions: Array<{ word: string; count: number }>`
+and reads `q.word` in 2 places (lines 209, 396-397), but the server
+now emits `{ question, count }`. TypeScript doesn't catch it
+because the axios boundary is untyped, so the keyword cloud on
+/analytics is silently rendering `undefined` for every label. Needs
+fixing in the same commit as the Top Questions removal so it ships
+as one atomic correction rather than a lingering silent-fail.
+
+### Fix direction
+
+**DashboardPage**:
+
+- Delete the `TopQuestions` component (only called from here)
+- Remove the card's JSX from the bottom `<section>`
+- Change the bottom grid from `grid-cols-1 lg:grid-cols-3` back to
+  `grid-cols-1 lg:grid-cols-2` (matches main's layout)
+- Drop `popularQuestions` from the DashboardPage `AnalyticsData`
+  interface (unused here now; AnalyticsPage has its own copy)
+
+**RecentLeadsCard**: restructure each row so productInterests render
+inline next to name + score chip instead of on a row below. Target
+per user: compact enough that 5 leads fit the visible card without
+being taller than Recent conversations. Keep the +N overflow chip
++ tooltip pattern from TODO-233.
+
+**AnalyticsPage**: update `popularQuestions` type to
+`{ question: string; count: number }[]`, replace 3 `q.word` /
+`kw.word` references with `.question`.
+
+**Tests**: remove Top Questions assertions from
+`DashboardPage.test.tsx` (3 cases). No AnalyticsPage unit tests
+exist so no test change needed for that side.
+
+### Commit plan
+
+| # | Commit |
+|---|---|
+| 0 | `docs(tracker): log TODO-242 before fix` |
+| 1 | `fix(dashboard): remove Top Questions from Overview + compact Leads rows + repair AnalyticsPage word regression` |
+| 2 | `docs(tracker): stamp TODO-242 complete with hashes` |
+
+### Hard constraints
+
+- `pnpm typecheck && pnpm test && pnpm build` green.
+- No server change (server emits `question` already; that was correct in TODO-241 C1).
+- No new dependencies.
+- AnalyticsPage keyword cloud has to remain clickable if it already was.
+
+### Follow-ups logged
+
+None.
+
+---
+
 ## TODO-241 — Overview page audit: metric/range selectors, blank top-questions text, missing leads card
 
 **Status:** `[x]` Shipped 2026-04-24 on `dashboard-redesign-handoff`
