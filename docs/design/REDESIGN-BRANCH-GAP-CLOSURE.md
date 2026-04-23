@@ -2159,11 +2159,12 @@ None expected. If H3's schema change triggers an unrelated data-migration issue 
 
 ## TODO-245 — Overview: Recent Leads is score-ranked (should be recent-first) + Attention mixes handoff/lead rows
 
-**Status:** `[ ]` (in progress)
-**Effort:** ~30 minutes — two back-end + two dashboard changes + test updates
+**Status:** `[x]` Shipped 2026-04-24 on `dashboard-redesign-handoff`
+**Effort:** ~20 minutes — 2 back-end changes + 2 dashboard changes + tests
 **Type:** Data-wiring bug (sort + filter)
-**Priority:** Medium (dashboard home shows wrong data)
+**Priority:** Medium (dashboard home was showing wrong data)
 **Discovered:** 2026-04-24 user review post-TODO-244
+**Shipped:** 2026-04-24
 
 ### Context
 
@@ -2198,21 +2199,44 @@ User wants: handoffs only, most-recent-first, even if they're not in the latest-
 2. Drop the `else if (c.hasLead)` branch from `buildAttentionItems`. With the handoff filter on the source query, every row qualifies for the handoff-style rendering.
 3. Rename the function and its per-item type hint if it helps readability (e.g. just keep the name but simplify internals).
 
-### Commit plan
+### Commits
 
-| # | Commit |
-|---|---|
-| 0 | `docs(tracker): log TODO-245 before fix` |
-| 1 | `feat(server): add sort=recent to /admin/leads for dashboard Recent Leads card` |
-| 2 | `fix(dashboard): point Attention list at handoff-filtered conversations and drop lead branch` |
-| 3 | `docs(tracker): stamp TODO-245 complete with hashes` |
+| # | Commit | Hash |
+|---|---|---|
+| 0 | `docs(tracker): log TODO-245 before fix` | [`b395e6d`](../../commit/b395e6d) |
+| 1 | `feat(server): add sort=recent to /admin/leads for dashboard Recent Leads card` | [`cee37b0`](../../commit/cee37b0) |
+| 2 | `fix(dashboard): point Attention list at handoff-filtered conversations and drop lead branch` | [`7a1e8c8`](../../commit/7a1e8c8) |
+| 3 | `docs(tracker): stamp TODO-245 complete with hashes` | _this commit_ |
 
-### Hard constraints
+### What shipped
 
-- `pnpm typecheck && pnpm test && pnpm build` green after every commit.
-- Default `/admin/leads` ordering stays `score desc` so /leads page doesn't regress.
-- Attention card's keyboard nav + routing stays (click → /conversations/:id).
-- No schema change.
+**Server — sort opt-in (`admin.service.ts` + `admin.controller.ts`):**
+- `ListLeadsOptions` gains `sort?: 'score' | 'recent'` with JSDoc explaining when to use each.
+- `getLeads` picks `orderBy` based on `sort`: `'recent'` → `[{ createdAt: 'desc' }]`; default/`'score'` → `[{ score: 'desc' }, { createdAt: 'desc' }]` (unchanged — `/leads` page keeps score-ranked triage).
+- `ListLeadsQuerySchema` in the controller gains `sort: z.enum(['score', 'recent']).optional()`. Threaded through to the service call.
+- Two new test cases: default ordering assertion + `sort=recent` ordering assertion. 61/61 admin.service tests pass (was 59).
+
+**Dashboard — two-query split + handoff-only attention:**
+- Recent Leads `useQuery` now passes `{ limit: 5, sort: 'recent' }` so the card shows the 5 most-recently-captured leads regardless of score.
+- New `dashboard-attention` `useQuery` hits `/admin/conversations?limit=5&handoff=true` — the existing server filter at `admin.service.ts:159-160` already supported this. "Needs your attention" now sees handoffs from any point in time (server orders by `startedAt desc`), not just the latest 5 conversations.
+- `buildAttentionItems` simplified: dropped the `else if (c.hasLead)` branch; kept a defensive `if (!c.needsHuman) continue` just in case. Comment clarifies the server filter is the source of truth.
+- Recent Conversations card still uses the original unfiltered query, so it stays a "live stream of all activity."
+
+### Verification
+
+- `pnpm typecheck && pnpm test && pnpm build` green
+- 61/61 admin.service tests, 57/57 dashboard tests
+- Visual smoke test pending on your end:
+  - Recent Leads card should show the 5 newest lead captures (check by creating a fresh test lead — it should appear at the top)
+  - Needs Your Attention should show only handoff rows, ordered most-recent first, even if an open handoff is buried below the 5th-most-recent conversation
+
+### Surprises
+
+None. The `handoff` filter was already wired on the server; just needed to thread it through the dashboard. The sort split on `/admin/leads` is additive — any callers without `sort` get the unchanged score-desc behavior.
+
+### Follow-ups logged
+
+None.
 
 ---
 
