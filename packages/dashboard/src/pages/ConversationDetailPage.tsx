@@ -601,13 +601,15 @@ function prettifyBreakdownKey(raw: string): string {
 
 function LeadScoreCard({ lead }: { lead: LeadSummary }) {
   const breakdown = (lead.scoreBreakdown ?? {}) as Record<string, number | undefined>;
+  // Show every contributing signal — max is 11 (lead-scorer.ts WEIGHTS),
+  // the aside is viewport-bounded (TODO-236) so tall cards scroll
+  // internally. Slicing would hide real contributions and break
+  // reconciliation between the visible bars and the Total score.
   const entries = (
     Object.entries(breakdown).filter(
       ([k, v]) => typeof v === 'number' && !SCORE_METADATA_KEYS.has(k),
     ) as Array<[string, number]>
-  )
-    .sort(([, a], [, b]) => Math.abs(b) - Math.abs(a))
-    .slice(0, 5);
+  ).sort(([, a], [, b]) => Math.abs(b) - Math.abs(a));
 
   return (
     <div className="cf-card p-5">
