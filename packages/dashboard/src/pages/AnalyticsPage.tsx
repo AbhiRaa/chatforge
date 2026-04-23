@@ -3,6 +3,8 @@ import { useQuery } from '@tanstack/react-query';
 import {
   AreaChart,
   Area,
+  BarChart,
+  Bar,
   CartesianGrid,
   ResponsiveContainer,
   Tooltip,
@@ -380,14 +382,7 @@ export function AnalyticsPage() {
         <section className="grid grid-cols-12 gap-6">
           <div className="col-span-12 lg:col-span-7 cf-card p-5">
             <div className="lbl mb-3">Busiest hours · local</div>
-            <BusiestHoursChart busiestHours={busiestHours} days={days} />
-            <div className="flex justify-between text-[10.5px] mono text-fg-subtle mt-2">
-              <span>00</span>
-              <span>06</span>
-              <span>12</span>
-              <span>18</span>
-              <span>23</span>
-            </div>
+            <BusiestHoursChart busiestHours={busiestHours} />
           </div>
           <div className="col-span-12 lg:col-span-5 cf-card p-5">
             <div className="lbl mb-3">Top keywords</div>
@@ -448,62 +443,75 @@ export function AnalyticsPage() {
 
 function BusiestHoursChart({
   busiestHours,
-  days,
 }: {
   busiestHours: Array<{ hour: number; count: number }>;
-  days: number;
 }) {
+  const chartColors = useChartColors();
+
+  // Pad to a full 24-bucket series so the X axis always spans 00–23, even
+  // for a fresh tenant with sparse activity.
   const bars = useMemo(() => {
     const byHour = new Map<number, number>();
     busiestHours.forEach((h) => byHour.set(h.hour, h.count));
-    const max = Math.max(...Array.from(byHour.values()), 1);
     return Array.from({ length: 24 }, (_, h) => ({
       hour: h,
+      label: h.toString().padStart(2, '0'),
       count: byHour.get(h) ?? 0,
-      pct: ((byHour.get(h) ?? 0) / max) * 100,
     }));
   }, [busiestHours]);
 
   const hasActivity = bars.some((b) => b.count > 0);
   if (!hasActivity) {
+    // Match the "Chats over time" AreaChart empty state above — same
+    // `py-8 text-center text-[13px] text-fg-subtle` idiom for consistency.
     return (
-      <div className="py-6 text-center">
-        <div className="text-[13px] text-fg-subtle">
-          No activity recorded in the last {days} days
-        </div>
-        <div className="text-[11.5px] text-fg-subtle mt-1">
-          Hourly buckets fill in as conversations come through
-        </div>
+      <div className="py-8 text-center text-[13px] text-fg-subtle">
+        No activity in this period.
       </div>
     );
   }
 
   return (
-    <div className="flex items-end gap-1 h-48">
-      {bars.map((b) => {
-        const highlight = b.hour >= 9 && b.hour <= 14;
-        return (
-          <div
-            key={b.hour}
-            className="flex-1 flex flex-col items-center gap-1"
-            title={`${b.hour.toString().padStart(2, '0')}:00 · ${b.count} chats`}
-          >
-            <div
-              className="w-full rounded-t"
-              style={{
-                height: `${Math.max(b.pct, 2)}%`,
-                // Non-highlighted bars previously used `var(--line-strong)`,
-                // which gave ~1.3:1 contrast against the card background in
-                // light mode — essentially invisible. `--fg-muted` sits
-                // above the WCAG 3:1 floor for graphical objects in both
-                // themes while leaving `--accent` to carry the business-
-                // hour emphasis.
-                background: highlight ? 'var(--accent)' : 'var(--fg-muted)',
-              }}
-            />
-          </div>
-        );
-      })}
+    <div className="h-64">
+      <ResponsiveContainer width="100%" height="100%">
+        <BarChart data={bars} margin={{ top: 8, right: 0, bottom: 0, left: 0 }}>
+          <CartesianGrid
+            vertical={false}
+            stroke={chartColors.grid}
+            strokeDasharray="2 3"
+          />
+          <XAxis
+            dataKey="label"
+            tick={{ fontSize: 11, fill: chartColors.axisText }}
+            interval={2}
+            axisLine={false}
+            tickLine={false}
+          />
+          <YAxis
+            tick={{ fontSize: 11, fill: chartColors.axisText }}
+            allowDecimals={false}
+            tickFormatter={(v: number) => formatCompactNumber(v)}
+            axisLine={false}
+            tickLine={false}
+            width={40}
+          />
+          <Tooltip
+            cursor={{ fill: 'var(--bg-sunken)' }}
+            contentStyle={{
+              fontSize: 12,
+              borderRadius: 8,
+              border: `1px solid ${chartColors.tooltipBorder}`,
+              background: chartColors.tooltipBg,
+              color: chartColors.tooltipText,
+            }}
+            labelStyle={{ color: chartColors.tooltipText }}
+            itemStyle={{ color: chartColors.tooltipText }}
+            labelFormatter={(label) => `${String(label)}:00`}
+            formatter={(value) => [formatNumber(Number(value)), 'Chats']}
+          />
+          <Bar dataKey="count" fill="var(--fg)" radius={[2, 2, 0, 0]} />
+        </BarChart>
+      </ResponsiveContainer>
     </div>
   );
 }
