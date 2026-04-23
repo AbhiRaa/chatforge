@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { ChatService } from '../chat.service.js';
 
 const mockChat = vi.fn();
@@ -1356,6 +1356,115 @@ describe('ChatService', () => {
       expect(prompt).not.toContain('Exit Capture');
       expect(prompt).not.toContain('Institutional/Bulk Inquiry');
       expect(prompt).not.toContain('Stock Notifications');
+    });
+  });
+
+  describe('current-context block', () => {
+    beforeEach(() => {
+      vi.useFakeTimers();
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it('stamps tenant-local day-of-week, full date, and 24-hour time in en-IN', async () => {
+      const { buildSystemPrompt } = await import('../chat.service.js');
+
+      // 2026-04-23T13:06:00Z → 18:36 IST on Thursday 23 April 2026.
+      vi.setSystemTime(new Date('2026-04-23T13:06:00Z'));
+
+      const prompt = buildSystemPrompt({
+        tenantName: 'Test Store',
+        context: 'context',
+        timezone: 'Asia/Kolkata',
+      });
+
+      expect(prompt).toContain('Current context:');
+      expect(prompt).toContain('Thursday');
+      expect(prompt).toContain('23 April 2026');
+      expect(prompt).toContain('18:36');
+      expect(prompt).toContain('Asia/Kolkata');
+      // Disputation safety net — the failure mode from the original bug was
+      // the bot doubling down after "I think you are wrong".
+      expect(prompt).toContain('may be mistaken');
+      // Block is prepended, not appended.
+      expect(prompt.indexOf('Current context:')).toBeLessThan(
+        prompt.indexOf("Test Store's helpful shopping assistant"),
+      );
+    });
+
+    it('crosses the day boundary in IST when UTC is still the previous day', async () => {
+      const { buildSystemPrompt } = await import('../chat.service.js');
+
+      // 2026-04-23T19:00:00Z is still Thursday in UTC but already Friday
+      // (00:30 IST) in Kolkata. Regression guard against using server UTC
+      // directly — a Kerala visitor chatting past midnight IST would
+      // otherwise be told "today is still Thursday".
+      vi.setSystemTime(new Date('2026-04-23T19:00:00Z'));
+
+      const prompt = buildSystemPrompt({
+        tenantName: 'Test Store',
+        context: 'context',
+        timezone: 'Asia/Kolkata',
+      });
+
+      expect(prompt).toContain('Friday');
+      expect(prompt).toContain('24 April 2026');
+      expect(prompt).not.toContain('Thursday');
+    });
+
+    it('falls back to Asia/Kolkata when no timezone is provided', async () => {
+      const { buildSystemPrompt } = await import('../chat.service.js');
+
+      vi.setSystemTime(new Date('2026-04-23T13:06:00Z'));
+
+      const prompt = buildSystemPrompt({
+        tenantName: 'Test Store',
+        context: 'context',
+      });
+
+      expect(prompt).toContain('Asia/Kolkata');
+      expect(prompt).toContain('Thursday');
+      expect(prompt).toContain('18:36');
+    });
+  });
+
+  describe('resolveTenantTimezone', () => {
+    it('returns BotSchedule.timezone when the row exists', async () => {
+      const { ChatService } = await import('../chat.service.js');
+      mockBotScheduleGet.mockResolvedValueOnce({
+        timezone: 'America/Los_Angeles',
+        enabled: true,
+        hoursOfOperation: [],
+        outOfHoursBehavior: 'canned',
+        outOfHoursMessage: null,
+      });
+      const service = new ChatService();
+      const tz = await (service as unknown as {
+        resolveTenantTimezone: (tenantId: string) => Promise<string>;
+      }).resolveTenantTimezone('tenant-1');
+      expect(tz).toBe('America/Los_Angeles');
+    });
+
+    it('falls back to Asia/Kolkata when no schedule row exists', async () => {
+      const { ChatService } = await import('../chat.service.js');
+      mockBotScheduleGet.mockResolvedValueOnce(null);
+      const service = new ChatService();
+      const tz = await (service as unknown as {
+        resolveTenantTimezone: (tenantId: string) => Promise<string>;
+      }).resolveTenantTimezone('tenant-1');
+      expect(tz).toBe('Asia/Kolkata');
+    });
+
+    it('falls back to Asia/Kolkata when the lookup throws', async () => {
+      const { ChatService } = await import('../chat.service.js');
+      mockBotScheduleGet.mockRejectedValueOnce(new Error('db down'));
+      const service = new ChatService();
+      const tz = await (service as unknown as {
+        resolveTenantTimezone: (tenantId: string) => Promise<string>;
+      }).resolveTenantTimezone('tenant-1');
+      expect(tz).toBe('Asia/Kolkata');
     });
   });
 });
