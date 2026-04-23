@@ -1252,10 +1252,12 @@ export class ChatService {
     }
 
     // If conversation is already ended or stale, return empty to start fresh
-    if (conversation.endedAt || await this.isConversationStale(conversation.id)) {
-      if (!conversation.endedAt) {
-        await this.closeConversation(conversation.id);
-      }
+    if (conversation.endedAt) {
+      return { messages: [], conversationId: null };
+    }
+    const lastActivity = await this.getStaleLastActivity(conversation.id);
+    if (lastActivity) {
+      await this.closeConversation(conversation.id, lastActivity);
       return { messages: [], conversationId: null };
     }
 
@@ -1310,7 +1312,13 @@ export class ChatService {
     });
   }
 
-  private async isConversationStale(conversationId: string): Promise<boolean> {
+  /**
+   * Returns the last message timestamp if the conversation is stale (inactive
+   * for longer than `CONVERSATION_INACTIVITY_MS`). Returns `null` when active
+   * or when no messages have been sent yet (brand-new conversation can't be
+   * stale).
+   */
+  private async getStaleLastActivity(conversationId: string): Promise<Date | null> {
     const db = getDatabase();
     const lastMessage = await db.chatMessage.findFirst({
       where: { conversationId },
@@ -1318,17 +1326,41 @@ export class ChatService {
       select: { createdAt: true },
     });
 
-    if (!lastMessage) return false; // No messages yet — not stale
+    if (!lastMessage) return null;
 
-    return Date.now() - lastMessage.createdAt.getTime() > CONVERSATION_INACTIVITY_MS;
+    const isStale =
+      Date.now() - lastMessage.createdAt.getTime() > CONVERSATION_INACTIVITY_MS;
+    return isStale ? lastMessage.createdAt : null;
   }
 
-  private async closeConversation(conversationId: string): Promise<void> {
+  /**
+   * Close a conversation by stamping `endedAt = lastActivityAt` (the last
+   * message timestamp) and persisting `durationSec = endedAt - startedAt`. The
+   * close is fire-and-forget from the caller's perspective: failures are
+   * swallowed because inactivity closure must never block the chat flow.
+   */
+  private async closeConversation(
+    conversationId: string,
+    lastActivityAt: Date,
+  ): Promise<void> {
     const db = getDatabase();
-    await db.conversation.update({
-      where: { id: conversationId },
-      data: { endedAt: new Date() },
-    });
+    try {
+      const conv = await db.conversation.findUnique({
+        where: { id: conversationId },
+        select: { startedAt: true },
+      });
+      if (!conv) return;
+      const durationSec = Math.max(
+        0,
+        Math.round((lastActivityAt.getTime() - conv.startedAt.getTime()) / 1000),
+      );
+      await db.conversation.update({
+        where: { id: conversationId },
+        data: { endedAt: lastActivityAt, durationSec },
+      });
+    } catch (err) {
+      logger.warn({ err, conversationId }, 'closeConversation failed');
+    }
   }
 
   private async getOrCreateConversation(tenantId: string, visitorId: string, sessionId?: string) {
@@ -1340,11 +1372,10 @@ export class ChatService {
         where: { id: sessionId, tenantId },
       });
 
-      if (existing) {
-        if (existing.endedAt) {
-          // Already closed — fall through to create new
-        } else if (await this.isConversationStale(existing.id)) {
-          await this.closeConversation(existing.id);
+      if (existing && !existing.endedAt) {
+        const lastActivity = await this.getStaleLastActivity(existing.id);
+        if (lastActivity) {
+          await this.closeConversation(existing.id, lastActivity);
           // Fall through to create new
         } else {
           return existing;
@@ -1359,8 +1390,9 @@ export class ChatService {
     });
 
     if (existing) {
-      if (await this.isConversationStale(existing.id)) {
-        await this.closeConversation(existing.id);
+      const lastActivity = await this.getStaleLastActivity(existing.id);
+      if (lastActivity) {
+        await this.closeConversation(existing.id, lastActivity);
       } else {
         return existing;
       }
