@@ -2157,6 +2157,50 @@ None expected. If H3's schema change triggers an unrelated data-migration issue 
 
 ---
 
+## TODO-244 — Chart metric segmented control uses h-7; buttons overflow container
+
+**Status:** `[ ]` (in progress)
+**Effort:** ~1 minute — swap one Tailwind class
+**Type:** UX-bug (sizing), follow-up to TODO-243
+**Priority:** Low — purely visual
+**Discovered:** 2026-04-24 — user confirmed TODO-243 didn't fix the chart metric selector's misalignment; side-by-side with the range selector made the sizing difference obvious
+
+### Context
+
+TODO-243 removed a `0 1px 0` drop-shadow from `.seg button.is-active` thinking it was the misalignment culprit. That shadow *was* redundant and worth dropping, but wasn't the root cause.
+
+Root cause is actually: `DashboardPage.tsx:409` chart metric selector uses `seg flex h-7 p-0.5 text-[11px]` while every other `.seg` consumer on the branch uses `h-8`:
+- `DashboardPage.tsx:290` (range selector) — `h-8 p-0.5 text-[12px]`
+- `LeadsPage.tsx:275` — `h-8 p-0.5 text-[12px]`
+- `ConversationsPage.tsx:117` — `h-8 p-0.5 text-[12px]`
+- `components/ui/SegmentedControl.tsx` — parametric, defaults to `h-8`
+
+At `h-7` (28px) with the `.seg` container's `padding: 2px` and `border: 1px` (total 6px overhead), the inner space is 22px. `.seg button`'s CSS `padding: 4px 10px` + ~16.5px content at `text-[11px]` gives a natural button height of ~24.5px — 2-3px taller than the inner space. The active button's `background: var(--bg-elev)` fill bleeds past the container's rounded inner edge, which is what you see on / as "not centered".
+
+Range selector doesn't show the bug because `h-8` (32px) → 26px inner, and `text-[12px]` → ~18px content + 8px padding = ~26px button, which fits.
+
+### Fix
+
+Swap `h-7 p-0.5 text-[11px]` → `h-8 p-0.5 text-[12px]` on `DashboardPage.tsx:409` so it matches the three other `.seg` consumers exactly.
+
+Minor visual cost: chart metric buttons become 1px bigger text + 4px taller control. The card header already uses mixed sizes (`text-[11px] mono uppercase` for the label, `text-[14.5px]` for the subheading) so a `text-[12px]` control isn't off-brand.
+
+### Commit plan
+
+| # | Commit |
+|---|---|
+| 0 | `docs(tracker): log TODO-244 before fix` |
+| 1 | `fix(dashboard): align chart metric seg to h-8 to match siblings` |
+| 2 | `docs(tracker): stamp TODO-244 complete with hashes` |
+
+### Hard constraints
+
+- `pnpm typecheck && pnpm test && pnpm build` green.
+- No change to tokens.css (TODO-243's shadow simplification stays).
+- No behavior change; purely a size swap.
+
+---
+
 ## TODO-243 — Segmented-control active button visually misaligned
 
 **Status:** `[x]` Shipped 2026-04-24 on `dashboard-redesign-handoff`
