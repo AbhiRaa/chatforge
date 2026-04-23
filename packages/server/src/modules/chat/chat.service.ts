@@ -1096,6 +1096,33 @@ export class ChatService {
       }
     }
 
+    // --- Bot suppression (TODO-220 Commit 6) ---
+    // Once an admin has taken over, the bot is silenced for the remainder
+    // of the conversation. The visitor's message is already persisted
+    // above; we return an empty stream so the existing SSE path produces
+    // just a `done` event. The widget handles empty streams gracefully
+    // (no bubble rendered), and the admin sees the visitor message on
+    // the next transcript refresh (dashboard) or persistent SSE push
+    // (widget, Commit 7/8).
+    //
+    // Adjudication (Adjustment D): this is the single suppression check,
+    // placed immediately after getOrCreateConversation. Do not duplicate
+    // it anywhere downstream.
+    const conversationWithTakeover = conversation as typeof conversation & {
+      agentTakenOverAt: Date | null;
+    };
+    if (conversationWithTakeover.agentTakenOverAt) {
+      async function* emptyStream(): AsyncIterable<string> {
+        // No tokens; widget receives the done event and clears the
+        // typing indicator without rendering a bubble.
+      }
+      return {
+        conversationId: conversation.id,
+        assistantMessageId: generateId(),
+        stream: emptyStream(),
+      };
+    }
+
     // Check for human handoff request
     if (detectHandoffRequest(input.message)) {
       return this.handleHandoff(conversation.id, tenantConfig, input.visitorId);

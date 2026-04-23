@@ -129,13 +129,18 @@ model MemberInvite {
 }
 
 model Conversation {
-  id          String    @id @default(uuid())
-  tenantId    String    @map("tenant_id")
-  visitorId   String    @map("visitor_id")
-  metadata    Json      @default("{}")
-  startedAt   DateTime  @default(now()) @map("started_at")
-  endedAt     DateTime? @map("ended_at")
-  durationSec Int?      @map("duration_sec")
+  id               String    @id @default(uuid())
+  tenantId         String    @map("tenant_id")
+  visitorId        String    @map("visitor_id")
+  metadata         Json      @default("{}")
+  startedAt        DateTime  @default(now()) @map("started_at")
+  endedAt          DateTime? @map("ended_at")
+  durationSec      Int?      @map("duration_sec")
+  /// Set on the first admin reply via POST /admin/conversations/:id/reply.
+  /// Set-only in v1 — presence suppresses the bot for all subsequent visitor
+  /// messages. TODO-209c stale-close (30m inactivity) handles re-engagement
+  /// by creating a fresh conversation with this field null.
+  agentTakenOverAt DateTime? @map("agent_taken_over_at")
 
   tenant   Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   messages ChatMessage[]
