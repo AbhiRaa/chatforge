@@ -2345,11 +2345,12 @@ None. If the LeadsPage or other pages need the same viewport-bounded treatment i
 
 ## TODO-237 — ConversationDetail LeadScoreCard never populates signals
 
-**Status:** `[ ]` (in progress)
-**Effort:** Minimum — one field on the server interface, one line in the mapper, one line in the test mock
+**Status:** `[x]` Shipped 2026-04-23 on `dashboard-redesign-handoff`
+**Effort:** ~5 minutes — one interface field, one mapper line, one test-mock line + assertion
 **Type:** Bug (data passthrough) — same class as TODO-233's `tags` omission
 **Priority:** Medium (user-visible regression on /conversations/:id)
 **Discovered:** 2026-04-23 from manual review post-TODO-236
+**Shipped:** 2026-04-23
 
 ### Context
 
@@ -2387,21 +2388,64 @@ The dashboard side is already correct — `LeadScoreCard` reads
 `lead.scoreBreakdown`, filters numeric entries, slices to top 5,
 and renders each with a label + value + ProgressBar.
 
-### Commit plan
+### Commits
 
-| # | Commit |
-|---|---|
-| 0 | `docs(tracker): log TODO-237 before fix` |
-| 1 | `fix(server): pass scoreBreakdown through ConversationDetailLead` |
-| 2 | `docs(tracker): stamp TODO-237 complete with hashes` |
+| # | Commit | Hash |
+|---|---|---|
+| 0 | `docs(tracker): log TODO-237 before fix` | [`844faed`](../../commit/844faed) |
+| 1 | `fix(server): pass scoreBreakdown through ConversationDetailLead` | [`8a6aef6`](../../commit/8a6aef6) |
+| 2 | `docs(tracker): stamp TODO-237 complete with hashes` | _this commit_ |
 
-### Hard constraints
+### What shipped
 
-- `pnpm typecheck && pnpm test && pnpm build` green.
-- No schema change (scoreBreakdown already exists as Json on Lead).
-- No new endpoint.
-- No dashboard code changes — the UI is already wired, just starved
-  of data.
+Three edits in `packages/server/src/modules/admin/admin.service.ts` +
+`__tests__/admin.service.test.ts`:
+
+- `ConversationDetailLead` interface gains
+  `scoreBreakdown: Record<string, number> | null`.
+- Mapper in `getConversation` adds
+  `scoreBreakdown: (leadRow.scoreBreakdown ?? null) as Record<string, number> | null`.
+- Test mock extends the fake lead with
+  `{ email: 15, bulkInquiry: 15, productInterest: 10, handoff: 20 }`
+  and asserts the response shape (mirrors the `tags` assertion added
+  in TODO-233).
+
+Zero dashboard code touched — `LeadScoreCard` at
+`ConversationDetailPage.tsx:585` was always correctly wired to read
+`lead.scoreBreakdown`, filter numeric entries, slice to top 5, and
+render each with label + signed value + ProgressBar. With the server
+now populating the field, the card will show the actual signals
+above the total score instead of "No signals captured."
+
+### Verification
+
+`pnpm typecheck && pnpm test && pnpm build` green. The
+admin.service.test.ts suite runs 59 tests including the extended
+getConversation assertion. Full turbo suite ran clean on every
+commit.
+
+**Visual smoke test:** not performed in-browser. Load
+/conversations/:id with a conversation that has a scored lead (any
+of the B06A8B1E / BLK Hospital-style rows you've been testing with),
+the right rail's Lead Score card should now render up to 5 signal
+bars above the total, not "No signals captured."
+
+### Surprises during implementation
+
+None. Exact mirror of TODO-233's tags-passthrough fix — same class
+of bug (dashboard UI correct, server interface missing the field).
+The main branch showed only a single `score · priority` badge on
+ConversationDetailPage; the signal-breakdown UI is a redesign
+addition, not a port. So strictly this is "polish that shipped
+without wiring" rather than "regression from main." Either way the
+fix is identical.
+
+### Follow-ups logged
+
+None. If other dashboard surfaces want to render scoreBreakdown
+(e.g. LeadsPage row hover, LeadReviewPage), the data is now
+available anywhere `ConversationDetailLead` is returned — those are
+separate consumers and would need their own endpoint audits.
 
 ---
 
