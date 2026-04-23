@@ -2157,6 +2157,73 @@ None expected. If H3's schema change triggers an unrelated data-migration issue 
 
 ---
 
+## TODO-241 — Overview page audit: metric/range selectors, blank top-questions text, missing leads card
+
+**Status:** `[ ]` (in progress)
+**Effort:** ~2-3h — one tracker entry covering 5 Overview-page bugs on /
+**Type:** Mixed — data-passthrough bug, two unwired selectors, a dropped card, and a dead click affordance
+**Priority:** High (dashboard home regressed multiple interactions + mis-wired data)
+**Discovered:** 2026-04-24 via first-page pass of the branch-wide audit
+**Depends on:** Session's TODO-233 and TODO-240 established the "redesign dropped X silently" pattern — this is the Overview's share of that debt
+
+### Context
+
+User kicked off a page-by-page audit of `dashboard-redesign-handoff`
+before merge to main. First page: Overview (`/`), rendered by
+`packages/dashboard/src/pages/DashboardPage.tsx`. Audit surfaced
+5 distinct bugs (one via the Phase 1 explore agent, one via the
+user's screenshot of blank Top Questions rows).
+
+### Findings (5 bugs)
+
+| # | Severity | Issue | Location |
+|---|---|---|---|
+| 1 | BLOCKER | Chart metric buttons (Chats / Leads / Handoffs) set `chartMetric` state but chart ignores. Server has no `leadsOverTime` / `handoffsOverTime`. | `DashboardPage.tsx:119, 364` · `analytics.service.ts:256` |
+| 2 | BLOCKER | Range selector (Today / 7d / 30d) sets `range` state but API is hardcoded `days: 14`. | `DashboardPage.tsx:118, 245` |
+| 3 | MEDIUM | Recent Leads card dropped from redesign. Main rendered `GET /admin/leads?limit=5` below the chart. | Was `git show main:…/DashboardPage.tsx:138, 352-385` |
+| 4 | MEDIUM | Top Questions items look clickable (`hover:bg-bg-sunken cursor-pointer`) but have no `onClick`. | `DashboardPage.tsx:609` |
+| 5 | MEDIUM | **Question labels render blank.** Server returns `{ word, count }`, dashboard reads `q.question`. Counts render fine (same key on both sides). | `analytics.service.ts:306` ↔ `DashboardPage.tsx:47, 611` |
+
+User adjudicated via AskUserQuestion:
+- Scope = Blockers + regressions (items 1–4) + Item 5 — skip the HelpCircle modal
+- Top Questions click target = `/conversations?search=<question>`
+- Recent Leads placement = 3-column row: `Recent conversations | Recent leads | Top questions`
+
+### Fix direction per item
+
+- **Item 5** — one-line rename in `analytics.service.ts:306` mapper (`word` → `question`). Underlying data is already stored as `{question, count}`; the rename was a spurious re-key.
+- **Item 1** — add `getLeadsOverTime(tenantId, days)` and `getHandoffsOverTime(tenantId, days)` to `analytics.service.ts`; extend `getAnalyticsData` return. Client `chartMetric` state picks the series.
+- **Item 2** — Range→days map (`today:1, 7d:7, 30d:30`); include `range` in the useQuery key; pass `days` as a param.
+- **Item 3** — port main's card, adapt to redesign's `.chip`/`.cf-card` tokens. Use existing `GET /admin/leads?limit=5`. 3-col grid placement.
+- **Item 4** — onClick on each `<li>` → `navigate(/conversations?search=${encodeURIComponent(q.question)})`. Depends on Item 5 (otherwise search string is `undefined`).
+
+### Commit plan
+
+| # | Commit | Purpose |
+|---|---|---|
+| 0 | `docs(tracker): log TODO-241 before fix` | _this commit_ |
+| 1 | `fix(server): rename popularQuestions payload from word to question` | Item 5 |
+| 2 | `feat(server): add getLeadsOverTime and getHandoffsOverTime for analytics chart` | Item 1 server half |
+| 3 | `feat(dashboard): wire DashboardPage chart metric selector and range selector` | Items 1 client half + 2 |
+| 4 | `feat(dashboard): restore Recent Leads card + wire Top Questions click` | Items 3 + 4 |
+| 5 | `test(dashboard): cover Overview metric switch, range switch, leads card, top-q click` | Coverage |
+| 6 | `docs(tracker): stamp TODO-241 complete with hashes` | Close out |
+
+### Hard constraints
+
+- `pnpm typecheck && pnpm test && pnpm build` green after every commit.
+- No schema change (AnalyticsDaily.topQuestions already stores `{question, count}`).
+- No new dependencies.
+- Chip primitives: reuse `.chip`/`.chip-accent` from tokens.css (matches TODO-233 discipline).
+- Don't touch the 5 KPI cards or the attention list — they're correct.
+- Preserve the existing `.slice(0, 5)` cap on all three bottom cards so row heights align.
+
+### Follow-ups logged
+
+Help modal (HelpCircle in hero with KPI definitions) — not in scope this pass per user. If future pass wants to restore, data it displays is literal copy + no new endpoints, so it's a ~15 min job as a standalone TODO.
+
+---
+
 ## TODO-234 — ConversationDetail right rail scrolls away with page
 
 **Status:** `[x]` Shipped 2026-04-23 on `dashboard-redesign-handoff`
