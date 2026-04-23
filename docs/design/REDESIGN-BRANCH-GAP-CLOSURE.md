@@ -2251,11 +2251,12 @@ transcript card's header/composer along with it.
 
 ## TODO-236 — ConversationDetail: viewport-bounded layout with independent column scroll
 
-**Status:** `[ ]` (in progress)
-**Effort:** Small — layout class swap across the page root, grid row, transcript card, and aside
+**Status:** `[x]` Shipped 2026-04-23 on `dashboard-redesign-handoff`
+**Effort:** ~15 minutes — layout class swap across page root, grid row, transcript card, aside
 **Type:** UX-regression (layout) — supersedes TODO-234
 **Priority:** High (TODO-234 shipped an incomplete fix)
 **Discovered:** 2026-04-23 from manual re-test after TODO-234 stamp
+**Shipped:** 2026-04-23
 
 ### Context
 
@@ -2299,23 +2300,46 @@ Viewport-bounded root, both columns scroll independently.
   `overflow-y-auto min-h-0` so the rail scrolls internally if its
   content ever exceeds available height.
 
-### Commit plan
+### Commits
 
-| # | Commit |
-|---|---|
-| 0 | `docs(tracker): log TODO-236 before fix` |
-| 1 | `fix(dashboard): viewport-bound ConversationDetail layout; both columns scroll internally` |
-| 2 | `docs(tracker): stamp TODO-236 complete with hashes` |
+| # | Commit | Hash |
+|---|---|---|
+| 0 | `docs(tracker): log TODO-236 before fix` | [`4922ca8`](../../commit/4922ca8) |
+| 1 | `fix(dashboard): viewport-bound ConversationDetail layout; both columns scroll internally` | [`ee89ed7`](../../commit/ee89ed7) |
+| 2 | `docs(tracker): stamp TODO-236 complete with hashes` | _this commit_ |
 
-### Hard constraints
+### What shipped
 
-- `pnpm typecheck && pnpm test && pnpm build` green.
-- No changes to other pages — this is a local refactor of
-  ConversationDetailPage's root structure only.
-- No new component, no new dep.
-- TODO-234's sticky classes come off (dead code in the new layout).
-- Composer stays pinned at the transcript card's bottom edge
-  regardless of message count. Page header stays pinned at top.
+Five class swaps on `packages/dashboard/src/pages/ConversationDetailPage.tsx`:
+
+- Root `<div className="cf-page">` → `<div className="cf-page flex flex-col h-full min-h-0">`
+- Header wrapper adds `flex-shrink-0` so the page title row never collapses or pushes content above the fold
+- Main grid row adds `flex-1 min-h-0` so it claims all remaining viewport height below the header
+- Transcript card: inner adds `min-h-0`; card-header and composer get `flex-shrink-0`; transcript message region swaps `overflow-y-auto max-h-[calc(100vh-360px)]` for `overflow-y-auto flex-1 min-h-0`
+- Aside: drops `lg:sticky lg:top-6 lg:self-start` (dead in the new layout), gains `overflow-y-auto min-h-0` for internal scroll
+
+Added a root-level block comment explaining the constraint chain (`h-full` on root → `flex-1 min-h-0` on grid → `min-h-0` on flex children → `overflow-y-auto` on the leaf scroll regions) so the next reader doesn't wonder why `min-h-0` appears in three places. Each of those is load-bearing — remove any one and the scrollable children collapse or overflow.
+
+### Verification
+
+- `pnpm typecheck` green
+- `pnpm test` — 50 dashboard tests pass (no behavior change, just layout classes); full turbo suite green on the pre-commit hook
+- `pnpm build` green (dashboard bundle built cleanly)
+
+**Visual smoke test:** not performed in-browser (no dev-server boot this pass). User should eyeball `/conversations/:id` again and confirm:
+1. Page-level header ("Operate › Conversations", title, chips, action buttons) stays pinned at top regardless of scroll position
+2. Transcript messages scroll inside the card; card's own header ("TRANSCRIPT · N messages · active now") and composer stay visible
+3. Right aside (LeadScore + Enrichment + Activity) scrolls independently if its content exceeds the column height; doesn't bleed into the transcript scroll
+
+### Surprises during implementation
+
+1. **TODO-234's sticky approach was a local maximum.** It fixed the rail-pinning complaint for scrolls entirely inside the rail's containing-block row, but didn't address the underlying "page scrolls because aside is tall" root cause. Lesson: when the user's complaint is "layout keeps moving", the answer is usually viewport-bounded constraints, not spot fixes to individual elements.
+
+2. **`min-h-0` had to land in three places.** Flexbox's default `min-height: auto` prevents a flex child from shrinking below its content's intrinsic size — which cascades all the way up. The root, grid row, transcript card, AND transcript message region all needed `min-h-0` for the final `overflow-y-auto` on the leaf to actually fire. Without any one of them the message region would push its parent taller, cascading up until the page scrolled again. Comment in the code flags this so it doesn't get "cleaned up" later.
+
+### Follow-ups logged
+
+None. If the LeadsPage or other pages need the same viewport-bounded treatment in the future, the pattern is now exemplified in `ConversationDetailPage.tsx` and can be ported directly.
 
 ---
 
