@@ -2058,11 +2058,12 @@ The visitor's view of the form should also show a sensible label on the pending 
 
 ## TODO-232 — TODO-220 flaw audit + remediation
 
-**Status:** `[ ]` (in progress)
-**Effort:** 4-6h estimated
+**Status:** `[x]` Shipped 2026-04-23 on `dashboard-redesign-handoff`
+**Effort:** 4-6h estimated, landed across 10 commits
 **Type:** Correctness pass — concurrency + shutdown + input-validation fixes on TODO-220's shipped code
 **Priority:** High (3 blockers before external launch; 3 real correctness bugs; 3 hardening items)
 **Discovered:** 2026-04-23 via post-ship flaw audit of TODO-220
+**Shipped:** 2026-04-23
 **Depends on:** TODO-220 shipped (all 12 commits through 82622a2)
 
 ### Context
@@ -2105,20 +2106,42 @@ Nine distinct flaws found, grouped by severity. User directive: fix all nine in 
 | **L2** | Empty `agentName ''` byline (`??` falls back only on null/undefined) | `admin.service.ts:330` |
 | **L3** | Non-UUID `:conversationId` / Last-Event-ID burn DB round-trips | `chat.controller.ts#stream` |
 
-### Commit plan (10 commits)
+### Commits
 
-| # | Commit | Flaw |
-|---|---|---|
-| 1 | `docs(tracker): log TODO-232 audit findings before fix` | — |
-| 2 | `fix(chat): atomic set-once on agentTakenOverAt via conditional updateMany` | H1 |
-| 3 | `fix(chat): drain SSE subscribers on graceful shutdown` | H2 |
-| 4 | `feat(chat): add formShown column + atomic set-once on contact-form emission` | H3 |
-| 5 | `fix(chat): re-check agentTakenOverAt inside tokenGenerator to close TOCTOU` | M1 |
-| 6 | `fix(chat): wrap form prompt + metadata merge in transaction; fall back to plain-text on failure` | M2 |
-| 7 | `fix(chat): clear needsHuman when carry-forward guard sees lead complete` | M3 |
-| 8 | `fix(chat): hardening pass — replay tiebreaker + agentName trim + UUID guards` | L1 + L2 + L3 |
-| 9 | `test: cover atomicity, shutdown drain, atomic form emission, TOCTOU re-check, transaction rollback` | — |
-| 10 | `docs(tracker): stamp TODO-232 complete with hashes` | — |
+| # | Commit | Hash | Flaw |
+|---|---|---|---|
+| 1 | `docs(tracker): log TODO-232 audit findings before fix` | [`0fdb77e`](../../commit/0fdb77e) | — |
+| 2 | `fix(chat): atomic set-once on agentTakenOverAt via conditional updateMany` | [`510961f`](../../commit/510961f) | H1 |
+| 3 | `fix(chat): drain SSE subscribers on graceful shutdown` | [`a4e754d`](../../commit/a4e754d) | H2 |
+| 4 | `feat(chat): add formShown column and atomic contact-form emission` | [`a3d1e89`](../../commit/a3d1e89) | H3 |
+| 5 | `fix(chat): re-check agentTakenOverAt inside tokenGenerator to close TOCTOU` | [`71170c4`](../../commit/71170c4) | M1 |
+| 6 | `fix(chat): wrap form emit in try/catch fallbacks at Sites 1/3/4` | [`1e171e1`](../../commit/1e171e1) | M2 |
+| 7 | `fix(chat): clear sticky needsHuman when carry-forward guard sees lead complete` | [`920a3b1`](../../commit/920a3b1) | M3 |
+| 8 | `fix(chat): hardening pass — replay tiebreaker, UUID guards, agentName trim` | [`d34ae20`](../../commit/d34ae20) | L1 + L2 + L3 |
+| 9 | `test: cover TODO-232 atomic emission, typed errors, UUID guards, empty-name fallback` | [`501330c`](../../commit/501330c) | — |
+| 10 | `docs(tracker): stamp TODO-232 complete with hashes` | _this commit_ | — |
+
+### What shipped
+
+Ten commits closing all nine flaws from the post-TODO-220 audit. Every commit left `pnpm typecheck && pnpm test && pnpm build` green; pre-commit hook ran the full suite between each.
+
+- **HIGH — production blockers.** H1 swapped `admin.service.replyToConversation`'s check-then-update on `agentTakenOverAt` for a conditional `updateMany({ where: { agentTakenOverAt: null } })` so exactly one concurrent admin fires the `agent-takeover` SSE event. H2 wired the pre-existing `streamBroker.closeAll()` into `app.ts#gracefulShutdown` — SSE subscribers now get an immediate drop on SIGTERM instead of blocking the 10s force-exit timer. H3 added `Conversation.formShown BOOLEAN DEFAULT false` with a migration + data backfill, rewrote `emitContactFormPrompt` to wrap its three writes in a single `prisma.$transaction(async tx => …)` with a conditional claim (`updateMany where formShown: false`) as the first statement — the transaction rolls back cleanly on race-loss (`FormAlreadyShownError` → null) or DB failure (`FormEmitError` → caller fallback), symmetric with H1's `agentTakenOverAt` pattern.
+- **MEDIUM — correctness bugs.** M1 narrowed the bot-suppression window with a pre-LLM re-read of `agentTakenOverAt` right before `for await (const token of llmStream)` — stray LLM spend after takeover is now bounded to a single DB round-trip instead of the full RAG+LLM time. M2 landed the per-caller try/catch at Sites 1/3/4 (explicit handoff, offer_handoff, uncertainty-handoff) that converts `FormEmitError` to the existing plain-text handoff path; the carry-forward guard catches it differently — falls back to normal LLM flow so a DB hiccup doesn't turn a regular reply into a handoff message. M3 clears the sticky `metadata.needsHuman` flag when the carry-forward guard finds the lead has completed via a different channel (WooCommerce customerData, etc.) — the guard re-checks prefill completeness to distinguish "complete → clear" from "race lost or failure → keep for retry".
+- **LOW — hardening.** L1 added the `(createdAt, id)` tiebreaker to the SSE replay query so same-millisecond messages aren't silently dropped on reconnect. L2 switched `user?.name ?? 'Support'` to `user?.name?.trim() || 'Support'` so an empty-string display name doesn't produce a blank byline on the widget. L3 added a UUID regex guard at the handler edge of the stream endpoint for both `:conversationId` and `Last-Event-ID` — non-UUID inputs return 404 without the DB round-trip they used to burn.
+
+### Surprises during implementation
+
+1. **Commit 4 ↔ Commit 6 ordering coupling.** The plan originally had Commit 4 throw `FormEmitError` straight away. But Sites 1/3/4 need the `try/catch(FormEmitError)` wrappers for that throw to be a graceful fallback instead of an unhandled 500 — and those wrappers landed in Commit 6. Shipping them split would have regressed a DB hiccup from "silent phantom row" to "500 error" between Commit 4 and Commit 6 landing. Fix: Commit 4 keeps the non-race error path as `log + return null` with a TODO comment pointing at Commit 6; Commit 6 atomically flips to `throw FormEmitError` AND adds the catches. The FormEmitError class was defined in Commit 4 but not yet used — Commit 6 wired it.
+
+2. **Migrations are gitignored.** The `form_shown` migration file at `packages/server/prisma/migrations/20260423145624_add_conversation_form_shown/migration.sql` is local-only; the backfill SQL (`UPDATE conversations SET form_shown = true WHERE (metadata->>'formShown')::boolean = true`) was run manually against the dev DB after `prisma migrate dev`. Matches existing repo convention — the schema is the source of truth; migrations are regenerated per-environment at deploy time.
+
+3. **M3's "clear needsHuman" needs a completeness re-check.** Initial plan said to clear `needsHuman` whenever `emitContactFormPrompt` returned null. But null now covers three cases: lead complete (should clear), race lost (must not clear — winner handles it), and DB failure caught by the carry-forward guard's try/catch (must not clear — next turn retries). Fix: after emit returns null, call `getContactFormPrefill` explicitly to check completeness and clear the flag only when `complete: true`. One extra indexed lead lookup on the carry-forward path, no extra conversation read.
+
+4. **Test coverage is asymmetric across the 9 flaws.** H1, H3, L2, L3, and the typed-error shapes are directly covered in vitest. H2 (SIGTERM drain) is process-level; stream-broker's unit tests cover `closeAll()` behavior but the full SIGTERM path is outside vitest scope. M1 (TOCTOU re-check) and M3 (sticky flag clear) would need a reshape of `chat.service.test.ts`'s mock layout to exercise — the behaviors are narrow and defensive and covered by the manual verification paths. Added to the surprises list so a future reviewer doesn't think the coverage gap was accidental.
+
+### Follow-ups logged
+
+None. TODO-220-hardening (per-IP SSE connection bound) and TODO-220-email (offline-agent email fallback) remain in the queue as separate launch-blocker follow-ups, unchanged by this pass.
 
 ### Hard constraints for Phase 2
 
@@ -3115,6 +3138,7 @@ Total ~10 hours. End of week 2: Every destructive action works safely, core secu
     - **TODO-209e** (1.5h, ~1.5h actual) — Deflection rate aggregation ✅ Shipped 2026-04-23 (subtraction-based aggregation in getDeltas reusing conversations + handoffConvs; rate: number | null + percentage-point delta; AnalyticsPage tile wired, Preview marks removed — **last Preview mark on AnalyticsPage gone**)
     - **TODO-209c-visit** (2h, ~2h actual) — Widget visit beacon for funnel Stage 1 ✅ Shipped 2026-04-23 (POST /api/chat/visit with 25-pattern bot UA filter, sessionStorage idempotency via cf_visited_<tenantKey>, excluded from apiCalls, AnalyticsService.track reuse per Rule 4, 4-stage funnel with Visited anchor and pre-deploy graceful-null cascade; **funnel is now at full 4-stage shape**)
     - **TODO-220** (8-12h, ~10h actual) — Live agent takeover + contact-form lead capture ✅ Shipped 2026-04-23 (12 commits across two sub-features: contact-form prompt emission at all four handoff sites + top-level carry-forward guard for Site 2, POST /chat/messages/:id/form-response with validator reuse, widget inline form with prefill + client-side validation, dashboard prompt/receipt render. Live-takeover half: Conversation.agentTakenOverAt with single post-getOrCreateConversation bot-suppression check, GET /chat/stream/:conversationId persistent SSE with Last-Event-ID replay + 20s heartbeat + StreamBroker fan-out, widget EventSource with human_reply byline + supportTeamName fallback, POST /admin/conversations/:id/reply with cross-tenant 404 + agent-name snapshot, dashboard Reply Composer wired with optimistic append + 10s refetchInterval + focus-composer-on-Reply-in-chat + honest-disabled Export/Assign header buttons. Drive-by fix: fresh-read metadata merge at handoff sites 3/4. **Supersedes TODO-404.** Follow-ups re-logged as TODO-220-hardening, TODO-220-email.)
+    - **TODO-232** (4-6h, ~5h actual) — TODO-220 flaw audit + remediation ✅ Shipped 2026-04-23 (10 commits closing 9 audit findings across H/M/L severities. HIGH blockers: atomic `updateMany where agentTakenOverAt: null` for H1 set-once takeover signal; `streamBroker.closeAll()` wired into gracefulShutdown for H2 SSE drain; new `Conversation.formShown BOOLEAN` column + conditional-`updateMany`-inside-`$transaction` for H3 atomic contact-form claim, with `FormAlreadyShownError`/`FormEmitError` typed errors replacing the prior silent-warning path. MEDIUM: pre-LLM re-read of agentTakenOverAt inside tokenGenerator for M1 TOCTOU closure; per-caller try/catch fallbacks to plain-text handoff at Sites 1/3/4 for M2; lead-completeness re-check clears sticky `metadata.needsHuman` when lead completed off-channel for M3. LOW hardening: `(createdAt, id)` tiebreaker on SSE replay for L1; `user?.name?.trim() || 'Support'` for L2 empty-byline; UUID regex guards at stream handler edge for L3. Counts: server 86→87 files / 1165→1175 tests. No follow-ups; TODO-220-hardening + TODO-220-email queue unchanged.)
 21. **TODO-303** (2h) — OpenAPI spec
 
 Total ~12 hours. End of week 3: Dashboard shows real data everywhere, full API documented.
