@@ -582,11 +582,32 @@ export function ContactFormReceiptBubble({
   );
 }
 
+// ScoreBreakdown stores both per-signal weights (name +5, email +15, …)
+// and required bookkeeping fields (subtotal, final, *Multiplier) that must
+// not render as if they were signals. See lead-scorer.ts:50-53.
+const SCORE_METADATA_KEYS = new Set([
+  'subtotal',
+  'final',
+  'lowConfidenceMultiplier',
+  'staleAgeMultiplier',
+]);
+
+function prettifyBreakdownKey(raw: string): string {
+  return raw
+    .replace(/_/g, ' ')
+    .replace(/([a-z])([A-Z])/g, '$1 $2')
+    .toLowerCase();
+}
+
 function LeadScoreCard({ lead }: { lead: LeadSummary }) {
   const breakdown = (lead.scoreBreakdown ?? {}) as Record<string, number | undefined>;
-  const entries = Object.entries(breakdown)
-    .filter(([, v]) => typeof v === 'number')
-    .slice(0, 5) as Array<[string, number]>;
+  const entries = (
+    Object.entries(breakdown).filter(
+      ([k, v]) => typeof v === 'number' && !SCORE_METADATA_KEYS.has(k),
+    ) as Array<[string, number]>
+  )
+    .sort(([, a], [, b]) => Math.abs(b) - Math.abs(a))
+    .slice(0, 5);
 
   return (
     <div className="cf-card p-5">
@@ -599,7 +620,7 @@ function LeadScoreCard({ lead }: { lead: LeadSummary }) {
           return (
             <div key={label} className="mb-2.5">
               <div className="flex justify-between text-[12px] text-fg">
-                <span className="truncate">{label.replace(/_/g, ' ')}</span>
+                <span className="truncate">{prettifyBreakdownKey(label)}</span>
                 <span className="mono">
                   {value >= 0 ? `+${value}` : value}
                 </span>
