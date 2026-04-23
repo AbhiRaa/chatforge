@@ -1434,6 +1434,28 @@ export class ChatService {
     const result = {} as SendMessageStreamResult;
 
     async function* tokenGenerator(): AsyncIterable<string> {
+      // TODO-232 M1: re-check agentTakenOverAt right before consuming the
+      // LLM stream to close the TOCTOU window. `getOrCreateConversation`
+      // loaded the row earlier in `sendMessageStream`; in the meantime an
+      // admin may have clicked Send and run `replyToConversation`, setting
+      // the column. The outer suppression check runs against the stale
+      // snapshot — this narrow re-read (one indexed lookup, `select:
+      // agentTakenOverAt`) catches any takeover that landed in the
+      // intervening millisecond window. Exits the generator without
+      // consuming any `llmStream` tokens so we don't spend LLM cost on a
+      // conversation the human has already taken.
+      const takeoverRecheck = await db.conversation.findUnique({
+        where: { id: conversationId },
+        select: { agentTakenOverAt: true },
+      });
+      if (takeoverRecheck?.agentTakenOverAt) {
+        logger.info(
+          { tenantId, conversationId },
+          'bot suppressed after pre-LLM re-check: takeover landed during request window',
+        );
+        return;
+      }
+
       let fullContent = '';
 
       for await (const token of llmStream) {
