@@ -360,6 +360,130 @@ describe('AdminService', () => {
     });
   });
 
+  describe('exportConversations', () => {
+    const baseRow = {
+      id: 'conv-1',
+      visitorId: 'visitor-abc',
+      startedAt: new Date('2026-04-10T10:00:00Z'),
+      endedAt: new Date('2026-04-10T10:30:00Z'),
+      metadata: { needsHuman: false },
+      messages: [
+        { id: 'm1', role: 'user', content: 'hello', createdAt: new Date('2026-04-10T10:00:01Z'), feedback: null },
+        { id: 'm2', role: 'assistant', content: 'hi!', createdAt: new Date('2026-04-10T10:00:02Z'), feedback: null },
+      ],
+      leads: [{ id: 'lead-1', email: 'a@b.com', score: 72, type: 'contact', priority: 'high' }],
+      _count: { messages: 2 },
+    };
+    const basePayload = {
+      format: 'csv' as const,
+      range: 'all' as const,
+      include: { messages: true, visitor: true, leadScores: true, feedback: false },
+    };
+
+    it('produces a CSV with header + scalar columns per conversation', async () => {
+      mockDb.conversation.findMany.mockResolvedValue([baseRow]);
+
+      const result = await service.exportConversations('tenant-1', basePayload);
+
+      expect(result.contentType).toBe('text/csv; charset=utf-8');
+      expect(result.filename).toMatch(/^conversations-\d{4}-\d{2}-\d{2}\.csv$/);
+      expect(result.rowCount).toBe(1);
+      const lines = result.body.split('\n');
+      expect(lines[0]).toContain('id,visitorId,startedAt');
+      expect(lines[0]).toContain('leadEmail');
+      expect(lines[1]).toContain('conv-1');
+      expect(lines[1]).toContain('a@b.com');
+    });
+
+    it('produces JSON with nested messages when messages include is on', async () => {
+      mockDb.conversation.findMany.mockResolvedValue([baseRow]);
+
+      const result = await service.exportConversations('tenant-1', {
+        ...basePayload,
+        format: 'json',
+      });
+
+      expect(result.contentType).toContain('application/json');
+      const parsed = JSON.parse(result.body);
+      expect(parsed).toHaveLength(1);
+      expect(parsed[0].messages).toHaveLength(2);
+      expect(parsed[0].messages[0].role).toBe('user');
+      expect(parsed[0].leadEmail).toBe('a@b.com');
+    });
+
+    it('produces JSONL with one row per line', async () => {
+      mockDb.conversation.findMany.mockResolvedValue([baseRow, { ...baseRow, id: 'conv-2' }]);
+
+      const result = await service.exportConversations('tenant-1', {
+        ...basePayload,
+        format: 'jsonl',
+      });
+
+      const lines = result.body.split('\n');
+      expect(lines).toHaveLength(2);
+      expect(JSON.parse(lines[0]!).id).toBe('conv-1');
+      expect(JSON.parse(lines[1]!).id).toBe('conv-2');
+    });
+
+    it('scopes every export by tenantId', async () => {
+      mockDb.conversation.findMany.mockResolvedValue([]);
+
+      await service.exportConversations('tenant-42', basePayload);
+
+      const call = mockDb.conversation.findMany.mock.calls[0]![0] as {
+        where: { tenantId: string };
+      };
+      expect(call.where.tenantId).toBe('tenant-42');
+    });
+
+    it('ids override filters + range when provided', async () => {
+      mockDb.conversation.findMany.mockResolvedValue([]);
+
+      await service.exportConversations('tenant-1', {
+        ...basePayload,
+        range: '7d',
+        ids: ['id-1', 'id-2'],
+        filters: { status: 'active', handoff: true },
+      });
+
+      const call = mockDb.conversation.findMany.mock.calls[0]![0] as {
+        where: Record<string, unknown>;
+      };
+      expect(call.where['id']).toEqual({ in: ['id-1', 'id-2'] });
+      // filters + range ignored when ids present
+      expect(call.where['endedAt']).toBeUndefined();
+      expect(call.where['metadata']).toBeUndefined();
+      expect(call.where['startedAt']).toBeUndefined();
+    });
+
+    it('applies date-range filter when range = 7d', async () => {
+      mockDb.conversation.findMany.mockResolvedValue([]);
+      const before = Date.now();
+
+      await service.exportConversations('tenant-1', { ...basePayload, range: '7d' });
+
+      const call = mockDb.conversation.findMany.mock.calls[0]![0] as {
+        where: { startedAt?: { gte?: Date } };
+      };
+      expect(call.where.startedAt?.gte).toBeInstanceOf(Date);
+      // gte should be ~7 days before `before`, within a second tolerance.
+      const gteMs = call.where.startedAt!.gte!.getTime();
+      const expected = before - 7 * 86_400_000;
+      expect(Math.abs(gteMs - expected)).toBeLessThan(2_000);
+    });
+
+    it('omits lead columns when leadScores include is off', async () => {
+      mockDb.conversation.findMany.mockResolvedValue([baseRow]);
+
+      const result = await service.exportConversations('tenant-1', {
+        ...basePayload,
+        include: { messages: false, visitor: true, leadScores: false, feedback: false },
+      });
+
+      expect(result.body.split('\n')[0]).not.toContain('leadEmail');
+    });
+  });
+
   describe('getKnowledgeDocuments', () => {
     it('should return documents for tenant', async () => {
       const mockDocs = [

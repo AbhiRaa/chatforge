@@ -39,6 +39,10 @@ export function createAdminRouter(): Router {
     controller.listConversations(req, res).catch(next);
   });
 
+  router.post('/conversations/export', requireMemberOrAbove, (req, res, next) => {
+    controller.exportConversations(req, res).catch(next);
+  });
+
   router.get('/conversations/:id', (req, res, next) => {
     controller.getConversation(req, res).catch(next);
   });

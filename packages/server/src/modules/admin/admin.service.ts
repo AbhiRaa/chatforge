@@ -119,6 +119,49 @@ export interface ConversationDetail {
   }>;
 }
 
+export interface ExportConversationsPayload {
+  format: 'csv' | 'json' | 'jsonl';
+  range: '7d' | '30d' | '90d' | 'all' | 'custom';
+  customFrom?: string;
+  customTo?: string;
+  include: {
+    messages: boolean;
+    visitor: boolean;
+    leadScores: boolean;
+    feedback: boolean;
+  };
+  filters?: {
+    search?: string;
+    status?: 'active' | 'ended';
+    handoff?: boolean;
+    hasLead?: boolean;
+  };
+  /**
+   * Explicit row selection. When non-empty, overrides `filters` and `range`
+   * and exports exactly those ids (tenant-scoped). Used by the dashboard's
+   * "Export selected" button.
+   */
+  ids?: string[];
+}
+
+export interface ExportConversationsResult {
+  filename: string;
+  contentType: string;
+  body: string;
+  rowCount: number;
+}
+
+/** Safety cap on export size. Sync path only — larger tenants get an async
+ *  follow-up (TODO-246 scope doc). */
+export const EXPORT_MAX_ROWS = 10_000;
+
+function csvEscape(v: unknown): string {
+  if (v === null || v === undefined) return '';
+  const s = typeof v === 'string' ? v : JSON.stringify(v);
+  if (/[",\n\r]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
+  return s;
+}
+
 export class AdminService {
   private readonly analyticsService = new AnalyticsService();
   private readonly tenantService = new TenantService();
@@ -305,6 +348,192 @@ export class AdminService {
         createdAt: m.createdAt,
         metadata: m.metadata,
       })),
+    };
+  }
+
+  /**
+   * Build and return a serialized conversation export for the tenant.
+   * Sync-only path: fetches all matching rows (up to EXPORT_MAX_ROWS) in one
+   * query, serializes to CSV/JSON/JSONL per `payload.format`, and returns
+   * `{ filename, contentType, body }`.
+   *
+   * Scope rules:
+   * - Tenant-scoped on every row (`tenantId` is always in the where clause).
+   * - `payload.ids` overrides filters + range when non-empty — "Export selected"
+   *   from the dashboard ships exactly those ids.
+   * - Otherwise `payload.filters` + `payload.range` build the same where as
+   *   listConversations plus a date-range constraint on `startedAt`.
+   *
+   * Include toggles: `visitor` is always included (visitorId is the
+   * lowest-value identifier). `messages` / `leadScores` / `feedback` each
+   * extend the query's `include` clause and the row's exported columns.
+   */
+  async exportConversations(
+    tenantId: string,
+    payload: ExportConversationsPayload,
+  ): Promise<ExportConversationsResult> {
+    const db = getDatabase();
+
+    const where: Record<string, unknown> = { tenantId };
+
+    if (payload.ids && payload.ids.length > 0) {
+      where['id'] = { in: payload.ids };
+    } else {
+      if (payload.filters?.search) {
+        where['OR'] = [
+          { visitorId: { contains: payload.filters.search, mode: 'insensitive' } },
+          {
+            messages: {
+              some: { content: { contains: payload.filters.search, mode: 'insensitive' } },
+            },
+          },
+        ];
+      }
+      if (payload.filters?.status === 'active') where['endedAt'] = null;
+      else if (payload.filters?.status === 'ended') where['endedAt'] = { not: null };
+      if (payload.filters?.handoff === true) {
+        where['metadata'] = { path: ['needsHuman'], equals: true };
+      }
+      if (payload.filters?.hasLead === true) where['leads'] = { some: {} };
+
+      const now = Date.now();
+      const DAY_MS = 86_400_000;
+      let startedAtFilter: { gte?: Date; lte?: Date } | null = null;
+      if (payload.range === '7d') startedAtFilter = { gte: new Date(now - 7 * DAY_MS) };
+      else if (payload.range === '30d') startedAtFilter = { gte: new Date(now - 30 * DAY_MS) };
+      else if (payload.range === '90d') startedAtFilter = { gte: new Date(now - 90 * DAY_MS) };
+      else if (payload.range === 'custom') {
+        const f: { gte?: Date; lte?: Date } = {};
+        if (payload.customFrom) f.gte = new Date(payload.customFrom);
+        if (payload.customTo) f.lte = new Date(payload.customTo);
+        if (f.gte || f.lte) startedAtFilter = f;
+      }
+      if (startedAtFilter) where['startedAt'] = startedAtFilter;
+    }
+
+    const includeMessages = payload.include.messages;
+    const includeLeads = payload.include.leadScores;
+    const includeFeedback = payload.include.feedback;
+
+    const conversations = await db.conversation.findMany({
+      where,
+      orderBy: { startedAt: 'desc' as const },
+      take: EXPORT_MAX_ROWS,
+      include: {
+        ...(includeMessages
+          ? {
+              messages: {
+                orderBy: { createdAt: 'asc' as const },
+                select: {
+                  id: true,
+                  role: true,
+                  content: true,
+                  createdAt: true,
+                  ...(includeFeedback
+                    ? { feedback: { select: { rating: true } } }
+                    : {}),
+                },
+              },
+            }
+          : {}),
+        ...(includeLeads
+          ? {
+              leads: {
+                orderBy: { createdAt: 'desc' as const },
+                take: 1,
+                select: { id: true, email: true, score: true, type: true, priority: true },
+              },
+            }
+          : {}),
+        _count: { select: { messages: true } },
+      },
+    });
+
+    const rows = conversations.map((c: typeof conversations[number]) => {
+      const metadata = (c.metadata ?? {}) as Record<string, unknown>;
+      const row: Record<string, unknown> = {
+        id: c.id,
+        visitorId: c.visitorId,
+        startedAt: c.startedAt.toISOString(),
+        endedAt: c.endedAt ? c.endedAt.toISOString() : null,
+        durationMs: c.endedAt ? c.endedAt.getTime() - c.startedAt.getTime() : null,
+        messageCount: (c as typeof c & { _count: { messages: number } })._count.messages,
+        needsHuman: metadata['needsHuman'] === true,
+      };
+      if (includeLeads) {
+        const leads = (c as typeof c & { leads?: Array<Record<string, unknown>> }).leads;
+        const firstLead = leads?.[0] ?? null;
+        row['leadId'] = firstLead?.['id'] ?? null;
+        row['leadEmail'] = firstLead?.['email'] ?? null;
+        row['leadScore'] = firstLead?.['score'] ?? null;
+        row['leadType'] = firstLead?.['type'] ?? null;
+        row['leadPriority'] = firstLead?.['priority'] ?? null;
+      }
+      if (includeMessages) {
+        type ExportedMessage = {
+          role: string;
+          content: string;
+          createdAt: Date;
+          feedback?: { rating: number } | null;
+        };
+        const raw = (c as unknown as { messages?: ExportedMessage[] }).messages ?? [];
+        row['messages'] = raw.map((m: ExportedMessage) => {
+          const fb = includeFeedback ? m.feedback ?? null : null;
+          return {
+            role: m.role,
+            content: m.content,
+            createdAt: m.createdAt.toISOString(),
+            ...(fb ? { feedback: { rating: fb.rating } } : {}),
+          };
+        });
+      }
+      return row;
+    });
+
+    const timestamp = new Date().toISOString().split('T')[0];
+    const baseName = `conversations-${timestamp}`;
+
+    if (payload.format === 'json') {
+      return {
+        filename: `${baseName}.json`,
+        contentType: 'application/json; charset=utf-8',
+        body: JSON.stringify(rows, null, 2),
+        rowCount: rows.length,
+      };
+    }
+
+    if (payload.format === 'jsonl') {
+      return {
+        filename: `${baseName}.jsonl`,
+        contentType: 'application/x-ndjson; charset=utf-8',
+        body: rows.map((r) => JSON.stringify(r)).join('\n'),
+        rowCount: rows.length,
+      };
+    }
+
+    // CSV — flatten `messages` array into a single JSON-encoded cell so the
+    // row count stays 1:1 with conversations. Spreadsheet-friendly columns
+    // are the scalar fields (id, visitorId, startedAt, …).
+    const columns: string[] = [
+      'id',
+      'visitorId',
+      'startedAt',
+      'endedAt',
+      'durationMs',
+      'messageCount',
+      'needsHuman',
+    ];
+    if (includeLeads) columns.push('leadId', 'leadEmail', 'leadScore', 'leadType', 'leadPriority');
+    if (includeMessages) columns.push('messages');
+
+    const header = columns.join(',');
+    const lines = rows.map((r) => columns.map((col) => csvEscape(r[col])).join(','));
+
+    return {
+      filename: `${baseName}.csv`,
+      contentType: 'text/csv; charset=utf-8',
+      body: [header, ...lines].join('\n'),
+      rowCount: rows.length,
     };
   }
 

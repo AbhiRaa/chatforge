@@ -63,6 +63,28 @@ const LeadReviewQuerySchema = z.object({
   offset: z.coerce.number().int().min(0).default(0),
 });
 
+const ExportConversationsSchema = z.object({
+  format: z.enum(['csv', 'json', 'jsonl']),
+  range: z.enum(['7d', '30d', '90d', 'all', 'custom']),
+  customFrom: z.string().optional(),
+  customTo: z.string().optional(),
+  include: z.object({
+    messages: z.boolean(),
+    visitor: z.boolean(),
+    leadScores: z.boolean(),
+    feedback: z.boolean(),
+  }),
+  filters: z
+    .object({
+      search: z.string().optional(),
+      status: z.enum(['active', 'ended']).optional(),
+      handoff: z.boolean().optional(),
+      hasLead: z.boolean().optional(),
+    })
+    .optional(),
+  ids: z.array(z.string().uuid()).max(10_000).optional(),
+});
+
 const ReplyConversationSchema = z.object({
   content: z.string().trim().min(1).max(4000),
 });
@@ -110,6 +132,27 @@ export class AdminController {
 
     const conversation = await this.adminService.getConversation(tenantId, conversationId);
     res.status(HTTP_STATUS.OK).json(conversation);
+  }
+
+  /**
+   * Sync conversation export. Streams the serialized body straight to the
+   * response with an `attachment; filename=…` Content-Disposition so the
+   * browser triggers a download. TODO-246 Commit 6. Async+email path is a
+   * follow-up once tenant sizes warrant it.
+   */
+  async exportConversations(req: Request, res: Response): Promise<void> {
+    const tenantId = getAuthUser(req).tenantId;
+    const payload = ExportConversationsSchema.parse(req.body);
+
+    const result = await this.adminService.exportConversations(tenantId, payload);
+
+    res.setHeader('Content-Type', result.contentType);
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="${result.filename}"`,
+    );
+    res.setHeader('X-Row-Count', String(result.rowCount));
+    res.status(HTTP_STATUS.OK).send(result.body);
   }
 
   /**
