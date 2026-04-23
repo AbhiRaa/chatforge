@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Download, Search, SlidersHorizontal } from 'lucide-react';
 import { api } from '../api/client.js';
 import { ErrorBanner } from '../components/ErrorBanner.js';
@@ -59,8 +59,11 @@ function relativeTime(iso: string): string {
 
 export function ConversationsPage() {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const [tab, setTab] = useState<TabId>('all');
-  const [search, setSearch] = useState('');
+  // Seed the search input from ?search= so that deep-links from other
+  // pages (e.g. DashboardPage Top Questions rows) pre-fill the filter.
+  const [search, setSearch] = useState(() => searchParams.get('search') ?? '');
   const [page, setPage] = useState(1);
   const [exportOpen, setExportOpen] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);

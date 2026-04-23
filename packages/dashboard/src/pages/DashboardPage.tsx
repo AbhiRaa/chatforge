@@ -42,6 +42,28 @@ interface ConversationItem {
   durationMs?: number | null;
 }
 
+interface RecentLead {
+  id: string;
+  conversationId?: string | null;
+  name?: string | null;
+  email?: string | null;
+  phone?: string | null;
+  score?: number;
+  productInterests: string[];
+  createdAt: string;
+}
+
+interface RecentLeadsResponse {
+  leads: RecentLead[];
+}
+
+function leadScoreChipClass(score: number): string {
+  if (score >= 80) return 'chip chip-danger';
+  if (score >= 60) return 'chip chip-warn';
+  if (score >= 40) return 'chip chip-accent';
+  return 'chip';
+}
+
 interface AnalyticsData {
   chatsOverTime: { date: string; count: number }[];
   leadsOverTime: { date: string; count: number }[];
@@ -156,7 +178,13 @@ export function DashboardPage() {
     queryFn: () => api.get('/admin/conversations', { params: { limit: 5 } }).then((r) => r.data),
   });
 
+  const { data: leadsData } = useQuery<RecentLeadsResponse>({
+    queryKey: ['dashboard-recent-leads'],
+    queryFn: () => api.get('/admin/leads', { params: { limit: 5 } }).then((r) => r.data),
+  });
+
   const recentConversations = conversationsData?.conversations ?? [];
+  const recentLeads = leadsData?.leads ?? [];
   const now = new Date();
   const greeting = greetingFor(now.getHours());
   const name = user?.name ? firstName(user.name) : 'there';
@@ -490,9 +518,9 @@ export function DashboardPage() {
           </div>
         </section>
 
-        {/* Recent conversations + Top questions */}
-        <section className="grid grid-cols-12 gap-6">
-          <div className="col-span-12 lg:col-span-7 cf-card overflow-hidden">
+        {/* Recent conversations + Recent leads + Top questions */}
+        <section className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+          <div className="cf-card overflow-hidden">
             <div className="flex items-start justify-between gap-4 px-5 py-3.5 border-b border-line">
               <div className="min-w-0">
                 <div className="text-[11px] mono uppercase tracking-wider text-fg-subtle">
@@ -538,7 +566,7 @@ export function DashboardPage() {
                           {c.needsHuman && <span className="chip chip-danger">handoff</span>}
                           {c.endedAt && <span className="chip">ended</span>}
                         </div>
-                        <div className="text-[12px] text-fg-muted truncate max-w-[400px] mt-1">
+                        <div className="text-[12px] text-fg-muted truncate mt-1">
                           {c.lastMessage ?? 'No messages yet'}
                         </div>
                       </div>
@@ -552,7 +580,9 @@ export function DashboardPage() {
             )}
           </div>
 
-          <div className="col-span-12 lg:col-span-5 cf-card overflow-hidden">
+          <RecentLeadsCard leads={recentLeads} />
+
+          <div className="cf-card overflow-hidden">
             <div className="px-5 py-3.5 border-b border-line">
               <div className="text-[11px] mono uppercase tracking-wider text-fg-subtle">
                 Top questions · 7d
@@ -612,6 +642,7 @@ function buildAttentionItems(conversations: ConversationItem[]): AttentionItem[]
 }
 
 function TopQuestions({ analytics }: { analytics: AnalyticsData | undefined }) {
+  const navigate = useNavigate();
   const questions = analytics?.popularQuestions ?? [];
   if (questions.length === 0) {
     return (
@@ -628,8 +659,23 @@ function TopQuestions({ analytics }: { analytics: AnalyticsData | undefined }) {
         const trend = isGap ? 'gap' : `×${q.count}`;
         const trendClass = isGap ? 'text-accent-ink' : 'text-fg-muted';
         const fillClass = isGap ? 'bg-accent' : 'bg-fg';
+        const handleOpen = () =>
+          navigate(`/conversations?search=${encodeURIComponent(q.question)}`);
         return (
-          <li key={idx} className="px-5 py-2.5 hover:bg-bg-sunken cursor-pointer">
+          <li
+            key={idx}
+            className="px-5 py-2.5 hover:bg-bg-sunken cursor-pointer"
+            role="button"
+            tabIndex={0}
+            onClick={handleOpen}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                handleOpen();
+              }
+            }}
+            title={`Find conversations that asked: ${q.question}`}
+          >
             <div className="flex items-center justify-between gap-3 text-[13px]">
               <span className="truncate text-fg">{q.question}</span>
               <span className={`mono tnum text-[12px] shrink-0 ${trendClass}`}>{trend}</span>
@@ -647,5 +693,92 @@ function TopQuestions({ analytics }: { analytics: AnalyticsData | undefined }) {
         );
       })}
     </ul>
+  );
+}
+
+function RecentLeadsCard({ leads }: { leads: RecentLead[] }) {
+  const navigate = useNavigate();
+  return (
+    <div className="cf-card overflow-hidden">
+      <div className="flex items-start justify-between gap-4 px-5 py-3.5 border-b border-line">
+        <div className="min-w-0">
+          <div className="text-[11px] mono uppercase tracking-wider text-fg-subtle">
+            Recent leads
+          </div>
+          <div className="text-[14.5px] font-medium mt-1 text-fg">Fresh captures</div>
+        </div>
+        <button
+          type="button"
+          className="text-[12px] text-fg-muted hover:text-fg shrink-0 mt-1"
+          onClick={() => navigate('/leads')}
+        >
+          See all →
+        </button>
+      </div>
+      {leads.length === 0 ? (
+        <div className="px-5 py-10 text-center text-[13px] text-fg-subtle">
+          No leads captured yet.
+        </div>
+      ) : (
+        <ul className="divide-y divide-line">
+          {leads.slice(0, 5).map((lead) => {
+            const title = lead.name || lead.email || lead.phone || 'Anonymous';
+            const target = lead.conversationId
+              ? `/conversations/${lead.conversationId}`
+              : '/leads';
+            return (
+              <li
+                key={lead.id}
+                onClick={() => navigate(target)}
+                className="px-5 py-3 hover:bg-bg-sunken cursor-pointer"
+                role="button"
+                tabIndex={0}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    navigate(target);
+                  }
+                }}
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="text-[13px] text-fg truncate">{title}</span>
+                      {typeof lead.score === 'number' && (
+                        <span className={leadScoreChipClass(lead.score)}>
+                          {lead.score}
+                        </span>
+                      )}
+                    </div>
+                    {lead.email && lead.email !== title ? (
+                      <div className="mono text-[11.5px] text-fg-subtle truncate mt-0.5">
+                        {lead.email}
+                      </div>
+                    ) : null}
+                    {lead.productInterests.length > 0 && (
+                      <div className="flex flex-wrap gap-1 mt-1.5">
+                        {lead.productInterests.slice(0, 2).map((p) => (
+                          <span key={p} className="chip chip-accent" title={p}>
+                            {p}
+                          </span>
+                        ))}
+                        {lead.productInterests.length > 2 && (
+                          <span className="chip">
+                            +{lead.productInterests.length - 2}
+                          </span>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                  <div className="text-right mono tnum text-[11.5px] text-fg-subtle shrink-0">
+                    {relativeTime(lead.createdAt)}
+                  </div>
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </div>
   );
 }
