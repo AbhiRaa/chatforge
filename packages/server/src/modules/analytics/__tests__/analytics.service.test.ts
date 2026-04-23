@@ -399,9 +399,9 @@ describe('AnalyticsService', () => {
       const result = await service.getPopularQuestions(TENANT_ID);
 
       // stethoscope: 5+7=12, gloves: 3+2=5, masks: 4
-      expect(result[0]).toEqual({ word: 'stethoscope', count: 12 });
-      expect(result[1]).toEqual({ word: 'gloves', count: 5 });
-      expect(result[2]).toEqual({ word: 'masks', count: 4 });
+      expect(result[0]).toEqual({ question: 'stethoscope', count: 12 });
+      expect(result[1]).toEqual({ question: 'gloves', count: 5 });
+      expect(result[2]).toEqual({ question: 'masks', count: 4 });
     });
 
     it('respects the limit parameter', async () => {
@@ -420,8 +420,8 @@ describe('AnalyticsService', () => {
       const result = await service.getPopularQuestions(TENANT_ID, 3);
 
       expect(result).toHaveLength(3);
-      expect(result[0]!.word).toBe('a');
-      expect(result[2]!.word).toBe('c');
+      expect(result[0]!.question).toBe('a');
+      expect(result[2]!.question).toBe('c');
     });
 
     it('returns empty array when no analytics data exists', async () => {
@@ -455,7 +455,7 @@ describe('AnalyticsService', () => {
       const result = await service.getPopularQuestions(TENANT_ID);
 
       expect(result).toHaveLength(1);
-      expect(result[0]).toEqual({ word: 'price', count: 9 });
+      expect(result[0]).toEqual({ question: 'price', count: 9 });
     });
   });
 

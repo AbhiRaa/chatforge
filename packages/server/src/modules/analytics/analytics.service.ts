@@ -303,7 +303,7 @@ export class AnalyticsService {
     return Array.from(merged.entries())
       .sort((a, b) => b[1] - a[1])
       .slice(0, limit)
-      .map(([word, count]) => ({ word, count }));
+      .map(([question, count]) => ({ question, count }));
   }
 
   /**
