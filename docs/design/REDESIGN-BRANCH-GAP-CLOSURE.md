@@ -2343,6 +2343,59 @@ None. If the LeadsPage or other pages need the same viewport-bounded treatment i
 
 ---
 
+## TODO-239 — LeadScoreCard slice(0,5) hides contributing signals from the bar list
+
+**Status:** `[ ]` (in progress)
+**Effort:** ~2 minutes — drop one line in the card
+**Type:** UX-bug (display) — immediate follow-up to TODO-238
+**Priority:** Medium (displayed bars don't reconcile with the total score)
+**Discovered:** 2026-04-24 from user re-check of Rahul / BLK Hospital on /conversations/:id
+
+### Context
+
+After TODO-238 fixed the metadata contamination and the magnitude-
+descending sort, the card still has `slice(0, 5)` from the original
+redesign. Result: if a lead has more than 5 non-zero signals, bars
+summing to less than the displayed total are visible and the number
+at the bottom doesn't reconcile with the list above it. User
+observed on Rahul: visible bars sum to **75** but Total score
+shows **85** — ~10 points of real contribution (one signal) cut
+off by the slice.
+
+The fix is "just show all signals." Maximum signal count from
+`lead-scorer.ts` WEIGHTS is 11 (email, phone, name, organization,
+wcCustomer, bulkInquiry, quantityBulk, oosWithContact,
+productInterest, handoffRequested, exitIntentWithContact). A lead
+with all 11 firing is implausible but harmless to render — the
+aside is viewport-bounded (TODO-236) and scrolls internally if the
+column runs out of space.
+
+### Fix direction
+
+Drop the `.slice(0, 5)` call in `LeadScoreCard`. Keep the metadata
+filter and the magnitude-descending sort from TODO-238 — those still
+apply. Minimum diff.
+
+If the visible-bars sum ever needs to be surfaced as an explicit
+check ("Subtotal: +85" row above the final), that's a follow-up
+polish — not in scope for TODO-239.
+
+### Commit plan
+
+| # | Commit |
+|---|---|
+| 0 | `docs(tracker): log TODO-239 before fix` |
+| 1 | `fix(dashboard): show all LeadScoreCard signals so bars reconcile with total` |
+| 2 | `docs(tracker): stamp TODO-239 complete with hashes` |
+
+### Hard constraints
+
+- `pnpm typecheck && pnpm test && pnpm build` green.
+- No server changes. No new dep.
+- Don't remove the metadata filter or the sort — those are still correct.
+
+---
+
 ## TODO-238 — LeadScoreCard renders scoring metadata as if it were a signal
 
 **Status:** `[x]` Shipped 2026-04-23 on `dashboard-redesign-handoff`
