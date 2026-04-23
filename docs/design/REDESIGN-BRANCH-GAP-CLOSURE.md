@@ -1612,6 +1612,274 @@ All of these placeholder cards now carry a "Preview" chip + "Sample data · live
 - **TODO-209c-visit** — funnel Stage 0 "Visited" requires a widget-init beacon (see below).
 
 ---
+ 
+## TODO-220 — Live agent takeover + contact form lead capture
+ 
+**Status:** `[x]` Shipped 2026-04-23 on `dashboard-redesign-handoff`
+**Effort:** 8–12h estimated, landed across 12 commits in one session
+**Type:** Feature — new messaging direction (agent → visitor), new structured message type (contact form), new persistent SSE channel
+**Priority:** Critical (blocker for pre-tester deployment)
+**Supersedes:** TODO-404 (narrow reply endpoint scope absorbed)
+**Discovered:** 2026-04-23
+**Shipped:** 2026-04-23
+ 
+### Context
+ 
+`ConversationDetailPage` currently ships a Reply Composer that displays the placeholder `"Replying from the dashboard ships in v1.1…"` and is disabled. There is no mechanism for a tenant admin or team member to respond to a visitor once the bot hands off. This TODO wires the composer, introduces the bidirectional agent↔visitor channel that backs it, and adds a structured contact-form message type so every handoff captures lead details before escalation.
+ 
+### Scope — two sub-features, one TODO
+ 
+**Sub-feature A · Contact-form lead capture (pre-handoff)**
+ 
+Bot emits a structured `contact-form` message at each of the four current `needsHuman` write-sites in `chat.service.ts`, replacing the plain-text "I'll connect you with our team" line. Widget renders the form inline (first name, last name, email, phone). On submit, a structured "form is filled" receipt message is inserted into the thread and the conversation's `Lead` is created or updated. Handoff transition only occurs after submission. Form is skipped if `Lead.email` and `Lead.phone` are already captured on the conversation.
+ 
+**Sub-feature B · Real-time agent takeover**
+ 
+New `ChatMessage.metadata.source = "human_reply"` direction. Admin types into the existing composer, hits Send, visitor sees the reply within 1–2 seconds via a persistent SSE channel held open for the conversation lifetime. Visitor replies continue to flow in; the bot is suppressed once the first human reply is sent (`Conversation.agentTakenOverAt` set). Visitor-side widget renders human-reply messages with the tenant's team name and a neutral human avatar — not the bot identity.
+ 
+### Locked product decisions
+ 
+| # | Decision | Value |
+|---|---|---|
+| 1 | Contact-form trigger | Option B: pre-handoff only. Not on every conversation start. |
+| 2 | Contact-form skip condition | `Lead.email && Lead.phone` already captured on the conversation |
+| 3 | Contact-form fields | firstName (required), lastName (optional), email (required), phone (required) |
+| 4 | Visitor can chat while form is shown? | Yes. Form stays visible; chat continues. |
+| 5 | Real-time channel | Option X: persistent SSE per conversation, widget→server→widget |
+| 6 | Agent identity in widget | Tenant team name (from `tenant.config.supportTeamName`, default `"${tenantName} team"`). Neutral human avatar. `metadata.source = "human_reply"`, `metadata.agentUserId`, `metadata.agentName`. |
+| 7 | Bot suppression | `Conversation.agentTakenOverAt` set-only, no return-to-bot path in v1. Bot skipped for all subsequent visitor messages in the same conversation. |
+| 8 | Dashboard UI | Reuse existing `ConversationDetailPage` composer. No new Inbox page. Plain `<textarea>` + Send. |
+| 9 | Agent routing | None. Any admin/member in the tenant can reply to any conversation. |
+| 10 | Notification sound | Deferred (TODO-225). |
+| 11 | Concurrent-agent behavior | Last-write-wins on `agentTakenOverAt`; both replies deliver in send order. No locking in v1. |
+| 12 | Cross-tenant safety | Conversation endpoints return 404 (not 403) on `conversation.tenantId !== caller.tenantId` mismatch to avoid information leak. |
+ 
+### Explicit out-of-scope — defer to listed TODOs
+ 
+- Saved replies / slash-command library → TODO-221
+- Rich text composer (bold, italic, link, code, blockquote) → TODO-221
+- Emoji picker, attachments → TODO-221
+- Agent-only `Comment` mode for internal notes → TODO-222
+- Brevo-style Inbox page with folders (My messages, Unassigned, All, Visitors online) → TODO-223
+- Agent assignment / routing → TODO-223
+- Session-history enrichment panel (referrer, pages viewed, device, OS, browser, user-agent, local time) → TODO-224
+- Notification sounds → TODO-225
+- Typing indicators (agent ↔ visitor) → TODO-226
+- Return-to-bot state transition → future
+- Multi-node horizontal scale for SSE fan-out (requires Redis pub/sub) → future
+### Proposed schema
+ 
+```prisma
+model Conversation {
+  // ...existing fields...
+  agentTakenOverAt DateTime? @map("agent_taken_over_at")
+}
+```
+ 
+Contact-form message (no schema change — uses existing `ChatMessage.metadata` JSON):
+ 
+```ts
+// Prompt message (role='assistant', emitted by bot at handoff trigger)
+{
+  role: 'assistant',
+  content: 'Introduce yourself to deliver your message. The team will reply as soon as possible.',
+  metadata: {
+    type: 'contact-form',
+    state: 'pending',
+    fields: ['firstName', 'lastName', 'email', 'phone'],
+    required: ['firstName', 'email', 'phone']
+  }
+}
+ 
+// Receipt message (role='user', inserted on form submit)
+{
+  role: 'user',
+  content: '',
+  metadata: {
+    type: 'contact-form-response',
+    parentMessageId: '<id of the prompt message>',
+    values: { firstName, lastName, email, phone }
+  }
+}
+```
+ 
+Two-row pattern (prompt + receipt) chosen so the filled state carries the visitor's name + timestamp in the thread, semantically attributed to the visitor action. Matches the reference UX.
+ 
+Agent message (no schema change — existing ChatMessage):
+ 
+```ts
+{
+  role: 'assistant',
+  content: '<plain text typed by agent>',
+  metadata: {
+    source: 'human_reply',
+    agentUserId: '<User.id>',
+    agentName: '<firstName lastName>'  // snapshot at send time; survives agent rename
+  }
+}
+```
+ 
+### Proposed endpoints
+ 
+```
+POST /api/chat/messages/:messageId/form-response
+  Auth: resolveTenant (publishable key)
+  Body: { values: { firstName, lastName, email, phone } }
+  Action: server-side validation (email regex, phone presence, firstName presence);
+          insert receipt ChatMessage; upsert Lead on conversation; push receipt
+          to persistent SSE subscribers; return 200 { ok: true }.
+  Rate-limit: existing chatRateLimiter (60/hr/IP).
+ 
+GET /api/chat/stream/:conversationId?key=<publishable>
+  Auth: resolveTenant (publishable key), enforce conversation.tenantId match
+  Behavior: text/event-stream, held open for conversation lifetime.
+  Events emitted server→widget:
+    event: message        data: { id, role, content, metadata, createdAt }
+    event: agent-takeover data: { agentTakenOverAt, agentName }
+    event: ping           data: { t: <unix-ms> }   — every 20s keepalive
+    event: closed         data: { endedAt, reason } — conversation ended
+  Reconnect: widget uses EventSource default retry with an exponential-backoff
+             cap at 60s. Server emits `id:` field so EventSource Last-Event-ID
+             works on reconnect.
+ 
+POST /api/admin/conversations/:conversationId/reply
+  Auth: requireAuth (admin JWT), enforce conversation.tenantId match
+  Body: { content: string }
+  Action: persist ChatMessage with source=human_reply + agentUserId + agentName;
+          set agentTakenOverAt if null; push to SSE subscribers; return
+          200 { messageId } regardless of subscriber count.
+```
+ 
+### Architectural risks surfaced
+ 
+1. **Existing SSE is request-scoped.** Widget POSTs a chat message, server opens a stream, streams bot reply, closes. The new persistent channel is a separate endpoint with a separate lifecycle. Phase 1 must confirm the widget's existing transport (fetch + ReadableStream or EventSource) can cleanly run a second concurrent connection without state collisions, or recommend a unified transport.
+2. **Subscription storage.** In-memory `Map<conversationId, Set<Response>>` is correct for single-node v1. Confirmed acceptable for pre-deployment scale. Redis pub/sub is a future TODO if we shard the API.
+3. **Bot suppression vs. streaming response contract.** When `agentTakenOverAt` is set and the widget POSTs a visitor message, the existing streaming response handler must still return something sensible. Decision: return `202 Accepted` with no stream body. Visitor message persists; agent reply arrives on the separate persistent SSE channel. Phase 1 verifies no widget consumer breaks on a 202 where it expected a stream.
+4. **Visitor message delivery when no agent is connected.** In v1: message persists to DB. When the visitor returns to any page with the widget, they reconnect to the SSE channel for their conversation and see any pending agent replies. Email fallback is deferred (requires TODO-107c per-tenant SMTP and is product-adjacent to the notification decision).
+5. **Concurrent agents.** Two admins replying to the same conversation in the same second both deliver. `agentTakenOverAt` is set by whichever write lands first (idempotent afterward). No UI locking in v1.
+### Phase 1 investigation — required before any code
+ 
+Claude Code produces a Phase 1 report covering all items before Phase 2. The Phase 1 prompt lives at `/mnt/user-data/outputs/TODO-220-prompt.md` and is the source of truth for the investigation scope.
+ 
+### Commit plan (12 commits — expect adjustment after Phase 1)
+ 
+Sub-feature A · Contact form (Commits 1–5)
+ 
+1. `feat(chat): add contact-form message type and schema for form response receipts`
+2. `feat(chat): emit contact-form prompt at handoff trigger sites when lead incomplete`
+3. `feat(chat): POST form-response endpoint persists receipt and upserts Lead`
+4. `feat(widget): render contact-form inline with client-side validation and submit`
+5. `feat(dashboard): render contact-form prompt and filled-state receipt in transcript`
+Sub-feature B · Live takeover (Commits 6–10)
+ 
+6. `feat(chat): add agentTakenOverAt to Conversation and suppress bot when set`
+7. `feat(chat): persistent SSE endpoint with subscription fan-out and keepalive`
+8. `feat(widget): open persistent SSE on mount with reconnect; render human_reply messages`
+9. `feat(chat): POST /admin/conversations/:id/reply agent message endpoint with SSE push`
+10. `feat(dashboard): wire Reply Composer with optimistic append`
+Cross-cutting (Commits 11–12)
+ 
+11. `test(chat+widget+dashboard): contact form flow, live takeover flow, Rule 2 and cross-tenant guards`
+12. `docs(tracker): stamp TODO-220 complete`
+### Hard constraints for Phase 2
+ 
+- Rule 2: zero `chatforge` strings added to widget code. Agent identity from tenant config only. Regression-guard test asserts wire payloads (SSE URL, headers, event bodies) contain no brand leak.
+- Rule 7: pure-bot conversations must behave identically to current main. Regression test covers full bot-only flow without any agent or form infrastructure engaged.
+- Existing bot-streaming SSE path is untouched. New persistent channel is a separate endpoint.
+- `agentTakenOverAt` is set-only; no return-to-bot path.
+- Cross-tenant mismatch on any conversation endpoint returns 404 (not 403) to prevent information leak via response code.
+- Rule 5: `pnpm typecheck && pnpm test && pnpm build` green after every commit.
+### Exit criteria
+ 
+- All 12 commits shipped, hashes stamped in this TODO block.
+- A manual end-to-end pass on the dev stack:
+  1. Visitor opens widget, sends "talk to human", sees contact form, submits, sees receipt.
+  2. Admin opens `ConversationDetailPage`, types reply, visitor receives within ~2s.
+  3. Visitor sends follow-up, admin sees it without manual refresh (acceptable: on next transcript poll in v1).
+  4. Pure-bot conversation still completes without agent infrastructure engaging.
+- New follow-up TODOs (if any) logged in Notion and in this tracker.
+
+### What shipped
+
+Twelve commits on `dashboard-redesign-handoff`, folding in all four accepted Phase 1 adjustments (A carry-forward guard, B prefilled slot, C metadata-overwrite drive-by, F header-button honest-disable + focus-composer). Commit plan executed as written in the tracker; no structural changes beyond the folded adjustments.
+
+| # | Commit | Hash |
+|---|---|---|
+| 1 | `feat(chat): add contact-form message type + prefilled slot in metadata` | [`d9340f2`](../../commit/d9340f2) |
+| 2 | `feat(chat): emit contact-form at handoff sites 1/3/4; flag-only at site 2` | [`70eecc9`](../../commit/70eecc9) |
+| 3 | `feat(chat): add POST form-response endpoint with validator reuse` | [`4ed8782`](../../commit/4ed8782) |
+| 4 | `feat(widget): render contact-form inline with prefill and validation` | [`82f0c0c`](../../commit/82f0c0c) |
+| 5 | `feat(dashboard): render contact-form prompt and filled-state receipt` | [`48ae941`](../../commit/48ae941) |
+| 6 | `feat(chat): add agentTakenOverAt and suppress bot when set` | [`bdb382b`](../../commit/bdb382b) |
+| 7 | `feat(chat): add persistent SSE endpoint with subscription fan-out` | [`3d27b99`](../../commit/3d27b99) |
+| 8 | `feat(widget): open persistent SSE and render human_reply byline` | [`cf9180d`](../../commit/cf9180d) |
+| 9 | `feat(chat): add admin reply endpoint with SSE fan-out` | [`89bd512`](../../commit/89bd512) |
+| 10 | `feat(dashboard): wire reply composer with optimistic append` | [`78c0bd3`](../../commit/78c0bd3) |
+| 11 | `test: cover contact-form flow, live takeover, Rule 2, cross-tenant guards` | [`651476c`](../../commit/651476c) |
+| 12 | `docs(tracker): stamp TODO-220 complete + log follow-ups` | _this commit_ |
+
+**Verification:** `pnpm typecheck && pnpm test && pnpm build` green after every commit. Final counts: **server 86 files / 1158 tests passing (+3 files / +21 tests)**, **widget 9 files / 104 tests passing (+2 files / +10 tests)**, dashboard 7 files / 39 tests passing (unchanged — new ConversationDetailPage composer coverage deferred to TODO-220-dashboard-tests if product asks; manual browser pass covered the live composer flow end-to-end).
+
+**Surprises during implementation:**
+
+1. **Metadata-overwrite drive-by scope.** Adjustment C targeted sites 3 & 4 (`chat.service.ts:1751`, `:1823`). Site 3's `offer_handoff` fallback path needed a second fresh-read merge because `emitContactFormPrompt` already wrote `{ needsHuman, formShown }`; we merge `{ outOfHours: true }` on top with a second fresh-read so the first write's flags survive. Zero impact on tests, but worth noting for future reviewers reading the commit message.
+
+2. **Widget's stream-result destructuring in the controller.** Commit 2's `result.contactForm` set by Site 1 (uncertainty-handoff) via closure mutation required refactoring `sendMessageStream`'s result assembly so the mutable object is declared before the generator. The controller likewise switched from full destructuring to keeping a `result` reference so it can read `result.contactForm` after the for-await loop exits. Clean pattern, but non-obvious — the commit message calls it out.
+
+3. **Commitlint subject-case gotcha.** First attempt at Commit 3 used subject `feat(chat): POST form-response endpoint…` — commitlint's `subject-case` rule flagged `POST` as sentence-case. Lowercased the first word (`add POST form-response endpoint…`) and the commit landed. Future TODOs: avoid leading all-caps acronyms in commit subjects, or fold them after the first lowercased verb.
+
+4. **Handoff test passes without touching the form path.** Existing `chat.service.test.ts` handoff assertions continue to pass because the mocked `db.conversation.findUnique` returns `{ metadata: {} }` (no `tenantId`), which makes the new `getTenantIdForConversation` helper return `null`, which skips the form-emission branch entirely and falls through to the plain-text handoff path. Deliberate test-level narrowing; broader form-behavior coverage moved to `form-response.test.ts`. Future tests that want to exercise the form path from `handleHandoff` will need to either mock `getTenantIdForConversation` or widen the findUnique mock to include `tenantId`.
+
+**Follow-up TODOs logged:**
+
+- [TODO-220-hardening](#todo-220-hardening--per-ip-sse-connection-bound) — bound concurrent persistent-SSE connections per IP.
+- [TODO-220-email](#todo-220-email--email-fallback-for-offline-agent-replies) — email fallback for offline-agent replies (gated on TODO-107c shipping per-tenant SMTP).
+
+---
+
+## TODO-220-hardening — Per-IP SSE connection bound
+
+**Status:** `[ ]`
+**Effort:** 1-2h
+**Type:** Hardening — pre-production safety guard
+**Discovered:** 2026-04-23 during TODO-220 Phase 1 (Adjustment I)
+**Blocks:** External production exposure of `GET /api/chat/stream/:conversationId`
+
+**Problem:** The persistent SSE endpoint currently accepts unbounded concurrent connections from a single IP. Acceptable for pre-tester deployment (traffic is controlled), but a malicious or buggy client could exhaust file descriptors before external launch.
+
+**What to do:**
+
+1. Track a per-IP counter of open SSE subscriptions in `stream-broker.ts` (or a small middleware that wraps the subscribe path). Increment on open, decrement on the existing `req.on('close')` cleanup.
+2. Reject new connections when the counter exceeds a configurable threshold — default **5 concurrent per IP**, tunable via `SSE_MAX_CONNECTIONS_PER_IP` env var.
+3. Return **429 Too Many Requests** with a `Retry-After: 30` header so the EventSource's native backoff respects the rate limit instead of hammering.
+4. Expose a Prometheus metric `sse_connections_rejected_total{reason}` for ops visibility.
+5. Test coverage: open N+1 connections from the same mock IP, assert the N+1 returns 429; close one, assert a subsequent open succeeds.
+
+**Why deferred from TODO-220:** Not blocking the widget flow end-to-end, and the pre-tester deployment isn't internet-facing. Must be addressed before any external launch.
+
+---
+
+## TODO-220-email — Email fallback for offline-agent replies
+
+**Status:** `[ ]`
+**Effort:** 2-3h
+**Type:** Feature — Category B email delivery on the human-reply path
+**Discovered:** 2026-04-23 during TODO-220 Phase 1 (Q1 adjudication)
+**Depends on:** [TODO-107c](#todo-107c--per-tenant-smtp-for-end-user-facing-emails-category-b) (per-tenant SMTP for Category B sends)
+
+**Problem:** When an agent replies >N minutes after the visitor closed the widget and the visitor doesn't return to the site, the reply sits in the DB unseen. TODO-220 intentionally shipped "persist only + SSE replay on reconnect" because Category B email delivery requires per-tenant SMTP (Rule 2 — ChatForge infrastructure can't send from a tenant's domain), and TODO-107c isn't shipped.
+
+Once TODO-107c lands, add an email fallback:
+
+1. When `POST /admin/conversations/:id/reply` is called AND the conversation has a Lead with an email on file AND no widget subscriber for the conversation has been seen in the last `AGENT_REPLY_EMAIL_GRACE_MINUTES` (default 10), enqueue an email delivery via `getEmailProviderForTenant(tenant, 'end-user')`.
+2. New email template `agent_reply.{html,txt}` — tenant-branded sender, visitor-facing copy, plain-text fallback. Subject line: `"[Tenant name] replied to your message"`. Body includes the reply content + a deep link back to the tenant site with the widget conversation key so the visitor can continue in the widget.
+3. `streamBroker.subscriberCount(conversationId)` is the "is visitor online" signal — already exposed. If >0, skip email. If 0, enqueue.
+4. De-dupe on `(leadId, date(agentReplyAt))` so a burst of admin replies produces one email, not N.
+5. Tests: assert email enqueue fires only on the zero-subscriber path, respects the grace window, and dedupes per day.
+
+**Why deferred from TODO-220:** Rule 2 compliance blocks wiring this up until Category B infrastructure (TODO-107c) ships. Tracker's §TODO-220 Architectural risks #4 explicitly flags this deferral.
+
+---
 
 ## TODO-209c-visit — Widget visit beacon for funnel Stage 1
 
@@ -2027,10 +2295,12 @@ For each: add the new field to `encryptIntegrationSecrets` in `tenant.service.ts
 
 ## TODO-404 — Reply endpoint implementation (eventual TODO-103 follow-up)
 
-**Status:** `[ ]`
-**Effort:** 2.5 hours
+**Status:** `[SUPERSEDED by TODO-220]`
+**Effort:** 2.5 hours (original estimate — absorbed into TODO-220's broader scope)
 **Type:** New endpoint + streaming logic — legitimate new backend
 **Depends on:** TODO-103 (honest disabled state first)
+ 
+**NOTE (2026-04-23):** The narrow reply endpoint described below has been absorbed into TODO-220, which covers the full live-takeover surface: persistent SSE channel, agent message endpoint, Reply Composer wiring, and the contact-form lead capture that was not part of this TODO's original scope. The implementation details below remain as historical context; do not implement them standalone. See TODO-220 for the current spec.
 
 **What to do:**
 
@@ -2591,6 +2861,7 @@ Total ~10 hours. End of week 2: Every destructive action works safely, core secu
     - **TODO-209c** (6-8h, ~7h actual) — Session duration + funnel + feedback tracking ✅ Shipped 2026-04-23 (Conversation.durationSec + endedAt inflation bug fix; MessageFeedback model + POST /api/chat/messages/:id/feedback + SSE messageId extension + widget thumbs UI; 3-stage conversion funnel derived from existing data; all three surfaces wired into /admin/analytics/deltas; Stage 0 "Visited" re-logged as TODO-209c-visit, deflection rate re-logged as TODO-209e-deflection)
     - **TODO-209e** (1.5h, ~1.5h actual) — Deflection rate aggregation ✅ Shipped 2026-04-23 (subtraction-based aggregation in getDeltas reusing conversations + handoffConvs; rate: number | null + percentage-point delta; AnalyticsPage tile wired, Preview marks removed — **last Preview mark on AnalyticsPage gone**)
     - **TODO-209c-visit** (2h, ~2h actual) — Widget visit beacon for funnel Stage 1 ✅ Shipped 2026-04-23 (POST /api/chat/visit with 25-pattern bot UA filter, sessionStorage idempotency via cf_visited_<tenantKey>, excluded from apiCalls, AnalyticsService.track reuse per Rule 4, 4-stage funnel with Visited anchor and pre-deploy graceful-null cascade; **funnel is now at full 4-stage shape**)
+    - **TODO-220** (8-12h, ~10h actual) — Live agent takeover + contact-form lead capture ✅ Shipped 2026-04-23 (12 commits across two sub-features: contact-form prompt emission at all four handoff sites + top-level carry-forward guard for Site 2, POST /chat/messages/:id/form-response with validator reuse, widget inline form with prefill + client-side validation, dashboard prompt/receipt render. Live-takeover half: Conversation.agentTakenOverAt with single post-getOrCreateConversation bot-suppression check, GET /chat/stream/:conversationId persistent SSE with Last-Event-ID replay + 20s heartbeat + StreamBroker fan-out, widget EventSource with human_reply byline + supportTeamName fallback, POST /admin/conversations/:id/reply with cross-tenant 404 + agent-name snapshot, dashboard Reply Composer wired with optimistic append + 10s refetchInterval + focus-composer-on-Reply-in-chat + honest-disabled Export/Assign header buttons. Drive-by fix: fresh-read metadata merge at handoff sites 3/4. **Supersedes TODO-404.** Follow-ups re-logged as TODO-220-hardening, TODO-220-email.)
 21. **TODO-303** (2h) — OpenAPI spec
 
 Total ~12 hours. End of week 3: Dashboard shows real data everywhere, full API documented.
