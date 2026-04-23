@@ -1047,6 +1047,35 @@ describe('AnalyticsService', () => {
       expect(visited.count).toBe(42);
     });
 
+    it('Engaged counts conversations with ANY role=user message, including contact-form-response receipts (TODO-220)', async () => {
+      // Commit 11 regression guard: the Engaged funnel stage must count a
+      // conversation whose only user-role row is a contact-form-response
+      // receipt. Tracker go-ahead note explicitly requires this — a visitor
+      // who submits the form without a prior chat message DID interact and
+      // should land in Engaged. The where clause `role: 'user'` (no
+      // metadata filter) already satisfies this; this test asserts the
+      // clause isn't accidentally narrowed.
+      mockBotScheduleFindUnique.mockResolvedValue({ timezone: 'UTC' });
+      mockConversationFindMany.mockResolvedValue([]);
+      mockLeadFindMany.mockResolvedValue([]);
+      mockAnalyticsEventCount.mockResolvedValue(0);
+      mockConversationCount.mockResolvedValue(7);
+      mockLeadCount.mockResolvedValue(0);
+
+      await service.getDeltas(TENANT_ID, NOW);
+
+      const engagedCall = mockConversationCount.mock.calls.find((c) => {
+        const where = (c[0] as { where?: { messages?: unknown } })?.where;
+        return where && 'messages' in where;
+      });
+      expect(engagedCall).toBeDefined();
+      const clause = (engagedCall![0] as {
+        where: { messages: { some: { role: string; metadata?: unknown } } };
+      }).where;
+      expect(clause.messages.some.role).toBe('user');
+      expect(clause.messages.some.metadata).toBeUndefined();
+    });
+
     it('Engaged conversionFromPrevious = Engaged / Visited when Visited > 0', async () => {
       mockBotScheduleFindUnique.mockResolvedValue({ timezone: 'UTC' });
       mockConversationFindMany.mockResolvedValue([]);
