@@ -376,6 +376,98 @@ describe('AnalyticsService', () => {
     });
   });
 
+  // ─── getLeadsOverTime ─────────────────────────────────────────────────
+
+  describe('getLeadsOverTime', () => {
+    it('returns daily lead counts for the specified period', async () => {
+      const today = new Date();
+      const todayStr = today.toISOString().split('T')[0]!;
+      const yesterdayDate = new Date(today);
+      yesterdayDate.setDate(yesterdayDate.getDate() - 1);
+      const yesterdayStr = yesterdayDate.toISOString().split('T')[0]!;
+
+      mockLeadFindMany.mockResolvedValue([
+        { createdAt: yesterdayDate },
+        { createdAt: today },
+        { createdAt: today },
+      ]);
+
+      const result = await service.getLeadsOverTime(TENANT_ID, 3);
+
+      expect(result.length).toBe(4);
+      expect(result.find((r) => r.date === yesterdayStr)?.count).toBe(1);
+      expect(result.find((r) => r.date === todayStr)?.count).toBe(2);
+    });
+
+    it('returns zeros when no leads exist', async () => {
+      mockLeadFindMany.mockResolvedValue([]);
+
+      const result = await service.getLeadsOverTime(TENANT_ID, 7);
+
+      expect(result.length).toBe(8);
+      for (const point of result) {
+        expect(point.count).toBe(0);
+      }
+    });
+
+    it('defaults to 30 days', async () => {
+      mockLeadFindMany.mockResolvedValue([]);
+
+      const result = await service.getLeadsOverTime(TENANT_ID);
+
+      expect(result.length).toBe(31);
+    });
+  });
+
+  // ─── getHandoffsOverTime ──────────────────────────────────────────────
+
+  describe('getHandoffsOverTime', () => {
+    it('returns daily handoff counts for conversations with needsHuman metadata', async () => {
+      const today = new Date();
+      const todayStr = today.toISOString().split('T')[0]!;
+      const yesterdayDate = new Date(today);
+      yesterdayDate.setDate(yesterdayDate.getDate() - 1);
+      const yesterdayStr = yesterdayDate.toISOString().split('T')[0]!;
+
+      mockConversationFindMany.mockResolvedValue([
+        { startedAt: yesterdayDate },
+        { startedAt: yesterdayDate },
+        { startedAt: today },
+      ]);
+
+      const result = await service.getHandoffsOverTime(TENANT_ID, 3);
+
+      expect(result.length).toBe(4);
+      expect(result.find((r) => r.date === yesterdayStr)?.count).toBe(2);
+      expect(result.find((r) => r.date === todayStr)?.count).toBe(1);
+    });
+
+    it('filters by metadata.needsHuman=true in the Prisma query', async () => {
+      mockConversationFindMany.mockResolvedValue([]);
+
+      await service.getHandoffsOverTime(TENANT_ID, 5);
+
+      const calledWith = mockConversationFindMany.mock.calls[0]![0] as {
+        where: { metadata?: { path: string[]; equals: boolean } };
+      };
+      expect(calledWith.where.metadata).toEqual({
+        path: ['needsHuman'],
+        equals: true,
+      });
+    });
+
+    it('returns zeros when no handoffs fired', async () => {
+      mockConversationFindMany.mockResolvedValue([]);
+
+      const result = await service.getHandoffsOverTime(TENANT_ID, 7);
+
+      expect(result.length).toBe(8);
+      for (const point of result) {
+        expect(point.count).toBe(0);
+      }
+    });
+  });
+
   // ─── getPopularQuestions ──────────────────────────────────────────────
 
   describe('getPopularQuestions', () => {

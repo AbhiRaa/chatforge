@@ -282,6 +282,76 @@ export class AnalyticsService {
     return Array.from(countsByDate.entries()).map(([date, count]) => ({ date, count }));
   }
 
+  /**
+   * Leads captured per day over the given window. Buckets on
+   * `Lead.createdAt`. Same shape as getChatsOverTime so the dashboard's
+   * chart can swap series without touching scales or interpolation.
+   */
+  async getLeadsOverTime(tenantId: string, days: number = 30): Promise<ChartDataPoint[]> {
+    const db = getDatabase();
+    const startDate = new Date();
+    startDate.setDate(startDate.getDate() - days);
+
+    const leads = await db.lead.findMany({
+      where: {
+        tenantId,
+        createdAt: { gte: startDate },
+      },
+      select: { createdAt: true },
+      orderBy: { createdAt: 'asc' },
+    });
+
+    const countsByDate = new Map<string, number>();
+    for (let i = 0; i <= days; i++) {
+      const d = new Date(startDate);
+      d.setDate(d.getDate() + i);
+      countsByDate.set(d.toISOString().split('T')[0]!, 0);
+    }
+
+    for (const lead of leads) {
+      const dateKey = lead.createdAt.toISOString().split('T')[0]!;
+      countsByDate.set(dateKey, (countsByDate.get(dateKey) ?? 0) + 1);
+    }
+
+    return Array.from(countsByDate.entries()).map(([date, count]) => ({ date, count }));
+  }
+
+  /**
+   * Handoffs triggered per day over the given window. A conversation
+   * counts on the day it was started if its metadata.needsHuman flag
+   * is set (the flag is additive and persistent once the bot asks for
+   * a human). Same shape as getChatsOverTime.
+   */
+  async getHandoffsOverTime(tenantId: string, days: number = 30): Promise<ChartDataPoint[]> {
+    const db = getDatabase();
+    const startDate = new Date();
+    startDate.setDate(startDate.getDate() - days);
+
+    const conversations = await db.conversation.findMany({
+      where: {
+        tenantId,
+        startedAt: { gte: startDate },
+        metadata: { path: ['needsHuman'], equals: true },
+      },
+      select: { startedAt: true },
+      orderBy: { startedAt: 'asc' },
+    });
+
+    const countsByDate = new Map<string, number>();
+    for (let i = 0; i <= days; i++) {
+      const d = new Date(startDate);
+      d.setDate(d.getDate() + i);
+      countsByDate.set(d.toISOString().split('T')[0]!, 0);
+    }
+
+    for (const conv of conversations) {
+      const dateKey = conv.startedAt.toISOString().split('T')[0]!;
+      countsByDate.set(dateKey, (countsByDate.get(dateKey) ?? 0) + 1);
+    }
+
+    return Array.from(countsByDate.entries()).map(([date, count]) => ({ date, count }));
+  }
+
   async getPopularQuestions(tenantId: string, limit: number = 20) {
     const db = getDatabase();
     const recent = await db.analyticsDaily.findMany({

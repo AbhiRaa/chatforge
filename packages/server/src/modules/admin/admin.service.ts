@@ -408,14 +408,30 @@ export class AdminService {
   }
 
   async getAnalyticsData(tenantId: string, days: number = 30) {
-    const [chatsOverTime, popularQuestions, busiestHours, dailyAggregates] = await Promise.all([
+    const [
+      chatsOverTime,
+      leadsOverTime,
+      handoffsOverTime,
+      popularQuestions,
+      busiestHours,
+      dailyAggregates,
+    ] = await Promise.all([
       this.analyticsService.getChatsOverTime(tenantId, days),
+      this.analyticsService.getLeadsOverTime(tenantId, days),
+      this.analyticsService.getHandoffsOverTime(tenantId, days),
       this.analyticsService.getPopularQuestions(tenantId),
       this.analyticsService.getBusiestHours(tenantId, days),
       this.analyticsService.getDailyAggregates(tenantId, days),
     ]);
 
-    return { chatsOverTime, popularQuestions, busiestHours, dailyAggregates };
+    return {
+      chatsOverTime,
+      leadsOverTime,
+      handoffsOverTime,
+      popularQuestions,
+      busiestHours,
+      dailyAggregates,
+    };
   }
 
   async getAnalyticsDeltas(tenantId: string) {
