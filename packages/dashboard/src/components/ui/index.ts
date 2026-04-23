@@ -27,6 +27,7 @@ export { BrandMark } from './BrandMark.js';
 export { Alert } from './Alert.js';
 export { FlameMark } from './FlameMark.js';
 export { ToggleSwitch } from './ToggleSwitch.js';
+export { Popover } from './Popover.js';
 export {
   ModalShell,
   ModalHeader,
