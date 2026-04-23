@@ -377,8 +377,13 @@ export function ConversationDetailPage() {
           </div>
         </div>
 
-        {/* Right rail */}
-        <aside className="col-span-12 lg:col-span-4 space-y-4">
+        {/* Right rail — `lg:sticky lg:top-6 lg:self-start` mirrors the
+            WidgetConfigPage preview pattern: `self-start` stops the grid row
+            from stretching this column to match the transcript's height, and
+            `sticky top-6` pins the rail 24px from the top of #app-scroll
+            while the page scrolls so lead context stays visible through long
+            transcripts. */}
+        <aside className="col-span-12 lg:col-span-4 space-y-4 lg:sticky lg:top-6 lg:self-start">
           {data.lead ? (
             <LeadScoreCard lead={data.lead} />
           ) : (
