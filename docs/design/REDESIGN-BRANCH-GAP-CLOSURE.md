@@ -2345,11 +2345,12 @@ None. If the LeadsPage or other pages need the same viewport-bounded treatment i
 
 ## TODO-239 — LeadScoreCard slice(0,5) hides contributing signals from the bar list
 
-**Status:** `[ ]` (in progress)
-**Effort:** ~2 minutes — drop one line in the card
+**Status:** `[x]` Shipped 2026-04-24 on `dashboard-redesign-handoff`
+**Effort:** ~2 minutes — dropped one line + added explanatory comment
 **Type:** UX-bug (display) — immediate follow-up to TODO-238
-**Priority:** Medium (displayed bars don't reconcile with the total score)
+**Priority:** Medium (displayed bars didn't reconcile with the total score)
 **Discovered:** 2026-04-24 from user re-check of Rahul / BLK Hospital on /conversations/:id
+**Shipped:** 2026-04-24
 
 ### Context
 
@@ -2380,19 +2381,47 @@ If the visible-bars sum ever needs to be surfaced as an explicit
 check ("Subtotal: +85" row above the final), that's a follow-up
 polish — not in scope for TODO-239.
 
-### Commit plan
+### Commits
 
-| # | Commit |
-|---|---|
-| 0 | `docs(tracker): log TODO-239 before fix` |
-| 1 | `fix(dashboard): show all LeadScoreCard signals so bars reconcile with total` |
-| 2 | `docs(tracker): stamp TODO-239 complete with hashes` |
+| # | Commit | Hash |
+|---|---|---|
+| 0 | `docs(tracker): log TODO-239 before fix` | [`4e5a898`](../../commit/4e5a898) |
+| 1 | `fix(dashboard): show all LeadScoreCard signals so bars reconcile with total` | [`16daa0d`](../../commit/16daa0d) |
+| 2 | `docs(tracker): stamp TODO-239 complete with hashes` | _this commit_ |
 
-### Hard constraints
+### What shipped
 
-- `pnpm typecheck && pnpm test && pnpm build` green.
-- No server changes. No new dep.
-- Don't remove the metadata filter or the sort — those are still correct.
+One-line diff in `LeadScoreCard` at
+`packages/dashboard/src/pages/ConversationDetailPage.tsx`:
+`.slice(0, 5)` removed from the entries chain. Metadata filter
+(TODO-238) and magnitude-descending sort (TODO-238) preserved.
+Added a comment above the `entries` computation pointing at
+`lead-scorer.ts` WEIGHTS (max 11 signals) and TODO-236's
+viewport-bounded aside so a future reader doesn't re-add the slice
+for layout reasons.
+
+### Verification
+
+- `pnpm typecheck && pnpm test && pnpm build` green
+- 50 dashboard tests pass
+- **Visual smoke test pending** — reload Rahul's conversation and
+  verify: all non-zero signals from `scoreBreakdown` render as
+  bars, bars sum exactly to the Total score when no confidence/
+  stale multipliers are active, Lead score card scrolls inside the
+  aside if the rail runs out of column height.
+
+### Surprises during implementation
+
+None. Root cause was carried forward from the original redesign
+drop — TODO-237 and TODO-238 fixed the wiring and metadata filter
+but didn't touch the cap.
+
+### Follow-ups logged
+
+None. If the card ever needs to surface a "hidden N more"
+indicator (e.g. after adding multiplier rows that take visual
+space), that's polish — the contract now is "every bar sums to
+the total," which is the important invariant.
 
 ---
 
