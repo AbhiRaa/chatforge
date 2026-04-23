@@ -10,58 +10,96 @@ function escapeHtml(text: string): string {
   return text.replace(/[&<>"']/g, (ch) => ESCAPES[ch] ?? ch);
 }
 
+type ListFrame = {
+  type: 'ul' | 'ol';
+  indent: number;
+  // Index in `output` of the `<li>foo` slot whose `</li>` has not been
+  // emitted yet. When closing the li with no nested content between
+  // open and close, we mutate that slot to `<li>foo</li>` so the
+  // flat-list HTML stays on a single line (matches legacy output and
+  // avoids stray whitespace rendering under `white-space: pre-wrap`).
+  liOpenIndex: number | null;
+};
+
 export function renderMarkdown(text: string): string {
   const lines = text.split('\n');
   const output: string[] = [];
-  let inList: 'ul' | 'ol' | null = null;
+  const stack: ListFrame[] = [];
 
-  for (let i = 0; i < lines.length; i++) {
-    let line = lines[i]!;
-
-    // close list if current line isn't a list item
-    const isUl = /^\s*[-*]\s+/.test(line);
-    const isOl = /^\s*\d+\.\s+/.test(line);
-
-    if (inList && !isUl && !isOl) {
-      output.push(`</${inList}>`);
-      inList = null;
+  function closePendingLi(frame: ListFrame): void {
+    if (frame.liOpenIndex === null) return;
+    const last = output.length - 1;
+    if (frame.liOpenIndex === last) {
+      output[last] = `${output[last]!}</li>`;
+    } else {
+      output.push('</li>');
     }
-
-    // unordered list
-    if (isUl) {
-      if (inList !== 'ul') {
-        if (inList) output.push(`</${inList}>`);
-        output.push('<ul>');
-        inList = 'ul';
-      }
-      const content = line.replace(/^\s*[-*]\s+/, '');
-      output.push(`<li>${renderInline(content)}</li>`);
-      continue;
-    }
-
-    // ordered list
-    if (isOl) {
-      if (inList !== 'ol') {
-        if (inList) output.push(`</${inList}>`);
-        output.push('<ol>');
-        inList = 'ol';
-      }
-      const content = line.replace(/^\s*\d+\.\s+/, '');
-      output.push(`<li>${renderInline(content)}</li>`);
-      continue;
-    }
-
-    // empty line
-    if (!line.trim()) {
-      output.push('');
-      continue;
-    }
-
-    // paragraph
-    output.push(`<p>${renderInline(line)}</p>`);
+    frame.liOpenIndex = null;
   }
 
-  if (inList) output.push(`</${inList}>`);
+  function closeTopFrame(): void {
+    const frame = stack.pop();
+    if (!frame) return;
+    closePendingLi(frame);
+    output.push(`</${frame.type}>`);
+  }
+
+  function closeAllLists(): void {
+    while (stack.length > 0) closeTopFrame();
+  }
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!;
+    const ulMatch = /^(\s*)[-*]\s+/.exec(line);
+    const olMatch = /^(\s*)\d+\.\s+/.exec(line);
+
+    if (!ulMatch && !olMatch) {
+      if (!line.trim()) {
+        // Blank lines are dropped while any list is open — otherwise
+        // they end up as whitespace inside the currently-open <li> and
+        // render as empty rows under `white-space: pre-wrap`. Blank
+        // lines outside lists pass through to preserve paragraph
+        // separation.
+        if (stack.length === 0) output.push('');
+        continue;
+      }
+      closeAllLists();
+      output.push(`<p>${renderInline(line)}</p>`);
+      continue;
+    }
+
+    const match = (olMatch ?? ulMatch)!;
+    const type: 'ul' | 'ol' = olMatch ? 'ol' : 'ul';
+    const indent = match[1]!.length;
+    const stripRe = olMatch ? /^\s*\d+\.\s+/ : /^\s*[-*]\s+/;
+    const content = line.replace(stripRe, '');
+
+    while (stack.length > 0 && stack[stack.length - 1]!.indent > indent) {
+      closeTopFrame();
+    }
+
+    const top = stack[stack.length - 1];
+
+    if (!top || top.indent < indent) {
+      // Deeper indent than any open list (or no open list): open a
+      // nested list. The parent frame's <li> intentionally stays open
+      // so the nested list renders as a DOM child of that <li>.
+      output.push(`<${type}>`);
+      stack.push({ type, indent, liOpenIndex: null });
+    } else if (top.indent === indent && top.type !== type) {
+      closeTopFrame();
+      output.push(`<${type}>`);
+      stack.push({ type, indent, liOpenIndex: null });
+    }
+
+    const currentTop = stack[stack.length - 1]!;
+    closePendingLi(currentTop);
+
+    output.push(`<li>${renderInline(content)}`);
+    currentTop.liOpenIndex = output.length - 1;
+  }
+
+  closeAllLists();
 
   return output.join('\n');
 }
