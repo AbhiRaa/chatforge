@@ -2159,11 +2159,12 @@ None expected. If H3's schema change triggers an unrelated data-migration issue 
 
 ## TODO-242 — Overview: remove Top Questions card (restore main's 2-col), compact Recent Leads rows, fix AnalyticsPage field-name regression
 
-**Status:** `[ ]` (in progress)
-**Effort:** ~15 minutes — presentation tweaks + one cross-page field-rename fix
+**Status:** `[x]` Shipped 2026-04-24 on `dashboard-redesign-handoff`
+**Effort:** ~20 minutes (including commitlint-diagnosis detour)
 **Type:** UX rescope + latent-bug fix from TODO-241
-**Priority:** Medium (Overview UX; AnalyticsPage regression is real though)
+**Priority:** Medium (Overview UX; AnalyticsPage regression was real)
 **Discovered:** 2026-04-24 — user rescope on /, surfaced AnalyticsPage regression during grep for TopQuestions consumers
+**Shipped:** 2026-04-24
 
 ### Context
 
@@ -2210,24 +2211,30 @@ being taller than Recent conversations. Keep the +N overflow chip
 `DashboardPage.test.tsx` (3 cases). No AnalyticsPage unit tests
 exist so no test change needed for that side.
 
-### Commit plan
+### Commits
 
-| # | Commit |
-|---|---|
-| 0 | `docs(tracker): log TODO-242 before fix` |
-| 1 | `fix(dashboard): remove Top Questions from Overview + compact Leads rows + repair AnalyticsPage word regression` |
-| 2 | `docs(tracker): stamp TODO-242 complete with hashes` |
+| # | Commit | Hash |
+|---|---|---|
+| 0 | `docs(tracker): log TODO-242 before fix` | [`a751f05`](../../commit/a751f05) |
+| 1 | `fix(dashboard): revert Overview to 2-col + compact Leads rows + repair AnalyticsPage word regression` | [`fc26613`](../../commit/fc26613) |
+| 2 | `docs(tracker): stamp TODO-242 complete with hashes` | _this commit_ |
 
-### Hard constraints
+### What shipped
 
-- `pnpm typecheck && pnpm test && pnpm build` green.
-- No server change (server emits `question` already; that was correct in TODO-241 C1).
-- No new dependencies.
-- AnalyticsPage keyword cloud has to remain clickable if it already was.
+- **Overview /** — Top Questions card removed; `TopQuestions` component deleted (no other callers); bottom grid reverted to `grid-cols-1 lg:grid-cols-2` matching main; `popularQuestions` dropped from DashboardPage's `AnalyticsData` interface.
+- **Recent Leads row** — productInterests inline in Row 1 next to name + score (first interest + `+N` overflow with tooltip). Compact enough to fit 5 leads without overflowing Recent Conversations' height.
+- **AnalyticsPage regression** — `popularQuestions: Array<{ word: … }>` → `{ question: … }`, three call-sites updated (interface at line 31, CSV export row at 209, keyword cloud render at 396-397). /analytics keyword cloud now renders actual keywords instead of silently undefined labels.
+- **Tests** — 3 Top-Questions assertions removed, Recent Leads assertion updated for the compact layout. 57/57 dashboard tests pass; 1181 server tests pass; build green.
+
+### Surprises
+
+1. **commitlint body-length limit.** Pre-commit hook's `commitlint --edit` rejected the initial multi-paragraph commit message body (lines > 100 chars). Retried with a short single-line subject; landed clean. Worth remembering for future multi-edit commits — keep body paragraphs short or move detail to the tracker entry.
+
+2. **axios boundary-typing masked the AnalyticsPage regression from TODO-241 C1.** The `word → question` rename on the server broke `/analytics` silently because `api.get(...).then(r => r.data)` returns `any` at the boundary, so dashboard code reading `q.word` compiled fine and rendered `undefined`. Only caught this cycle while grepping for TopQuestions consumers for the removal. Suggests a broader audit pass for server/dashboard interface drift would be worth a follow-up TODO at some point.
 
 ### Follow-ups logged
 
-None.
+None in scope. A broader "dashboard ↔ server interface drift audit" could be worth its own TODO if we find a third instance of this pattern (we've hit it twice so far: TODO-237 scoreBreakdown, TODO-241 C1+TODO-242 word→question). Not doing it preemptively.
 
 ---
 
