@@ -2159,11 +2159,12 @@ None expected. If H3's schema change triggers an unrelated data-migration issue 
 
 ## TODO-244 — Chart metric segmented control uses h-7; buttons overflow container
 
-**Status:** `[ ]` (in progress)
+**Status:** `[x]` Shipped 2026-04-24 on `dashboard-redesign-handoff`
 **Effort:** ~1 minute — swap one Tailwind class
 **Type:** UX-bug (sizing), follow-up to TODO-243
 **Priority:** Low — purely visual
 **Discovered:** 2026-04-24 — user confirmed TODO-243 didn't fix the chart metric selector's misalignment; side-by-side with the range selector made the sizing difference obvious
+**Shipped:** 2026-04-24
 
 ### Context
 
@@ -2185,19 +2186,26 @@ Swap `h-7 p-0.5 text-[11px]` → `h-8 p-0.5 text-[12px]` on `DashboardPage.tsx:4
 
 Minor visual cost: chart metric buttons become 1px bigger text + 4px taller control. The card header already uses mixed sizes (`text-[11px] mono uppercase` for the label, `text-[14.5px]` for the subheading) so a `text-[12px]` control isn't off-brand.
 
-### Commit plan
+### Commits
 
-| # | Commit |
-|---|---|
-| 0 | `docs(tracker): log TODO-244 before fix` |
-| 1 | `fix(dashboard): align chart metric seg to h-8 to match siblings` |
-| 2 | `docs(tracker): stamp TODO-244 complete with hashes` |
+| # | Commit | Hash |
+|---|---|---|
+| 0 | `docs(tracker): log TODO-244 before fix` | [`ae8a2db`](../../commit/ae8a2db) |
+| 1 | `fix(dashboard): align chart metric seg to h-8 to match siblings` | [`efc4b1f`](../../commit/efc4b1f) |
+| 2 | `docs(tracker): stamp TODO-244 complete with hashes` | _this commit_ |
 
-### Hard constraints
+### What shipped
 
-- `pnpm typecheck && pnpm test && pnpm build` green.
-- No change to tokens.css (TODO-243's shadow simplification stays).
-- No behavior change; purely a size swap.
+One-class swap on `DashboardPage.tsx:409`: `h-7 p-0.5 text-[11px] shrink-0` → `h-8 p-0.5 text-[12px] shrink-0`. Now matches the three other `.seg` consumers exactly (range selector, LeadsPage tab row, ConversationsPage tab row).
+
+### Surprise / lesson
+
+TODO-243's drop-shadow removal was a defensible simplification but didn't fix what the user actually reported. The real cause was sizing — the chart metric selector was the only `.seg` on the branch using `h-7` + `text-[11px]`, and the button's natural height at that config exceeded the container's inner space by 2-3px. Pattern worth remembering: when a visual bug is reported on a widget that's instantiated multiple times with different props, diff the instances before diffing the shared CSS.
+
+### Verification
+
+- `pnpm build` green
+- Visual confirmation pending on your end — Chats/Leads/Handoffs active pill should now sit flush with the container edges, matching the Today/7d/30d selector.
 
 ---
 
