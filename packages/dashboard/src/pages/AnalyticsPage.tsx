@@ -52,6 +52,17 @@ interface FeedbackStats {
   positiveRate: number | null;
 }
 
+interface FunnelStage {
+  name: string;
+  label: string;
+  count: number;
+  conversionFromPrevious: number | null;
+}
+
+interface FunnelStats {
+  stages: FunnelStage[];
+}
+
 interface AnalyticsDeltas {
   timezone: string;
   conversations: DeltaWindow;
@@ -59,6 +70,7 @@ interface AnalyticsDeltas {
   handoffs: DeltaWindow;
   sessionDuration: SessionDurationStats;
   feedback: FeedbackStats;
+  funnel: FunnelStats;
 }
 
 type RangeId = '7d' | '30d' | '90d';
@@ -129,6 +141,7 @@ export function AnalyticsPage() {
   const leadsDelta = deltas?.leads ?? null;
   const sessionStats = deltas?.sessionDuration ?? null;
   const feedbackStats = deltas?.feedback ?? null;
+  const funnelStats = deltas?.funnel ?? null;
   const deflectionRate = 71;
 
   const hasAnyData =
@@ -386,16 +399,10 @@ export function AnalyticsPage() {
         {/* Conversion funnel + answer quality */}
         <section className="grid grid-cols-12 gap-6">
           <div className="col-span-12 lg:col-span-6 cf-card p-5">
-            <div className="flex items-center justify-between mb-1">
-              <span className="lbl">Conversion funnel</span>
-              <PreviewBadge />
+            <div className="flex items-center justify-between mb-3">
+              <span className="lbl">Conversion funnel · 7d</span>
             </div>
-            <div className="mb-3">
-              <PreviewNote />
-            </div>
-            <div className="opacity-70">
-              <ConversionFunnel totalChats={totalChats} />
-            </div>
+            <ConversionFunnel funnel={funnelStats} />
           </div>
           <div className="col-span-12 lg:col-span-6 cf-card p-5">
             <div className="flex items-center justify-between mb-3">
@@ -459,55 +466,50 @@ function BusiestHoursChart({
   );
 }
 
-function ConversionFunnel({ totalChats }: { totalChats: number }) {
-  const rows: Array<{ label: string; pct: number; count: number; accent?: boolean }> =
-    totalChats > 0
-      ? [
-          {
-            label: 'Widget opened',
-            pct: 100,
-            count: Math.round(totalChats * 1.48),
-          },
-          {
-            label: 'First message sent',
-            pct: 68,
-            count: totalChats,
-          },
-          {
-            label: 'Multi-turn (3+)',
-            pct: 42,
-            count: Math.round(totalChats * 0.62),
-          },
-          {
-            label: 'Lead captured',
-            pct: 18,
-            count: Math.round(totalChats * 0.27),
-            accent: true,
-          },
-        ]
-      : [
-          { label: 'Widget opened', pct: 100, count: 0 },
-          { label: 'First message sent', pct: 68, count: 0 },
-          { label: 'Multi-turn (3+)', pct: 42, count: 0 },
-          { label: 'Lead captured', pct: 18, count: 0, accent: true },
-        ];
+function ConversionFunnel({ funnel }: { funnel: FunnelStats | null }) {
+  const stages = funnel?.stages ?? [];
+
+  if (stages.length === 0 || stages.every((s) => s.count === 0)) {
+    return (
+      <div className="py-6 text-center">
+        <div className="text-[13px] text-fg-subtle">No funnel data yet</div>
+        <div className="text-[11.5px] text-fg-subtle mt-1">
+          Stages populate once visitors engage and leads flow through
+        </div>
+      </div>
+    );
+  }
+
+  // Top-of-funnel count (engaged) anchors the bar widths so downstream
+  // stages visually represent drop-off, not per-step conversion.
+  const top = stages[0]!.count || 1;
+
   return (
     <div className="space-y-3">
-      {rows.map((r) => (
-        <div key={r.label}>
-          <div className="flex justify-between text-[12.5px] mb-1">
-            <span className="text-fg">{r.label}</span>
-            <span className="mono tnum text-fg-subtle">
-              {formatNumber(r.count)} · {r.pct}%
-            </span>
+      {stages.map((s, i) => {
+        const widthPct = Math.round((s.count / top) * 100);
+        const convPct =
+          s.conversionFromPrevious !== null
+            ? Math.round(s.conversionFromPrevious * 100)
+            : null;
+        const isFinal = i === stages.length - 1;
+        return (
+          <div key={s.name}>
+            <div className="flex justify-between text-[12.5px] mb-1">
+              <span className="text-fg">{s.label}</span>
+              <span className="mono tnum text-fg-subtle">
+                {formatNumber(s.count)}
+                {convPct !== null ? ` · ${convPct}%` : ''}
+              </span>
+            </div>
+            <ProgressBar
+              value={widthPct}
+              height={8}
+              fillClass={isFinal ? 'bg-accent' : 'bg-fg'}
+            />
           </div>
-          <ProgressBar
-            value={r.pct}
-            height={8}
-            fillClass={r.accent ? 'bg-accent' : 'bg-fg'}
-          />
-        </div>
-      ))}
+        );
+      })}
     </div>
   );
 }
