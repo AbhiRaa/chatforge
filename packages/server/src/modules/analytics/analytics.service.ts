@@ -53,6 +53,23 @@ export interface SessionDurationStats {
   count: number;
 }
 
+export interface FunnelStage {
+  /** Stable identifier, used by the dashboard for keys. */
+  name: 'engaged' | 'captured' | 'converted';
+  /** Display copy. */
+  label: string;
+  count: number;
+  /**
+   * Count divided by the previous stage's count (0–1). `null` for the first
+   * stage or when the previous stage count was 0 (undefined conversion).
+   */
+  conversionFromPrevious: number | null;
+}
+
+export interface FunnelStats {
+  stages: FunnelStage[];
+}
+
 export interface FeedbackStats {
   /** Count of rating=+1 rows created in the window. */
   positive: number;
@@ -405,6 +422,71 @@ function computeFeedbackStats(
   const total = positive + negative;
   const positiveRate = total === 0 ? null : positive / total;
   return { positive, negative, total, positiveRate };
+}
+
+/**
+ * Builds a 3-stage conversion funnel from existing data — no new
+ * instrumentation required.
+ *
+ *   Stage 1 · engaged   = conversations with >=1 user message in the window
+ *   Stage 2 · captured  = Leads created in the window
+ *   Stage 3 · converted = Leads where webhookStatus='delivered' and the
+ *                         last attempt landed in the window
+ *
+ * `conversionFromPrevious` is count[i] / count[i-1] as a 0-1 fraction. The
+ * dashboard renders this as a percentage; null for the first stage and for
+ * any stage where the previous count is zero.
+ *
+ * Stage 0 "visited" is not included — widgets don't fire an init beacon
+ * today. Tracked as a follow-up (TODO-209c-visit).
+ */
+export async function computeFunnelStats(
+  tenantId: string,
+  windowStart: Date,
+): Promise<FunnelStats> {
+  const db = getDatabase();
+
+  const [engaged, captured, converted] = await Promise.all([
+    db.conversation.count({
+      where: {
+        tenantId,
+        startedAt: { gte: windowStart },
+        messages: { some: { role: 'user' } },
+      },
+    }),
+    db.lead.count({
+      where: { tenantId, createdAt: { gte: windowStart } },
+    }),
+    db.lead.count({
+      where: {
+        tenantId,
+        webhookStatus: 'delivered',
+        webhookLastAttemptAt: { gte: windowStart, not: null },
+      },
+    }),
+  ]);
+
+  const counts = [engaged, captured, converted] as const;
+  const labels = ['Engaged', 'Lead captured', 'Converted'] as const;
+  const names: FunnelStage['name'][] = ['engaged', 'captured', 'converted'];
+
+  const stages: FunnelStage[] = counts.map((count, i) => {
+    let conv: number | null;
+    if (i === 0) {
+      conv = null;
+    } else {
+      const prev = counts[i - 1]!;
+      conv = prev === 0 ? null : count / prev;
+    }
+    return {
+      name: names[i]!,
+      label: labels[i]!,
+      count,
+      conversionFromPrevious: conv,
+    };
+  });
+
+  return { stages };
 }
 
 function computeSessionDurationStats(durations: number[]): SessionDurationStats {
