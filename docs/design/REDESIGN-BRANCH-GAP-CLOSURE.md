@@ -2157,6 +2157,105 @@ None expected. If H3's schema change triggers an unrelated data-migration issue 
 
 ---
 
+## TODO-233 — Leads page Interests column: restore chip rendering
+
+**Status:** `[ ]` (in progress)
+**Effort:** Small — dashboard-only render fix
+**Type:** UX-regression
+**Priority:** High
+**Discovered:** 2026-04-23 from manual dashboard review post-TODO-232
+
+### Context
+
+The Leads page (/leads) on `dashboard-redesign-handoff` renders the
+Interests column as plain comma-separated body text. Evidence from
+the live dev dashboard:
+
+- Row 2 (Rahul, rahul@gmail.com): "sphygmomanometer practice kit,
+  sphygmomanometer, stethoscope" — wraps as flowing text, no chip
+  styling, no separation between individual interests.
+- Row 3 (3M Littmann row): "3m littmann classic iii stethoscope
+  black with rainbow finish chestpiece 5870, stethoscope" — same
+  pattern.
+- Additional evidence from a later screenshot: single-interest leads
+  render as plain short text (wheelchair / pulse oximeter / bulldog
+  clamp / stethoscope — no chip), and multi-interest leads truncate
+  via CSS ellipsis ("sphygmomanometer practice kit, sphygma..." cut
+  off mid-word). This confirms the current render is
+  `interests.join(', ')` inside a fixed-width cell with
+  `text-overflow: ellipsis` or equivalent clamp. The chip fix must
+  explicitly allow wrap so multiple interests on one lead display
+  in full across multiple lines rather than truncating.
+
+The signal chips underneath them on the same rows — "Bulk inquiry",
+"Exit intent", "Out of stock" — ARE styled correctly as chips. Only
+the raw `Lead.interests` list lost chip rendering.
+
+The Type column (b2b / contact / warm), Priority column (normal /
+low), and Source column (chat) all render as chips using the design
+system's chip primitive. The design language on this page is
+chip-native; the interests cell is the odd one out.
+
+User reports that main branch rendered each interest as an
+individual chip. Redesign shipped without picking that wiring up.
+This TODO restores it.
+
+### Fix direction (expected Phase 2 shape)
+
+Assuming Phase 1 confirms main rendered chips and the redesign
+dropped the mapping:
+
+- Replace the plain-text render in the Interests cell with a
+  `.map((interest) => <Chip>{interest}</Chip>)` using the chip
+  primitive identified in §2c.
+- Wrap the mapped chips in a flex container with gap + wrap so
+  multiple interests on one lead wrap onto multiple lines without
+  breaking the row layout. **Critical:** the current render
+  truncates with CSS ellipsis mid-word ("sphygma..."); the chip
+  container must explicitly set `flex-wrap: wrap` (or Tailwind
+  `flex-wrap`) and NOT inherit any text-overflow/ellipsis rule from
+  the parent cell. If the cell has an overflow rule, the chip
+  container needs its own reset.
+- Preserve ordering (render in `Lead.interests` array order, which
+  is the capture order).
+- Handle empty-array case: render nothing (don't render an empty
+  container that takes vertical space).
+- Handle very long interest strings (like "3m littmann classic iii
+  stethoscope black with rainbow finish chestpiece 5870") — these
+  should either wrap inside the chip or truncate with tooltip. Match
+  main's behavior if it had such a policy; otherwise default to wrap.
+- Signal chips (Bulk inquiry / Exit intent / Out of stock) stay
+  exactly as-is — they're a separate render below the interests list.
+
+If the EnrichmentCard audit (§2d) found the same bug, apply the same
+fix there in the same commit.
+
+### Commit plan (4 commits)
+
+| # | Commit |
+|---|---|
+| 0 | `docs(tracker): log TODO-233 before investigation` |
+| 1 | `fix(dashboard): render Lead.interests as chips on Leads page` |
+| 2 | `test(dashboard): assert Interests column renders one chip per interest` |
+| 3 | `docs(tracker): stamp TODO-233 complete with hashes` |
+
+### Hard constraints
+
+- `pnpm typecheck && pnpm test && pnpm build` green after every commit.
+- No server changes. No schema changes. No package.json changes.
+- Don't touch signal chip rendering (Bulk inquiry / Exit intent /
+  Out of stock).
+- Don't refactor the Leads page structure. Minimum diff.
+- If Phase 1 surfaces that a shared chip primitive ought to be extracted
+  (currently inline pattern), log that as a separate polish TODO and
+  keep TODO-233 to the direct fix.
+
+### Follow-ups logged
+
+TBD after Phase 1 signoff.
+
+---
+
 ## TODO-209c-visit — Widget visit beacon for funnel Stage 1
 
 **Status:** `[x]`
