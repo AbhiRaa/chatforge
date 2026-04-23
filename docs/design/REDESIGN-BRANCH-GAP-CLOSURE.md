@@ -2343,7 +2343,7 @@ None. If the LeadsPage or other pages need the same viewport-bounded treatment i
 
 ---
 
-## TODO-234 — Widget markdown renderer audit (numbered lists, bold, links)
+## TODO-234b — Widget markdown renderer audit (numbered lists, bold, links)
 
 **Status:** `[x]` Shipped 2026-04-23 on `dashboard-redesign-handoff`
 **Effort:** ~1h — Phase 1 audit (find + reproduce + security check + main-branch diff) + Phase 2 stack-based parser rewrite
@@ -2352,16 +2352,21 @@ None. If the LeadsPage or other pages need the same viewport-bounded treatment i
 **Discovered:** 2026-04-23 from manual widget smoke test post-TODO-233
 **Shipped:** 2026-04-23
 
-> **Numbering note:** originally stubbed as TODO-235 in an earlier
-> Phase-1 commit (`afea8c6`) because an identically-numbered TODO-234
-> entry already existed in this tracker (ConversationDetail right-rail
-> sticky fix). The Notion card for this work is TODO-234 and the
-> user's numbering scheme is authoritative; renumbered back to TODO-234
-> at the start of Phase 2 (commit `6535f3f`). The earlier right-rail
-> TODO-234 entry above (shipped 2026-04-23, subsequently superseded by
-> TODO-236) remains in place — two `## TODO-234` headings coexist in
-> this file per the user's adjudication. Grep for TODO-234 will
-> surface both; readers should use the `Type` line to disambiguate.
+> **Numbering note:** Notion card is TODO-234. In this tracker, the
+> identifier TODO-234 was already allocated to the ConversationDetail
+> right-rail sticky fix (shipped 2026-04-23, subsequently superseded
+> by TODO-236) before this work started. The Phase-1 stub commit
+> (`afea8c6`) originally opened this entry as TODO-235 to avoid the
+> collision, then Phase-2 Commit 0.5 (`6535f3f`) renamed it back to
+> TODO-234 per Notion's authority — which produced a duplicate
+> `## TODO-234` heading in this file. The heading is suffixed here
+> to **TODO-234b** per the existing in-tracker suffix convention
+> (cf. TODO-208b, TODO-209b, TODO-220-hardening, TODO-220-email), so
+> grep / TOC navigation lands on exactly one entry. The Notion card,
+> every Phase-2 commit message, and the `describe('nested lists
+> [TODO-234]')` test label keep the plain TODO-234 reference since
+> those are immutable once shipped — only the tracker heading is
+> disambiguated.
 
 ### Context
 
@@ -2611,16 +2616,24 @@ have Littmann stethoscopes in stock") and confirm:
    helper that walks `.children` directly. Known jsdom edge;
    other widget tests don't hit it because they don't need
    direct-child filtering on deeply-nested DOM.
-5. **Numbering collision in the tracker.** This work was stubbed
-   as TODO-235 in the Phase-1 log commit because the tracker
-   already had a shipped TODO-234 (right-rail sticky, later
-   superseded by TODO-236). The Notion card is TODO-234, and the
-   user adjudicated that the Notion numbering wins. Commit
-   `afea8c6` was no longer HEAD by the time Phase 2 started
-   (TODO-236 had landed between Phase 1 and Phase 2), so amend
-   was not viable — a corrective commit (`6535f3f`) renamed the
-   tracker heading in place. Two `## TODO-234` headings now
-   coexist in this file. Flagged in the numbering-note block.
+5. **Numbering collision in the tracker resolved by suffix.**
+   This work was stubbed as TODO-235 in the Phase-1 log commit
+   because the tracker already had a shipped TODO-234 (right-rail
+   sticky, later superseded by TODO-236). The Notion card is
+   TODO-234, and the user adjudicated that the Notion numbering
+   wins. Commit `afea8c6` was no longer HEAD by the time Phase 2
+   started (TODO-236 had landed between Phase 1 and Phase 2), so
+   amend was not viable — corrective commit `6535f3f` renamed the
+   tracker heading to TODO-234, which produced two `## TODO-234`
+   headings in this file. The user flagged the collision and
+   asked for a tracker fix; this heading was subsequently suffixed
+   to **TODO-234b** (matching `TODO-208b` / `TODO-209b` /
+   `TODO-220-hardening` / `TODO-220-email` precedents) so grep and
+   TOC navigation resolve cleanly. Phase-2 commit messages and the
+   test describe label were left as plain `TODO-234` — those are
+   already landed and the references remain unambiguous given this
+   note. See the numbering-note block at the top of the entry for
+   the authoritative mapping.
 
 ### Follow-ups logged
 
