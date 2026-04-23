@@ -12,6 +12,22 @@ import {
 } from '../components/ui/index.js';
 import { formatDuration } from '../lib/format.js';
 
+type ContactFormField = 'firstName' | 'lastName' | 'email' | 'phone';
+
+interface ContactFormPromptMeta {
+  type: 'contact-form';
+  state: 'pending' | 'submitted';
+  fields: ContactFormField[];
+  required: ContactFormField[];
+  prefilled?: Partial<Record<ContactFormField, string>>;
+}
+
+interface ContactFormResponseMeta {
+  type: 'contact-form-response';
+  parentMessageId: string;
+  values: Partial<Record<ContactFormField, string>>;
+}
+
 interface MessageMetadata {
   sources?: Array<{ documentId?: string; chunkId?: string; score?: number }>;
   productRecommendations?: Array<{
@@ -23,6 +39,14 @@ interface MessageMetadata {
   uncertain?: boolean;
   confidence?: number;
   tokenEstimate?: number;
+  /** Contact-form discriminator — set on prompt + receipt rows only. */
+  type?: 'contact-form' | 'contact-form-response';
+  state?: 'pending' | 'submitted';
+  fields?: ContactFormField[];
+  required?: ContactFormField[];
+  prefilled?: Partial<Record<ContactFormField, string>>;
+  parentMessageId?: string;
+  values?: Partial<Record<ContactFormField, string>>;
 }
 
 interface Message {
@@ -278,9 +302,27 @@ export function ConversationDetailPage() {
   );
 }
 
+const FIELD_LABELS: Record<ContactFormField, string> = {
+  firstName: 'First name',
+  lastName: 'Last name',
+  email: 'Email',
+  phone: 'Phone',
+};
+
 function TranscriptBubble({ msg }: { msg: Message }) {
-  const isAssistant = msg.role === 'assistant';
   const meta = msg.metadata ?? {};
+  // Structured contact-form rows get dedicated treatment: the prompt row
+  // renders as a "Contact form sent" card (with state chip) and the
+  // receipt row renders as a "Visitor submitted" card with the captured
+  // values. Regular bot/visitor bubbles fall through to the default path.
+  if (meta.type === 'contact-form') {
+    return <ContactFormPromptBubble msg={msg} meta={meta as ContactFormPromptMeta} />;
+  }
+  if (meta.type === 'contact-form-response') {
+    return <ContactFormReceiptBubble msg={msg} meta={meta as ContactFormResponseMeta} />;
+  }
+
+  const isAssistant = msg.role === 'assistant';
   const sources = meta.sources ?? [];
   const uncertain = meta.uncertain === true;
   const confidence = typeof meta.confidence === 'number' ? meta.confidence.toFixed(2) : null;
@@ -329,6 +371,83 @@ function TranscriptBubble({ msg }: { msg: Message }) {
             ⚠ low confidence · knowledge gap detected
           </div>
         )}
+      </div>
+    </div>
+  );
+}
+
+function ContactFormPromptBubble({ msg, meta }: { msg: Message; meta: ContactFormPromptMeta }) {
+  const stateChip =
+    meta.state === 'submitted' ? 'chip chip-success' : 'chip';
+  const stateLabel = meta.state === 'submitted' ? 'submitted' : 'awaiting response';
+  return (
+    <div className="flex gap-3">
+      <FlameMark size={28} />
+      <div className="flex-1 min-w-0">
+        <div className="text-[11.5px] text-fg-subtle mono mb-1">
+          Assistant · {formatClock(msg.createdAt)}
+        </div>
+        <div className="bubble-bot rounded-lg rounded-tl-sm px-3.5 py-2.5 text-[13.5px] max-w-[70%]">
+          <div className="mb-2 flex items-center gap-2 flex-wrap">
+            <span className="text-[11px] mono uppercase tracking-wider text-fg-subtle">
+              Contact form
+            </span>
+            <span className={stateChip}>{stateLabel}</span>
+          </div>
+          <div className="whitespace-pre-wrap">{msg.content}</div>
+          <div className="mt-2 text-[11.5px] text-fg-muted mono">
+            Requested:{' '}
+            {meta.fields
+              .map((f) => (meta.required.includes(f) ? `${FIELD_LABELS[f]}*` : FIELD_LABELS[f]))
+              .join(' · ')}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function ContactFormReceiptBubble({
+  msg,
+  meta,
+}: {
+  msg: Message;
+  meta: ContactFormResponseMeta;
+}) {
+  const entries = (Object.keys(FIELD_LABELS) as ContactFormField[])
+    .map((f) => [f, meta.values?.[f]] as const)
+    .filter(([, v]) => v && String(v).trim().length > 0) as Array<[ContactFormField, string]>;
+
+  return (
+    <div className="flex gap-3">
+      <div className="w-7 h-7 shrink-0 rounded-full bg-bg-sunken border border-line grid place-items-center text-[11px] font-medium text-fg-muted">
+        V
+      </div>
+      <div className="flex-1 min-w-0">
+        <div className="text-[11.5px] text-fg-subtle mono mb-1">
+          Visitor · {formatClock(msg.createdAt)}
+        </div>
+        <div className="bubble-user rounded-lg rounded-tl-sm px-3.5 py-2.5 text-[13.5px] max-w-[70%]">
+          <div className="mb-2 text-[11px] mono uppercase tracking-wider text-fg-subtle">
+            Contact form submitted
+          </div>
+          {entries.length === 0 ? (
+            <div className="text-fg-subtle">No values captured.</div>
+          ) : (
+            <dl className="grid grid-cols-[auto,1fr] gap-x-3 gap-y-1 text-[12.5px]">
+              {entries.map(([f, v]) => (
+                <>
+                  <dt key={`${f}-label`} className="text-fg-subtle">
+                    {FIELD_LABELS[f]}
+                  </dt>
+                  <dd key={`${f}-value`} className="text-fg mono break-all">
+                    {v}
+                  </dd>
+                </>
+              ))}
+            </dl>
+          )}
+        </div>
       </div>
     </div>
   );
