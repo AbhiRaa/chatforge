@@ -45,12 +45,20 @@ interface SessionDurationStats {
   count: number;
 }
 
+interface FeedbackStats {
+  positive: number;
+  negative: number;
+  total: number;
+  positiveRate: number | null;
+}
+
 interface AnalyticsDeltas {
   timezone: string;
   conversations: DeltaWindow;
   leads: DeltaWindow;
   handoffs: DeltaWindow;
   sessionDuration: SessionDurationStats;
+  feedback: FeedbackStats;
 }
 
 type RangeId = '7d' | '30d' | '90d';
@@ -120,6 +128,7 @@ export function AnalyticsPage() {
   const conversationsDelta = deltas?.conversations ?? null;
   const leadsDelta = deltas?.leads ?? null;
   const sessionStats = deltas?.sessionDuration ?? null;
+  const feedbackStats = deltas?.feedback ?? null;
   const deflectionRate = 71;
 
   const hasAnyData =
@@ -389,33 +398,10 @@ export function AnalyticsPage() {
             </div>
           </div>
           <div className="col-span-12 lg:col-span-6 cf-card p-5">
-            <div className="flex items-center justify-between mb-1">
+            <div className="flex items-center justify-between mb-3">
               <span className="lbl">Answer quality</span>
-              <PreviewBadge />
             </div>
-            <div className="mb-3">
-              <PreviewNote />
-            </div>
-            <div className="grid grid-cols-3 gap-3 opacity-70">
-              <QualityTile value="82%" label="high confidence" color="success" />
-              <QualityTile value="14%" label="low confidence" color="warning" />
-              <QualityTile value="4%" label="escalated" color="danger" />
-            </div>
-            <div className="mt-4 opacity-70">
-              <div className="lbl mb-1">Feedback</div>
-              <div className="flex items-end gap-3">
-                <div className="flex-1">
-                  <div className="text-[11px] text-fg-subtle">👍 positive</div>
-                  <div className="mono tnum text-[22px] text-[color:var(--success)]">
-                    1,284
-                  </div>
-                </div>
-                <div className="flex-1">
-                  <div className="text-[11px] text-fg-subtle">👎 negative</div>
-                  <div className="mono tnum text-[22px] text-[color:var(--danger)]">48</div>
-                </div>
-              </div>
-            </div>
+            <AnswerQualityPanel feedback={feedbackStats} />
           </div>
         </section>
       </div>
@@ -526,27 +512,56 @@ function ConversionFunnel({ totalChats }: { totalChats: number }) {
   );
 }
 
-function QualityTile({
-  value,
-  label,
-  color,
-}: {
-  value: string;
-  label: string;
-  color: 'success' | 'warning' | 'danger';
-}) {
-  const colorVar =
-    color === 'success'
-      ? 'var(--success)'
-      : color === 'warning'
-        ? 'var(--warning)'
-        : 'var(--danger)';
-  return (
-    <div className="cf-card p-3 text-center">
-      <div className="mono tnum text-[22px] font-medium" style={{ color: colorVar }}>
-        {value}
+function AnswerQualityPanel({ feedback }: { feedback: FeedbackStats | null }) {
+  if (!feedback || feedback.total === 0) {
+    return (
+      <div className="py-6 text-center">
+        <div className="text-[13px] text-fg-subtle">No feedback yet</div>
+        <div className="text-[11.5px] text-fg-subtle mt-1">
+          Visitors can rate responses once they arrive
+        </div>
       </div>
-      <div className="text-[11px] text-fg-subtle">{label}</div>
+    );
+  }
+
+  const positivePct = Math.round((feedback.positiveRate ?? 0) * 100);
+
+  return (
+    <div className="space-y-4">
+      <div className="grid grid-cols-2 gap-3">
+        <div className="cf-card p-3 text-center">
+          <div
+            className="mono tnum text-[22px] font-medium"
+            style={{ color: 'var(--success)' }}
+          >
+            {positivePct}%
+          </div>
+          <div className="text-[11px] text-fg-subtle">positive rate</div>
+        </div>
+        <div className="cf-card p-3 text-center">
+          <div className="mono tnum text-[22px] font-medium">
+            {formatNumber(feedback.total)}
+          </div>
+          <div className="text-[11px] text-fg-subtle">total feedback</div>
+        </div>
+      </div>
+      <div>
+        <div className="lbl mb-1">Feedback · 7d</div>
+        <div className="flex items-end gap-3">
+          <div className="flex-1">
+            <div className="text-[11px] text-fg-subtle">positive</div>
+            <div className="mono tnum text-[22px] text-[color:var(--success)]">
+              {formatNumber(feedback.positive)}
+            </div>
+          </div>
+          <div className="flex-1">
+            <div className="text-[11px] text-fg-subtle">negative</div>
+            <div className="mono tnum text-[22px] text-[color:var(--danger)]">
+              {formatNumber(feedback.negative)}
+            </div>
+          </div>
+        </div>
+      </div>
     </div>
   );
 }
