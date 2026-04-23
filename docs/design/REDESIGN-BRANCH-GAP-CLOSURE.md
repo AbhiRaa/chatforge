@@ -2343,6 +2343,73 @@ None. If the LeadsPage or other pages need the same viewport-bounded treatment i
 
 ---
 
+## TODO-238 — LeadScoreCard renders scoring metadata as if it were a signal
+
+**Status:** `[ ]` (in progress)
+**Effort:** ~5 minutes — filter + sort + label-prettify on one card component
+**Type:** UX-bug (display) — immediate follow-up to TODO-237's data passthrough
+**Priority:** Medium (card is now wired end-to-end but displays misleadingly)
+**Discovered:** 2026-04-23 from manual review of /conversations/:id after TODO-237 shipped
+
+### Context
+
+With `scoreBreakdown` now flowing through to the card (TODO-237), the
+actual display surfaces a second bug: `LeadScoreCard` at
+`packages/dashboard/src/pages/ConversationDetailPage.tsx:585-621`
+renders `final` and `subtotal` as if they were individual signals.
+Both are stored on `scoreBreakdown` by design — `LeadScorer.ts:50-53`
+declares them as required bookkeeping fields (total-before-multipliers
+and total-after-multipliers) — but the card does
+`Object.entries(breakdown).filter(numeric).slice(0, 5)` with no
+filter for metadata vs signal keys.
+
+User-visible consequences on a real lead (Rohan Gupta / BLK Hospital
+in the test transcript):
+- `final +85` and `subtotal +85` appear in the bar list — those are
+  not contributions, those are totals
+- Real signals like `organization +20` and `bulkInquiry +15` are
+  pushed out of the top 5
+- Labels render as raw camelCase (`bulkInquiry`, `productInterest`,
+  `wcCustomer`) because the current `.replace(/_/g, ' ')` only
+  handles snake_case, but the scorer writes camelCase
+
+### Fix direction
+
+In `LeadScoreCard`:
+- Build a `METADATA_KEYS` set: `subtotal`, `final`,
+  `lowConfidenceMultiplier`, `staleAgeMultiplier`.
+- Filter entries by `typeof v === 'number' && !METADATA_KEYS.has(k)`.
+- Sort by absolute value descending so the biggest contributors
+  always render first; ties break by insertion order.
+- `slice(0, 5)` stays — 5 bars is a reasonable visual cap; anything
+  beyond would crowd the card.
+- Prettify labels: `str.replace(/([a-z])([A-Z])/g, '$1 $2')` to
+  split camelCase, then lowercase the whole thing for consistency
+  with existing underscore-replace output.
+
+No server change. No test file created (unit-testing a pure filter
++ sort + label rewrite on a presentational component would be
+brittle; the underlying scorer already has dedicated tests).
+
+### Commit plan
+
+| # | Commit |
+|---|---|
+| 0 | `docs(tracker): log TODO-238 before fix` |
+| 1 | `fix(dashboard): filter scoring metadata out of LeadScoreCard breakdown` |
+| 2 | `docs(tracker): stamp TODO-238 complete with hashes` |
+
+### Hard constraints
+
+- `pnpm typecheck && pnpm test && pnpm build` green.
+- No server changes, no new dep.
+- Don't reshape `scoreBreakdown` on the server — `subtotal` and
+  `final` are legitimate bookkeeping fields with other consumers
+  (LeadReducer, audit logs). The display filter belongs on the
+  presentation layer.
+
+---
+
 ## TODO-237 — ConversationDetail LeadScoreCard never populates signals
 
 **Status:** `[x]` Shipped 2026-04-23 on `dashboard-redesign-handoff`
