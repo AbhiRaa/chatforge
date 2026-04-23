@@ -2159,11 +2159,12 @@ None expected. If H3's schema change triggers an unrelated data-migration issue 
 
 ## TODO-246 — Conversations page audit: email passthrough + Filter popover + checkbox selection + real Export
 
-**Status:** `[ ]` (in progress)
-**Effort:** ~3-4h estimated across 10 commits
+**Status:** `[x]` Shipped 2026-04-24 on `dashboard-redesign-handoff`
+**Effort:** ~3h actual across 9 commits (C4 was already shipped pre-TODO-246)
 **Type:** Mixed — server field passthrough, Rule-7 interaction restoration, new feature (server export endpoint + checkbox selection + filter UI)
 **Priority:** Medium — /conversations is functional but missing interactions and has silently broken wiring
 **Discovered:** 2026-04-24 — second page of the branch-wide audit after Overview (TODO-241 → TODO-245)
+**Shipped:** 2026-04-24
 
 ### Context
 
@@ -2195,16 +2196,49 @@ Audit surfaced 7 issues on `/conversations`. User adjudicated Tier A + B + D (sk
 
 | # | Commit | Hash |
 |---|---|---|
-| 0 | `docs(tracker): log TODO-246 before fix` | _this commit_ |
-| 1 | `fix(server): expose lead email on listConversations response` | TBD |
-| 2 | `feat(dashboard): wire row + select-all checkboxes with selection state and toolbar` | TBD |
-| 3 | `feat(dashboard): add Popover ui primitive` | TBD |
-| 4 | `feat(server): add hasLead filter to listConversations` | TBD |
-| 5 | `feat(dashboard): wire Filter popover with status + flag dropdowns on Conversations` | TBD |
-| 6 | `feat(server): add POST /admin/conversations/export streaming CSV/JSON/JSONL` | TBD |
-| 7 | `feat(dashboard): wire Export modal to real endpoint with filter + selection payload` | TBD |
-| 8 | `test(dashboard): cover selection, filter popover, export submit on Conversations` | TBD |
-| 9 | `docs(tracker): stamp TODO-246 complete with hashes` | TBD |
+| 0 | `docs(tracker): log TODO-246 before fix` | [`9b68348`](../../commit/9b68348) |
+| 1 | `fix(server): expose lead email on listConversations response` | [`6601c2a`](../../commit/6601c2a) |
+| 2 | `feat(dashboard): wire row + select-all checkboxes with selection state and toolbar` | [`7d36fea`](../../commit/7d36fea) |
+| 3 | `feat(dashboard): add Popover ui primitive` | [`6f7be44`](../../commit/6f7be44) |
+| 4 | `feat(server): add hasLead filter to listConversations` | _already shipped pre-TODO-246_ |
+| 5 | `feat(dashboard): wire Filter popover with status + flag dropdowns on Conversations` | [`678b88d`](../../commit/678b88d) |
+| 6 | `feat(server): add POST /admin/conversations/export streaming CSV/JSON/JSONL` | [`d36f593`](../../commit/d36f593) |
+| 7 | `feat(dashboard): wire Export modal to real endpoint with filter + selection payload` | [`6bbd5e7`](../../commit/6bbd5e7) |
+| 8 | `test(dashboard): cover selection, filter popover, export submit on Conversations` | [`79bc20c`](../../commit/79bc20c) |
+| 9 | `docs(tracker): stamp TODO-246 complete with hashes` | _this commit_ |
+
+### What shipped
+
+**Server:**
+- `admin.service.listConversations` mapper now emits `email: firstLead?.email ?? null` (Prisma include select extended to include `email`). Type added to `ConversationListItem`.
+- New `exportConversations` service method + `ExportConversationsPayload` / `ExportConversationsResult` types. Builds tenant-scoped Prisma `where` matching `listConversations` plus a `startedAt` date-range from `payload.range` (7d / 30d / 90d / all / custom). When `payload.ids` is non-empty, overrides filters + range. Include-toggle branches drive what's fetched (`messages`, `leads`, `feedback`). Serializes to CSV / JSON / JSONL with a 10k row safety cap. Filename is `conversations-YYYY-MM-DD.{csv,json,jsonl}`.
+- `POST /admin/conversations/export` handler behind `requireMemberOrAbove`; Zod schema `ExportConversationsSchema`. Sets `Content-Type`, `Content-Disposition: attachment; filename="…"`, and `X-Row-Count` header.
+- 7 new service tests (format branches, tenant scoping, ids override, date-range filter, include-toggle column omission).
+
+**Dashboard:**
+- New `Popover` primitive (`components/ui/Popover.tsx`) — absolute-positioned under a trigger, ESC + outside-click close, focus-return on close, first-focusable-on-open.
+- Filter button wired to the Popover with Status (`all/active/ended`) + Flag (`any/handoff/hasLead`) dropdowns + Clear button. Active-filter count chip on the button.
+- Tabs now presets: click → both `statusFilter` and `flagFilter` set to match (via `TAB_TO_STATUS` + `TAB_TO_FLAG` maps). Popover refines within a tab; both combine via AND in the query params.
+- Row checkboxes + select-all: `selectedIds: Set<string>`, per-row `checked` + `onChange` wiring, tri-state select-all via `selectAllRef.current.indeterminate` (React doesn't expose `indeterminate` as a prop). `stopPropagation` on the checkbox cell so row-click isn't swallowed.
+- Selection toolbar ("N selected — Clear — Export selected") above the table, visible only when selection is non-empty.
+- Export modal wired: `handleExport` posts to `/admin/conversations/export` with `responseType: 'blob'`, pulls filename from `Content-Disposition`, triggers browser download via temporary anchor + `URL.createObjectURL`. Toast on success/error; loading state disables the modal primary button. Selection takes precedence — when `selectedIds.size > 0`, sends `ids: [...]` and filters are ignored server-side.
+- Modal callout rewritten from "email when ready" to "Large exports may take a few seconds." Promise the code can keep.
+- 5 new dashboard tests: lead email renders, per-row checkbox toggles toolbar, select-all checks every row, Filter popover writes to query params, Export submit posts payload with `responseType: 'blob'`.
+
+### Surprises
+
+1. **C4 was already done.** `hasLead` filter already existed on service (`admin.service.ts:170`) + controller schema (`admin.controller.ts:30, 102`) with a passing test. The Phase-1 audit missed it; should have grep'd the server before planning. Collapsed C4's work into a note and skipped the commit.
+2. **`leads` Prisma include was selecting only `{id, score}`.** Commit 1's "one-line mapper change" wasn't sufficient on its own — had to extend the select clause to include `email` too. Caught on first typecheck. Similar shape to what TODO-237 `scoreBreakdown` taught us: whenever a dashboard reads a nested field that the server hasn't emitted before, check BOTH the mapper AND the Prisma `select` clause.
+3. **`MessageFeedback` has no `reason` column.** My initial export code speculatively selected `{ rating, reason }`; Prisma type-check rejected it. Dropped to `{ rating }` only. No-op since the old modal didn't render `reason` anywhere.
+4. **Testing-library text matcher tripped on split-DOM "N selected" text.** The toolbar renders `<span>{N}</span> selected` — two DOM text nodes — so `getByText(/1 selected/i)` fails. Swapped to asserting the "Export selected" button's visibility as the selection marker instead.
+
+### Follow-ups logged
+
+- **Async export via BullMQ + email** — sync path handles all current tenant sizes. If an export ever times out or hits the 10k-row cap, promote to the queue-based pattern. `packages/server/src/lib/queue/index.ts` has the factory ready.
+- **Stat tiles + help modal on /conversations** — Tier C, explicitly skipped per user.
+- **Additional keyboard shortcut for the Filter popover** — currently opens on click only. Could add `F` key to match the `/` search shortcut. Low priority.
+
+---
 
 ### Hard constraints
 
