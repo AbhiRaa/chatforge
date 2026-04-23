@@ -2159,11 +2159,12 @@ None expected. If H3's schema change triggers an unrelated data-migration issue 
 
 ## TODO-243 — Segmented-control active button visually misaligned
 
-**Status:** `[ ]` (in progress)
+**Status:** `[x]` Shipped 2026-04-24 on `dashboard-redesign-handoff`
 **Effort:** ~2 minutes — one-line CSS change in tokens.css
 **Type:** UX-bug (visual polish)
 **Priority:** Low — cosmetic but distracting on the chart metric + range selectors on /
 **Discovered:** 2026-04-24 from user review of Overview post-TODO-242
+**Shipped:** 2026-04-24
 
 ### Context
 
@@ -2191,19 +2192,30 @@ Drop the first shadow:
 
 Fixes both segmented controls on / (range selector + chart metric selector) and any other `.seg` usages globally — let me grep to confirm there are no other consumers relying on the extra line.
 
-### Commit plan
+### Commits
 
-| # | Commit |
-|---|---|
-| 0 | `docs(tracker): log TODO-243 before fix` |
-| 1 | `fix(dashboard): drop misaligning bottom shadow from .seg active button` |
-| 2 | `docs(tracker): stamp TODO-243 complete with hashes` |
+| # | Commit | Hash |
+|---|---|---|
+| 0 | `docs(tracker): log TODO-243 before fix` | [`d4df964`](../../commit/d4df964) |
+| 1 | `fix(dashboard): drop misaligning bottom shadow from .seg active button` | [`28fbf21`](../../commit/28fbf21) |
+| 2 | `docs(tracker): stamp TODO-243 complete with hashes` | _this commit_ |
 
-### Hard constraints
+### What shipped
 
-- `pnpm typecheck && pnpm test && pnpm build` green.
-- No new dependencies, no HTML changes.
-- Touch only the `.is-active` rule — don't alter inactive button styling.
+One-line change in `packages/dashboard/src/styles/tokens.css` — `.seg button.is-active` dropped the `0 1px 0 var(--line)` drop-shadow component (the one that broke out below the button) and kept only the `0 0 0 1px var(--line)` ring. Added an inline comment pointing at this TODO so a future reader knows the earlier styling was a deliberate removal, not a drop.
+
+Five `.seg` consumers benefit automatically:
+- `DashboardPage.tsx:290` — range selector (Today/7d/30d)
+- `DashboardPage.tsx:409` — chart metric selector (Chats/Leads/Handoffs)
+- `LeadsPage.tsx:275`, `ConversationsPage.tsx:117` — filter tab rows
+- `components/ui/SegmentedControl.tsx:28` — the shared wrapper
+
+### Verification
+
+- `pnpm build` green (dashboard)
+- `pnpm typecheck && pnpm test` green on the full turbo run via pre-commit hook
+
+Visual confirmation pending on your end — the active pill should now sit flush with the container's inner edge on both selectors on `/`, and in the ConversationsPage + LeadsPage tab rows.
 
 ---
 
