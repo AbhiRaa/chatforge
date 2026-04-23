@@ -1613,26 +1613,51 @@ All of these placeholder cards now carry a "Preview" chip + "Sample data · live
 
 ---
 
-## TODO-209c-visit — Widget visit beacon for funnel Stage 0
+## TODO-209c-visit — Widget visit beacon for funnel Stage 1
 
-**Status:** `[ ]`
-**Effort:** 2h
+**Status:** `[x]`
+**Effort:** 2h (~2h actual)
 **Type:** Feature + widget change
 **Discovered:** 2026-04-23 during TODO-209c implementation
+**Shipped:** 2026-04-23
 
-**Problem:** The conversion funnel on `AnalyticsPage` ships as 3-stage (Engaged → Captured → Converted) because no widget-visit signal exists today. Adding Stage 0 "Visited" needs a lightweight beacon — the existing `GET /api/widget/config?key=` hit can't be reused as a proxy since it fires on every page load (bots, DNS prefetch, speculative navigation) and would overcount.
+**Problem:** The conversion funnel on `AnalyticsPage` shipped in TODO-209c as 3-stage (Engaged → Captured → Converted) because no widget-visit signal existed. Adding Stage 1 "Visited" needed a lightweight beacon — the existing `GET /api/widget/config?key=` hit can't be reused as a proxy since it fires on every page load (bots, DNS prefetch, speculative navigation) and would overcount.
 
-**Solution:** Widget fires `POST /api/chat/visit` on mount, idempotent per session via sessionStorage flag. Server records into `AnalyticsEvent` with `eventType='widget_visit'`. Aggregation for Stage 0 counts these events in the window (or a separate `VisitEvent` table if we'd rather not reuse `AnalyticsEvent`).
+**What shipped:**
 
-**Considerations:**
+1. **New narrow endpoint `POST /api/chat/visit`** mounted under the existing `/api/chat` router so it inherits `resolveTenant` (publishable key) + `chatRateLimiter` (60/hr/IP). Thin controller: parse optional `{ sessionId }` body, pull `User-Agent`, bot-filter, delegate to existing `AnalyticsService.track(tenantId, { eventType: 'widget-visit', payload: { userAgent, sessionId } })`. Response is always `200 { ok: true }` — bot outcome is silent so crawlers can't probe the filter. Storage reuses the existing `AnalyticsEvent` model — no new service method, no schema change (Rule 4).
+2. **Bot UA filter** in a new standalone `packages/server/src/lib/is-bot-ua.ts` exporting `BOT_UA_PATTERNS` (25 regex covering search crawlers, SEO crawlers, OG preview fetchers, automation frameworks, and word-bounded catchalls for `bot`, `crawler`, `spider`, `scraper`) + `isBotUserAgent(ua)` helper. `\bbot\b` is word-bounded to avoid substring false positives (e.g., "abbot" in a legit UA token). Missing/empty/null UA is treated as a bot — real browsers always send one. Patterns lean narrow (false negatives inflate Visited slightly; false positives silently undercount, which is worse).
+3. **Widget beacon** in `ChatWidget.mount()`: `void this.recordVisit()` fires right after a successful config fetch (if `configOk`). Failing config fetch means bad tenant key or network out, neither of which should count as a visit. The `void` keeps mount non-blocking. Session-idempotent via a new `sessionStore` helper in `lib/storage.ts` — mirrors the existing `storage` localStorage wrapper (same `cf_` prefix, same try/catch safety) but reads/writes `sessionStorage`. Key is `cf_visited_<tenantKey>` — tenant-scoped so a single browser testing two tenants gets a beacon per tenant. sessionStorage clears on tab close → new tab = new visit. When sessionStorage is disabled/quota-exceeded, the `sessionStore` swallow-error branch means the beacon fires every mount — acceptable over-count.
+4. **apiCalls exclusion** in `track-api-call.ts`: new method-specific `AUTO_POLLED_POST_PATHS` alongside the existing GET list, with `/api/chat/visit` as its first entry. Predicate renamed `isAutoPolledRead` → `isAutoPolled` since it now spans methods. Same rationale as the GET polling exclusions from TODO-209d: a tenant with 10k site visits and 100 real chats should see `apiCalls ≈ 100`, not `10,100`. Visit beacons are visibility traffic, not API usage the tenant cares about.
+5. **Funnel aggregation** in `computeFunnelStats`: prepends a `visited` stage at position 0, counted via `AnalyticsEvent.count({ eventType: 'widget-visit', tenantId, createdAt >= windowStart })`. The generic stage-mapping loop handles 4 stages identically to 3. `FunnelStage.name` literal union widened to include `'visited'`. Engaged's `conversionFromPrevious` now derives from `engaged/visited`; when `visited=0` (pre-deploy state), the existing `prev === 0 ? null` branch renders `—` instead of dividing by zero. Downstream stages unaffected.
+6. **Dashboard** `ConversionFunnel` already iterates `stages.map` with no length assumption — automatic 4-bar render. Only cosmetic change was updating the "(engaged)" anchor comment to "(visited)".
 
-- Payload must have zero ChatForge branding (Rule 2).
-- Must NOT inflate `apiCalls` — add `/api/chat/visit` to the exclusion list in `trackApiCall` middleware (TODO-209d).
-- Bot filtering: user-agent heuristic to skip obvious bots (Googlebot, AhrefsBot, etc.) before the DB write.
-- Double-fire protection: sessionStorage key prevents the same visitor firing multiple visits per tab session.
-- Funnel endpoint extension: `computeFunnelStats` gains a stage 0 branch that reads the visit count when available and skips it otherwise (so the dashboard can gracefully degrade during rollout).
+**Commits:**
 
-**Commit:** `"feat(funnel): widget visit beacon for Stage 0"`
+- `88847f8` feat(analytics): add widget visit beacon endpoint with bot UA filter
+- `b6cc6d1` feat(usage): exclude widget visit beacon from apiCalls tracking
+- `847a2d2` feat(widget): send visit beacon on mount with sessionStorage idempotency
+- `2ee4cb8` feat(funnel): include Visited stage from widget visit events
+- `d8997b3` feat(dashboard): conversion funnel renders 4 stages with Visited as top
+- `97a277a` test(analytics+widget): cover visit beacon and 4-stage funnel (33 new cases across 4 files — bot UA module, controller recordVisit, Visited-stage query shape, graceful-rollout null cascade, widget beacon wire payload + Rule 2 regression guard + sessionStore safety)
+
+**Key decisions:**
+
+- **Bot filter: curated regex list, not third-party library.** `isbot` / `bot-detector` would add ~10KB for marginal benefit over a tight 25-pattern list. Updatable in-tree when new bots emerge. Biased toward false negatives (narrow patterns, word-bounded catchalls) because silently undercounting real users is worse than slightly inflating Visited with missed bots.
+- **Idempotency via sessionStorage (`cf_visited_<tenantKey>`), not a cookie or server-side dedupe.** Cookies would need consent surfaces; server-side would require a visitor/IP fingerprint that leaks state between sessions. sessionStorage is per-tab, per-origin, cleared naturally on tab close — exactly "one visit per session" semantics with zero tracking-infrastructure overhead. Key uses the `cf_` underscore prefix to match the existing `storage` helper's convention (not `cf-` dashed).
+- **Storage via existing `AnalyticsService.track()` (Rule 4).** Narrow new HTTP surface, reused model + service + indexes. Avoided adding a `VisitEvent` sibling table that would duplicate `AnalyticsEvent`'s shape for no semantic gain.
+- **Visit beacons NOT counted in apiCalls.** Visibility traffic vs. API usage — explicit choice, not an oversight. Documented with method-specific exclusion list so the GET polling exclusions keep their semantic.
+- **Beacon timing: after config fetch succeeds, non-blocking.** Failing fetch = bad tenant key or network out, shouldn't count as a real visit. `void recordVisit()` so it never delays perceived mount speed.
+- **Graceful pre-deploy rollout.** Tenants whose widget hasn't started emitting visit beacons yet see `visited=0` and Engaged's conversion renders `—` rather than `Infinity%`. Regression-tested explicitly.
+
+**Rule 2 (white-label) compliance:** zero `chatforge` strings added to widget source code. sessionStorage key uses the neutral `cf_` prefix. Network request uses standard `x-api-key` + `Content-Type` headers and a `{ sessionId }` body. No user-visible UI. A regression-guard test (`visit-beacon.test.ts`) asserts the wire payload (URL + headers + body) does not contain the string "chatforge" case-insensitively.
+
+**Pre-existing Rule 2 concerns flagged but NOT touched in this TODO** (landmines tied to live integrations — separate decisions):
+
+- `packages/widget/src/widget.ts:43` — `__chatforge_customer` window-level hook name, compat fallback for the deployed WooCommerce plugin on surgicalshoppe.co.in. Renaming requires coordinated plugin release; separate TODO.
+- `packages/widget/src/ui/chat-window.ts:128` — `Powered by ChatForge` visible link. This is a product decision surface, typically gated by a tenant config flag. Out of scope here.
+
+**Funnel is now at full 4-stage shape.** Visited → Engaged → Captured → Converted. All stages sourced from real data; no remaining Preview marks on AnalyticsPage.
 
 ---
 
@@ -2565,6 +2590,7 @@ Total ~10 hours. End of week 2: Every destructive action works safely, core secu
     - **TODO-209d** (3h, ~3h actual) — Storage + API call usage tracking ✅ Shipped 2026-04-23 (KnowledgeDocument.fileSize with octet_length backfill + recomputeStorage hybrid strategy; trackApiCall middleware on /api/chat + /api/admin with six auto-polled GET exclusions to prevent UsagePage self-inflation)
     - **TODO-209c** (6-8h, ~7h actual) — Session duration + funnel + feedback tracking ✅ Shipped 2026-04-23 (Conversation.durationSec + endedAt inflation bug fix; MessageFeedback model + POST /api/chat/messages/:id/feedback + SSE messageId extension + widget thumbs UI; 3-stage conversion funnel derived from existing data; all three surfaces wired into /admin/analytics/deltas; Stage 0 "Visited" re-logged as TODO-209c-visit, deflection rate re-logged as TODO-209e-deflection)
     - **TODO-209e** (1.5h, ~1.5h actual) — Deflection rate aggregation ✅ Shipped 2026-04-23 (subtraction-based aggregation in getDeltas reusing conversations + handoffConvs; rate: number | null + percentage-point delta; AnalyticsPage tile wired, Preview marks removed — **last Preview mark on AnalyticsPage gone**)
+    - **TODO-209c-visit** (2h, ~2h actual) — Widget visit beacon for funnel Stage 1 ✅ Shipped 2026-04-23 (POST /api/chat/visit with 25-pattern bot UA filter, sessionStorage idempotency via cf_visited_<tenantKey>, excluded from apiCalls, AnalyticsService.track reuse per Rule 4, 4-stage funnel with Visited anchor and pre-deploy graceful-null cascade; **funnel is now at full 4-stage shape**)
 21. **TODO-303** (2h) — OpenAPI spec
 
 Total ~12 hours. End of week 3: Dashboard shows real data everywhere, full API documented.
