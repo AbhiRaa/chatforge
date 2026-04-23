@@ -11,6 +11,8 @@ export interface WidgetConfig {
 export interface TenantWidgetConfig {
   tenantName: string;
   botName?: string;
+  /** Display name for human-reply bubbles. Defaults to `${tenantName} team`. */
+  supportTeamName?: string;
   headerTitle?: string;
   theme: WidgetTheme;
   avatar?: string;
@@ -20,6 +22,16 @@ export interface TenantWidgetConfig {
   darkMode?: 'auto' | 'light' | 'dark';
   showPoweredBy?: boolean;
   handoff?: HandoffConfig;
+}
+
+/**
+ * Human-reply metadata shape. Mirrors server's HumanReplyMetadata. Widget
+ * re-declares locally to stay zero-dependency.
+ */
+export interface HumanReplyMetadata {
+  source: 'human_reply';
+  agentUserId: string;
+  agentName: string;
 }
 
 export interface HandoffConfig {

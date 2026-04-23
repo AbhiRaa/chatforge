@@ -34,6 +34,12 @@ export function createChatWindow(
   focusInput: () => void;
   showHandoffButton: (handoff: HandoffConfig) => void;
   showContactForm: (payload: ContactFormPayload) => void;
+  showHumanReplyMessage: (
+    messageId: string,
+    content: string,
+    agentName: string,
+    timestamp: number,
+  ) => void;
   updateConfig: (cfg: TenantWidgetConfig) => void;
 } {
   const container = document.createElement('div');
@@ -105,6 +111,7 @@ export function createChatWindow(
     focusInput: inputArea.focus,
     showHandoffButton: messageList.addHandoffButton,
     showContactForm: messageList.addContactForm,
+    showHumanReplyMessage: messageList.addHumanReplyMessage,
     updateConfig(cfg: TenantWidgetConfig) {
       container.setAttribute('aria-label', `Chat with ${cfg.tenantName}`);
 

@@ -941,6 +941,32 @@ export function getStyles(): string {
   color: #ff8a8a;
 }
 
+/* ===== Human-reply byline (TODO-220 Commit 8) =====
+   Agent messages get a small "agent name" byline above the bubble so
+   visitors can tell a human took over. Visual cue is a neutral person
+   icon — no brand leak, no tenant-specific styling beyond the theme
+   color inherited via currentColor. */
+.cf-human-byline {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-bottom: 3px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--cf-primary);
+}
+.cf-human-byline .cf-human-name {
+  letter-spacing: 0.01em;
+}
+.cf-message-human-reply .cf-message-bubble {
+  /* Slightly different tint so the agent bubble reads as a distinct
+     sender even when the CSS token happens to match the bot bubble. */
+  border-left: 2px solid var(--cf-primary);
+}
+:host(.cf-dark) .cf-human-byline {
+  color: var(--cf-primary-light);
+}
+
 /* ===== Powered by footer (opt-in only) ===== */
 .cf-powered-by {
   padding: 6px 12px;

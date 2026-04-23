@@ -50,6 +50,12 @@ export function createMessageList(
   scrollToBottom: () => void;
   addHandoffButton: (handoff: HandoffConfig) => void;
   addContactForm: (payload: ContactFormPayload) => void;
+  addHumanReplyMessage: (
+    messageId: string,
+    content: string,
+    agentName: string,
+    timestamp: number,
+  ) => void;
 } {
   const container = document.createElement('div');
   container.className = 'cf-messages';
@@ -231,6 +237,41 @@ export function createMessageList(
     scrollToBottom();
   }
 
+  function addHumanReplyMessage(
+    messageId: string,
+    content: string,
+    agentName: string,
+    timestamp: number,
+  ): void {
+    if (container.querySelector(`[data-message-id="${messageId}"]`)) {
+      // Already rendered (e.g. via Last-Event-ID replay). Idempotent.
+      return;
+    }
+    const wrapper = document.createElement('div');
+    wrapper.className = 'cf-message cf-message-assistant cf-message-human-reply';
+    wrapper.dataset.messageId = messageId;
+
+    const byline = document.createElement('div');
+    byline.className = 'cf-human-byline';
+    byline.innerHTML = `${HUMAN_AVATAR_SVG}<span class="cf-human-name"></span>`;
+    const nameSpan = byline.querySelector<HTMLElement>('.cf-human-name');
+    if (nameSpan) nameSpan.textContent = agentName;
+
+    const bubble = document.createElement('div');
+    bubble.className = 'cf-message-bubble';
+    bubble.innerHTML = renderMarkdown(content);
+
+    const time = document.createElement('div');
+    time.className = 'cf-message-time';
+    time.textContent = formatTime(timestamp);
+
+    wrapper.appendChild(byline);
+    wrapper.appendChild(bubble);
+    wrapper.appendChild(time);
+    container.insertBefore(wrapper, typing.element);
+    scrollToBottom();
+  }
+
   return {
     element: container,
     addMessage,
@@ -246,8 +287,13 @@ export function createMessageList(
     scrollToBottom,
     addHandoffButton,
     addContactForm,
+    addHumanReplyMessage,
   };
 }
+
+// Neutral human-support icon used for human_reply byline. Square, 14px,
+// currentColor. Simplified outline — no brand attribution, matches Rule 2.
+const HUMAN_AVATAR_SVG = `<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="M12 12a4 4 0 1 0-4-4 4 4 0 0 0 4 4zm0 2c-3.3 0-8 1.7-8 5v1h16v-1c0-3.3-4.7-5-8-5z"/></svg>`;
 
 function createMessageElement(
   msg: ChatMessage,

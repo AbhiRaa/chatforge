@@ -6,6 +6,12 @@ import { originMatches } from '../api-key/origin-matcher.js';
 export interface WidgetConfigResponse {
   tenantName: string;
   botName: string;
+  /**
+   * Display name shown on human-reply message bubbles (TODO-220). Falls
+   * back to `${tenantName} team` on the widget when unset, so tenants
+   * don't have to touch config for the feature to work.
+   */
+  supportTeamName?: string;
   headerTitle?: string;
   theme: {
     primaryColor: string;
@@ -102,6 +108,11 @@ export class WidgetService {
     const headerTitle = config['headerTitle'];
     if (typeof headerTitle === 'string' && headerTitle.length > 0) {
       response.headerTitle = headerTitle;
+    }
+
+    const supportTeamName = config['supportTeamName'];
+    if (typeof supportTeamName === 'string' && supportTeamName.length > 0) {
+      response.supportTeamName = supportTeamName;
     }
 
     const handoff = config['handoff'] as

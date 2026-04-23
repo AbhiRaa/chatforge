@@ -12,6 +12,12 @@ import type {
 } from './types';
 import { ApiClient } from './api/client';
 import {
+  openPersistentStream,
+  isHumanReplyMessage,
+  isContactFormPromptMessage,
+  type PersistentStreamHandle,
+} from './api/persistent-stream';
+import {
   getOrCreateVisitorId,
   getOrCreateSessionId,
   sessionStore,
@@ -38,6 +44,9 @@ export class ChatWidget {
   private abortController: AbortController | null = null;
   private darkModeMq: MediaQueryList | null = null;
   private darkModeHandler: ((e: MediaQueryListEvent) => void) | null = null;
+  private persistentStream: PersistentStreamHandle | null = null;
+  private persistentStreamConversationId: string | null = null;
+  private lastSeenMessageIds: Set<string> = new Set();
 
   constructor(config: WidgetConfig) {
     this.config = config;
@@ -147,6 +156,11 @@ export class ChatWidget {
     // attempt session recovery before showing proactive trigger
     await this.recoverSession();
 
+    // Open the persistent SSE channel if we already have a conversationId.
+    // Fresh visitors (no prior conversation) open the stream only after
+    // their first send lands a conversationId in `sendMessage`.
+    this.ensurePersistentStream();
+
     // schedule proactive trigger only if no messages were recovered
     if (this.tenantConfig.proactiveTrigger && this.state.messages.length === 0) {
       this.scheduleProactiveTrigger(this.tenantConfig.proactiveTrigger);
@@ -202,7 +216,111 @@ export class ChatWidget {
     if (this.darkModeMq && this.darkModeHandler) {
       this.darkModeMq.removeEventListener('change', this.darkModeHandler);
     }
+    this.persistentStream?.close();
+    this.persistentStream = null;
     this.host.remove();
+  }
+
+  /**
+   * Opens (or re-opens) the persistent SSE channel for the current
+   * conversationId. No-op when no conversationId is known yet or when a
+   * stream for the same id is already open. Called after `recoverSession`
+   * and after the first `sendMessage` done chunk delivers a conversationId.
+   *
+   * Delivery contract:
+   * - `message` events with `metadata.source === 'human_reply'` render via
+   *   `showHumanReplyMessage` (agent byline + bubble).
+   * - `message` events with `metadata.type === 'contact-form'` render via
+   *   `showContactForm` (dedupes against in-turn SSE delivery by messageId).
+   * - `agent-takeover` is informational in v1 — we keep accepting input
+   *   from the visitor; the server's bot-suppression handles the
+   *   "don't respond" side.
+   * - `closed` drops the stream — nothing useful to deliver on a closed
+   *   conversation, and the next visitor message will recreate it.
+   * - `ping` is kept-alive noise; no UI surface.
+   */
+  private ensurePersistentStream(): void {
+    const conversationId = this.state.conversationId;
+    if (!conversationId) return;
+    if (
+      this.persistentStream &&
+      this.persistentStreamConversationId === conversationId
+    ) {
+      return;
+    }
+    // Different conversation id → tear down and re-open.
+    if (this.persistentStream) {
+      this.persistentStream.close();
+      this.persistentStream = null;
+    }
+
+    this.persistentStreamConversationId = conversationId;
+    this.persistentStream = openPersistentStream(
+      this.config.apiUrl,
+      this.config.tenantKey,
+      conversationId,
+      (event) => this.handlePersistentStreamEvent(event),
+    );
+  }
+
+  private handlePersistentStreamEvent(
+    event: Parameters<Parameters<typeof openPersistentStream>[3]>[0],
+  ): void {
+    if (event.type === 'ping') return;
+
+    if (event.type === 'closed') {
+      this.persistentStream?.close();
+      this.persistentStream = null;
+      this.persistentStreamConversationId = null;
+      return;
+    }
+
+    if (event.type === 'agent-takeover') {
+      // v1: informational only. Commit 10's dashboard-side optimistic
+      // append handles the admin-side UI; the visitor's widget keeps
+      // input enabled so they can continue messaging.
+      return;
+    }
+
+    // type === 'message'
+    if (!event.id || this.lastSeenMessageIds.has(event.id)) return;
+    this.lastSeenMessageIds.add(event.id);
+
+    if (isHumanReplyMessage(event.metadata)) {
+      const agentName = String(event.metadata.agentName ?? this.supportTeamNameFallback());
+      this.chatWindow?.showHumanReplyMessage(
+        event.id,
+        event.content,
+        agentName,
+        new Date(event.createdAt).getTime(),
+      );
+      if (!this.state.open) {
+        this.state.unreadCount++;
+        this.bubble?.setBadge(this.state.unreadCount);
+      }
+      return;
+    }
+
+    if (isContactFormPromptMessage(event.metadata)) {
+      this.chatWindow?.showContactForm({
+        messageId: event.id,
+        content: event.content,
+        metadata: event.metadata,
+      });
+    }
+    // Other server-originated message variants are dropped — the normal
+    // chat-messages SSE path already delivered any bot tokens the visitor
+    // needed to see.
+  }
+
+  /**
+   * Falls back to `"{tenantName} team"` when the tenant hasn't configured
+   * `supportTeamName`. Keeps Rule 2 clean — zero `ChatForge` leak.
+   */
+  private supportTeamNameFallback(): string {
+    if (this.tenantConfig?.supportTeamName) return this.tenantConfig.supportTeamName;
+    const name = this.tenantConfig?.tenantName ?? 'Support';
+    return `${name} team`;
   }
 
   /**
@@ -248,7 +366,22 @@ export class ChatWidget {
         // — otherwise an empty `role: user` receipt row would show as a
         // blank visitor bubble.
         for (const msg of history.messages) {
-          const meta = (msg.metadata ?? {}) as { type?: string };
+          // Mark each id as seen so the persistent SSE channel's replay
+          // doesn't render these rows again on reconnect.
+          this.lastSeenMessageIds.add(msg.id);
+          const meta = (msg.metadata ?? {}) as { type?: string; source?: string };
+
+          if (meta.source === 'human_reply') {
+            const m = msg.metadata as unknown as { agentName?: string };
+            const agentName = m?.agentName ?? this.supportTeamNameFallback();
+            this.chatWindow?.showHumanReplyMessage(
+              msg.id,
+              msg.content,
+              agentName,
+              new Date(msg.createdAt).getTime(),
+            );
+            continue;
+          }
 
           if (meta.type === 'contact-form') {
             const payload: ContactFormPayload = {
@@ -341,6 +474,9 @@ export class ChatWidget {
             if (this.config.persistSession !== false) {
               storage.set('conversation_id', chunk.conversationId);
             }
+            // First successful send: open the persistent SSE channel so
+            // any future agent replies arrive live without a page reload.
+            this.ensurePersistentStream();
             if (chunk.messageId) {
               assistantMessageId = chunk.messageId;
             }
