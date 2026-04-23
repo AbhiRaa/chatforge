@@ -1605,12 +1605,11 @@ All of these placeholder cards now carry a "Preview" chip + "Sample data · live
 - The plan's Commit 7 sketched "three quality tiles (high/low/escalated) replaced with a single positive-rate figure." Landed as a compound panel: two KPI tiles (positive % + total feedback count) plus the detailed positive/negative breakdown, since the single figure was visually sparse. Stayed inside "Path A" — did not mix the `metadata.uncertain` signal in.
 
 **Preview marks removed:** avg session duration KPI, answer quality section, conversion funnel section.
-**Preview marks retained:** deflection rate KPI tile (deferred to TODO-209e-deflection below).
+**Preview marks retained:** none after TODO-209e-deflection shipped 2026-04-23 — **AnalyticsPage no longer displays any Preview-marked content.**
 
 **Not addressed (logged as follow-ups):**
 
 - **TODO-209c-visit** — funnel Stage 0 "Visited" requires a widget-init beacon (see below).
-- **TODO-209e-deflection** — deflection rate tile still hardcoded 71% (see below).
 
 ---
 
@@ -1639,21 +1638,37 @@ All of these placeholder cards now carry a "Preview" chip + "Sample data · live
 
 ## TODO-209e-deflection — Real deflection rate on AnalyticsPage
 
-**Status:** `[ ]`
-**Effort:** 1.5h
+**Status:** `[x]`
+**Effort:** 1.5h (~1.5h actual)
 **Type:** Feature
 **Discovered:** 2026-04-23 during TODO-209c implementation
+**Shipped:** 2026-04-23
 
 **Problem:** `AnalyticsPage`'s "Deflection rate" KPI tile still renders hardcoded `71%` with a Preview mark. Deflection rate was explicitly excluded from 209c scope because it measures a different dimension (bot's self-resolution vs handoff) than the 209c trio of session duration / funnel / feedback.
 
-**Solution:** Define deflection = (conversations that did NOT trigger handoff) / (total conversations) over a window. Existing data already supports this:
+**What shipped:**
 
-- `Conversation.metadata.needsHuman = true` indicates handoff (already used by `getDeltas.handoffs`).
-- Total conversations count already computed in `getDeltas.conversations`.
+1. **Aggregation by subtraction, not JSON negation.** `getDeltas` already fetches `conversations.findMany` (all in window) and `handoffConvs.findMany` (the `metadata.needsHuman=true` subset). Deflection is computed as `total − handoff` per day. Zero new queries; zero new instrumentation. The obvious alternative — Prisma `NOT: { metadata: { path: ['needsHuman'], equals: true } }` — would fail silently on Postgres three-valued logic: when the `needsHuman` key is absent, `metadata -> 'needsHuman'` is NULL, `NULL = true` is NULL, `NOT NULL` is NULL, and Postgres drops NULL rows from the WHERE. That would exclude the no-handoff conversations we want to count.
+2. **`rate: number | null` convention.** Null when the 7-day window has zero conversations — dashboard renders em-dash instead of ambiguous 0%. Matches the `FeedbackStats.positiveRate` convention shipped in TODO-209c.
+3. **Percentage-point delta, not percent-change.** `deltaPercent` is `round((rateToday − rateYesterday) * 100)` — today 80%, yesterday 75% → `+5`, not `+6.7` ("percent-change of 75"). Reads naturally as "deflection went up 5 points." Null when either day has zero conversations (undefined rate to compare).
+4. **Set-only flag invariant.** The handoff writes at `chat.service.ts:1199,1676,1749,1821` all only ever write `needsHuman: true`. No reset path exists. Documented inline in the helper — future contributors don't need to handle state flips.
+5. **Dashboard tile.** Preview badge and sub-note replaced with `DeflectionDeltaBadge` rendering `+5 pts vs yesterday` / `−3 pts vs yesterday` / `flat vs yesterday` / `vs yesterday` (null). Value carries a hover tooltip: "X of Y conversations resolved without handoff." Empty-tenant case: value renders `—`, sub renders `no conversations in 7d`. `PreviewBadge` and `PreviewNote` imports removed from `AnalyticsPage.tsx` entirely.
 
-Extend `getDeltas` response with `deflectionRate: number` (0-1, null when total=0) plus `deflectionRateDelta: number | null` for today-vs-yesterday. Dashboard reads it and strips Preview marks.
+**Commits:**
 
-**Commit:** `"feat(analytics): track and render deflection rate"`
+- `68e36c0` feat(analytics): include deflection rate in deltas endpoint
+- `5dc44d5` feat(dashboard): render real deflection rate on AnalyticsPage
+- `75093ea` test(analytics): cover deflection rate aggregation (8 new cases — total, handoff subset, absent/false metadata, percentage-point delta semantics, zero-baseline null, Asia/Kolkata bucketing, tenant isolation)
+
+**Key decisions:**
+
+- Subtraction approach over JSON negation — avoids Prisma three-valued-logic footgun, reuses already-fetched data.
+- `rate: number | null` rather than `number` — lets the dashboard distinguish "no conversations" from "0% deflection."
+- Percentage-point delta semantics for `deltaPercent` — matches natural reading of the number.
+
+**Test landmark:** The "subtraction semantics" test explicitly sets up four conversations with metadata={}, {needsHuman:false}, {needsHuman:true}, {other:'field'}, feeds only the `needsHuman:true` row through the handoff query (mirroring Prisma's `equals: true` behavior), and asserts `deflectedConversations=3`. This guards against future regression if anyone refactors to a JSON-path `NOT` filter — the test would fail immediately because absent-key rows would stop being counted.
+
+**Last Preview mark on AnalyticsPage removed.** All analytics dashboard surfaces now show real data.
 
 ---
 
@@ -2549,6 +2564,7 @@ Total ~10 hours. End of week 2: Every destructive action works safely, core secu
     - **TODO-209b** (3h, ~2.5h actual) — Real input/output token split via provider usage metadata ✅ Shipped 2026-04-23 (OpenAI include_usage + Anthropic message_start/message_delta capture via onUsage callback; per-token-type cost math; Apr 23 cutover note on UsagePage)
     - **TODO-209d** (3h, ~3h actual) — Storage + API call usage tracking ✅ Shipped 2026-04-23 (KnowledgeDocument.fileSize with octet_length backfill + recomputeStorage hybrid strategy; trackApiCall middleware on /api/chat + /api/admin with six auto-polled GET exclusions to prevent UsagePage self-inflation)
     - **TODO-209c** (6-8h, ~7h actual) — Session duration + funnel + feedback tracking ✅ Shipped 2026-04-23 (Conversation.durationSec + endedAt inflation bug fix; MessageFeedback model + POST /api/chat/messages/:id/feedback + SSE messageId extension + widget thumbs UI; 3-stage conversion funnel derived from existing data; all three surfaces wired into /admin/analytics/deltas; Stage 0 "Visited" re-logged as TODO-209c-visit, deflection rate re-logged as TODO-209e-deflection)
+    - **TODO-209e** (1.5h, ~1.5h actual) — Deflection rate aggregation ✅ Shipped 2026-04-23 (subtraction-based aggregation in getDeltas reusing conversations + handoffConvs; rate: number | null + percentage-point delta; AnalyticsPage tile wired, Preview marks removed — **last Preview mark on AnalyticsPage gone**)
 21. **TODO-303** (2h) — OpenAPI spec
 
 Total ~12 hours. End of week 3: Dashboard shows real data everywhere, full API documented.
