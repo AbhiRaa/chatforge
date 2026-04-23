@@ -2,7 +2,8 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 const hoisted = vi.hoisted(() => ({
   mockConversationFindFirst: vi.fn(),
-  mockConversationUpdate: vi.fn(),
+  mockConversationFindUnique: vi.fn(),
+  mockConversationUpdateMany: vi.fn(),
   mockUserFindUnique: vi.fn(),
   mockMessageCreate: vi.fn(),
   mockPublish: vi.fn(),
@@ -10,7 +11,8 @@ const hoisted = vi.hoisted(() => ({
 
 const {
   mockConversationFindFirst,
-  mockConversationUpdate,
+  mockConversationFindUnique,
+  mockConversationUpdateMany,
   mockUserFindUnique,
   mockMessageCreate,
   mockPublish,
@@ -20,7 +22,8 @@ vi.mock('../../../config/database.js', () => ({
   getDatabase: () => ({
     conversation: {
       findFirst: hoisted.mockConversationFindFirst,
-      update: hoisted.mockConversationUpdate,
+      findUnique: hoisted.mockConversationFindUnique,
+      updateMany: hoisted.mockConversationUpdateMany,
     },
     chatMessage: { create: hoisted.mockMessageCreate },
     user: { findUnique: hoisted.mockUserFindUnique },
@@ -70,7 +73,12 @@ describe('AdminService.replyToConversation', () => {
     vi.clearAllMocks();
     service = new AdminService();
     mockMessageCreate.mockResolvedValue({ id: 'reply-uuid' });
-    mockConversationUpdate.mockResolvedValue({});
+    // Default: the claim wins (count=1) so the publisher path fires.
+    // Tests that exercise the loser path override this via mockResolvedValueOnce.
+    mockConversationUpdateMany.mockResolvedValue({ count: 1 });
+    mockConversationFindUnique.mockResolvedValue({
+      agentTakenOverAt: new Date('2026-04-23T10:00:00Z'),
+    });
     mockUserFindUnique.mockResolvedValue({ name: 'Alex Agent' });
   });
 
@@ -143,25 +151,27 @@ describe('AdminService.replyToConversation', () => {
   });
 
   it('sets agentTakenOverAt exactly once (idempotent on subsequent replies)', async () => {
-    // First reply → flag was null, should set it.
+    // First reply → flag was null, atomic claim wins, should fire takeover.
     mockConversationFindFirst.mockResolvedValueOnce({
       id: 'conv-1',
       agentTakenOverAt: null,
     });
+    mockConversationUpdateMany.mockResolvedValueOnce({ count: 1 });
     await service.replyToConversation({
       tenantId: 'tenant-1',
       conversationId: 'conv-1',
       userId: 'user-1',
       content: 'first',
     });
-    expect(mockConversationUpdate).toHaveBeenCalledTimes(1);
+    expect(mockConversationUpdateMany).toHaveBeenCalledTimes(1);
     const agentTakeoverEvents = mockPublish.mock.calls.filter(
       ([, evt]) => evt.event === 'agent-takeover',
     );
     expect(agentTakeoverEvents.length).toBe(1);
 
-    // Second reply → flag already set, must NOT update again and must NOT
-    // publish another agent-takeover event.
+    // Second reply → local snapshot already carries agentTakenOverAt so the
+    // atomic-claim branch is never entered. No extra updateMany, no extra
+    // takeover publish.
     mockConversationFindFirst.mockResolvedValueOnce({
       id: 'conv-1',
       agentTakenOverAt: new Date('2026-04-23T10:00:00Z'),
@@ -172,11 +182,43 @@ describe('AdminService.replyToConversation', () => {
       userId: 'user-1',
       content: 'second',
     });
-    expect(mockConversationUpdate).toHaveBeenCalledTimes(1);
+    expect(mockConversationUpdateMany).toHaveBeenCalledTimes(1);
     const agentTakeoverEventsAfter = mockPublish.mock.calls.filter(
       ([, evt]) => evt.event === 'agent-takeover',
     );
     expect(agentTakeoverEventsAfter.length).toBe(1);
+  });
+
+  it('atomic claim: concurrent admin whose updateMany returns count=0 stays silent (TODO-232 H1)', async () => {
+    // Simulates the losing side of a concurrent takeover race: local
+    // snapshot says null, but updateMany reports count=0 because the
+    // other admin won. We must NOT publish a duplicate agent-takeover.
+    mockConversationFindFirst.mockResolvedValue({
+      id: 'conv-1',
+      agentTakenOverAt: null,
+    });
+    mockConversationUpdateMany.mockResolvedValueOnce({ count: 0 });
+    // findUnique returns the winner's timestamp so the response body
+    // carries the authoritative first-takeover moment.
+    const winnerTs = new Date('2026-04-23T09:59:59Z');
+    mockConversationFindUnique.mockResolvedValueOnce({ agentTakenOverAt: winnerTs });
+
+    const result = await service.replyToConversation({
+      tenantId: 'tenant-1',
+      conversationId: 'conv-1',
+      userId: 'user-2',
+      content: 'concurrent second admin',
+    });
+
+    // Message was still persisted (every reply persists).
+    expect(mockMessageCreate).toHaveBeenCalledTimes(1);
+    // But no takeover publish from the loser.
+    const takeoverEvents = mockPublish.mock.calls.filter(
+      ([, evt]) => evt.event === 'agent-takeover',
+    );
+    expect(takeoverEvents.length).toBe(0);
+    // Response carries the winner's timestamp, not this request's createdAt.
+    expect(result.agentTakenOverAt.toISOString()).toBe(winnerTs.toISOString());
   });
 
   it('fans out the reply via streamBroker.publish with id-bearing message event', async () => {

@@ -349,22 +349,37 @@ export class AdminService {
       },
     });
 
-    // Set agentTakenOverAt on first reply; idempotent afterward. Keeping
-    // the first-writer timestamp stable so later reporting has a single
-    // "takeover started at" value. `Prisma.conversation.update` with
-    // `data.agentTakenOverAt` conditional: only set when null so we don't
-    // overwrite the initial timestamp with subsequent sends.
-    const agentTakenOverAt = conversation.agentTakenOverAt ?? createdAt;
+    // Atomic set-once on agentTakenOverAt (TODO-232 H1).
+    //
+    // Earlier pattern was a check-then-update against the local
+    // `conversation.agentTakenOverAt` snapshot — two concurrent admin
+    // replies both read null, both updated, both published
+    // `agent-takeover`. `updateMany` with `where: { agentTakenOverAt: null }`
+    // is atomic: exactly one writer gets `count === 1`, the other gets
+    // `count === 0` and stays silent. Message creation still runs
+    // unconditionally below so every reply persists.
+    let agentTakenOverAt: Date = conversation.agentTakenOverAt ?? createdAt;
     if (!conversation.agentTakenOverAt) {
-      await db.conversation.update({
-        where: { id: conversation.id },
-        data: { agentTakenOverAt },
+      const claim = await db.conversation.updateMany({
+        where: { id: conversation.id, agentTakenOverAt: null },
+        data: { agentTakenOverAt: createdAt },
       });
-      // Fan-out: let subscribers know the conversation is now human-driven.
-      streamBroker.publish(conversation.id, {
-        event: 'agent-takeover',
-        data: { agentTakenOverAt: agentTakenOverAt.toISOString(), agentName },
-      });
+      if (claim.count === 1) {
+        // We won the race. Only this writer publishes the takeover event.
+        streamBroker.publish(conversation.id, {
+          event: 'agent-takeover',
+          data: { agentTakenOverAt: agentTakenOverAt.toISOString(), agentName },
+        });
+      } else {
+        // A concurrent reply won the race. Re-fetch the authoritative
+        // timestamp so the response body carries the real first-takeover
+        // moment, not this request's `createdAt`.
+        const latest = await db.conversation.findUnique({
+          where: { id: conversation.id },
+          select: { agentTakenOverAt: true },
+        });
+        agentTakenOverAt = latest?.agentTakenOverAt ?? createdAt;
+      }
     }
 
     // Live fan-out of the reply itself. Carries `id:` for Last-Event-ID
