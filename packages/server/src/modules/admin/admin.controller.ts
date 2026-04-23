@@ -62,6 +62,10 @@ const LeadReviewQuerySchema = z.object({
   offset: z.coerce.number().int().min(0).default(0),
 });
 
+const ReplyConversationSchema = z.object({
+  content: z.string().trim().min(1).max(4000),
+});
+
 const ReviewLeadSchema = z.object({
   action: z.enum(['approve', 'edit', 'reject']),
   corrections: z
@@ -105,6 +109,28 @@ export class AdminController {
 
     const conversation = await this.adminService.getConversation(tenantId, conversationId);
     res.status(HTTP_STATUS.OK).json(conversation);
+  }
+
+  /**
+   * Persist an agent reply to a conversation + fan out via the persistent
+   * SSE broker. TODO-220 Commit 9.
+   */
+  async replyToConversation(req: Request, res: Response): Promise<void> {
+    const user = getAuthUser(req);
+    const conversationId = String(req.params['id']);
+    const { content } = ReplyConversationSchema.parse(req.body);
+
+    const result = await this.adminService.replyToConversation({
+      tenantId: user.tenantId,
+      conversationId,
+      userId: user.userId,
+      content,
+    });
+
+    res.status(HTTP_STATUS.OK).json({
+      messageId: result.messageId,
+      agentTakenOverAt: result.agentTakenOverAt.toISOString(),
+    });
   }
 
   async getAnalytics(req: Request, res: Response): Promise<void> {

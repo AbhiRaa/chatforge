@@ -1,3 +1,4 @@
+import { generateId, type HumanReplyMetadata } from '@chatforge/core';
 import { getDatabase } from '../../config/database.js';
 import { AppError } from '../../lib/errors.js';
 import { AnalyticsService } from '../analytics/analytics.service.js';
@@ -6,6 +7,7 @@ import { buildWebhookPayload } from '../lead/lead.service.js';
 import { computeScore, type LlmConfidence } from '../lead/lead-scorer.js';
 import { enqueueWebhook } from '../lead/webhook.worker.js';
 import { KnowledgeService } from '../knowledge/knowledge.service.js';
+import { streamBroker } from '../chat/stream-broker.js';
 import type {
   IngestDocumentInput,
   UpdateDocumentInput,
@@ -288,6 +290,98 @@ export class AdminService {
         metadata: m.metadata,
       })),
     };
+  }
+
+  /**
+   * Persists an agent reply to a conversation, sets `agentTakenOverAt` on
+   * first send (idempotent — last-write-wins per tracker decision 11), and
+   * fans out to any live widget subscribers via the persistent SSE broker.
+   *
+   * Cross-tenant safety: conversation must belong to the caller's tenant;
+   * mismatch throws 404 so the response code itself doesn't leak existence.
+   *
+   * Returns the new message id so the dashboard can optimistically append
+   * to the transcript without waiting for a polling refetch.
+   */
+  async replyToConversation(params: {
+    tenantId: string;
+    conversationId: string;
+    userId: string;
+    content: string;
+  }): Promise<{ messageId: string; agentTakenOverAt: Date }> {
+    const db = getDatabase();
+
+    // Verify conversation belongs to this tenant. Same 404-not-403 pattern
+    // admin.getConversation uses.
+    const conversation = await db.conversation.findFirst({
+      where: { id: params.conversationId, tenantId: params.tenantId },
+      select: { id: true, agentTakenOverAt: true },
+    });
+    if (!conversation) {
+      throw new AppError('Conversation not found', 404, 'CONVERSATION_NOT_FOUND');
+    }
+
+    // Snapshot the agent's display name at send time so the visitor's
+    // bubble byline survives future renames (tracker decision 6).
+    const user = await db.user.findUnique({
+      where: { id: params.userId },
+      select: { name: true },
+    });
+    const agentName = user?.name ?? 'Support';
+
+    const metadata: HumanReplyMetadata = {
+      source: 'human_reply',
+      agentUserId: params.userId,
+      agentName,
+    };
+
+    const messageId = generateId();
+    const createdAt = new Date();
+
+    await db.chatMessage.create({
+      data: {
+        id: messageId,
+        conversationId: conversation.id,
+        role: 'assistant',
+        content: params.content,
+        createdAt,
+        metadata: metadata as unknown as Record<string, string | number | boolean>,
+      },
+    });
+
+    // Set agentTakenOverAt on first reply; idempotent afterward. Keeping
+    // the first-writer timestamp stable so later reporting has a single
+    // "takeover started at" value. `Prisma.conversation.update` with
+    // `data.agentTakenOverAt` conditional: only set when null so we don't
+    // overwrite the initial timestamp with subsequent sends.
+    const agentTakenOverAt = conversation.agentTakenOverAt ?? createdAt;
+    if (!conversation.agentTakenOverAt) {
+      await db.conversation.update({
+        where: { id: conversation.id },
+        data: { agentTakenOverAt },
+      });
+      // Fan-out: let subscribers know the conversation is now human-driven.
+      streamBroker.publish(conversation.id, {
+        event: 'agent-takeover',
+        data: { agentTakenOverAt: agentTakenOverAt.toISOString(), agentName },
+      });
+    }
+
+    // Live fan-out of the reply itself. Carries `id:` for Last-Event-ID
+    // replay on widget reconnect.
+    streamBroker.publish(conversation.id, {
+      event: 'message',
+      id: messageId,
+      data: {
+        id: messageId,
+        role: 'assistant',
+        content: params.content,
+        metadata,
+        createdAt: createdAt.toISOString(),
+      },
+    });
+
+    return { messageId, agentTakenOverAt };
   }
 
   async getAnalyticsData(tenantId: string, days: number = 30) {
