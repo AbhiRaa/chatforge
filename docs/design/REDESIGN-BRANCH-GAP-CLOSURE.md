@@ -2159,12 +2159,12 @@ None expected. If H3's schema change triggers an unrelated data-migration issue 
 
 ## TODO-241 — Overview page audit: metric/range selectors, blank top-questions text, missing leads card
 
-**Status:** `[ ]` (in progress)
-**Effort:** ~2-3h — one tracker entry covering 5 Overview-page bugs on /
+**Status:** `[x]` Shipped 2026-04-24 on `dashboard-redesign-handoff`
+**Effort:** ~2h actual across 7 commits
 **Type:** Mixed — data-passthrough bug, two unwired selectors, a dropped card, and a dead click affordance
 **Priority:** High (dashboard home regressed multiple interactions + mis-wired data)
 **Discovered:** 2026-04-24 via first-page pass of the branch-wide audit
-**Depends on:** Session's TODO-233 and TODO-240 established the "redesign dropped X silently" pattern — this is the Overview's share of that debt
+**Shipped:** 2026-04-24
 
 ### Context
 
@@ -2197,30 +2197,60 @@ User adjudicated via AskUserQuestion:
 - **Item 3** — port main's card, adapt to redesign's `.chip`/`.cf-card` tokens. Use existing `GET /admin/leads?limit=5`. 3-col grid placement.
 - **Item 4** — onClick on each `<li>` → `navigate(/conversations?search=${encodeURIComponent(q.question)})`. Depends on Item 5 (otherwise search string is `undefined`).
 
-### Commit plan
+### Commits
 
-| # | Commit | Purpose |
+| # | Commit | Hash |
 |---|---|---|
-| 0 | `docs(tracker): log TODO-241 before fix` | _this commit_ |
-| 1 | `fix(server): rename popularQuestions payload from word to question` | Item 5 |
-| 2 | `feat(server): add getLeadsOverTime and getHandoffsOverTime for analytics chart` | Item 1 server half |
-| 3 | `feat(dashboard): wire DashboardPage chart metric selector and range selector` | Items 1 client half + 2 |
-| 4 | `feat(dashboard): restore Recent Leads card + wire Top Questions click` | Items 3 + 4 |
-| 5 | `test(dashboard): cover Overview metric switch, range switch, leads card, top-q click` | Coverage |
-| 6 | `docs(tracker): stamp TODO-241 complete with hashes` | Close out |
+| 0 | `docs(tracker): log TODO-241 before fix` | [`fbba7c7`](../../commit/fbba7c7) |
+| 1 | `fix(server): rename popularQuestions payload from word to question` | [`fcb3543`](../../commit/fcb3543) |
+| 2 | `feat(server): add getLeadsOverTime and getHandoffsOverTime for analytics chart` | [`c99f431`](../../commit/c99f431) |
+| 3 | `feat(dashboard): wire DashboardPage chart metric selector and range selector` | [`25adfab`](../../commit/25adfab) |
+| 4 | `feat(dashboard): restore Recent Leads card + wire Top Questions click` | [`828d750`](../../commit/828d750) |
+| 5 | `test(dashboard): cover Overview metric switch, range switch, leads card, top-q click` | [`18e6468`](../../commit/18e6468) |
+| 6 | `docs(tracker): stamp TODO-241 complete with hashes` | _this commit_ |
 
-### Hard constraints
+### What shipped
 
-- `pnpm typecheck && pnpm test && pnpm build` green after every commit.
-- No schema change (AnalyticsDaily.topQuestions already stores `{question, count}`).
-- No new dependencies.
-- Chip primitives: reuse `.chip`/`.chip-accent` from tokens.css (matches TODO-233 discipline).
-- Don't touch the 5 KPI cards or the attention list — they're correct.
-- Preserve the existing `.slice(0, 5)` cap on all three bottom cards so row heights align.
+**Server** (2 commits):
+
+- `analytics.service.ts:306` — `.map(([word, count]) => ({ word, count }))` → `.map(([question, count]) => ({ question, count }))`. One-line rename; fixed the blank-label bug where Top Questions rendered rows with counts but no text.
+- `analytics.service.ts` — new `getLeadsOverTime(tenantId, days)` and `getHandoffsOverTime(tenantId, days)` methods mirroring `getChatsOverTime`'s shape + zero-filled date range. Handoffs filter via Prisma's JSON-path operator (`metadata: { path: ['needsHuman'], equals: true }`).
+- `admin.service.ts:getAnalyticsData` now fans out all six calls in `Promise.all` and returns the extended payload.
+- 6 new analytics-service tests (3 per method) covering daily counts, zero-fill, and the metadata-path filter. Pass count 59 → 65.
+
+**Dashboard** (3 commits):
+
+- `AnalyticsData` interface extended with `leadsOverTime` / `handoffsOverTime`; added `ChartMetric` alias + `RANGE_TO_DAYS` / `RANGE_LABEL` / `METRIC_SERIES_KEY` / `METRIC_EMPTY_MESSAGE` helper maps.
+- Range selector (Today/7d/30d) now threads `days` into the `useQuery` params and includes `range` in the queryKey; chart sub-header reads "Today" / "Last 7 days" / "Last 30 days" instead of the old "Last 14 days" lie.
+- Chart metric selector (Chats/Leads/Handoffs) reads through `METRIC_SERIES_KEY` so the area chart swaps series on click; title + empty-state copy flip per metric.
+- New `RecentLeadsCard` subcomponent rendering `GET /admin/leads?limit=5` — name/email/phone fallback, `leadScoreChipClass`-coloured score chip (danger ≥80 / warn ≥60 / accent ≥40 / neutral else), productInterests chips capped at 2 with `+N` overflow matching TODO-233's pattern. Row click navigates to the conversation detail (or `/leads` as fallback).
+- `TopQuestions` each `<li>` is now a button-role element that navigates to `/conversations?search=<url-encoded-q>` on click/Enter/Space.
+- `ConversationsPage` seeds its `search` `useState` from `useSearchParams().get('search')` so the deep-link actually pre-fills the filter.
+- Bottom section reflowed from 2-col (conversations | top-q) into `grid grid-cols-1 lg:grid-cols-3 gap-4` (conversations | leads | top-q). Stacks under `lg`.
+- 9 new DashboardPage tests covering range switch, metric switch, Recent Leads render, Top Questions text + click navigation, empty states, handoff headline. Dashboard suite 50 → 59 tests.
+
+### Verification
+
+- `pnpm typecheck && pnpm test && pnpm build` green after every commit (pre-commit hook ran the full turbo suite on each)
+- 65 analytics-service tests + 59 admin-service tests + 59 dashboard tests, plus the existing core/widget suites, all green
+- **Visual smoke test pending** on the user's end:
+  - Top Questions rows now show question text alongside counts (no more blank rows)
+  - Chart metric selector swaps the area series and the sub-header ("Chats / Leads / Handoffs over time")
+  - Range selector (Today / 7d / 30d) changes the data-point count and the "Last N days" label
+  - Recent Leads card renders 5 rows between Recent conversations and Top questions on wide viewports; stacks vertically on narrow
+  - Click a Top Question row → navigates to /conversations with the question pre-filled in the search input
+
+### Surprises during implementation
+
+1. **ConversationsPage didn't read `?search=` from the URL**, so the Top Questions click would have navigated but dropped the query on the floor. Added `useSearchParams` seeding to keep the UX promise honest. Caught during Commit 4 implementation rather than in the audit — worth flagging because the audit focused on the Overview page and couldn't see the cross-page dependency until the wiring was in place.
+
+2. **Test pass initially failed on loading-skeleton timing**: `useQuery` with mocks resolves on a microtask, but `mockGet` is called synchronously inside the queryFn. Queries were reading the right params from the start, but the page still showed its `LoadingSkeleton` until state propagated. Fix: `findByRole` (async) for first UI query in each test; subsequent `getBy*` after that work because React-Query has already flushed.
+
+3. **`tsc --build` still stricter than `vitest`**: identical gap as TODO-233's fixup — unused `within` import passed `vitest run` but tripped `noUnusedLocals` on build. Removed before the commit landed; no fixup commit needed this time (caught during Commit 5 verification instead of post-commit).
 
 ### Follow-ups logged
 
-Help modal (HelpCircle in hero with KPI definitions) — not in scope this pass per user. If future pass wants to restore, data it displays is literal copy + no new endpoints, so it's a ~15 min job as a standalone TODO.
+Help modal (HelpCircle in hero with KPI definitions) — excluded from scope per user. Standalone ~15 min job if a future pass wants to restore.
 
 ---
 
