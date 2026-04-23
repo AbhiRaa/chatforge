@@ -842,6 +842,105 @@ export function getStyles(): string {
   flex-shrink: 0;
 }
 
+/* ===== Contact-form bubble (TODO-220) =====
+   Rendered inline inside an assistant bubble when a handoff site needs
+   structured lead info. Visual aligned with the existing message-bubble
+   + handoff-button palette so the form doesn't look grafted on. */
+.cf-contact-form-bubble {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.cf-contact-form-prompt {
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--cf-text-primary);
+}
+.cf-contact-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.cf-contact-form-row {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.cf-contact-form-label {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--cf-text-secondary);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.cf-contact-form-input {
+  padding: 7px 10px;
+  font-size: 13px;
+  font-family: inherit;
+  color: var(--cf-text-primary);
+  background: var(--cf-bg);
+  border: 1px solid var(--cf-border);
+  border-radius: 8px;
+  outline: none;
+  transition: border-color var(--cf-transition);
+}
+.cf-contact-form-input:focus {
+  border-color: var(--cf-primary);
+}
+.cf-contact-form-error {
+  font-size: 11.5px;
+  color: #b23a3a;
+  margin-top: 2px;
+}
+.cf-contact-form-global-error {
+  font-size: 12px;
+  color: #b23a3a;
+  margin-top: 6px;
+}
+.cf-contact-form-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 4px;
+}
+.cf-contact-form-submit {
+  align-self: flex-start;
+  padding: 6px 14px;
+  font-size: 12.5px;
+  font-weight: 500;
+  font-family: inherit;
+  color: #fff;
+  background: var(--cf-primary);
+  border: none;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background var(--cf-transition);
+}
+.cf-contact-form-submit:hover:not(:disabled) {
+  background: var(--cf-primary-hover);
+}
+.cf-contact-form-submit:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+.cf-contact-form-submitted {
+  font-size: 12.5px;
+  color: #1b7f4a;
+  background: #e7f5ec;
+  border: 1px solid #1b7f4a;
+  border-radius: 8px;
+  padding: 8px 12px;
+}
+:host(.cf-dark) .cf-contact-form-submitted {
+  color: #6bd598;
+  background: rgba(27, 127, 74, 0.18);
+  border-color: #6bd598;
+}
+:host(.cf-dark) .cf-contact-form-error,
+:host(.cf-dark) .cf-contact-form-global-error {
+  color: #ff8a8a;
+}
+
 /* ===== Powered by footer (opt-in only) ===== */
 .cf-powered-by {
   padding: 6px 12px;

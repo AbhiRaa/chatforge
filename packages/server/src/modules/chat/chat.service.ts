@@ -1467,6 +1467,10 @@ export class ChatService {
         role: true,
         content: true,
         createdAt: true,
+        // Metadata exposed so the widget can replay structured rows
+        // (contact-form prompts, receipts, human_reply bubbles) on
+        // reconnect without a separate round-trip per row.
+        metadata: true,
       },
     });
 

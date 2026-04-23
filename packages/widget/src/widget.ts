@@ -6,6 +6,9 @@ import type {
   SSEChunk,
   CustomerData,
   FeedbackRating,
+  ContactFormValues,
+  ContactFormPayload,
+  ContactFormPromptMetadata,
 } from './types';
 import { ApiClient } from './api/client';
 import {
@@ -137,6 +140,7 @@ export class ChatWidget {
       (msg) => this.sendMessage(msg),
       () => this.close(),
       (messageId, rating) => this.submitFeedback(messageId, rating),
+      (messageId, values) => this.submitContactForm(messageId, values),
     );
     this.shadow.appendChild(this.chatWindow.element);
 
@@ -238,8 +242,30 @@ export class ChatWidget {
         this.state.conversationId = history.conversationId;
         storage.set('conversation_id', history.conversationId);
 
-        // Render recovered messages
+        // Render recovered messages. Contact-form prompt/receipt rows get
+        // routed through `addContactForm` so the pending-state inputs (or
+        // the submitted-state confirmation) render from the stored metadata
+        // — otherwise an empty `role: user` receipt row would show as a
+        // blank visitor bubble.
         for (const msg of history.messages) {
+          const meta = (msg.metadata ?? {}) as { type?: string };
+
+          if (meta.type === 'contact-form') {
+            const payload: ContactFormPayload = {
+              messageId: msg.id,
+              content: msg.content,
+              metadata: msg.metadata as unknown as ContactFormPromptMetadata,
+            };
+            this.chatWindow?.showContactForm(payload);
+            continue;
+          }
+
+          if (meta.type === 'contact-form-response') {
+            // Receipt row — the paired prompt row carries the submitted-state
+            // confirmation, so the receipt itself doesn't need a bubble.
+            continue;
+          }
+
           const chatMsg: ChatMessage = {
             id: msg.id,
             role: msg.role as 'user' | 'assistant',
@@ -300,6 +326,16 @@ export class ChatWidget {
             this.chatWindow?.updateStreamingMessage(fullContent);
           }
 
+          if (chunk.contactForm) {
+            // Structured form bubble emitted by a handoff site. Render it
+            // as a separate bubble; the bot's main answer (if any) stays in
+            // its own bubble above. Hiding the typing indicator here covers
+            // the Sites 3/4/top-level case where no tokens preceded the
+            // form chunk.
+            this.chatWindow?.hideTyping();
+            this.chatWindow?.showContactForm(chunk.contactForm);
+          }
+
           if (chunk.done && chunk.conversationId) {
             this.state.conversationId = chunk.conversationId;
             if (this.config.persistSession !== false) {
@@ -311,7 +347,9 @@ export class ChatWidget {
             // Render the tenant's configured WhatsApp button after the
             // final bot token. Server sets `needsHandoff: true` on the
             // done event when the chat's canned handoff branch fires.
-            if (chunk.needsHandoff) {
+            // Suppressed when the done event accompanies a contact-form
+            // payload — the form is the handoff UI this turn.
+            if (chunk.needsHandoff && !chunk.contactForm) {
               const handoff = this.tenantConfig?.handoff;
               if (handoff?.enabled && handoff.whatsappNumber) {
                 this.chatWindow?.showHandoffButton(handoff);
@@ -362,6 +400,15 @@ export class ChatWidget {
     this.api.submitFeedback(messageId, rating).catch(() => {
       // silent
     });
+  }
+
+  /**
+   * Submits a contact-form response. Pipes the result through to the form UI
+   * so per-field server errors can render inline; the form module handles
+   * the visual state transition (loading → submitted / error).
+   */
+  private submitContactForm(messageId: string, values: ContactFormValues) {
+    return this.api.submitFormResponse(messageId, this.state.visitorId, values);
   }
 
   private applyTheme(theme: TenantWidgetConfig['theme']): void {

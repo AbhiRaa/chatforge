@@ -4,6 +4,10 @@ import type {
   HistoryResponse,
   CustomerData,
   FeedbackRating,
+  ContactFormValues,
+  ContactFormSubmitResult,
+  ContactFormSubmitError,
+  ContactFormField,
 } from '../types';
 import { readSSEStream } from './sse-parser';
 
@@ -94,6 +98,53 @@ export class ApiClient {
     } catch {
       // swallow — visit tracking never breaks the widget
     }
+  }
+
+  /**
+   * Submits a contact-form response to the server. Returns a discriminated
+   * result so the caller can branch on `ok` without throwing on validation
+   * failures — network/500s still throw so the widget can surface a generic
+   * error. Field-level 400 errors round-trip via `fieldErrors` for inline
+   * rendering.
+   */
+  async submitFormResponse(
+    messageId: string,
+    visitorId: string,
+    values: ContactFormValues,
+  ): Promise<ContactFormSubmitResult | ContactFormSubmitError> {
+    const res = await fetch(
+      `${this.baseUrl}/api/chat/messages/${encodeURIComponent(messageId)}/form-response`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-api-key': this.apiKey,
+        },
+        body: JSON.stringify({ visitorId, values }),
+      },
+    );
+
+    if (res.ok) {
+      const body = (await res.json()) as { messageId?: string; alreadySubmitted?: boolean };
+      const result: ContactFormSubmitResult = { ok: true };
+      if (body.messageId) result.messageId = body.messageId;
+      if (body.alreadySubmitted) result.alreadySubmitted = body.alreadySubmitted;
+      return result;
+    }
+
+    if (res.status === 400) {
+      const body = (await res.json().catch(() => ({}))) as {
+        fieldErrors?: Partial<Record<ContactFormField, string>>;
+        error?: string;
+      };
+      return {
+        ok: false,
+        fieldErrors: body.fieldErrors,
+        message: body.error,
+      };
+    }
+
+    throw new Error(`Form submission failed: ${res.status}`);
   }
 
   /**

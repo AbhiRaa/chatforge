@@ -1,6 +1,12 @@
-import type { ChatMessage, HandoffConfig, TenantWidgetConfig } from '../types';
+import type {
+  ChatMessage,
+  ContactFormPayload,
+  HandoffConfig,
+  TenantWidgetConfig,
+} from '../types';
 import { createHeader } from './header';
 import { createMessageList, type SubmitFeedbackFn } from './message-list';
+import type { ContactFormSubmitFn } from './contact-form';
 import { createInputArea } from './input-area';
 import { createQuickActions } from './quick-actions';
 
@@ -9,6 +15,7 @@ export function createChatWindow(
   onSend: (message: string) => void,
   onClose: () => void,
   onFeedback?: SubmitFeedbackFn,
+  onSubmitContactForm?: ContactFormSubmitFn,
 ): {
   element: HTMLElement;
   show: () => void;
@@ -26,6 +33,7 @@ export function createChatWindow(
   hideError: () => void;
   focusInput: () => void;
   showHandoffButton: (handoff: HandoffConfig) => void;
+  showContactForm: (payload: ContactFormPayload) => void;
   updateConfig: (cfg: TenantWidgetConfig) => void;
 } {
   const container = document.createElement('div');
@@ -36,7 +44,7 @@ export function createChatWindow(
   const botLabel = tenantConfig.botName ?? tenantConfig.tenantName;
   const headerLabel = tenantConfig.headerTitle ?? botLabel;
   let header = createHeader(headerLabel, tenantConfig.avatar, onClose);
-  const messageList = createMessageList(onFeedback);
+  const messageList = createMessageList(onFeedback, onSubmitContactForm);
   const inputArea = createInputArea(onSend);
 
   container.appendChild(header);
@@ -96,6 +104,7 @@ export function createChatWindow(
     hideError: messageList.hideError,
     focusInput: inputArea.focus,
     showHandoffButton: messageList.addHandoffButton,
+    showContactForm: messageList.addContactForm,
     updateConfig(cfg: TenantWidgetConfig) {
       container.setAttribute('aria-label', `Chat with ${cfg.tenantName}`);
 

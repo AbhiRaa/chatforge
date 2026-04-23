@@ -1,7 +1,13 @@
-import type { ChatMessage, FeedbackRating, HandoffConfig } from '../types';
+import type {
+  ChatMessage,
+  ContactFormPayload,
+  FeedbackRating,
+  HandoffConfig,
+} from '../types';
 import { renderMarkdown } from '../lib/markdown';
 import { createProductCardGrid } from './product-card';
 import { createTypingIndicator } from './typing-indicator';
+import { createContactForm, type ContactFormSubmitFn } from './contact-form';
 
 export type SubmitFeedbackFn = (
   messageId: string,
@@ -26,7 +32,10 @@ function buildWaUrl(number: string, initialText?: string): string {
   return base;
 }
 
-export function createMessageList(onFeedback?: SubmitFeedbackFn): {
+export function createMessageList(
+  onFeedback?: SubmitFeedbackFn,
+  onSubmitContactForm?: ContactFormSubmitFn,
+): {
   element: HTMLElement;
   addMessage: (msg: ChatMessage) => void;
   updateStreamingMessage: (content: string) => void;
@@ -40,6 +49,7 @@ export function createMessageList(onFeedback?: SubmitFeedbackFn): {
   hideError: () => void;
   scrollToBottom: () => void;
   addHandoffButton: (handoff: HandoffConfig) => void;
+  addContactForm: (payload: ContactFormPayload) => void;
 } {
   const container = document.createElement('div');
   container.className = 'cf-messages';
@@ -203,6 +213,24 @@ export function createMessageList(onFeedback?: SubmitFeedbackFn): {
     scrollToBottom();
   }
 
+  function addContactForm(payload: ContactFormPayload) {
+    if (!onSubmitContactForm) return;
+    // Dedupe: if a form bubble already exists for this messageId (e.g. the
+    // same prompt was received via history replay and then the persistent
+    // SSE in a future commit), replace the existing element in place so we
+    // don't stack duplicates.
+    const existing = container.querySelector<HTMLElement>(
+      `.cf-contact-form-wrapper[data-message-id="${payload.messageId}"]`,
+    );
+    const el = createContactForm(payload, onSubmitContactForm);
+    if (existing) {
+      container.replaceChild(el, existing);
+    } else {
+      container.insertBefore(el, typing.element);
+    }
+    scrollToBottom();
+  }
+
   return {
     element: container,
     addMessage,
@@ -217,6 +245,7 @@ export function createMessageList(onFeedback?: SubmitFeedbackFn): {
     hideError,
     scrollToBottom,
     addHandoffButton,
+    addContactForm,
   };
 }
 
