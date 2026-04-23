@@ -66,7 +66,11 @@ export function ConversationsPage() {
   const [search, setSearch] = useState(() => searchParams.get('search') ?? '');
   const [page, setPage] = useState(1);
   const [exportOpen, setExportOpen] = useState(false);
+  // Bulk-selection state. Persists across pages by id; select-all only
+  // affects current-page rows — matches typical admin-UI UX.
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const searchRef = useRef<HTMLInputElement>(null);
+  const selectAllRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
@@ -105,6 +109,42 @@ export function ConversationsPage() {
   const pageEnd = (page - 1) * 20 + (data?.conversations.length ?? 0);
 
   const subtitle = `${formatNumber(counts.total)} total · ${formatNumber(counts.active)} active · ${formatNumber(counts.handoff)} need a human`;
+
+  // Tri-state select-all for the current page: unchecked / indeterminate / checked.
+  const currentPageIds = data?.conversations.map((c) => c.id) ?? [];
+  const pageSelectedCount = currentPageIds.filter((id) => selectedIds.has(id)).length;
+  const allPageSelected = currentPageIds.length > 0 && pageSelectedCount === currentPageIds.length;
+  const somePageSelected = pageSelectedCount > 0 && !allPageSelected;
+
+  // `indeterminate` is only settable via DOM, not via a React prop.
+  useEffect(() => {
+    if (selectAllRef.current) {
+      selectAllRef.current.indeterminate = somePageSelected;
+    }
+  }, [somePageSelected]);
+
+  const toggleOne = (id: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const toggleAllCurrentPage = () => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (allPageSelected) {
+        for (const id of currentPageIds) next.delete(id);
+      } else {
+        for (const id of currentPageIds) next.add(id);
+      }
+      return next;
+    });
+  };
+
+  const clearSelection = () => setSelectedIds(new Set());
 
   return (
     <div className="cf-page">
@@ -172,12 +212,42 @@ export function ConversationsPage() {
           </div>
         )}
 
+        {selectedIds.size > 0 && (
+          <div className="mb-4 flex items-center gap-3 px-4 h-10 rounded-md border border-line bg-bg-elev">
+            <span className="text-[13px] text-fg">
+              <span className="mono tnum">{selectedIds.size}</span> selected
+            </span>
+            <div className="flex-1" />
+            <button
+              type="button"
+              className="btn btn-ghost text-[12px]"
+              onClick={clearSelection}
+            >
+              Clear
+            </button>
+            <button
+              type="button"
+              className="btn btn-primary text-[12px]"
+              onClick={() => setExportOpen(true)}
+            >
+              <Download size={14} /> Export selected
+            </button>
+          </div>
+        )}
+
         <div className="cf-card overflow-hidden">
           <table className="w-full text-[13px]">
             <thead className="bg-bg-sunken">
               <tr className="text-[10.5px] mono uppercase tracking-wider text-fg-subtle">
                 <th className="text-left font-normal px-5 py-2.5 w-8">
-                  <input type="checkbox" aria-label="Select all" />
+                  <input
+                    ref={selectAllRef}
+                    type="checkbox"
+                    aria-label="Select all conversations on this page"
+                    checked={allPageSelected}
+                    onChange={toggleAllCurrentPage}
+                    disabled={currentPageIds.length === 0}
+                  />
                 </th>
                 <th className="text-left font-normal py-2.5">Visitor</th>
                 <th className="text-left font-normal py-2.5">Last message</th>
@@ -211,7 +281,12 @@ export function ConversationsPage() {
                       className="hover:bg-bg-sunken cursor-pointer"
                     >
                       <td className="px-5 py-3" onClick={(e) => e.stopPropagation()}>
-                        <input type="checkbox" aria-label={`Select ${shortId}`} />
+                        <input
+                          type="checkbox"
+                          aria-label={`Select conversation ${shortId}`}
+                          checked={selectedIds.has(c.id)}
+                          onChange={() => toggleOne(c.id)}
+                        />
                       </td>
                       <td className="py-3">
                         <div className="flex items-center gap-2">
