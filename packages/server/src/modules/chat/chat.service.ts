@@ -7,7 +7,7 @@ import {
 
 import { getDatabase } from '../../config/database.js';
 import { parseEnv } from '../../config/env.js';
-import { AppError, FormAlreadyShownError } from '../../lib/errors.js';
+import { AppError, FormAlreadyShownError, FormEmitError } from '../../lib/errors.js';
 import { createLLMProvider, type LLMProvider, type LLMMessage, type LLMUsage } from '../../lib/index.js';
 import { KnowledgeService, type BuildContextResult } from '../knowledge/knowledge.service.js';
 import {
@@ -205,17 +205,18 @@ async function emitContactFormPrompt(
       // Race lost. Winner's path will deliver the form; we stay silent.
       return null;
     }
-    // Non-race transaction failure. Return null so callers fall back to
-    // the prior (silent + log) behavior. Commit 6 (M2) upgrades this to
-    // throw `FormEmitError` alongside per-caller try/catch at Sites 1/3/4
-    // that fall through to the plain-text handoff message — landing the
-    // throw here before the catches exist would regress a DB hiccup from
-    // "silent phantom" to "unhandled 500".
+    // Non-race transaction failure (DB hiccup, constraint violation,
+    // connection drop). Callers at handoff Sites 1/3/4 wrap this call
+    // in try/catch (TODO-232 M2 Commit 6) and fall through to the
+    // existing plain-text handoff message so the visitor still sees a
+    // response. The typed throw lets callers discriminate cleanly —
+    // they must NOT conflate this with `FormAlreadyShownError` above,
+    // which is a benign race-loss.
     logger.warn(
       { err, conversationId },
-      'emitContactFormPrompt transaction failed; returning null (Commit 6 will add typed-error fallback)',
+      'emitContactFormPrompt transaction failed; caller must fall back to plain-text handoff',
     );
-    return null;
+    throw new FormEmitError('Contact form emit failed', { cause: err });
   }
 
   return {
@@ -1193,11 +1194,30 @@ export class ChatService {
       carryForwardMeta['needsHuman'] === true &&
       !formShownColumn
     ) {
-      const emitted = await emitContactFormPrompt(
-        tenantId,
-        conversation.id,
-        input.visitorId,
-      );
+      // TODO-232 M2: emitContactFormPrompt throws FormEmitError on non-race
+      // DB failures. At the carry-forward guard, a failure just means we
+      // fall through to normal LLM flow for this turn — the `needsHuman`
+      // flag stays set, and the next turn retries the emission. No
+      // plain-text fallback here: a DB hiccup shouldn't convert a regular
+      // LLM reply into a handoff message.
+      let emitted: ContactFormStreamPayload | null;
+      try {
+        emitted = await emitContactFormPrompt(
+          tenantId,
+          conversation.id,
+          input.visitorId,
+        );
+      } catch (err) {
+        if (err instanceof FormEmitError) {
+          logger.warn(
+            { err, tenantId, conversationId: conversation.id },
+            'carry-forward guard: form emit failed; falling through to normal LLM flow',
+          );
+          emitted = null;
+        } else {
+          throw err;
+        }
+      }
       if (emitted) {
         async function* formOnlyStream(): AsyncIterable<string> {
           // Intentionally yields nothing. The widget/dashboard render the
@@ -1522,13 +1542,31 @@ export class ChatService {
       // additional text; widget renders the form from the `contactForm` SSE
       // chunk the controller emits post-stream.
       if (isUncertain && currentFailedAttempts >= 1 && resolvedHandoff) {
-        const emitted = await emitContactFormPrompt(tenantId, conversationId, visitorId);
+        // TODO-232 M2: emit may throw FormEmitError on a non-race DB
+        // failure; fall through to the plain-text handoff branch so the
+        // visitor still sees a handoff response. `FormAlreadyShownError`
+        // is converted to null inside emit, so we never see it here.
+        let emitted: ContactFormStreamPayload | null;
+        try {
+          emitted = await emitContactFormPrompt(tenantId, conversationId, visitorId);
+        } catch (err) {
+          if (err instanceof FormEmitError) {
+            logger.warn(
+              { err, tenantId, conversationId },
+              'uncertainty handoff: form emit failed; falling back to plain-text handoff',
+            );
+            emitted = null;
+          } else {
+            throw err;
+          }
+        }
         if (emitted) {
           result.contactForm = emitted;
           result.needsHandoff = true;
         } else {
-          // Lead is complete — fall back to the plain-text handoff message
-          // with the tenant's WhatsApp button (existing behavior).
+          // Either the lead is complete OR emit failed — either way, fall
+          // back to the plain-text handoff message with the tenant's
+          // WhatsApp button.
           const handoffMsg = `\n\n${resolvedHandoff.message}`;
           yield handoffMsg;
 
@@ -2088,7 +2126,23 @@ export class ChatService {
 
     if (schedule.outOfHoursBehavior === 'offer_handoff') {
       // Prefer the contact-form path when the lead is incomplete.
-      const emitted = await emitContactFormPrompt(tenantId, conversationId, visitorId);
+      // TODO-232 M2: emit may throw FormEmitError on a DB failure; fall
+      // through to the existing plain-text handoff branch below so the
+      // visitor still sees a response rather than an unhandled 500.
+      let emitted: ContactFormStreamPayload | null;
+      try {
+        emitted = await emitContactFormPrompt(tenantId, conversationId, visitorId);
+      } catch (err) {
+        if (err instanceof FormEmitError) {
+          logger.warn(
+            { err, tenantId, conversationId },
+            'offer_handoff: form emit failed; falling back to plain-text handoff',
+          );
+          emitted = null;
+        } else {
+          throw err;
+        }
+      }
       if (emitted) {
         // Also mark the conversation as outOfHours — fresh-read merge inside
         // emitContactFormPrompt already set needsHuman + formShown, so merge
@@ -2212,9 +2266,25 @@ export class ChatService {
     // Prefer the contact-form path when the lead is incomplete — captures
     // structured contact details before the human agent picks up the thread.
     // Falls back to the plain-text handoff message when email+phone are both
-    // already on file (tracker decision 2).
+    // already on file (tracker decision 2), when the form has already been
+    // shown in this conversation (TODO-232 H3 atomic claim returns null for
+    // losers), or when emit throws FormEmitError (TODO-232 M2 — DB failure;
+    // caller falls through to the existing plain-text path below).
     if (tenantId) {
-      const emitted = await emitContactFormPrompt(tenantId, conversationId, visitorId);
+      let emitted: ContactFormStreamPayload | null;
+      try {
+        emitted = await emitContactFormPrompt(tenantId, conversationId, visitorId);
+      } catch (err) {
+        if (err instanceof FormEmitError) {
+          logger.warn(
+            { err, tenantId, conversationId },
+            'explicit handoff: form emit failed; falling back to plain-text handoff',
+          );
+          emitted = null;
+        } else {
+          throw err;
+        }
+      }
       if (emitted) {
         async function* formOnlyStream(): AsyncIterable<string> {
           // Widget renders form from the `contactForm` SSE chunk, not tokens.
