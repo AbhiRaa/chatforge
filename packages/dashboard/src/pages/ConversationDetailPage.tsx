@@ -13,6 +13,7 @@ import {
 import { formatDuration } from '../lib/format.js';
 import { useAuth } from '../hooks/use-auth.js';
 import { canWrite } from '../lib/role-helpers.js';
+import { TagPill } from '../lib/lead-tags.js';
 
 export type ContactFormField = 'firstName' | 'lastName' | 'email' | 'phone';
 
@@ -72,6 +73,7 @@ interface LeadSummary {
   score: number;
   priority: string;
   type: string;
+  tags: string[];
   productInterests: string[];
   reviewed: boolean;
   createdAt: string;
@@ -656,10 +658,22 @@ function EnrichmentCard({
         <Dd>
           {lead && lead.productInterests.length > 0 ? (
             <div className="flex flex-wrap gap-1">
-              {lead.productInterests.slice(0, 4).map((p) => (
-                <span key={p} className="text-[10.5px] mono px-1.5 py-0.5 rounded bg-bg-sunken">
+              {lead.productInterests.map((p) => (
+                <span key={p} className="chip chip-accent" title={p}>
                   {p}
                 </span>
+              ))}
+            </div>
+          ) : (
+            <span className="text-fg-subtle">—</span>
+          )}
+        </Dd>
+        <Dt label="Signals" />
+        <Dd>
+          {lead && lead.tags.length > 0 ? (
+            <div className="flex flex-wrap gap-1">
+              {lead.tags.map((tag) => (
+                <TagPill key={tag} tag={tag} size="xs" />
               ))}
             </div>
           ) : (

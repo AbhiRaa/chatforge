@@ -308,6 +308,7 @@ describe('AdminService', () => {
             score: 72,
             priority: 'high',
             type: 'contact',
+            tags: ['bulk_inquiry', 'exit_intent'],
             productInterests: ['stethoscope'],
             reviewed: false,
             createdAt: new Date(),
@@ -325,6 +326,8 @@ describe('AdminService', () => {
       expect(result.lead).not.toBeNull();
       expect(result.lead!.id).toBe('lead-42');
       expect(result.lead!.score).toBe(72);
+      expect(result.lead!.tags).toEqual(['bulk_inquiry', 'exit_intent']);
+      expect(result.lead!.productInterests).toEqual(['stethoscope']);
     });
 
     it('returns null lead and 0 uncertainCount when none', async () => {

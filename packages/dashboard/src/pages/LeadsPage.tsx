@@ -5,6 +5,7 @@ import { Download, ExternalLink, RefreshCw, Search } from 'lucide-react';
 import { api } from '../api/client.js';
 import { ErrorBanner } from '../components/ErrorBanner.js';
 import { exportToCsv } from '../lib/export.js';
+import { TagPill } from '../lib/lead-tags.js';
 import {
   LoadingSkeleton,
   ProgressBar,
@@ -317,7 +318,7 @@ export function LeadsPage() {
                   <input type="checkbox" aria-label="Select all" />
                 </th>
                 <th className="text-left font-normal py-2.5">Lead</th>
-                <th className="text-left font-normal py-2.5">Interest</th>
+                <th className="text-left font-normal py-2.5">Interests</th>
                 <th className="text-left font-normal py-2.5">Type</th>
                 <th className="text-left font-normal py-2.5">Priority</th>
                 <th className="text-left font-normal py-2.5 w-[120px]">Score</th>
@@ -340,13 +341,16 @@ export function LeadsPage() {
                 </tr>
               ) : (
                 data.leads.map((lead) => {
-                  const interest =
-                    lead.productInterests.length > 0
-                      ? lead.productInterests.slice(0, 2).join(', ') +
-                        (lead.productInterests.length > 2
-                          ? ` +${lead.productInterests.length - 2}`
-                          : '')
-                      : lead.interestedProduct || '—';
+                  const interestChips = lead.productInterests.length > 0
+                    ? lead.productInterests
+                    : lead.interestedProduct
+                      ? [lead.interestedProduct]
+                      : [];
+                  const visibleInterests = interestChips.slice(0, 3);
+                  const hiddenInterestCount = interestChips.length - visibleInterests.length;
+                  const visibleTags = lead.tags.slice(0, 3);
+                  const hiddenTagCount = lead.tags.length - visibleTags.length;
+                  const hasAnyChip = visibleInterests.length > 0 || visibleTags.length > 0;
                   const score = lead.score ?? 0;
                   const canRetry =
                     canWrite(user?.role) &&
@@ -380,8 +384,41 @@ export function LeadsPage() {
                           </div>
                         </div>
                       </td>
-                      <td className="py-3 pr-4 truncate max-w-[200px] text-fg-muted text-[12.5px]">
-                        {interest}
+                      <td className="py-3 pr-4 align-top max-w-[260px]">
+                        {hasAnyChip ? (
+                          <div className="flex flex-wrap gap-1">
+                            {visibleInterests.map((p) => (
+                              <span
+                                key={`interest-${p}`}
+                                className="chip chip-accent"
+                                title={p}
+                              >
+                                {p}
+                              </span>
+                            ))}
+                            {hiddenInterestCount > 0 && (
+                              <span
+                                className="chip"
+                                title={interestChips.slice(visibleInterests.length).join(', ')}
+                              >
+                                +{hiddenInterestCount}
+                              </span>
+                            )}
+                            {visibleTags.map((tag) => (
+                              <TagPill key={`tag-${tag}`} tag={tag} size="xs" />
+                            ))}
+                            {hiddenTagCount > 0 && (
+                              <span
+                                className="chip"
+                                title={lead.tags.slice(visibleTags.length).join(', ')}
+                              >
+                                +{hiddenTagCount}
+                              </span>
+                            )}
+                          </div>
+                        ) : (
+                          <span className="text-fg-subtle text-[12.5px]">—</span>
+                        )}
                       </td>
                       <td className="py-3">
                         <span className={typeChipClass(lead.type)}>{lead.type}</span>

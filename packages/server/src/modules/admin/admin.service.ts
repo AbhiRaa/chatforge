@@ -60,6 +60,7 @@ export interface ConversationDetailLead {
   score: number;
   priority: string;
   type: string;
+  tags: string[];
   productInterests: string[];
   reviewed: boolean;
   createdAt: Date;
@@ -264,6 +265,7 @@ export class AdminService {
           score: leadRow.score,
           priority: leadRow.priority,
           type: leadRow.type,
+          tags: leadRow.tags,
           productInterests: leadRow.productInterests,
           reviewed: leadRow.reviewed,
           createdAt: leadRow.createdAt,
