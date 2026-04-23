@@ -214,7 +214,8 @@ export function ExportConversationsModal({
 
         {isLarge && (
           <Callout kind="accent">
-            Exports run in the background. You'll get an email when it's ready.
+            Large exports may take a few seconds to prepare. The download will
+            start automatically when it's ready.
           </Callout>
         )}
       </ModalBody>

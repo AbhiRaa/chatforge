@@ -4,8 +4,11 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Download, Search, SlidersHorizontal } from 'lucide-react';
 import { api } from '../api/client.js';
 import { ErrorBanner } from '../components/ErrorBanner.js';
-import { LoadingSkeleton, Popover, SectionHeader } from '../components/ui/index.js';
-import { ExportConversationsModal } from '../components/modals/ExportConversationsModal.js';
+import { LoadingSkeleton, Popover, SectionHeader, useToast } from '../components/ui/index.js';
+import {
+  ExportConversationsModal,
+  type ExportConversationsPayload,
+} from '../components/modals/ExportConversationsModal.js';
 import { formatDuration, formatNumber } from '../lib/format.js';
 
 interface ConversationListItem {
@@ -84,6 +87,8 @@ export function ConversationsPage() {
   const [search, setSearch] = useState(() => searchParams.get('search') ?? '');
   const [page, setPage] = useState(1);
   const [exportOpen, setExportOpen] = useState(false);
+  const [exportLoading, setExportLoading] = useState(false);
+  const { toast } = useToast();
   // Popover filter state — source of truth for the query. Tabs and the
   // Filter popover both write here; tabs act as presets that set both
   // values at once, the popover refines within a tab.
@@ -143,6 +148,66 @@ export function ConversationsPage() {
 
   const activeFilterCount =
     (statusFilter !== 'all' ? 1 : 0) + (flagFilter !== 'any' ? 1 : 0);
+
+  const handleExport = async (payload: ExportConversationsPayload) => {
+    setExportLoading(true);
+    try {
+      // Assemble the server payload: modal's choices + current filter state +
+      // selection. Selection takes precedence on the server side (ids override
+      // filters + range).
+      const hasSelection = selectedIds.size > 0;
+      const body = {
+        format: payload.format,
+        range: payload.range,
+        ...(payload.customFrom ? { customFrom: payload.customFrom } : {}),
+        ...(payload.customTo ? { customTo: payload.customTo } : {}),
+        include: payload.include,
+        ...(hasSelection
+          ? { ids: Array.from(selectedIds) }
+          : {
+              filters: {
+                ...(search.trim() ? { search: search.trim() } : {}),
+                ...(statusFilter !== 'all' ? { status: statusFilter } : {}),
+                ...(flagFilter === 'handoff' ? { handoff: true } : {}),
+                ...(flagFilter === 'hasLead' ? { hasLead: true } : {}),
+              },
+            }),
+      };
+
+      const response = await api.post('/admin/conversations/export', body, {
+        responseType: 'blob',
+      });
+
+      // Pull filename from Content-Disposition header when present; otherwise
+      // synthesize one from format.
+      const contentDisposition = response.headers['content-disposition'] as string | undefined;
+      const match = contentDisposition?.match(/filename="([^"]+)"/);
+      const filename =
+        match?.[1] ?? `conversations-${new Date().toISOString().split('T')[0]}.${payload.format}`;
+
+      const url = URL.createObjectURL(response.data as Blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+
+      const rowCount = response.headers['x-row-count'];
+      toast.success(
+        `Exported ${rowCount ?? '?'} conversation${rowCount === '1' ? '' : 's'} as ${payload.format.toUpperCase()}.`,
+      );
+      setExportOpen(false);
+    } catch (err) {
+      const message =
+        (err as { response?: { data?: { message?: string } } })?.response?.data?.message ??
+        'Export failed. Please try again.';
+      toast.error(message);
+    } finally {
+      setExportLoading(false);
+    }
+  };
 
   const counts = data?.counts ?? { total: 0, active: 0, ended: 0, handoff: 0, withLead: 0 };
   const totalPages = Math.max(1, Math.ceil((data?.total ?? 0) / 20));
@@ -472,11 +537,9 @@ export function ConversationsPage() {
       <ExportConversationsModal
         open={exportOpen}
         onClose={() => setExportOpen(false)}
-        estimatedCount={data?.total ?? 0}
-        featurePreview
-        onSubmit={() => {
-          setExportOpen(false);
-        }}
+        estimatedCount={selectedIds.size > 0 ? selectedIds.size : data?.total ?? 0}
+        loading={exportLoading}
+        onSubmit={handleExport}
       />
     </div>
   );
