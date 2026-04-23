@@ -37,6 +37,7 @@ model Tenant {
   products       Product[]
   botSchedule    BotSchedule?
   memberInvites  MemberInvite[]
+  messageFeedback MessageFeedback[]
 
   @@index([deletedAt])
   @@map("tenants")
@@ -158,10 +159,26 @@ model ChatMessage {
   createdAt      DateTime    @default(now()) @map("created_at")
 
   conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  feedback     MessageFeedback?
 
   @@index([conversationId])
   @@index([conversationId, role, createdAt])
   @@map("chat_messages")
+}
+
+model MessageFeedback {
+  id        String   @id @default(uuid())
+  tenantId  String   @map("tenant_id")
+  messageId String   @unique @map("message_id")
+  rating    Int      // -1 (down) or +1 (up)
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  tenant  Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  message ChatMessage @relation(fields: [messageId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, createdAt])
+  @@map("message_feedback")
 }
 
 enum MessageRole {

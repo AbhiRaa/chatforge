@@ -102,6 +102,14 @@ interface SendMessageResult {
 
 export interface SendMessageStreamResult {
   conversationId: string;
+  /**
+   * Id of the assistant ChatMessage row that will be (or has been) written
+   * for this response. The controller forwards it on the SSE `done` chunk so
+   * the widget can tag the rendered bubble and POST feedback against it.
+   * Predetermined before streaming begins so the client can reference it
+   * even before the message row is persisted.
+   */
+  assistantMessageId: string;
   stream: AsyncIterable<string>;
   products?: ProductSearchResult[];
   needsHandoff?: boolean;
@@ -949,9 +957,10 @@ export class ChatService {
           ? result.formattedResponse
           : `I couldn't find order #${orderId}. Please double-check the order number and try again, or contact support${tenantConfig.contactInfo ? ` at ${tenantConfig.contactInfo}` : ''}.`;
 
+        const orderAssistantMessageId = generateId();
         await db.chatMessage.create({
           data: {
-            id: generateId(),
+            id: orderAssistantMessageId,
             conversationId: conversation.id,
             role: 'assistant',
             content,
@@ -963,7 +972,11 @@ export class ChatService {
           yield content;
         }
 
-        return { conversationId: conversation.id, stream: singleResponse() };
+        return {
+          conversationId: conversation.id,
+          assistantMessageId: orderAssistantMessageId,
+          stream: singleResponse(),
+        };
       }
     }
 
@@ -1088,6 +1101,10 @@ export class ChatService {
     const visitorId = input.visitorId;
     const customerData = input.customerData;
     const webhookUrl = tenantConfig.webhookUrl;
+    // Pre-allocate the assistant message id so the SSE done chunk can carry
+    // it to the widget for per-message feedback, even though the row itself
+    // is persisted only after the stream completes.
+    const assistantMessageId = generateId();
     // Capture `this` so the free-function tokenGenerator can dispatch
     // background work onto the ChatService instance.
     const self = this;
@@ -1124,7 +1141,7 @@ export class ChatService {
       try {
         await db.chatMessage.create({
           data: {
-            id: generateId(),
+            id: assistantMessageId,
             conversationId,
             role: 'assistant',
             content: fullContent,
@@ -1214,6 +1231,7 @@ export class ChatService {
 
     const result: SendMessageStreamResult = {
       conversationId: conversation.id,
+      assistantMessageId,
       stream: tokenGenerator(),
     };
 
@@ -1718,9 +1736,10 @@ export class ChatService {
         // Persist the canned message; the widget will render the WhatsApp
         // button off the `needsHandoff: true` done-event flag.
         const content = `${baseMessage}\n\n${resolvedHandoff.message}`;
+        const assistantMessageId = generateId();
         await db.chatMessage.create({
           data: {
-            id: generateId(),
+            id: assistantMessageId,
             conversationId,
             role: 'assistant',
             content,
@@ -1735,7 +1754,12 @@ export class ChatService {
         async function* stream(): AsyncIterable<string> {
           yield content;
         }
-        return { conversationId, stream: stream(), needsHandoff: true };
+        return {
+          conversationId,
+          assistantMessageId,
+          stream: stream(),
+          needsHandoff: true,
+        };
       }
       // No handoff configured — fall through to message_only path.
     }
@@ -1746,9 +1770,10 @@ export class ChatService {
         : '';
     const content = `${baseMessage}${leadAsk}`;
 
+    const assistantMessageId = generateId();
     await db.chatMessage.create({
       data: {
-        id: generateId(),
+        id: assistantMessageId,
         conversationId,
         role: 'assistant',
         content,
@@ -1766,7 +1791,7 @@ export class ChatService {
     async function* stream(): AsyncIterable<string> {
       yield content;
     }
-    return { conversationId, stream: stream() };
+    return { conversationId, assistantMessageId, stream: stream() };
   }
 
   private async handleHandoff(
@@ -1782,9 +1807,10 @@ export class ChatService {
       : `I'll connect you with our team right away. ` +
         `Please share your email and question here, and our team will get back to you.`;
 
+    const assistantMessageId = generateId();
     await db.chatMessage.create({
       data: {
-        id: generateId(),
+        id: assistantMessageId,
         conversationId,
         role: 'assistant',
         content,
@@ -1801,6 +1827,11 @@ export class ChatService {
       yield content;
     }
 
-    return { conversationId, stream: singleResponse(), needsHandoff: true };
+    return {
+      conversationId,
+      assistantMessageId,
+      stream: singleResponse(),
+      needsHandoff: true,
+    };
   }
 }

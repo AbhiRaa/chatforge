@@ -10,10 +10,13 @@ import {
   GetHistorySchema,
   ProductSearchSchema,
   CaptureLeadSchema,
+  MessageFeedbackSchema,
+  MessageFeedbackParamsSchema,
 } from './chat.schema.js';
 import { ChatService, type TenantConfig } from './chat.service.js';
 import type { ProductSearchService } from './productSearch.service.js';
 import { LeadService } from '../lead/lead.service.js';
+import { FeedbackService } from './feedback.service.js';
 
 function extractTenantConfig(res: Response): { tenantId: string; tenantConfig: TenantConfig } {
   const tenantId = getTenantId(res);
@@ -55,12 +58,14 @@ function extractTenantConfig(res: Response): { tenantId: string; tenantConfig: T
 
 export class ChatController {
   private readonly leadService: LeadService;
+  private readonly feedbackService: FeedbackService;
 
   constructor(
     private readonly chatService: ChatService,
     private readonly productSearchService?: ProductSearchService,
   ) {
     this.leadService = new LeadService();
+    this.feedbackService = new FeedbackService();
   }
 
   async sendMessage(req: Request, res: Response): Promise<void> {
@@ -86,7 +91,7 @@ export class ChatController {
     });
 
     try {
-      const { conversationId, stream, products, needsHandoff } =
+      const { conversationId, assistantMessageId, stream, products, needsHandoff } =
         await this.chatService.sendMessageStream(tenantId, input, tenantConfig);
 
       // Send product cards before text stream if available
@@ -111,7 +116,11 @@ export class ChatController {
         res.write(`data: ${JSON.stringify({ token })}\n\n`);
       }
 
-      const donePayload: Record<string, unknown> = { done: true, conversationId };
+      const donePayload: Record<string, unknown> = {
+        done: true,
+        conversationId,
+        messageId: assistantMessageId,
+      };
       if (needsHandoff) {
         donePayload['needsHandoff'] = true;
       }
@@ -168,6 +177,15 @@ export class ChatController {
 
     const conversations = await this.chatService.listConversations(tenantId);
     res.status(HTTP_STATUS.OK).json(conversations);
+  }
+
+  async submitFeedback(req: Request, res: Response): Promise<void> {
+    const { messageId } = MessageFeedbackParamsSchema.parse(req.params);
+    const { rating } = MessageFeedbackSchema.parse(req.body);
+    const tenantId = getTenantId(res);
+
+    await this.feedbackService.upsertFeedback(tenantId, messageId, rating);
+    res.status(HTTP_STATUS.OK).json({ ok: true });
   }
 
   async searchProducts(req: Request, res: Response): Promise<void> {

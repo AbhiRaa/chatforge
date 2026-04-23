@@ -35,6 +35,16 @@ export const GetHistorySchema = z.object({
 
 export type GetHistoryInput = z.infer<typeof GetHistorySchema>;
 
+export const MessageFeedbackSchema = z.object({
+  rating: z.union([z.literal(1), z.literal(-1)]),
+});
+
+export type MessageFeedbackInput = z.infer<typeof MessageFeedbackSchema>;
+
+export const MessageFeedbackParamsSchema = z.object({
+  messageId: z.string().uuid(),
+});
+
 export const CaptureLeadSchema = z.object({
   email: z.string().email().optional(),
   name: z.string().optional(),
