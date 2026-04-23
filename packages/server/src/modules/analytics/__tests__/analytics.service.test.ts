@@ -993,5 +993,193 @@ describe('AnalyticsService', () => {
         sevenDaysAgo.getTime(),
       );
     });
+
+    // ─── deflection rate ───────────────────────────────────────────────
+    //
+    // Deflection is computed by subtraction: `conversations.findMany` returns
+    // every conversation in the window, `handoffConvs.findMany` returns the
+    // `metadata.needsHuman=true` subset, and deflected = total − handoff. The
+    // Prisma filter on the handoff query is already asserted in the
+    // "scopes all source queries" test above (`equals: true`), so here we
+    // focus on the aggregation math rather than re-asserting the query shape.
+
+    it('returns rate=null and deltaPercent=null for a tenant with zero conversations', async () => {
+      mockBotScheduleFindUnique.mockResolvedValue({ timezone: 'UTC' });
+      mockConversationFindMany.mockResolvedValue([]);
+      mockLeadFindMany.mockResolvedValue([]);
+
+      const result = await service.getDeltas(TENANT_ID, NOW);
+
+      expect(result.deflection).toEqual({
+        rate: null,
+        deltaPercent: null,
+        totalConversations: 0,
+        deflectedConversations: 0,
+      });
+    });
+
+    it('rate=0 when every conversation in the window triggered a handoff', async () => {
+      mockBotScheduleFindUnique.mockResolvedValue({ timezone: 'UTC' });
+      // Every conversation is also in the handoff subset.
+      const allConvs = [
+        { startedAt: d('2026-04-22T09:00:00Z') },
+        { startedAt: d('2026-04-21T09:00:00Z') },
+        { startedAt: d('2026-04-20T09:00:00Z') },
+      ];
+      mockConversationFindMany
+        .mockResolvedValueOnce(allConvs) // all
+        .mockResolvedValueOnce(allConvs) // handoffs (same rows)
+        .mockResolvedValueOnce([]); // closed-durations
+      mockLeadFindMany.mockResolvedValue([]);
+
+      const result = await service.getDeltas(TENANT_ID, NOW);
+
+      expect(result.deflection.totalConversations).toBe(3);
+      expect(result.deflection.deflectedConversations).toBe(0);
+      expect(result.deflection.rate).toBe(0);
+      // Today had 1 conv (all handed off, rate=0), yesterday had 1 conv (same).
+      // Delta = 0 − 0 = 0 pts.
+      expect(result.deflection.deltaPercent).toBe(0);
+    });
+
+    it('rate=1 when no conversation in the window triggered a handoff', async () => {
+      mockBotScheduleFindUnique.mockResolvedValue({ timezone: 'UTC' });
+      mockConversationFindMany
+        .mockResolvedValueOnce([
+          { startedAt: d('2026-04-22T09:00:00Z') },
+          { startedAt: d('2026-04-21T09:00:00Z') },
+          { startedAt: d('2026-04-20T09:00:00Z') },
+        ])
+        .mockResolvedValueOnce([]) // no handoffs
+        .mockResolvedValueOnce([]);
+      mockLeadFindMany.mockResolvedValue([]);
+
+      const result = await service.getDeltas(TENANT_ID, NOW);
+
+      expect(result.deflection.totalConversations).toBe(3);
+      expect(result.deflection.deflectedConversations).toBe(3);
+      expect(result.deflection.rate).toBe(1);
+      expect(result.deflection.deltaPercent).toBe(0);
+    });
+
+    it('counts conversations with needsHuman absent/false as deflected (subtraction semantics)', async () => {
+      mockBotScheduleFindUnique.mockResolvedValue({ timezone: 'UTC' });
+      // `conversations.findMany` returns the whole window regardless of
+      // metadata shape: {}, {needsHuman:false}, {needsHuman:true}, and
+      // {other:'field'}. `handoffConvs.findMany` — via the Prisma
+      // `equals: true` filter — only returns the single `needsHuman:true`
+      // row. Subtraction must count all three non-handoff rows as deflected.
+      mockConversationFindMany
+        .mockResolvedValueOnce([
+          { startedAt: d('2026-04-22T09:00:00Z') /* metadata: {} */ },
+          { startedAt: d('2026-04-22T10:00:00Z') /* {needsHuman:false} */ },
+          { startedAt: d('2026-04-22T11:00:00Z') /* {needsHuman:true} */ },
+          { startedAt: d('2026-04-22T12:00:00Z') /* {other:'field'} */ },
+        ])
+        .mockResolvedValueOnce([
+          // Only the {needsHuman:true} row matches the handoff filter.
+          { startedAt: d('2026-04-22T11:00:00Z') },
+        ])
+        .mockResolvedValueOnce([]);
+      mockLeadFindMany.mockResolvedValue([]);
+
+      const result = await service.getDeltas(TENANT_ID, NOW);
+
+      expect(result.deflection.totalConversations).toBe(4);
+      expect(result.deflection.deflectedConversations).toBe(3);
+      expect(result.deflection.rate).toBeCloseTo(0.75, 5);
+    });
+
+    it('computes deltaPercent as a percentage-point delta (not percent-change)', async () => {
+      mockBotScheduleFindUnique.mockResolvedValue({ timezone: 'UTC' });
+      // Today: 5 convs, 1 handed off → rate 80%.
+      // Yesterday: 4 convs, 1 handed off → rate 75%.
+      // Delta should be +5 pts (80 − 75), NOT +6 or +7 ("percent-change").
+      mockConversationFindMany
+        .mockResolvedValueOnce([
+          { startedAt: d('2026-04-22T01:00:00Z') },
+          { startedAt: d('2026-04-22T02:00:00Z') },
+          { startedAt: d('2026-04-22T03:00:00Z') },
+          { startedAt: d('2026-04-22T04:00:00Z') },
+          { startedAt: d('2026-04-22T05:00:00Z') },
+          { startedAt: d('2026-04-21T01:00:00Z') },
+          { startedAt: d('2026-04-21T02:00:00Z') },
+          { startedAt: d('2026-04-21T03:00:00Z') },
+          { startedAt: d('2026-04-21T04:00:00Z') },
+        ])
+        .mockResolvedValueOnce([
+          { startedAt: d('2026-04-22T01:00:00Z') }, // 1 of 5 today
+          { startedAt: d('2026-04-21T01:00:00Z') }, // 1 of 4 yesterday
+        ])
+        .mockResolvedValueOnce([]);
+      mockLeadFindMany.mockResolvedValue([]);
+
+      const result = await service.getDeltas(TENANT_ID, NOW);
+
+      expect(result.deflection.deltaPercent).toBe(5);
+    });
+
+    it('returns deltaPercent=null when yesterday had zero conversations', async () => {
+      mockBotScheduleFindUnique.mockResolvedValue({ timezone: 'UTC' });
+      mockConversationFindMany
+        .mockResolvedValueOnce([
+          { startedAt: d('2026-04-22T09:00:00Z') },
+          { startedAt: d('2026-04-22T10:00:00Z') },
+        ])
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([]);
+      mockLeadFindMany.mockResolvedValue([]);
+
+      const result = await service.getDeltas(TENANT_ID, NOW);
+
+      // Window rate is well-defined (2/2 = 1), but day-over-day isn't —
+      // yesterday is an undefined rate, so the delta must be null.
+      expect(result.deflection.rate).toBe(1);
+      expect(result.deflection.deltaPercent).toBeNull();
+    });
+
+    it('buckets deflection days by the tenant BotSchedule timezone (Asia/Kolkata)', async () => {
+      mockBotScheduleFindUnique.mockResolvedValue({ timezone: 'Asia/Kolkata' });
+      // NOW = 2026-04-22T15:00Z = 2026-04-22T20:30 IST. A UTC-midnight
+      // conversation falls into today-IST but yesterday-UTC. The buckets
+      // must follow IST; otherwise the day-over-day delta is wrong.
+      mockConversationFindMany
+        .mockResolvedValueOnce([
+          // 2026-04-21T20:00Z = 2026-04-22T01:30 IST → TODAY (IST).
+          { startedAt: d('2026-04-21T20:00:00Z') },
+          // 2026-04-20T20:00Z = 2026-04-21T01:30 IST → YESTERDAY (IST).
+          { startedAt: d('2026-04-20T20:00:00Z') },
+        ])
+        .mockResolvedValueOnce([
+          // The today-IST conversation was handed off; yesterday-IST was not.
+          { startedAt: d('2026-04-21T20:00:00Z') },
+        ])
+        .mockResolvedValueOnce([]);
+      mockLeadFindMany.mockResolvedValue([]);
+
+      const result = await service.getDeltas(TENANT_ID, NOW);
+
+      // Today: 1 conv, 1 handoff → rate 0%. Yesterday: 1 conv, 0 handoff → rate 100%.
+      // Delta = 0 − 100 = −100 pts. If we were bucketing in UTC, today would
+      // count zero conversations and the delta would be null — so this asserts
+      // the tz wiring.
+      expect(result.deflection.deltaPercent).toBe(-100);
+    });
+
+    it('scopes deflection aggregation to the caller tenant (no cross-tenant leak)', async () => {
+      mockBotScheduleFindUnique.mockResolvedValue({ timezone: 'UTC' });
+      mockConversationFindMany.mockResolvedValue([]);
+      mockLeadFindMany.mockResolvedValue([]);
+
+      await service.getDeltas(TENANT_ID, NOW);
+
+      // Both the all-conversations query and the handoff query must carry
+      // tenantId. The handoff query additionally carries the needsHuman
+      // metadata filter — already asserted in "scopes all source queries".
+      const allCall = mockConversationFindMany.mock.calls[0]![0];
+      const handoffCall = mockConversationFindMany.mock.calls[1]![0];
+      expect(allCall.where.tenantId).toBe(TENANT_ID);
+      expect(handoffCall.where.tenantId).toBe(TENANT_ID);
+    });
   });
 });
