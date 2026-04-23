@@ -2056,6 +2056,84 @@ The visitor's view of the form should also show a sensible label on the pending 
 
 ---
 
+## TODO-232 — TODO-220 flaw audit + remediation
+
+**Status:** `[ ]` (in progress)
+**Effort:** 4-6h estimated
+**Type:** Correctness pass — concurrency + shutdown + input-validation fixes on TODO-220's shipped code
+**Priority:** High (3 blockers before external launch; 3 real correctness bugs; 3 hardening items)
+**Discovered:** 2026-04-23 via post-ship flaw audit of TODO-220
+**Depends on:** TODO-220 shipped (all 12 commits through 82622a2)
+
+### Context
+
+After TODO-220 shipped, the user asked for a flaw audit of both flows (live-agent takeover + contact-form lead capture) before external launch. Three Explore agents swept server, widget, and dashboard surfaces; key findings verified firsthand against the live code. TODO-230 and TODO-231 shipped in between TODO-220 and this audit; both verified orthogonal to TODO-220's control flow (TODO-230 = system-prompt timezone block, TODO-231 = dashboard label fix). Neither introduces interaction risk with the fixes below.
+
+Nine distinct flaws found, grouped by severity. User directive: fix all nine in a single TODO, log the work before starting, stamp complete with hashes after.
+
+### Phase 1 pushback — accepted revisions
+
+- **H3 (concurrent contact-form emission):** the original plan proposed a metadata-based precheck that narrowed the race window ~100× but did not close it. User correctly flagged this as a partial concurrency fix masquerading as a real one. **Revised approach: add `formShown Boolean @default(false)` as a first-class column on `Conversation`, atomic claim via `updateMany where formShown: false`.** Mirrors H1's `agentTakenOverAt` pattern; fully closes the race; trivial migration cost.
+- **M2 (metadata merge failure silently drops flag):** original plan said "change try/catch to throw" without specifying user-visible fallback. **Revised approach: wrap the form-row insert + conversation-metadata merge in a single `prisma.$transaction(async tx => …)`; on any failure throw a typed `FormEmitError`; each of Sites 1/3/4 wraps the emit call in try/catch and falls through to the existing plain-text handoff message.** Visitor sees either the form prompt + persisted row + flags, OR the plain-text handoff with WhatsApp button — never a phantom form.
+- **H3 + M2 collapse into one transaction structure:** the atomic claim (`updateMany where formShown: false`) runs as the first statement inside the transaction. If claim count is 0, throw `FormAlreadyShownError` (caught silently → return null). If claim succeeds, message + metadata merge run in the same transaction. Any failure rolls back the claim, so a retry gets a clean slate.
+- **M3 cost comment:** the `needsHuman` re-read doesn't cost an extra query — `conversation.metadata` is already loaded by `getOrCreateConversation`'s return. Commit 7 notes this explicitly.
+- **WhatsApp vs. contact-form branching:** confirmed descriptive (existing TODO-220 behavior — form when lead incomplete, WhatsApp button when lead complete, mutually exclusive per turn). Not in scope for TODO-232.
+
+### Findings (9 flaws)
+
+#### HIGH — production blockers
+
+| # | Flaw | File:Line |
+|---|---|---|
+| **H1** | Concurrent admin reply → duplicate `agent-takeover` event | `admin.service.ts:316-368` |
+| **H2** | `streamBroker.closeAll()` never called on SIGTERM | `app.ts:171-194` + `stream-broker.ts:79-91` |
+| **H3** | Concurrent contact-form emission → two form rows in transcript | `chat.service.ts:115-183` (emitContactFormPrompt) |
+
+#### MEDIUM — real correctness bugs
+
+| # | Flaw | File:Line |
+|---|---|---|
+| **M1** | Bot suppression TOCTOU → stray LLM call after takeover | `chat.service.ts:1114-1200` |
+| **M2** | `formShown` silently drops on metadata merge failure | `chat.service.ts:159-176` |
+| **M3** | Sticky `needsHuman` after lead completes off-channel | `chat.service.ts:1140-1164` |
+
+#### LOW — hardening
+
+| # | Flaw | File:Line |
+|---|---|---|
+| **L1** | SSE replay timestamp collision (`createdAt: { gt }` loses same-ms messages) | `chat.controller.ts#stream` |
+| **L2** | Empty `agentName ''` byline (`??` falls back only on null/undefined) | `admin.service.ts:330` |
+| **L3** | Non-UUID `:conversationId` / Last-Event-ID burn DB round-trips | `chat.controller.ts#stream` |
+
+### Commit plan (10 commits)
+
+| # | Commit | Flaw |
+|---|---|---|
+| 1 | `docs(tracker): log TODO-232 audit findings before fix` | — |
+| 2 | `fix(chat): atomic set-once on agentTakenOverAt via conditional updateMany` | H1 |
+| 3 | `fix(chat): drain SSE subscribers on graceful shutdown` | H2 |
+| 4 | `feat(chat): add formShown column + atomic set-once on contact-form emission` | H3 |
+| 5 | `fix(chat): re-check agentTakenOverAt inside tokenGenerator to close TOCTOU` | M1 |
+| 6 | `fix(chat): wrap form prompt + metadata merge in transaction; fall back to plain-text on failure` | M2 |
+| 7 | `fix(chat): clear needsHuman when carry-forward guard sees lead complete` | M3 |
+| 8 | `fix(chat): hardening pass — replay tiebreaker + agentName trim + UUID guards` | L1 + L2 + L3 |
+| 9 | `test: cover atomicity, shutdown drain, atomic form emission, TOCTOU re-check, transaction rollback` | — |
+| 10 | `docs(tracker): stamp TODO-232 complete with hashes` | — |
+
+### Hard constraints for Phase 2
+
+- Every commit ends with `pnpm typecheck && pnpm test && pnpm build` green.
+- H3 requires a Prisma migration; run `prisma migrate dev` locally per [feedback_run_migrations.md](../../.claude/projects/-Users-abhinav-Development-chatforge/memory/feedback_run_migrations.md).
+- No partial concurrency fixes — if H3's atomic column approach turns out to need a wider redesign mid-fix, split into a separate TODO-232b and narrow scope, don't ship a narrowed-window version silently.
+- Error-handling story for M2 is specified per caller in the plan; don't substitute "throw and hope" at implementation time.
+- Cross-cutting regression after Commit 10: rerun TODO-220's 4 manual E2E scenarios.
+
+### Follow-ups logged
+
+None expected. If H3's schema change triggers an unrelated data-migration issue or M2's transaction wrapping surfaces a deadlock, spawn as a separate TODO; TODO-232 keeps its scope tight.
+
+---
+
 ## TODO-209c-visit — Widget visit beacon for funnel Stage 1
 
 **Status:** `[x]`
