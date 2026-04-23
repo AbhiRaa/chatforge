@@ -985,6 +985,61 @@ describe('AnalyticsService', () => {
       expect(captured.conversionFromPrevious).toBeNull();
     });
 
+    it('queries AnalyticsEvent with widget-visit filter for the Visited stage', async () => {
+      mockBotScheduleFindUnique.mockResolvedValue({ timezone: 'UTC' });
+      mockConversationFindMany.mockResolvedValue([]);
+      mockLeadFindMany.mockResolvedValue([]);
+      mockAnalyticsEventCount.mockResolvedValue(42);
+
+      const result = await service.getDeltas(TENANT_ID, NOW);
+
+      const sevenDaysAgo = new Date(NOW.getTime() - 7 * 24 * 60 * 60 * 1000);
+
+      expect(mockAnalyticsEventCount).toHaveBeenCalledTimes(1);
+      const call = mockAnalyticsEventCount.mock.calls[0]![0];
+      expect(call.where.tenantId).toBe(TENANT_ID);
+      expect(call.where.eventType).toBe('widget-visit');
+      expect((call.where.createdAt.gte as Date).getTime()).toBe(sevenDaysAgo.getTime());
+
+      // Count flows through into the Visited stage.
+      const visited = result.funnel.stages.find((s) => s.name === 'visited')!;
+      expect(visited.count).toBe(42);
+    });
+
+    it('Engaged conversionFromPrevious = Engaged / Visited when Visited > 0', async () => {
+      mockBotScheduleFindUnique.mockResolvedValue({ timezone: 'UTC' });
+      mockConversationFindMany.mockResolvedValue([]);
+      mockLeadFindMany.mockResolvedValue([]);
+      mockAnalyticsEventCount.mockResolvedValue(500); // visited
+      mockConversationCount.mockResolvedValue(125); // engaged
+      mockLeadCount.mockResolvedValue(0);
+
+      const result = await service.getDeltas(TENANT_ID, NOW);
+
+      const engaged = result.funnel.stages.find((s) => s.name === 'engaged')!;
+      expect(engaged.count).toBe(125);
+      // 125 / 500 = 0.25
+      expect(engaged.conversionFromPrevious).toBeCloseTo(0.25);
+    });
+
+    it('Engaged conversionFromPrevious = null when Visited = 0 (graceful pre-deploy state)', async () => {
+      // Simulates a tenant whose widget does not yet emit visit beacons.
+      // We must NOT divide by zero or render "Infinity%" in the dashboard —
+      // the existing `prev === 0 ? null` branch handles it.
+      mockBotScheduleFindUnique.mockResolvedValue({ timezone: 'UTC' });
+      mockConversationFindMany.mockResolvedValue([]);
+      mockLeadFindMany.mockResolvedValue([]);
+      mockAnalyticsEventCount.mockResolvedValue(0); // no visits
+      mockConversationCount.mockResolvedValue(40); // but real engagement
+      mockLeadCount.mockResolvedValue(0);
+
+      const result = await service.getDeltas(TENANT_ID, NOW);
+
+      const engaged = result.funnel.stages.find((s) => s.name === 'engaged')!;
+      expect(engaged.count).toBe(40);
+      expect(engaged.conversionFromPrevious).toBeNull();
+    });
+
     it('filters converted stage by webhookStatus and windowed attempt time', async () => {
       mockBotScheduleFindUnique.mockResolvedValue({ timezone: 'UTC' });
       mockConversationFindMany.mockResolvedValue([]);
