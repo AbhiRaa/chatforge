@@ -486,6 +486,17 @@ function BusiestHoursChart({
   );
 }
 
+// Stage-name → bar color. Progresses from neutral-gray (awareness) through
+// warming tones (interest, commitment) to success-green (the win). Keyed on
+// stage.name rather than array index so future reorderings don't silently
+// repaint the funnel. Unknown names fall back to `bg-fg`.
+const FUNNEL_STAGE_FILL: Record<string, string> = {
+  visited: 'bg-fg-muted',
+  engaged: 'bg-warning',
+  captured: 'bg-accent',
+  converted: 'bg-success',
+};
+
 function ConversionFunnel({ funnel }: { funnel: FunnelStats | null }) {
   const stages = funnel?.stages ?? [];
 
@@ -510,13 +521,13 @@ function ConversionFunnel({ funnel }: { funnel: FunnelStats | null }) {
 
   return (
     <div className="space-y-3">
-      {stages.map((s, i) => {
+      {stages.map((s) => {
         const widthPct = Math.round((s.count / top) * 100);
         const convPct =
           s.conversionFromPrevious !== null
             ? Math.round(s.conversionFromPrevious * 100)
             : null;
-        const isFinal = i === stages.length - 1;
+        const fillClass = FUNNEL_STAGE_FILL[s.name] ?? 'bg-fg';
         return (
           <div key={s.name}>
             <div className="flex justify-between text-[12.5px] mb-1">
@@ -526,11 +537,7 @@ function ConversionFunnel({ funnel }: { funnel: FunnelStats | null }) {
                 {convPct !== null ? ` · ${convPct}%` : ''}
               </span>
             </div>
-            <ProgressBar
-              value={widthPct}
-              height={8}
-              fillClass={isFinal ? 'bg-accent' : 'bg-fg'}
-            />
+            <ProgressBar value={widthPct} height={8} fillClass={fillClass} />
           </div>
         );
       })}
