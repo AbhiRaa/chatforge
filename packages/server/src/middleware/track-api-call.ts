@@ -31,10 +31,26 @@ const AUTO_POLLED_GET_PATHS: readonly string[] = [
   '/api/admin/integrations/webhook-deliveries',
 ];
 
-function isAutoPolledRead(req: Request): boolean {
-  if (req.method !== 'GET') return false;
+/**
+ * Widget-originated POSTs that are visibility traffic rather than API usage
+ * the tenant cares about. Counting them would inflate apiCalls by N× the
+ * chat count (one beacon per browser session), so exclude them for the
+ * same reason as the dashboard polling GETs above.
+ */
+const AUTO_POLLED_POST_PATHS: readonly string[] = [
+  '/api/chat/visit',
+];
+
+function isAutoPolled(req: Request): boolean {
   const path = req.originalUrl.split('?')[0] ?? '';
-  return AUTO_POLLED_GET_PATHS.some((p) => path === p || path.startsWith(p + '/'));
+  const list =
+    req.method === 'GET'
+      ? AUTO_POLLED_GET_PATHS
+      : req.method === 'POST'
+        ? AUTO_POLLED_POST_PATHS
+        : null;
+  if (!list) return false;
+  return list.some((p) => path === p || path.startsWith(p + '/'));
 }
 
 /**
@@ -49,7 +65,7 @@ function isAutoPolledRead(req: Request): boolean {
  * the request flow.
  */
 export const trackApiCall: RequestHandler = (req, res, next) => {
-  if (isAutoPolledRead(req)) {
+  if (isAutoPolled(req)) {
     next();
     return;
   }

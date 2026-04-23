@@ -122,11 +122,35 @@ describe('trackApiCall middleware', () => {
     expect(mockTrackApiCall).not.toHaveBeenCalled();
   });
 
-  it('still counts non-GET methods on excluded paths', () => {
-    // POST /api/admin/schedulers/{id}/run is real, intentionally counted.
+  it('still counts non-GET methods on GET-excluded paths', () => {
+    // POST /api/admin/schedulers/{id}/run is real, intentionally counted —
+    // GET exclusions are method-specific.
     const { req, res, next, finish } = createCtx({
       method: 'POST',
       originalUrl: '/api/admin/schedulers/lead-decay/run',
+    });
+    trackApiCall(req, res, next);
+    finish();
+    expect(mockTrackApiCall).toHaveBeenCalledWith('tenant-1');
+  });
+
+  it('skips POST /api/chat/visit (widget visit beacon) to prevent funnel self-inflation', () => {
+    const { req, res, next, finish } = createCtx({
+      method: 'POST',
+      originalUrl: '/api/chat/visit',
+    });
+    trackApiCall(req, res, next);
+    finish();
+    expect(mockTrackApiCall).not.toHaveBeenCalled();
+  });
+
+  it('still counts non-POST methods on POST-excluded paths', () => {
+    // The POST exclusion is method-specific — hypothetical GET /api/chat/visit
+    // would still be counted. Protects against accidental over-exclusion if
+    // the path list grows.
+    const { req, res, next, finish } = createCtx({
+      method: 'GET',
+      originalUrl: '/api/chat/visit',
     });
     trackApiCall(req, res, next);
     finish();
