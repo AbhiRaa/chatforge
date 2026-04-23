@@ -55,7 +55,7 @@ export interface SessionDurationStats {
 
 export interface FunnelStage {
   /** Stable identifier, used by the dashboard for keys. */
-  name: 'engaged' | 'captured' | 'converted';
+  name: 'visited' | 'engaged' | 'captured' | 'converted';
   /** Display copy. */
   label: string;
   count: number;
@@ -461,20 +461,23 @@ function computeFeedbackStats(
 }
 
 /**
- * Builds a 3-stage conversion funnel from existing data — no new
- * instrumentation required.
+ * Builds the 4-stage conversion funnel from existing data — no new
+ * instrumentation beyond the widget visit beacon.
  *
- *   Stage 1 · engaged   = conversations with >=1 user message in the window
- *   Stage 2 · captured  = Leads created in the window
- *   Stage 3 · converted = Leads where webhookStatus='delivered' and the
+ *   Stage 1 · visited   = widget-visit AnalyticsEvents in the window
+ *   Stage 2 · engaged   = conversations with >=1 user message in the window
+ *   Stage 3 · captured  = Leads created in the window
+ *   Stage 4 · converted = Leads where webhookStatus='delivered' and the
  *                         last attempt landed in the window
  *
  * `conversionFromPrevious` is count[i] / count[i-1] as a 0-1 fraction. The
  * dashboard renders this as a percentage; null for the first stage and for
  * any stage where the previous count is zero.
  *
- * Stage 0 "visited" is not included — widgets don't fire an init beacon
- * today. Tracked as a follow-up (TODO-209c-visit).
+ * Pre-deploy state: tenants with no visit beacons yet see visited=0. The
+ * existing `prev === 0 ? null` branch handles the cascade — Engaged's
+ * conversion is rendered as `—` rather than a divide-by-zero, and
+ * downstream stages compute normally off their own (non-zero) predecessor.
  */
 export async function computeFunnelStats(
   tenantId: string,
@@ -482,7 +485,14 @@ export async function computeFunnelStats(
 ): Promise<FunnelStats> {
   const db = getDatabase();
 
-  const [engaged, captured, converted] = await Promise.all([
+  const [visited, engaged, captured, converted] = await Promise.all([
+    db.analyticsEvent.count({
+      where: {
+        tenantId,
+        eventType: 'widget-visit',
+        createdAt: { gte: windowStart },
+      },
+    }),
     db.conversation.count({
       where: {
         tenantId,
@@ -502,9 +512,9 @@ export async function computeFunnelStats(
     }),
   ]);
 
-  const counts = [engaged, captured, converted] as const;
-  const labels = ['Engaged', 'Lead captured', 'Converted'] as const;
-  const names: FunnelStage['name'][] = ['engaged', 'captured', 'converted'];
+  const counts = [visited, engaged, captured, converted] as const;
+  const labels = ['Visited', 'Engaged', 'Lead captured', 'Converted'] as const;
+  const names: FunnelStage['name'][] = ['visited', 'engaged', 'captured', 'converted'];
 
   const stages: FunnelStage[] = counts.map((count, i) => {
     let conv: number | null;

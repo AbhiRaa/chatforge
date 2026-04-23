@@ -589,6 +589,8 @@ describe('AnalyticsService', () => {
       mockConversationCount.mockResolvedValue(0);
       mockLeadCount.mockReset();
       mockLeadCount.mockResolvedValue(0);
+      mockAnalyticsEventCount.mockReset();
+      mockAnalyticsEventCount.mockResolvedValue(0);
     });
 
     it('returns zeroed windows with deltaPercent=0 for a tenant with no activity', async () => {
@@ -910,31 +912,34 @@ describe('AnalyticsService', () => {
       expect(ratings).toEqual(expect.arrayContaining([1, -1]));
     });
 
-    it('returns zeroed 3-stage funnel when tenant has no data', async () => {
+    it('returns zeroed 4-stage funnel when tenant has no data', async () => {
       mockBotScheduleFindUnique.mockResolvedValue({ timezone: 'UTC' });
       mockConversationFindMany.mockResolvedValue([]);
       mockLeadFindMany.mockResolvedValue([]);
       mockConversationCount.mockResolvedValue(0);
       mockLeadCount.mockResolvedValue(0);
+      mockAnalyticsEventCount.mockResolvedValue(0);
 
       const result = await service.getDeltas(TENANT_ID, NOW);
 
-      expect(result.funnel.stages).toHaveLength(3);
+      expect(result.funnel.stages).toHaveLength(4);
       expect(result.funnel.stages.map((s) => s.name)).toEqual([
+        'visited',
         'engaged',
         'captured',
         'converted',
       ]);
       expect(result.funnel.stages.every((s) => s.count === 0)).toBe(true);
-      expect(result.funnel.stages[0]!.conversionFromPrevious).toBeNull();
-      expect(result.funnel.stages[1]!.conversionFromPrevious).toBeNull();
-      expect(result.funnel.stages[2]!.conversionFromPrevious).toBeNull();
+      // All conversionFromPrevious are null: first stage by definition, rest
+      // because the previous stage's count was 0.
+      expect(result.funnel.stages.every((s) => s.conversionFromPrevious === null)).toBe(true);
     });
 
     it('computes funnel counts and conversion fractions', async () => {
       mockBotScheduleFindUnique.mockResolvedValue({ timezone: 'UTC' });
       mockConversationFindMany.mockResolvedValue([]);
       mockLeadFindMany.mockResolvedValue([]);
+      mockAnalyticsEventCount.mockResolvedValue(500); // visited
       mockConversationCount.mockResolvedValue(100); // engaged
       mockLeadCount
         .mockResolvedValueOnce(20) // captured
@@ -943,34 +948,41 @@ describe('AnalyticsService', () => {
       const result = await service.getDeltas(TENANT_ID, NOW);
 
       expect(result.funnel.stages[0]!).toMatchObject({
-        name: 'engaged',
-        count: 100,
+        name: 'visited',
+        count: 500,
         conversionFromPrevious: null,
       });
       expect(result.funnel.stages[1]!).toMatchObject({
-        name: 'captured',
-        count: 20,
+        name: 'engaged',
+        count: 100,
       });
       expect(result.funnel.stages[1]!.conversionFromPrevious).toBeCloseTo(0.2);
       expect(result.funnel.stages[2]!).toMatchObject({
+        name: 'captured',
+        count: 20,
+      });
+      expect(result.funnel.stages[2]!.conversionFromPrevious).toBeCloseTo(0.2);
+      expect(result.funnel.stages[3]!).toMatchObject({
         name: 'converted',
         count: 5,
       });
-      expect(result.funnel.stages[2]!.conversionFromPrevious).toBeCloseTo(0.25);
+      expect(result.funnel.stages[3]!.conversionFromPrevious).toBeCloseTo(0.25);
     });
 
     it('returns null conversion when previous stage is zero but current is not', async () => {
       mockBotScheduleFindUnique.mockResolvedValue({ timezone: 'UTC' });
       mockConversationFindMany.mockResolvedValue([]);
       mockLeadFindMany.mockResolvedValue([]);
+      mockAnalyticsEventCount.mockResolvedValue(0); // visited = 0
       mockConversationCount.mockResolvedValue(0); // engaged = 0
       mockLeadCount.mockResolvedValue(3); // captured = 3, converted = 3
 
       const result = await service.getDeltas(TENANT_ID, NOW);
 
       // captured with engaged=0 → null (no meaningful ratio)
-      expect(result.funnel.stages[1]!.count).toBe(3);
-      expect(result.funnel.stages[1]!.conversionFromPrevious).toBeNull();
+      const captured = result.funnel.stages.find((s) => s.name === 'captured')!;
+      expect(captured.count).toBe(3);
+      expect(captured.conversionFromPrevious).toBeNull();
     });
 
     it('filters converted stage by webhookStatus and windowed attempt time', async () => {
