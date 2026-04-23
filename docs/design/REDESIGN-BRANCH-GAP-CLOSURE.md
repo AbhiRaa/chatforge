@@ -1834,6 +1834,8 @@ Twelve commits on `dashboard-redesign-handoff`, folding in all four accepted Pha
 
 - [TODO-220-hardening](#todo-220-hardening--per-ip-sse-connection-bound) — bound concurrent persistent-SSE connections per IP.
 - [TODO-220-email](#todo-220-email--email-fallback-for-offline-agent-replies) — email fallback for offline-agent replies (gated on TODO-107c shipping per-tenant SMTP).
+- [TODO-230](#todo-230--bot-hallucinates-day-of-week) — inject tenant-timezone current-context block into system prompt so the bot stops guessing the day.
+- [TODO-231](#todo-231--contact-form-label-collision) — distinct dashboard labels for contact-form pending vs submitted states.
 
 ---
 
@@ -1878,6 +1880,148 @@ Once TODO-107c lands, add an email fallback:
 5. Tests: assert email enqueue fires only on the zero-subscriber path, respects the grace window, and dedupes per day.
 
 **Why deferred from TODO-220:** Rule 2 compliance blocks wiring this up until Category B infrastructure (TODO-107c) ships. Tracker's §TODO-220 Architectural risks #4 explicitly flags this deferral.
+
+---
+
+## TODO-230 — Bot hallucinates day of week
+
+**Status:** `[ ]`
+**Effort:** 1.5h
+**Type:** Bug — LLM prompt construction
+**Priority:** High (trust-eroding, affects every tenant with day-scoped knowledge)
+**Discovered:** 2026-04-23 during TODO-220 post-ship manual smoke test
+
+### Context
+
+**Evidence — actual conversation from dev stack**
+
+Timestamps redacted for brevity. Actual date when this conversation happened: Thursday, 23 April 2026 (IST).
+
+```
+Visitor · 18:35:51   Hey
+Assistant · 18:35:54  Hi there! How can I assist you today?
+Visitor · 18:36:08   What time is store open today?
+Assistant · 18:36:10  Today is Saturday, and our store is open from
+                      10 am to 7:30 pm.
+Visitor · 18:36:55   Are you sure today is Saturday?
+Assistant · 18:36:58  Yes, today is Saturday!
+Visitor · 18:37:19   I think you are wrong
+Assistant · 18:37:21  I'm sorry for any confusion! If you have a
+                      different day in mind, please let me know.
+```
+
+**Root cause (strong hypothesis — verify during Phase 1)**
+
+The LLM has no reliable way to know the current day-of-week from training data alone. The system prompt + RAG context built by `buildContext` (or wherever prompt construction happens for chat) does NOT inject the current date or day-of-week.
+
+Store-hours knowledge documents reference days by name ("Monday–Saturday: 10 am – 7:30 pm"). When the LLM is asked "what time is the store open today," it has the hours schedule but not the current day, so it guesses. Worse, when the user pushes back, the model stays confident in its guess because there's nothing in the prompt that contradicts the guess.
+
+**Blast radius**
+
+Every tenant with day-scoped knowledge: store hours, scheduled promotions, "today's special," delivery cutoff times, staff availability. For Surgical Shoppe this primarily hits store hours queries. In production, the bot would quote a closed store's hours to visitors on an open day, or vice versa.
+
+This is trust-eroding. A chatbot that is confidently wrong about what day it is, and refuses to back down when challenged, is broken in a way that affects every conversation the tenant sees.
+
+### Fix direction
+
+Inject a "current context" block into the system prompt on every chat turn. Minimum content:
+
+- `currentDate` — ISO date in tenant timezone (e.g. `2026-04-23`)
+- `currentDayOfWeek` — human-readable (e.g. `Thursday`)
+- `currentTime` — 24-hour in tenant timezone (e.g. `18:36`)
+- `tenantTimezone` — IANA zone (e.g. `Asia/Kolkata`)
+
+**Timezone source (critical):** `BotSchedule.timezone` for the tenant, which is the same source used by TODO-209 deltas windowing and TODO-209e deflection. This column exists and is populated. Fallback chain if `BotSchedule` is missing: `tenant.config.timezone` → `"Asia/Kolkata"` (Surgical Shoppe default). Never use server UTC directly — a Kerala visitor chatting at 11:45 pm IST would be told "it is still yesterday" because UTC is 6:15 pm.
+
+**Prompt injection site:** likely in `knowledge.service.ts#buildContext` or the prompt-construction location in `chat.service.ts` that wraps the system prompt before handing off to the OpenAI / Anthropic provider. Phase 1 confirms the exact site.
+
+**Prompt wording (proposal — adjust if a cleaner fit emerges during Phase 1):**
+
+```
+Current context:
+- Today is Thursday, 23 April 2026.
+- Current local time is 18:36 (Asia/Kolkata).
+
+If the user disputes the current day or date, acknowledge that you
+may be mistaken, and ask them to confirm before answering any
+time-sensitive question about store hours, scheduled events, or
+availability.
+```
+
+The second paragraph is the safety net for the "I think you are wrong" failure mode. It tells the model to de-escalate rather than double down on disputed facts.
+
+### Open questions for Phase 1 to resolve
+
+1. **Where is the system prompt actually constructed today?** Grep for `system` / `systemMessage` / `systemPrompt` in `packages/server/src/modules/chat/` and `packages/server/src/modules/knowledge/`. Expected location: `knowledge.service.ts#buildContext` or a wrapper in `chat.service.ts` right before the provider call.
+2. **What does the current system prompt look like?** Dump the exact string. We need to know whether to prepend, append, or inject into a specific section.
+3. **Does the prompt already carry any contextual preamble** (tenant name, persona instructions, knowledge-base directives)? If yes, the current-context block slots in alongside them; if the prompt is purely concatenated RAG chunks, we need a clean insertion point.
+4. **Is there caching of the system prompt?** If the prompt is built once per conversation and reused, the date goes stale for long-lived conversations. It should be rebuilt per-turn.
+5. **`BotSchedule` lookup cost.** If `buildContext` doesn't already have tenant config in scope, adding the lookup should not add a new DB query per turn — reuse whatever `chat.service.ts` already passes through or holds in the request-scoped context.
+
+---
+
+## TODO-231 — Contact form label collision
+
+**Status:** `[ ]`
+**Effort:** 0.5h
+**Type:** Bug — dashboard transcript renderer
+**Priority:** Medium (visual confusion for tenant admins; no data loss)
+**Discovered:** 2026-04-23 during TODO-220 post-ship manual smoke test
+
+### Context
+
+**Evidence — same conversation as TODO-230**
+
+```
+Assistant · 18:38:06
+  Contact form submitted        ← label rendered BEFORE submission
+  Introduce yourself to deliver your message.
+  Requested: First name* · Last name · Email* · Phone*
+
+Visitor · 18:38:43
+  Contact form submitted        ← label rendered AFTER submission
+  First name: Abhinav
+  Last name: Abhinav
+  Email: abhinav03031999@gmail.com
+  Phone: +919650382303
+```
+
+The dashboard transcript renderer shows the label "Contact form submitted" on both the pending prompt message AND the filled response message. The pending state should say "requested" or "shown"; only the response state should say "submitted."
+
+**Root cause (strong hypothesis — verify during Phase 1)**
+
+Commit 5 (`48ae941`, "feat(dashboard): render contact-form prompt and filled-state receipt") introduced the render branch in `packages/dashboard/src/pages/ConversationDetailPage.tsx` for the two new metadata types:
+
+- `metadata.type === 'contact-form'` (the prompt, role=assistant, state=pending)
+- `metadata.type === 'contact-form-response'` (the receipt, role=user)
+
+One of two defects:
+
+- (a) Label string is hardcoded to "Contact form submitted" for both branches.
+- (b) Single branch handles both types and ignores `metadata.state` or doesn't distinguish `contact-form` from `contact-form-response`.
+
+Either way, the fix is small (< 30 minutes) but the fact that this shipped means the test coverage in Commit 11 (`651476c`) didn't exercise the label text. Phase 2 must include an explicit assertion.
+
+### Fix direction
+
+Two distinct labels in the dashboard transcript renderer:
+
+- `metadata.type === 'contact-form'` AND `metadata.state === 'pending'`
+  → **"Contact form · requested"**
+- `metadata.type === 'contact-form-response'`
+  → **"Contact form · submitted"**
+
+Visual differentiation between the two bubbles (different background tint, or a small status chip) is nice-to-have but not required for v1. The label fix alone resolves the ambiguity.
+
+**Widget-side audit — don't forget**
+
+The visitor's view of the form should also show a sensible label on the pending state. Check `packages/widget/src/ui/message-list.ts` `createMessageElement` — the `metadata.type === 'contact-form'` branch (added in Commit 4, `82f0c0c`). If it shows "submitted" on the pending state there too, fix in the same session. If the widget doesn't show a text label at all (just renders the form inline), no fix needed.
+
+### Open questions for Phase 1 to resolve
+
+1. **Confirm the actual defect** — (a) hardcoded label or (b) branch collapse — by reading the renderer code.
+2. **Label copy review** — confirm "requested" vs alternatives ("sent", "shown", "pending"). My lean is "requested" because it's the clearest verb from the tenant admin's perspective reading the transcript.
+3. **Visual differentiation scope** — is there a TranscriptBubble variant already in the redesign language (different bg tint for system messages) that should apply to the pending-form bubble? If yes, use it. If no, just fix the label; visual polish is a separate future TODO.
 
 ---
 
