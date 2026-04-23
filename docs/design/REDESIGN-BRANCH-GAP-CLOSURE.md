@@ -2159,11 +2159,12 @@ None expected. If H3's schema change triggers an unrelated data-migration issue 
 
 ## TODO-233 — Leads page Interests column: restore chip rendering
 
-**Status:** `[ ]` (in progress)
-**Effort:** Small — dashboard-only render fix
-**Type:** UX-regression
+**Status:** `[x]` Shipped 2026-04-23 on `dashboard-redesign-handoff`
+**Effort:** ~1.5h — dashboard render fix + small server field-passthrough
+**Type:** UX-regression + redesign polish (scoped up from pure regression after Phase 1 adjudication)
 **Priority:** High
 **Discovered:** 2026-04-23 from manual dashboard review post-TODO-232
+**Shipped:** 2026-04-23
 
 ### Context
 
@@ -2230,29 +2231,92 @@ dropped the mapping:
 If the EnrichmentCard audit (§2d) found the same bug, apply the same
 fix there in the same commit.
 
-### Commit plan (4 commits)
+### Phase 1 findings — adjudication pushback
 
-| # | Commit |
-|---|---|
-| 0 | `docs(tracker): log TODO-233 before investigation` |
-| 1 | `fix(dashboard): render Lead.interests as chips on Leads page` |
-| 2 | `test(dashboard): assert Interests column renders one chip per interest` |
-| 3 | `docs(tracker): stamp TODO-233 complete with hashes` |
+Initial premise: "main rendered each interest as an individual chip;
+redesign dropped it." Git archaeology against `main:packages/dashboard/src/pages/LeadsPage.tsx:537-553`
+disproved that — main also renders `productInterests.join(', ')` as
+plain text. What main DID render as chips was `lead.tags` (the
+signal set: `bulk_inquiry` / `exit_intent` / `handoff_requested` /
+`out_of_stock`) via `TagPill`, which the redesign dropped entirely
+(TagPill sat orphaned in `lib/lead-tags.tsx` with no callers).
 
-### Hard constraints
+User adjudicated (option 2): ship both as redesign-native polish —
+productInterests as colored chips from tokens.css AND restore the
+signal chips, on both LeadsPage AND the ConversationDetailPage
+EnrichmentCard's right panel.
 
-- `pnpm typecheck && pnpm test && pnpm build` green after every commit.
-- No server changes. No schema changes. No package.json changes.
-- Don't touch signal chip rendering (Bulk inquiry / Exit intent /
-  Out of stock).
-- Don't refactor the Leads page structure. Minimum diff.
-- If Phase 1 surfaces that a shared chip primitive ought to be extracted
-  (currently inline pattern), log that as a separate polish TODO and
-  keep TODO-233 to the direct fix.
+### Commits
+
+| # | Commit | Hash |
+|---|---|---|
+| 0 | `docs(tracker): log TODO-233 before investigation` | [`6e514dc`](../../commit/6e514dc) |
+| 1 | `fix(dashboard): render Lead interests and tags as chips on Leads + Enrichment` | [`4ae805a`](../../commit/4ae805a) |
+| 2 | `test(dashboard): assert LeadsPage Interests column renders chips for interests and tags` | [`cfb3439`](../../commit/cfb3439) |
+| 2a | `test(dashboard): drop unused waitFor import in LeadsPage test` (build fixup) | [`ac40645`](../../commit/ac40645) |
+| 3 | `docs(tracker): stamp TODO-233 complete with hashes` | _this commit_ |
+
+### What shipped
+
+- **LeadsPage Interests cell** now renders `productInterests` via
+  `.chip chip-accent` (tokens.css) and `lead.tags` via the existing
+  `TagPill` (semantic per-tag colors: bulk_inquiry purple,
+  exit_intent amber, handoff_requested indigo, out_of_stock red).
+  Flex-wrap layout with 3+N overflow chip per group; the overflow
+  chip's `title` attr carries the full hidden set for tooltip
+  inspection. Cell capped at `max-w-[260px]` with vertical wrap
+  instead of the old `truncate max-w-[200px]` mid-word ellipsis
+  ("sphygma..."). Column renamed `Interest` → `Interests` to match
+  main and actual content.
+- **ConversationDetail EnrichmentCard** `productInterests` pills
+  upgraded from neutral `bg-bg-sunken` spans to `.chip chip-accent`
+  for consistency with LeadsPage; new **Signals** row renders
+  `lead.tags` via TagPill with the same empty-state "—" fallback as
+  other EnrichmentCard rows. Right panel now carries the signal
+  context users lost on the redesign.
+- **Server** `ConversationDetailLead` gains `tags: string[]`.
+  Existing Prisma query already selected the full Lead row (no
+  schema change, no migration); mapper just threads the field
+  through so the dashboard can render it. Admin-service test mock
+  updated with `tags: ['bulk_inquiry', 'exit_intent']` + assertion
+  on response shape.
+- **6 new dashboard tests** in `LeadsPage.test.tsx` covering:
+  one-chip-per-interest cap-at-3-with-overflow, single-interest
+  render, TagPill-alongside-interests, empty-state em-dash,
+  `interestedProduct` fallback, and regression guards on adjacent
+  Type/Priority chips.
+
+### Surprises during implementation
+
+1. **Premise adjudication before Phase 2.** Phase 1 git archaeology
+   falsified the TODO's premise (main never rendered productInterests
+   as chips). Surfaced a BLOCKER, presented three rescope options;
+   user chose option 2 (redesign-native polish). Rule 8 discipline
+   caught what would otherwise have been silent drift.
+
+2. **Original "no server changes" constraint relaxed.** The stub
+   entry said no server/schema changes. User's option-2 scope
+   required `lead.tags` on the EnrichmentCard, which needed
+   `ConversationDetailLead` to carry `tags`. One-line field
+   passthrough; not new backend logic per Rule 4 (no new endpoint,
+   service, or schema) — just exposing an existing Prisma field.
+
+3. **`tsc --build` vs `vitest` strictness mismatch.** Commit 2 passed
+   the pre-commit hook (which runs `turbo run test`) but failed
+   `pnpm build` because the test file had an unused `waitFor` import.
+   `vitest run` doesn't enforce `noUnusedLocals`; `tsc --build` does.
+   Fixup landed as `ac40645` before stamping. Worth noting for
+   future dashboard test additions — pre-commit coverage is a subset
+   of what CI/build would catch.
 
 ### Follow-ups logged
 
-TBD after Phase 1 signoff.
+None. `TagPill` color palette currently uses inline Tailwind classes
+(`bg-purple-50`, `bg-amber-50`, etc.) rather than tokens.css variables —
+out of scope for TODO-233 since those colors are semantically
+intentional per-tag-type and have no equivalent in the current
+token set. If a future polish pass unifies the palette under
+tokens.css, that's a standalone concern.
 
 ---
 
