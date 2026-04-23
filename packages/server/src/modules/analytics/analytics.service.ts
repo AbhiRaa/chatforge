@@ -92,6 +92,7 @@ export interface AnalyticsDeltas {
   handoffs: DeltaWindow;
   sessionDuration: SessionDurationStats;
   feedback: FeedbackStats;
+  funnel: FunnelStats;
 }
 
 export class AnalyticsService {
@@ -340,6 +341,7 @@ export class AnalyticsService {
       closedDurations,
       feedbackPositive,
       feedbackNegative,
+      funnel,
     ] = await Promise.all([
       db.botSchedule.findUnique({
         where: { tenantId },
@@ -384,6 +386,7 @@ export class AnalyticsService {
       db.messageFeedback.count({
         where: { tenantId, rating: -1, createdAt: { gte: windowStart } },
       }),
+      computeFunnelStats(tenantId, windowStart),
     ]);
 
     const tz = schedule?.timezone ?? 'UTC';
@@ -411,6 +414,7 @@ export class AnalyticsService {
           .filter((d): d is number => d !== null),
       ),
       feedback: computeFeedbackStats(feedbackPositive, feedbackNegative),
+      funnel,
     };
   }
 }
