@@ -39,6 +39,12 @@ export const MessageFeedbackSchema = z.object({
   rating: z.union([z.literal(1), z.literal(-1)]),
 });
 
+export const RecordVisitSchema = z.object({
+  sessionId: z.string().min(1).max(128).optional(),
+});
+
+export type RecordVisitInput = z.infer<typeof RecordVisitSchema>;
+
 export type MessageFeedbackInput = z.infer<typeof MessageFeedbackSchema>;
 
 export const MessageFeedbackParamsSchema = z.object({

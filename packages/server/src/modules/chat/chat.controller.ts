@@ -12,11 +12,14 @@ import {
   CaptureLeadSchema,
   MessageFeedbackSchema,
   MessageFeedbackParamsSchema,
+  RecordVisitSchema,
 } from './chat.schema.js';
 import { ChatService, type TenantConfig } from './chat.service.js';
 import type { ProductSearchService } from './productSearch.service.js';
 import { LeadService } from '../lead/lead.service.js';
 import { FeedbackService } from './feedback.service.js';
+import { AnalyticsService } from '../analytics/analytics.service.js';
+import { isBotUserAgent } from '../../lib/is-bot-ua.js';
 
 function extractTenantConfig(res: Response): { tenantId: string; tenantConfig: TenantConfig } {
   const tenantId = getTenantId(res);
@@ -59,6 +62,7 @@ function extractTenantConfig(res: Response): { tenantId: string; tenantConfig: T
 export class ChatController {
   private readonly leadService: LeadService;
   private readonly feedbackService: FeedbackService;
+  private readonly analyticsService: AnalyticsService;
 
   constructor(
     private readonly chatService: ChatService,
@@ -66,6 +70,7 @@ export class ChatController {
   ) {
     this.leadService = new LeadService();
     this.feedbackService = new FeedbackService();
+    this.analyticsService = new AnalyticsService();
   }
 
   async sendMessage(req: Request, res: Response): Promise<void> {
@@ -204,5 +209,33 @@ export class ChatController {
     );
 
     res.status(HTTP_STATUS.OK).json({ results });
+  }
+
+  /**
+   * Widget visit beacon. Fired once per browser session from the embedded
+   * widget after `GET /api/widget/config` succeeds — feeds the "Visited"
+   * stage at the top of the conversion funnel.
+   *
+   * Bot-filtered at the controller edge: matched UAs get a 200 with no
+   * AnalyticsEvent row so crawlers can't inflate the funnel and so the
+   * response doesn't leak whether filtering happened. Missing UA is also
+   * treated as a bot — real browsers always send a UA.
+   */
+  async recordVisit(req: Request, res: Response): Promise<void> {
+    const { sessionId } = RecordVisitSchema.parse(req.body ?? {});
+    const tenantId = getTenantId(res);
+    const ua = req.get('user-agent');
+
+    if (!isBotUserAgent(ua)) {
+      await this.analyticsService.track(tenantId, {
+        eventType: 'widget-visit',
+        payload: {
+          userAgent: ua ?? null,
+          ...(sessionId ? { sessionId } : {}),
+        },
+      });
+    }
+
+    res.status(HTTP_STATUS.OK).json({ ok: true });
   }
 }
