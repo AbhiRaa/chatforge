@@ -2345,11 +2345,12 @@ None. If the LeadsPage or other pages need the same viewport-bounded treatment i
 
 ## TODO-238 — LeadScoreCard renders scoring metadata as if it were a signal
 
-**Status:** `[ ]` (in progress)
+**Status:** `[x]` Shipped 2026-04-23 on `dashboard-redesign-handoff`
 **Effort:** ~5 minutes — filter + sort + label-prettify on one card component
 **Type:** UX-bug (display) — immediate follow-up to TODO-237's data passthrough
 **Priority:** Medium (card is now wired end-to-end but displays misleadingly)
 **Discovered:** 2026-04-23 from manual review of /conversations/:id after TODO-237 shipped
+**Shipped:** 2026-04-23
 
 ### Context
 
@@ -2391,22 +2392,62 @@ No server change. No test file created (unit-testing a pure filter
 + sort + label rewrite on a presentational component would be
 brittle; the underlying scorer already has dedicated tests).
 
-### Commit plan
+### Commits
 
-| # | Commit |
-|---|---|
-| 0 | `docs(tracker): log TODO-238 before fix` |
-| 1 | `fix(dashboard): filter scoring metadata out of LeadScoreCard breakdown` |
-| 2 | `docs(tracker): stamp TODO-238 complete with hashes` |
+| # | Commit | Hash |
+|---|---|---|
+| 0 | `docs(tracker): log TODO-238 before fix` | [`17fbf5a`](../../commit/17fbf5a) |
+| 1 | `fix(dashboard): filter scoring metadata out of LeadScoreCard breakdown` | [`553844d`](../../commit/553844d) |
+| 2 | `docs(tracker): stamp TODO-238 complete with hashes` | _this commit_ |
 
-### Hard constraints
+### What shipped
 
-- `pnpm typecheck && pnpm test && pnpm build` green.
-- No server changes, no new dep.
-- Don't reshape `scoreBreakdown` on the server — `subtotal` and
-  `final` are legitimate bookkeeping fields with other consumers
-  (LeadReducer, audit logs). The display filter belongs on the
-  presentation layer.
+Three changes in `LeadScoreCard` at
+`packages/dashboard/src/pages/ConversationDetailPage.tsx:585-`:
+
+- New module-scoped `SCORE_METADATA_KEYS = new Set(['subtotal',
+  'final', 'lowConfidenceMultiplier', 'staleAgeMultiplier'])` with a
+  comment pointing at `lead-scorer.ts:50-53` so the next reader
+  knows why these four are excluded.
+- `Object.entries(breakdown).filter(...)` now excludes both
+  non-numeric values AND metadata keys, then `.sort()` by
+  `Math.abs(value)` descending so the biggest contributors always
+  render first (was insertion order, which effectively randomized
+  what users saw after `slice(0, 5)`).
+- New `prettifyBreakdownKey` helper handles both snake_case (legacy)
+  and camelCase (current scorer output): `bulkInquiry` → "bulk
+  inquiry", `wcCustomer` → "wc customer",
+  `exitIntentWithContact` → "exit intent with contact", etc.
+
+For the Rohan Gupta / BLK Hospital example, the card will now show
+(in magnitude order): `organization +20`, `phone +20`, `email +15`,
+`bulk inquiry +15`, `product interest +10` (or similar, up to 5
+bars) instead of the previous `name +5`, `email +15`, `final +85`,
+`phone +20`, `subtotal +85`.
+
+### Verification
+
+- `pnpm typecheck && pnpm test && pnpm build` green
+- 50 dashboard tests pass; no new test added because a unit test
+  over `filter + sort + label rewrite` on a presentational component
+  would lock down the implementation details with little truth
+  value; the underlying `LeadScorer` already has dedicated tests.
+- **Visual smoke test pending** — user should reload the same
+  conversation (Rohan Gupta / BLK Hospital) and confirm: the bar
+  list no longer contains "final" or "subtotal", and `organization`
+  + `bulkInquiry` now appear where they belong.
+
+### Surprises during implementation
+
+None. Tiny presentation fix; the server scoring logic was correct
+all along.
+
+### Follow-ups logged
+
+None. If the signal list ever grows past 5 high-magnitude entries
+on a single lead, we can revisit the cap — but that would require
+a lead with ~7+ firing signals simultaneously, which the scoring
+model doesn't realistically produce today.
 
 ---
 
