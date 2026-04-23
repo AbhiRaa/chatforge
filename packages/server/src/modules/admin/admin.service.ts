@@ -35,6 +35,7 @@ export interface ConversationListItem {
   needsHuman: boolean;
   hasLead: boolean;
   leadId: string | null;
+  email: string | null;
 }
 
 export interface ConversationListCounts {
@@ -189,7 +190,7 @@ export class AdminService {
             leads: {
               orderBy: { createdAt: 'desc' as const },
               take: 1,
-              select: { id: true, score: true },
+              select: { id: true, score: true, email: true },
             },
             _count: { select: { messages: true } },
           },
@@ -224,6 +225,10 @@ export class AdminService {
           needsHuman: metadata['needsHuman'] === true,
           hasLead: !!firstLead,
           leadId: firstLead?.id ?? null,
+          // Lead email (if captured) so the dashboard can render it under the
+          // visitor shortId. `firstLead` is already selected by the include
+          // clause — no extra query cost.
+          email: firstLead?.email ?? null,
         };
       }),
       total,

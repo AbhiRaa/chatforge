@@ -19,7 +19,7 @@ const mockConversations = [
     endedAt: new Date('2026-04-09T15:30:00Z'),
     metadata: { needsHuman: true },
     messages: [{ content: 'Thank you for your help' }],
-    leads: [{ id: 'lead-42', score: 70 }],
+    leads: [{ id: 'lead-42', score: 70, email: 'jane@example.com' }],
     _count: { messages: 12 },
   },
 ];
@@ -165,7 +165,10 @@ describe('AdminService', () => {
       expect(second!.needsHuman).toBe(true);
       expect(second!.hasLead).toBe(true);
       expect(second!.leadId).toBe('lead-42');
+      expect(second!.email).toBe('jane@example.com');
       expect(second!.durationMs).toBe(30 * 60 * 1000);
+      // No lead ⇒ email falls back to null on the first row.
+      expect(first!.email).toBeNull();
 
       expect(result.counts).toEqual({
         total: 2,
