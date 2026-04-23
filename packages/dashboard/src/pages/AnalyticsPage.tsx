@@ -28,7 +28,7 @@ import { useChartColors } from '../lib/chart-colors.js';
 
 interface AnalyticsData {
   chatsOverTime: Array<{ date: string; count: number }>;
-  popularQuestions: Array<{ word: string; count: number }>;
+  popularQuestions: Array<{ question: string; count: number }>;
   busiestHours: Array<{ hour: number; count: number }>;
 }
 
@@ -206,7 +206,7 @@ export function AnalyticsPage() {
         {
           title: 'Popular Keywords',
           columns: ['Keyword', 'Mentions'],
-          rows: popularQuestions.map((q) => [q.word, q.count]),
+          rows: popularQuestions.map((q) => [q.question, q.count]),
         },
       ],
     });
@@ -393,8 +393,8 @@ export function AnalyticsPage() {
             ) : (
               <ul className="space-y-2.5">
                 {topKeywords.map((kw) => (
-                  <li key={kw.word} className="flex items-center gap-3">
-                    <span className="text-[13px] text-fg w-24 truncate">{kw.word}</span>
+                  <li key={kw.question} className="flex items-center gap-3">
+                    <span className="text-[13px] text-fg w-24 truncate">{kw.question}</span>
                     <div className="flex-1">
                       <ProgressBar
                         value={Math.round((kw.count / maxKeywordCount) * 100)}

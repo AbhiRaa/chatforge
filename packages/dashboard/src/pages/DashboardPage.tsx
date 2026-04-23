@@ -68,7 +68,6 @@ interface AnalyticsData {
   chatsOverTime: { date: string; count: number }[];
   leadsOverTime: { date: string; count: number }[];
   handoffsOverTime: { date: string; count: number }[];
-  popularQuestions: { question: string; count: number }[];
   busiestHours: { hour: number; count: number }[];
 }
 
@@ -518,8 +517,8 @@ export function DashboardPage() {
           </div>
         </section>
 
-        {/* Recent conversations + Recent leads + Top questions */}
-        <section className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+        {/* Recent conversations + Recent leads */}
+        <section className="grid grid-cols-1 lg:grid-cols-2 gap-4">
           <div className="cf-card overflow-hidden">
             <div className="flex items-start justify-between gap-4 px-5 py-3.5 border-b border-line">
               <div className="min-w-0">
@@ -581,18 +580,6 @@ export function DashboardPage() {
           </div>
 
           <RecentLeadsCard leads={recentLeads} />
-
-          <div className="cf-card overflow-hidden">
-            <div className="px-5 py-3.5 border-b border-line">
-              <div className="text-[11px] mono uppercase tracking-wider text-fg-subtle">
-                Top questions · 7d
-              </div>
-              <div className="text-[14.5px] font-medium mt-1 text-fg">
-                What visitors keep asking
-              </div>
-            </div>
-            <TopQuestions analytics={analytics} />
-          </div>
         </section>
       </div>
     </div>
@@ -641,61 +628,6 @@ function buildAttentionItems(conversations: ConversationItem[]): AttentionItem[]
   return items;
 }
 
-function TopQuestions({ analytics }: { analytics: AnalyticsData | undefined }) {
-  const navigate = useNavigate();
-  const questions = analytics?.popularQuestions ?? [];
-  if (questions.length === 0) {
-    return (
-      <div className="px-5 py-10 text-center text-[13px] text-fg-subtle">
-        Not enough data yet.
-      </div>
-    );
-  }
-  const max = Math.max(...questions.map((q) => q.count), 1);
-  return (
-    <ul className="py-1">
-      {questions.slice(0, 5).map((q, idx) => {
-        const isGap = q.count < 3;
-        const trend = isGap ? 'gap' : `×${q.count}`;
-        const trendClass = isGap ? 'text-accent-ink' : 'text-fg-muted';
-        const fillClass = isGap ? 'bg-accent' : 'bg-fg';
-        const handleOpen = () =>
-          navigate(`/conversations?search=${encodeURIComponent(q.question)}`);
-        return (
-          <li
-            key={idx}
-            className="px-5 py-2.5 hover:bg-bg-sunken cursor-pointer"
-            role="button"
-            tabIndex={0}
-            onClick={handleOpen}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' || e.key === ' ') {
-                e.preventDefault();
-                handleOpen();
-              }
-            }}
-            title={`Find conversations that asked: ${q.question}`}
-          >
-            <div className="flex items-center justify-between gap-3 text-[13px]">
-              <span className="truncate text-fg">{q.question}</span>
-              <span className={`mono tnum text-[12px] shrink-0 ${trendClass}`}>{trend}</span>
-            </div>
-            <div className="mt-1.5 flex items-center gap-2">
-              <div className="h-1 flex-1 bg-bg-sunken rounded-full overflow-hidden">
-                <div
-                  className={`h-full ${fillClass}`}
-                  style={{ width: `${(q.count / max) * 100}%` }}
-                />
-              </div>
-              <span className="mono tnum text-[11px] text-fg-subtle w-8 text-right">{q.count}</span>
-            </div>
-          </li>
-        );
-      })}
-    </ul>
-  );
-}
-
 function RecentLeadsCard({ leads }: { leads: RecentLead[] }) {
   const navigate = useNavigate();
   return (
@@ -742,11 +674,27 @@ function RecentLeadsCard({ leads }: { leads: RecentLead[] }) {
               >
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0 flex-1">
+                    {/* Row 1: name + score chip + first interest chip + overflow, all inline.
+                        Compact layout lets 5 leads fit the card without overflowing
+                        Recent conversations' height. */}
                     <div className="flex items-center gap-2 flex-wrap">
                       <span className="text-[13px] text-fg truncate">{title}</span>
                       {typeof lead.score === 'number' && (
                         <span className={leadScoreChipClass(lead.score)}>
                           {lead.score}
+                        </span>
+                      )}
+                      {lead.productInterests.slice(0, 1).map((p) => (
+                        <span key={p} className="chip chip-accent" title={p}>
+                          {p}
+                        </span>
+                      ))}
+                      {lead.productInterests.length > 1 && (
+                        <span
+                          className="chip"
+                          title={lead.productInterests.slice(1).join(', ')}
+                        >
+                          +{lead.productInterests.length - 1}
                         </span>
                       )}
                     </div>
@@ -755,20 +703,6 @@ function RecentLeadsCard({ leads }: { leads: RecentLead[] }) {
                         {lead.email}
                       </div>
                     ) : null}
-                    {lead.productInterests.length > 0 && (
-                      <div className="flex flex-wrap gap-1 mt-1.5">
-                        {lead.productInterests.slice(0, 2).map((p) => (
-                          <span key={p} className="chip chip-accent" title={p}>
-                            {p}
-                          </span>
-                        ))}
-                        {lead.productInterests.length > 2 && (
-                          <span className="chip">
-                            +{lead.productInterests.length - 2}
-                          </span>
-                        )}
-                      </div>
-                    )}
                   </div>
                   <div className="text-right mono tnum text-[11.5px] text-fg-subtle shrink-0">
                     {relativeTime(lead.createdAt)}

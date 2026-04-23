@@ -71,10 +71,6 @@ const BASE_ANALYTICS = {
   chatsOverTime: [{ date: '2026-04-20', count: 5 }, { date: '2026-04-21', count: 7 }],
   leadsOverTime: [{ date: '2026-04-20', count: 2 }, { date: '2026-04-21', count: 3 }],
   handoffsOverTime: [{ date: '2026-04-20', count: 1 }, { date: '2026-04-21', count: 0 }],
-  popularQuestions: [
-    { question: 'how much is the stethoscope', count: 10 },
-    { question: 'do you ship to mumbai', count: 6 },
-  ],
   busiestHours: [],
 };
 
@@ -138,7 +134,7 @@ describe('DashboardPage — Overview', () => {
     expect(screen.getByText('Handoffs over time')).toBeInTheDocument();
   });
 
-  it('renders the Recent Leads card with name, score chip, and interest chips', async () => {
+  it('renders the Recent Leads card with name, score chip, and inline interest chip', async () => {
     mockAllEndpoints({
       leads: {
         leads: [
@@ -161,41 +157,18 @@ describe('DashboardPage — Overview', () => {
     expect(await screen.findByText('Rahul Kumar')).toBeInTheDocument();
     expect(screen.getByText('rahul@blk.com')).toBeInTheDocument();
     expect(screen.getByText('85')).toBeInTheDocument();
+    // First interest renders inline next to the score.
     expect(screen.getByText('wheelchair')).toBeInTheDocument();
-    expect(screen.getByText('stethoscope')).toBeInTheDocument();
-    // Third interest collapsed into +N overflow chip.
+    // Remaining interests collapse into a +N overflow chip — compact row.
+    expect(screen.queryByText('stethoscope')).not.toBeInTheDocument();
     expect(screen.queryByText('pulse oximeter')).not.toBeInTheDocument();
-    expect(screen.getByText('+1')).toBeInTheDocument();
+    expect(screen.getByText('+2')).toBeInTheDocument();
   });
 
   it('shows the empty-state copy when no leads captured yet', async () => {
     mockAllEndpoints();
     renderDashboardPage();
     expect(await screen.findByText(/No leads captured yet/i)).toBeInTheDocument();
-  });
-
-  it('renders Top Questions text and navigates to /conversations?search= on click', async () => {
-    const user = userEvent.setup();
-    mockAllEndpoints();
-
-    renderDashboardPage();
-
-    const question = await screen.findByText('how much is the stethoscope');
-    expect(question).toBeInTheDocument();
-    expect(screen.getByText('do you ship to mumbai')).toBeInTheDocument();
-
-    await user.click(question);
-    expect(mockNavigate).toHaveBeenCalledWith(
-      '/conversations?search=how%20much%20is%20the%20stethoscope',
-    );
-  });
-
-  it('falls back to "Not enough data yet" when popularQuestions is empty', async () => {
-    mockAllEndpoints({
-      analytics: { ...BASE_ANALYTICS, popularQuestions: [] },
-    });
-    renderDashboardPage();
-    expect(await screen.findByText(/Not enough data yet/i)).toBeInTheDocument();
   });
 
   it('renders KPI cards using server metrics', async () => {
