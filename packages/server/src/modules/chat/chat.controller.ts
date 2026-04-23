@@ -38,6 +38,15 @@ import {
 } from './lead-intel.validators.js';
 import { streamBroker, encodeEvent } from './stream-broker.js';
 
+/**
+ * RFC 4122 UUID format. Used as a handler-edge guard on the persistent
+ * SSE endpoint (TODO-232 L3) to reject garbage `:conversationId` or
+ * Last-Event-ID inputs before they burn a DB round-trip. Case-insensitive
+ * so both hex casings accept.
+ */
+const UUID_REGEX =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 function extractTenantConfig(res: Response): { tenantId: string; tenantConfig: TenantConfig } {
   const tenantId = getTenantId(res);
   const tenant = res.locals['tenant'] as {
@@ -388,7 +397,13 @@ export class ChatController {
    */
   async stream(req: Request, res: Response): Promise<void> {
     const conversationId = req.params['conversationId'];
-    if (typeof conversationId !== 'string' || !conversationId) {
+    // TODO-232 L3: UUID guard at the handler edge. Prisma handles garbage
+    // input gracefully (returns 404), but the DB round-trip is wasted.
+    // Reject non-UUID strings before touching the DB.
+    if (
+      typeof conversationId !== 'string' ||
+      !UUID_REGEX.test(conversationId)
+    ) {
       res.status(HTTP_STATUS.NOT_FOUND).json({ error: 'Not found' });
       return;
     }
@@ -413,7 +428,13 @@ export class ChatController {
 
     // --- Replay on reconnect via Last-Event-ID ---
     const lastEventId = req.headers['last-event-id'];
-    if (typeof lastEventId === 'string' && lastEventId.length > 0) {
+    // TODO-232 L3: validate the id format before the DB read so malicious
+    // clients can't force arbitrary findUnique lookups on garbage input.
+    if (
+      typeof lastEventId === 'string' &&
+      lastEventId.length > 0 &&
+      UUID_REGEX.test(lastEventId)
+    ) {
       try {
         const last = await db.chatMessage.findUnique({
           where: { id: lastEventId },
@@ -423,9 +444,24 @@ export class ChatController {
         // conversation — a malicious client swapping ids shouldn't pivot
         // us into another tenant's transcript.
         if (last && last.conversationId === conversationId) {
+          // TODO-232 L1: `(createdAt, id)` tiebreaker so messages written
+          // in the same millisecond don't silently drop on reconnect.
+          // Pairs with the `orderBy` below to yield strict ordering even
+          // under burst-insert conditions.
           const newer = await db.chatMessage.findMany({
-            where: { conversationId, createdAt: { gt: last.createdAt } },
-            orderBy: { createdAt: 'asc' },
+            where: {
+              conversationId,
+              OR: [
+                { createdAt: { gt: last.createdAt } },
+                {
+                  AND: [
+                    { createdAt: last.createdAt },
+                    { id: { gt: lastEventId } },
+                  ],
+                },
+              ],
+            },
+            orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
             take: 200,
           });
           for (const msg of newer) {

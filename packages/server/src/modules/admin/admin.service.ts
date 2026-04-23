@@ -323,11 +323,15 @@ export class AdminService {
 
     // Snapshot the agent's display name at send time so the visitor's
     // bubble byline survives future renames (tracker decision 6).
+    //
+    // TODO-232 L2: use `||` + trim instead of `??` so an empty-string
+    // `user.name = ''` falls back to 'Support' — `??` only catches
+    // null/undefined, leaving a blank byline on the widget.
     const user = await db.user.findUnique({
       where: { id: params.userId },
       select: { name: true },
     });
-    const agentName = user?.name ?? 'Support';
+    const agentName = user?.name?.trim() || 'Support';
 
     const metadata: HumanReplyMetadata = {
       source: 'human_reply',
