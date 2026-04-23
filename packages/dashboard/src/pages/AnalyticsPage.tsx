@@ -380,7 +380,7 @@ export function AnalyticsPage() {
         <section className="grid grid-cols-12 gap-6">
           <div className="col-span-12 lg:col-span-7 cf-card p-5">
             <div className="lbl mb-3">Busiest hours · local</div>
-            <BusiestHoursChart busiestHours={busiestHours} />
+            <BusiestHoursChart busiestHours={busiestHours} days={days} />
             <div className="flex justify-between text-[10.5px] mono text-fg-subtle mt-2">
               <span>00</span>
               <span>06</span>
@@ -448,8 +448,10 @@ export function AnalyticsPage() {
 
 function BusiestHoursChart({
   busiestHours,
+  days,
 }: {
   busiestHours: Array<{ hour: number; count: number }>;
+  days: number;
 }) {
   const bars = useMemo(() => {
     const byHour = new Map<number, number>();
@@ -461,6 +463,20 @@ function BusiestHoursChart({
       pct: ((byHour.get(h) ?? 0) / max) * 100,
     }));
   }, [busiestHours]);
+
+  const hasActivity = bars.some((b) => b.count > 0);
+  if (!hasActivity) {
+    return (
+      <div className="py-6 text-center">
+        <div className="text-[13px] text-fg-subtle">
+          No activity recorded in the last {days} days
+        </div>
+        <div className="text-[11.5px] text-fg-subtle mt-1">
+          Hourly buckets fill in as conversations come through
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="flex items-end gap-1 h-48">
@@ -476,7 +492,13 @@ function BusiestHoursChart({
               className="w-full rounded-t"
               style={{
                 height: `${Math.max(b.pct, 2)}%`,
-                background: highlight ? 'var(--accent)' : 'var(--line-strong)',
+                // Non-highlighted bars previously used `var(--line-strong)`,
+                // which gave ~1.3:1 contrast against the card background in
+                // light mode — essentially invisible. `--fg-muted` sits
+                // above the WCAG 3:1 floor for graphical objects in both
+                // themes while leaving `--accent` to carry the business-
+                // hour emphasis.
+                background: highlight ? 'var(--accent)' : 'var(--fg-muted)',
               }}
             />
           </div>

@@ -306,22 +306,50 @@ export class AnalyticsService {
       .map(([word, count]) => ({ word, count }));
   }
 
+  /**
+   * Histogram of conversations by hour-of-day (0–23), bucketed in the
+   * tenant's configured `BotSchedule.timezone` (UTC fallback).
+   *
+   * The dashboard label reads "Busiest hours · local" — "local" means the
+   * tenant's local time, not the Node process's time. Previously used
+   * `startedAt.getHours()` which would shift buckets by the server's
+   * offset (e.g., an IST tenant running against a UTC server saw every
+   * conversation shifted back 5.5 hours).
+   */
   async getBusiestHours(tenantId: string, days: number = 30) {
     const db = getDatabase();
     const startDate = new Date();
     startDate.setDate(startDate.getDate() - days);
 
-    const conversations = await db.conversation.findMany({
-      where: {
-        tenantId,
-        startedAt: { gte: startDate },
-      },
-      select: { startedAt: true },
+    const [schedule, conversations] = await Promise.all([
+      db.botSchedule.findUnique({
+        where: { tenantId },
+        select: { timezone: true },
+      }),
+      db.conversation.findMany({
+        where: {
+          tenantId,
+          startedAt: { gte: startDate },
+        },
+        select: { startedAt: true },
+      }),
+    ]);
+
+    const tz = schedule?.timezone ?? 'UTC';
+    const hourFormatter = new Intl.DateTimeFormat('en-US', {
+      hour: 'numeric',
+      hour12: false,
+      timeZone: tz,
     });
 
     const hourCounts = new Array(24).fill(0) as number[];
     for (const conv of conversations) {
-      hourCounts[conv.startedAt.getHours()]!++;
+      // `en-US` + `hour: 'numeric'` + `hour12: false` emits "0"…"23" for
+      // most timezones, but at midnight it emits "24" instead of "0".
+      // Normalize modulo 24 so the bucket index stays in [0, 23].
+      const raw = Number.parseInt(hourFormatter.format(conv.startedAt), 10);
+      const hour = Number.isFinite(raw) ? raw % 24 : 0;
+      hourCounts[hour]!++;
     }
 
     return hourCounts.map((count, hour) => ({ hour, count }));

@@ -460,26 +460,67 @@ describe('AnalyticsService', () => {
   });
 
   // ─── getBusiestHours ──────────────────────────────────────────────────
+  //
+  // Hour buckets are computed in the tenant's `BotSchedule.timezone` (UTC
+  // fallback). Timestamps in the fixtures are explicit UTC (`Z` suffix) so
+  // the expected bucket is deterministic regardless of the Node process tz.
 
   describe('getBusiestHours', () => {
-    it('counts conversations by hour of day', async () => {
+    beforeEach(() => {
+      mockBotScheduleFindUnique.mockReset();
+      mockBotScheduleFindUnique.mockResolvedValue(null); // defaults to UTC
+    });
+
+    it('counts conversations by hour of day (UTC default)', async () => {
       mockConversationFindMany.mockResolvedValue([
-        { startedAt: new Date('2026-04-10T10:00:00') },
-        { startedAt: new Date('2026-04-10T10:30:00') },
-        { startedAt: new Date('2026-04-10T14:00:00') },
-        { startedAt: new Date('2026-04-11T10:15:00') },
+        { startedAt: new Date('2026-04-10T10:00:00Z') },
+        { startedAt: new Date('2026-04-10T10:30:00Z') },
+        { startedAt: new Date('2026-04-10T14:00:00Z') },
+        { startedAt: new Date('2026-04-11T10:15:00Z') },
       ]);
 
       const result = await service.getBusiestHours(TENANT_ID);
 
       expect(result).toHaveLength(24);
-      // Hour 10 should have 3 conversations
       expect(result[10]!.count).toBe(3);
-      // Hour 14 should have 1 conversation
       expect(result[14]!.count).toBe(1);
-      // Other hours should be 0
       expect(result[0]!.count).toBe(0);
       expect(result[23]!.count).toBe(0);
+    });
+
+    it('buckets by BotSchedule.timezone (Asia/Kolkata, UTC+05:30)', async () => {
+      mockBotScheduleFindUnique.mockResolvedValue({ timezone: 'Asia/Kolkata' });
+      // UTC 05:00 = IST 10:30 → hour 10 in IST.
+      // UTC 10:00 = IST 15:30 → hour 15 in IST.
+      // UTC 23:00 = IST 04:30 next day → hour 4 in IST.
+      mockConversationFindMany.mockResolvedValue([
+        { startedAt: new Date('2026-04-10T05:00:00Z') },
+        { startedAt: new Date('2026-04-10T05:15:00Z') },
+        { startedAt: new Date('2026-04-10T10:00:00Z') },
+        { startedAt: new Date('2026-04-10T23:00:00Z') },
+      ]);
+
+      const result = await service.getBusiestHours(TENANT_ID);
+
+      expect(result[10]!.count).toBe(2);
+      expect(result[15]!.count).toBe(1);
+      expect(result[4]!.count).toBe(1);
+      // And nothing at UTC-equivalent positions
+      expect(result[5]!.count).toBe(0);
+      expect(result[23]!.count).toBe(0);
+    });
+
+    it('normalises midnight (en-US `hour: numeric` emits "24") to hour 0', async () => {
+      // Asia/Kolkata midnight = UTC 18:30 on the previous day.
+      mockBotScheduleFindUnique.mockResolvedValue({ timezone: 'Asia/Kolkata' });
+      mockConversationFindMany.mockResolvedValue([
+        { startedAt: new Date('2026-04-10T18:30:00Z') },
+      ]);
+
+      const result = await service.getBusiestHours(TENANT_ID);
+
+      expect(result[0]!.count).toBe(1);
+      expect(result.every((r) => r.hour >= 0 && r.hour < 24)).toBe(true);
     });
 
     it('returns 24 entries (one per hour) even with no data', async () => {
