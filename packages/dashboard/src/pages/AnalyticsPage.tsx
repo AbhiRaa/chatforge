@@ -18,8 +18,6 @@ import {
   KpiCell,
   SegmentedControl,
   ProgressBar,
-  PreviewBadge,
-  PreviewNote,
 } from '../components/ui/index.js';
 import { ExportConversationsModal } from '../components/modals/ExportConversationsModal.js';
 import { formatNumber, formatCompactNumber } from '../lib/format.js';
@@ -63,6 +61,13 @@ interface FunnelStats {
   stages: FunnelStage[];
 }
 
+interface DeflectionStats {
+  rate: number | null;
+  deltaPercent: number | null;
+  totalConversations: number;
+  deflectedConversations: number;
+}
+
 interface AnalyticsDeltas {
   timezone: string;
   conversations: DeltaWindow;
@@ -71,6 +76,7 @@ interface AnalyticsDeltas {
   sessionDuration: SessionDurationStats;
   feedback: FeedbackStats;
   funnel: FunnelStats;
+  deflection: DeflectionStats;
 }
 
 type RangeId = '7d' | '30d' | '90d';
@@ -135,14 +141,13 @@ export function AnalyticsPage() {
   const maxKeywordCount = topKeywords[0]?.count ?? 1;
 
   // Today/yesterday deltas come from /admin/analytics/deltas, which is
-  // tenant-timezone aware. Deflection rate is still preview-only pending
-  // TODO-209e-deflection.
+  // tenant-timezone aware.
   const conversationsDelta = deltas?.conversations ?? null;
   const leadsDelta = deltas?.leads ?? null;
   const sessionStats = deltas?.sessionDuration ?? null;
   const feedbackStats = deltas?.feedback ?? null;
   const funnelStats = deltas?.funnel ?? null;
-  const deflectionRate = 71;
+  const deflectionStats = deltas?.deflection ?? null;
 
   const hasAnyData =
     chatsOverTime.length > 0 ||
@@ -281,9 +286,24 @@ export function AnalyticsPage() {
           />
           <KpiCell
             kicker="Deflection rate"
-            value={<span className="opacity-60">{`${deflectionRate}%`}</span>}
-            trend={<PreviewBadge />}
-            sub={<PreviewNote />}
+            value={
+              deflectionStats && deflectionStats.rate !== null ? (
+                <span
+                  title={`${formatNumber(deflectionStats.deflectedConversations)} of ${formatNumber(deflectionStats.totalConversations)} conversations resolved without handoff`}
+                >{`${Math.round(deflectionStats.rate * 100)}%`}</span>
+              ) : (
+                <span className="text-fg-subtle">—</span>
+              )
+            }
+            sub={
+              deflectionStats && deflectionStats.rate !== null ? (
+                <DeflectionDeltaBadge deltaPercent={deflectionStats.deltaPercent} />
+              ) : (
+                <span className="text-[11px] text-fg-subtle">
+                  no conversations in 7d
+                </span>
+              )
+            }
           />
         </section>
 
@@ -604,6 +624,28 @@ function DeltaBadge({
     <span className={`mono text-[11px] ${colorClass}`.trim()}>
       {sign}
       {pct}% vs yesterday
+    </span>
+  );
+}
+
+function DeflectionDeltaBadge({ deltaPercent }: { deltaPercent: number | null }) {
+  // `deltaPercent` is a percentage-point delta of today's rate vs yesterday's,
+  // not a percent-change — so the suffix is "pts", not "%".
+  if (deltaPercent === null) {
+    return <span className="mono text-[11px] text-fg-subtle">vs yesterday</span>;
+  }
+  if (deltaPercent === 0) {
+    return <span className="mono text-[11px] text-fg-subtle">flat vs yesterday</span>;
+  }
+  const positive = deltaPercent > 0;
+  const colorClass = positive
+    ? 'text-[color:var(--success)]'
+    : 'text-[color:var(--danger)]';
+  const sign = positive ? '+' : '';
+  return (
+    <span className={`mono text-[11px] ${colorClass}`.trim()}>
+      {sign}
+      {deltaPercent} pts vs yesterday
     </span>
   );
 }
