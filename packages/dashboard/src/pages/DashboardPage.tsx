@@ -406,7 +406,7 @@ export function DashboardPage() {
                 </div>
                 <div className="text-[14.5px] font-medium mt-1 text-fg">{RANGE_LABEL[range]}</div>
               </div>
-              <div className="seg flex h-7 p-0.5 text-[11px] shrink-0">
+              <div className="seg flex h-8 p-0.5 text-[12px] shrink-0">
                 {(['Chats', 'Leads', 'Handoffs'] as const).map((c) => (
                   <button
                     key={c}
