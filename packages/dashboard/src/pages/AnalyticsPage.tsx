@@ -500,9 +500,13 @@ function ConversionFunnel({ funnel }: { funnel: FunnelStats | null }) {
     );
   }
 
-  // Top-of-funnel count (visited) anchors the bar widths so downstream
-  // stages visually represent drop-off, not per-step conversion.
-  const top = stages[0]!.count || 1;
+  // Anchor the bar widths to the largest stage so drop-off is visible.
+  // Usually that's Visited (top of funnel), but pre-deploy tenants whose
+  // widget hasn't started emitting visit beacons yet see Visited=0 while
+  // downstream stages have real counts — anchoring to stages[0] then makes
+  // the `|| 1` fallback stretch every downstream bar to 100%. Using the
+  // max across stages keeps the visual honest in both states.
+  const top = Math.max(...stages.map((s) => s.count), 1);
 
   return (
     <div className="space-y-3">
