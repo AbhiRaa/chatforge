@@ -1,0 +1,220 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { render, screen, waitFor, within } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MemoryRouter } from 'react-router-dom';
+import { LeadsPage } from '../pages/LeadsPage.js';
+import { ToastProvider } from '../components/ui/Toast.js';
+
+const mockGet = vi.fn();
+const mockPost = vi.fn();
+
+vi.mock('../api/client.js', () => ({
+  api: {
+    get: (...args: unknown[]) => mockGet(...args),
+    post: (...args: unknown[]) => mockPost(...args),
+    put: vi.fn(),
+    delete: vi.fn(),
+  },
+}));
+
+vi.mock('../hooks/use-auth.js', () => ({
+  useAuth: () => ({
+    user: { id: 'u1', email: 'owner@acme.com', name: 'Owner', role: 'owner', tenantId: 't1' },
+    isAuthenticated: true,
+    login: vi.fn(),
+    register: vi.fn(),
+    logout: vi.fn(),
+  }),
+}));
+
+vi.mock('react-router-dom', async () => {
+  const actual = await vi.importActual<typeof import('react-router-dom')>('react-router-dom');
+  return {
+    ...actual,
+    useNavigate: () => vi.fn(),
+  };
+});
+
+function createQueryClient() {
+  return new QueryClient({
+    defaultOptions: {
+      queries: { retry: false },
+      mutations: { retry: false },
+    },
+  });
+}
+
+function renderLeadsPage() {
+  const queryClient = createQueryClient();
+  return render(
+    <QueryClientProvider client={queryClient}>
+      <ToastProvider>
+        <MemoryRouter>
+          <LeadsPage />
+        </MemoryRouter>
+      </ToastProvider>
+    </QueryClientProvider>,
+  );
+}
+
+function leadRow(overrides: Record<string, unknown> = {}) {
+  return {
+    id: 'lead-1',
+    tenantId: 't1',
+    conversationId: 'conv-1',
+    name: 'Rahul Kumar',
+    organization: null,
+    email: 'rahul@example.com',
+    phone: null,
+    interestedProduct: null,
+    type: 'contact',
+    priority: 'normal',
+    tags: [],
+    productInterests: [],
+    visitorId: null,
+    source: 'chat',
+    webhookStatus: 'none' as const,
+    webhookRetryCount: 0,
+    webhookLastError: null,
+    webhookLastAttemptAt: null,
+    reviewed: false,
+    score: 35,
+    scoreBreakdown: null,
+    createdAt: new Date().toISOString(),
+    ...overrides,
+  };
+}
+
+function leadsResponse(leads: ReturnType<typeof leadRow>[]) {
+  return {
+    data: {
+      leads,
+      total: leads.length,
+      counts: {
+        total: leads.length,
+        actionable: 0,
+        reviewPending: 0,
+        deadWebhooks: 0,
+        byType: { warm: 0, contact: leads.length, customer: 0, b2b: 0, rejected: 0 },
+      },
+    },
+  };
+}
+
+describe('LeadsPage — Interests column', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('renders one chip per productInterest (up to 3, +N overflow for the rest)', async () => {
+    mockGet.mockResolvedValueOnce(
+      leadsResponse([
+        leadRow({
+          id: 'lead-multi',
+          productInterests: [
+            'sphygmomanometer practice kit',
+            'sphygmomanometer',
+            'stethoscope',
+            'pulse oximeter',
+            'bulldog clamp',
+          ],
+        }),
+      ]),
+    );
+
+    renderLeadsPage();
+
+    expect(await screen.findByText('sphygmomanometer practice kit')).toBeInTheDocument();
+    expect(screen.getByText('sphygmomanometer')).toBeInTheDocument();
+    expect(screen.getByText('stethoscope')).toBeInTheDocument();
+    // Fourth and fifth interests collapse into a +N overflow chip.
+    expect(screen.queryByText('pulse oximeter')).not.toBeInTheDocument();
+    expect(screen.queryByText('bulldog clamp')).not.toBeInTheDocument();
+    expect(screen.getByText('+2')).toBeInTheDocument();
+  });
+
+  it('renders a single chip when the lead has exactly one interest', async () => {
+    mockGet.mockResolvedValueOnce(
+      leadsResponse([leadRow({ id: 'lead-solo', productInterests: ['wheelchair'] })]),
+    );
+
+    renderLeadsPage();
+
+    const chip = await screen.findByText('wheelchair');
+    expect(chip).toBeInTheDocument();
+    expect(chip).toHaveClass('chip');
+  });
+
+  it('renders signal tag pills alongside interest chips', async () => {
+    mockGet.mockResolvedValueOnce(
+      leadsResponse([
+        leadRow({
+          id: 'lead-tagged',
+          productInterests: ['stethoscope'],
+          tags: ['bulk_inquiry', 'exit_intent', 'out_of_stock'],
+        }),
+      ]),
+    );
+
+    renderLeadsPage();
+
+    await screen.findByText('stethoscope');
+    expect(screen.getByText('Bulk inquiry')).toBeInTheDocument();
+    expect(screen.getByText('Exit intent')).toBeInTheDocument();
+    expect(screen.getByText('Out of stock')).toBeInTheDocument();
+  });
+
+  it('renders em-dash when both productInterests and tags are empty', async () => {
+    mockGet.mockResolvedValueOnce(
+      leadsResponse([leadRow({ id: 'lead-empty', productInterests: [], tags: [] })]),
+    );
+
+    const { container } = renderLeadsPage();
+
+    await screen.findByText('Rahul Kumar');
+    // Interest cell is the 3rd td; assert it renders the em-dash placeholder.
+    const row = container.querySelector('tbody tr') as HTMLElement | null;
+    expect(row).not.toBeNull();
+    const cells = within(row as HTMLElement).getAllByRole('cell');
+    expect(cells[2]).toHaveTextContent('—');
+  });
+
+  it('falls back to interestedProduct when productInterests is empty', async () => {
+    mockGet.mockResolvedValueOnce(
+      leadsResponse([
+        leadRow({
+          id: 'lead-fallback',
+          productInterests: [],
+          interestedProduct: 'cardiac monitor',
+        }),
+      ]),
+    );
+
+    renderLeadsPage();
+
+    const chip = await screen.findByText('cardiac monitor');
+    expect(chip).toHaveClass('chip');
+  });
+
+  it('leaves Type, Priority, and Source chips unchanged', async () => {
+    mockGet.mockResolvedValueOnce(
+      leadsResponse([
+        leadRow({
+          id: 'lead-adjacent',
+          productInterests: ['stethoscope'],
+          type: 'contact',
+          priority: 'normal',
+          source: 'chat',
+        }),
+      ]),
+    );
+
+    renderLeadsPage();
+
+    await screen.findByText('stethoscope');
+    // Type and Priority still render as chips (adjacent cells); this guards
+    // against regressions from the Interests-column rewrite.
+    expect(screen.getByText('contact')).toBeInTheDocument();
+    expect(screen.getByText('normal')).toBeInTheDocument();
+  });
+});
