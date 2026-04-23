@@ -500,7 +500,7 @@ function ConversionFunnel({ funnel }: { funnel: FunnelStats | null }) {
     );
   }
 
-  // Top-of-funnel count (engaged) anchors the bar widths so downstream
+  // Top-of-funnel count (visited) anchors the bar widths so downstream
   // stages visually represent drop-off, not per-step conversion.
   const top = stages[0]!.count || 1;
 
