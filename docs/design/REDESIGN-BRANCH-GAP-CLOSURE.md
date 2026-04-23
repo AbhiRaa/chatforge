@@ -1555,22 +1555,105 @@ All of these placeholder cards now carry a "Preview" chip + "Sample data · live
 
 ## TODO-209c — Session duration + funnel + feedback tracking
 
-**Status:** `[ ]`
-**Effort:** Multi-day (split into sub-TODOs when scheduled)
+**Status:** `[x]`
+**Effort:** 6-8h estimated (~7h actual)
 **Type:** Feature suite + schema changes
 **Discovered:** 2026-04-22 during TODO-209 implementation
+**Shipped:** 2026-04-23
 
-**Problem:** `AnalyticsPage` shows avg session duration, conversion funnel, and answer quality (with thumbs-up / thumbs-down feedback). None are tracked at source — all three are honest-preview placeholders today (dimmed + "Preview" badge, TODO-210).
+**Problem:** `AnalyticsPage` showed avg session duration, conversion funnel, and answer quality (with thumbs-up / thumbs-down feedback). None were tracked at source — all three were honest-preview placeholders (dimmed + "Preview" badge, TODO-210).
 
-**Solution:** this is a suite of three separable features. Each gets its own sub-TODO when scheduled:
+**What shipped:**
 
-1. **Session duration.** `Conversation.startedAt` already exists; `Conversation.endedAt` is set on explicit close. Most conversations don't close explicitly today — need a heuristic ("no activity for 15 min → ended") or rely on widget-reported end events. Aggregate into `AnalyticsDaily.avgSessionDurationMs` in the daily worker.
-2. **Conversion funnel.** Define stages: `widget_opened → first_message → multi_turn_3plus → lead_captured → converted`. Emit `AnalyticsEvent` rows from the widget + chat service + lead capture flow. Aggregate to per-day funnel counts in `AnalyticsDaily`. Wire to `AnalyticsPage`'s ConversionFunnel component.
-3. **Answer quality / Feedback.** Add `MessageFeedback` model: `{ messageId, conversationId, tenantId, rating: 'positive' | 'negative', feedback?, createdAt }`. Widget posts to `POST /chat/messages/:id/feedback`. Aggregate per-day feedback counts + derive answer-quality tiers from message metadata (existing `uncertain` flag drives low-confidence count).
+1. **Session duration (Definition B — engagement window, inactivity close).** Phase 1 investigation uncovered that the 30-min inactivity-closure logic already existed (`isConversationStale` + `closeConversation` in `chat.service.ts`, `CONVERSATION_INACTIVITY_MS` env default = 30 min) — but `endedAt` was being stamped at wall-clock NOW, inflating every closed conversation's reported duration by up to 30 min. Commit 1 fixed that silent bug and added `Conversation.durationSec Int?` as a persisted aggregate-friendly column. `isConversationStale` was replaced with `getStaleLastActivity` which returns the last-message timestamp, threaded through both stale-close call sites (`getOrCreateConversation` + `getHistory`) so `closeConversation` can stamp `endedAt = lastActivityAt` and compute `durationSec = endedAt - startedAt`. Close errors are swallowed — inactivity closure never blocks the chat flow.
 
-**Each sub-feature is independent** and can ship on its own schedule. Session duration is cheapest; feedback is highest user value; funnel is most invasive (widget instrumentation). Pick based on product priority at the time.
+2. **Feedback (one rating per message, upsert on change, best-effort silent-on-failure).** New `MessageFeedback` model with unique `messageId` constraint (one feedback row per assistant message), `rating: -1 | +1` for arithmetic-friendly aggregation. `POST /api/chat/messages/:id/feedback` rides on the existing `/api/chat` stack (resolveTenant + chatRateLimiter 60/hr/IP — no new abuse vector). Tenant ownership enforced via `ChatMessage → Conversation → tenantId` join; a widget with tenant A's publishable key cannot leave feedback on tenant B's message. SSE `done` chunk now carries `messageId` (pre-allocated at the top of `sendMessageStream` and on each early-exit path — handoff, out-of-hours, order-tracking) so the widget can tag its rendered bubble before persistence. Widget thumbs use CSS variables only (`--cf-primary`, `--cf-primary-light`, `--cf-text-secondary`), generic aria-labels ("Rate this response as helpful" / "...not helpful"), no ChatForge strings. Same-thumb re-click is a no-op; opposite thumb upserts.
 
-**Commit (suite):** `"feat(analytics): session duration + funnel + feedback tracking"`, or individual commits per sub-feature.
+3. **Conversion funnel (3-stage, derived from existing data — no new instrumentation).** Stages: **Engaged** (conversations with ≥1 user message, `startedAt` in window) → **Lead captured** (Leads created in window) → **Converted** (`Lead.webhookStatus='delivered'` with `webhookLastAttemptAt` in window). Phase 1 decision: 3-stage rather than 4-stage for v1 because no widget-visit signal exists today — added "visited" would require a new beacon and carries Rule 2 risk. Stage 0 deferred to follow-up TODO-209c-visit below. `conversionFromPrevious` is a 0-1 fraction (null for the first stage or when the previous stage is empty). Dashboard bar widths anchor on top-of-funnel count so visual represents drop-off, not per-step conversion.
+
+**All three dimensions piggyback on `GET /admin/analytics/deltas`** — the same endpoint TODO-209a shipped for today/yesterday deltas — so dashboard loads don't fan out to three separate queries. Response shape now includes `sessionDuration`, `feedback`, `funnel` alongside the existing `conversations`, `leads`, `handoffs`.
+
+**Tests (+35):**
+
+- Analytics-service session duration (4): empty tenant zeroes, mean+median computation, outlier-robust median, even-count-median averaging.
+- Analytics-service feedback (3): `positiveRate=null` when total=0, counts + rate, createdAt windowing.
+- Analytics-service funnel (4): zeroed 3-stage for empty tenant, counts + conversion fractions, null conversion when previous stage is zero, converted-stage `webhookStatus='delivered'` filter on windowed `webhookLastAttemptAt`.
+- Session-close (5): `endedAt = lastMessage.createdAt` (not wall-clock), active conversation continues, fresh conversation isn't stale, create-new survives close failure, `durationSec` floors to zero on clock skew.
+- Feedback service (6): upsert path, update vs create branches, cross-tenant rejection, missing-message 404, assistant-only role guard, ownership projection shape.
+- Widget message-feedback UI (10): thumb rendering on assistant-only, no-render on user messages, no-render without handler, rating translation on click, active-state toggling, same-thumb no-op, streaming-bubble attachment on `finishStreaming(messageId)`, no-attachment when `messageId` missing.
+- Widget ApiClient.submitFeedback (3): URL + headers + body shape, messageId URL-encoding, non-OK response propagation.
+
+**Commits:**
+
+- `6047499` — feat(conversations): fix endedAt inflation + persist durationSec on inactivity close
+- `13848ee` — feat(analytics): include avg/median session duration in deltas endpoint
+- `796b225` — feat(dashboard): render real session duration on AnalyticsPage
+- `7c3fff7` — feat(feedback): add model, endpoint, and sse messageId surface
+- `de05f74` — feat(widget): thumbs up/down feedback on assistant messages
+- `05222df` — feat(analytics): include feedback counts and positive rate in deltas
+- `4b79ebc` — feat(dashboard): render real feedback on AnalyticsPage
+- `3864f34` — feat(funnel): aggregate 3-stage conversion funnel from existing data
+- `3911f45` — feat(analytics): include conversion funnel in deltas endpoint
+- `85927ed` — feat(dashboard): render real conversion funnel on AnalyticsPage
+- `62b258e` — test(analytics+feedback+widget): cover session close, feedback, and funnel
+- (this commit) — docs(tracker): stamp TODO-209c complete + log follow-ups
+
+**Corrections to prior assumptions:**
+
+- The Phase 1-era plan suggested adding `AnalyticsDaily.avgSessionDurationMs` via the daily worker. Shipped inline in the deltas endpoint instead — it's cheap (7-day window, single `findMany` projection on a column that's indexed), matches the ship-vehicle the dashboard was already polling, and keeps session-duration visible immediately rather than at the next 00:05 UTC worker tick.
+- The old TODO-209c description mentioned a `MessageFeedback.feedback String?` free-text column for "leave a comment on this reply." Dropped for v1 — not a TODO scope item, no UI surface asked for it, and the binary thumbs rating is already the load-bearing signal. Can be re-added if product asks.
+- The plan's Commit 7 sketched "three quality tiles (high/low/escalated) replaced with a single positive-rate figure." Landed as a compound panel: two KPI tiles (positive % + total feedback count) plus the detailed positive/negative breakdown, since the single figure was visually sparse. Stayed inside "Path A" — did not mix the `metadata.uncertain` signal in.
+
+**Preview marks removed:** avg session duration KPI, answer quality section, conversion funnel section.
+**Preview marks retained:** deflection rate KPI tile (deferred to TODO-209e-deflection below).
+
+**Not addressed (logged as follow-ups):**
+
+- **TODO-209c-visit** — funnel Stage 0 "Visited" requires a widget-init beacon (see below).
+- **TODO-209e-deflection** — deflection rate tile still hardcoded 71% (see below).
+
+---
+
+## TODO-209c-visit — Widget visit beacon for funnel Stage 0
+
+**Status:** `[ ]`
+**Effort:** 2h
+**Type:** Feature + widget change
+**Discovered:** 2026-04-23 during TODO-209c implementation
+
+**Problem:** The conversion funnel on `AnalyticsPage` ships as 3-stage (Engaged → Captured → Converted) because no widget-visit signal exists today. Adding Stage 0 "Visited" needs a lightweight beacon — the existing `GET /api/widget/config?key=` hit can't be reused as a proxy since it fires on every page load (bots, DNS prefetch, speculative navigation) and would overcount.
+
+**Solution:** Widget fires `POST /api/chat/visit` on mount, idempotent per session via sessionStorage flag. Server records into `AnalyticsEvent` with `eventType='widget_visit'`. Aggregation for Stage 0 counts these events in the window (or a separate `VisitEvent` table if we'd rather not reuse `AnalyticsEvent`).
+
+**Considerations:**
+
+- Payload must have zero ChatForge branding (Rule 2).
+- Must NOT inflate `apiCalls` — add `/api/chat/visit` to the exclusion list in `trackApiCall` middleware (TODO-209d).
+- Bot filtering: user-agent heuristic to skip obvious bots (Googlebot, AhrefsBot, etc.) before the DB write.
+- Double-fire protection: sessionStorage key prevents the same visitor firing multiple visits per tab session.
+- Funnel endpoint extension: `computeFunnelStats` gains a stage 0 branch that reads the visit count when available and skips it otherwise (so the dashboard can gracefully degrade during rollout).
+
+**Commit:** `"feat(funnel): widget visit beacon for Stage 0"`
+
+---
+
+## TODO-209e-deflection — Real deflection rate on AnalyticsPage
+
+**Status:** `[ ]`
+**Effort:** 1.5h
+**Type:** Feature
+**Discovered:** 2026-04-23 during TODO-209c implementation
+
+**Problem:** `AnalyticsPage`'s "Deflection rate" KPI tile still renders hardcoded `71%` with a Preview mark. Deflection rate was explicitly excluded from 209c scope because it measures a different dimension (bot's self-resolution vs handoff) than the 209c trio of session duration / funnel / feedback.
+
+**Solution:** Define deflection = (conversations that did NOT trigger handoff) / (total conversations) over a window. Existing data already supports this:
+
+- `Conversation.metadata.needsHuman = true` indicates handoff (already used by `getDeltas.handoffs`).
+- Total conversations count already computed in `getDeltas.conversations`.
+
+Extend `getDeltas` response with `deflectionRate: number` (0-1, null when total=0) plus `deflectionRateDelta: number | null` for today-vs-yesterday. Dashboard reads it and strips Preview marks.
+
+**Commit:** `"feat(analytics): track and render deflection rate"`
 
 ---
 
@@ -2465,6 +2548,7 @@ Total ~10 hours. End of week 2: Every destructive action works safely, core secu
 20. **TODO-209** (3h, ~5h actual) — analytics/usage/webhook real data ✅ Shipped 2026-04-22 (209a + 209c wired; 209b / 209c-funnel / 209d re-logged as follow-ups); **TODO-210** honesty pass followed in the same week; **TODO-211** extended the honesty pass to dashboard chrome (sidebar + topbar)
     - **TODO-209b** (3h, ~2.5h actual) — Real input/output token split via provider usage metadata ✅ Shipped 2026-04-23 (OpenAI include_usage + Anthropic message_start/message_delta capture via onUsage callback; per-token-type cost math; Apr 23 cutover note on UsagePage)
     - **TODO-209d** (3h, ~3h actual) — Storage + API call usage tracking ✅ Shipped 2026-04-23 (KnowledgeDocument.fileSize with octet_length backfill + recomputeStorage hybrid strategy; trackApiCall middleware on /api/chat + /api/admin with six auto-polled GET exclusions to prevent UsagePage self-inflation)
+    - **TODO-209c** (6-8h, ~7h actual) — Session duration + funnel + feedback tracking ✅ Shipped 2026-04-23 (Conversation.durationSec + endedAt inflation bug fix; MessageFeedback model + POST /api/chat/messages/:id/feedback + SSE messageId extension + widget thumbs UI; 3-stage conversion funnel derived from existing data; all three surfaces wired into /admin/analytics/deltas; Stage 0 "Visited" re-logged as TODO-209c-visit, deflection rate re-logged as TODO-209e-deflection)
 21. **TODO-303** (2h) — OpenAPI spec
 
 Total ~12 hours. End of week 3: Dashboard shows real data everywhere, full API documented.
