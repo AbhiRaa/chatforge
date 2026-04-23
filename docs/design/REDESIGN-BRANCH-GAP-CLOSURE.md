@@ -2343,6 +2343,68 @@ None. If the LeadsPage or other pages need the same viewport-bounded treatment i
 
 ---
 
+## TODO-237 — ConversationDetail LeadScoreCard never populates signals
+
+**Status:** `[ ]` (in progress)
+**Effort:** Minimum — one field on the server interface, one line in the mapper, one line in the test mock
+**Type:** Bug (data passthrough) — same class as TODO-233's `tags` omission
+**Priority:** Medium (user-visible regression on /conversations/:id)
+**Discovered:** 2026-04-23 from manual review post-TODO-236
+
+### Context
+
+`LeadScoreCard` (ConversationDetailPage.tsx:585) reads
+`lead.scoreBreakdown` and renders one bar per signal (email, phone,
+name, organization, wcCustomer, bulkInquiry, handoff, etc.) above
+the total score. The dashboard's `LeadSummary` interface already
+declares the field as optional.
+
+The SERVER side does not pass it through. `ConversationDetailLead`
+in `packages/server/src/modules/admin/admin.service.ts:54-66` omits
+`scoreBreakdown` entirely, and the mapper at lines 257-272 doesn't
+read it from `leadRow`. Result: the dashboard always sees
+`undefined`, `entries` computes to `[]`, and the card renders "No
+signals captured." despite the Lead row having a populated
+`scoreBreakdown` Json column (`schema.prisma:289`).
+
+User recalls main rendered signals here — actually main's
+ConversationDetailPage only shows score + priority as a single
+Badge (no breakdown); the redesign added the breakdown UI but
+shipped without the server passthrough. Either way, the fix is the
+same: thread `scoreBreakdown` through, the wiring then works.
+
+### Fix direction
+
+1. Add `scoreBreakdown: Record<string, number> | null` (or
+   equivalently-typed JsonValue) to `ConversationDetailLead`.
+2. Add one line to the mapper:
+   `scoreBreakdown: (leadRow.scoreBreakdown ?? null) as Record<string, number> | null,`
+3. Update the existing `admin.service.test.ts` mock at line 311-ish
+   to include a realistic breakdown and assert the response shape
+   (same pattern we used for `tags` in TODO-233).
+
+The dashboard side is already correct — `LeadScoreCard` reads
+`lead.scoreBreakdown`, filters numeric entries, slices to top 5,
+and renders each with a label + value + ProgressBar.
+
+### Commit plan
+
+| # | Commit |
+|---|---|
+| 0 | `docs(tracker): log TODO-237 before fix` |
+| 1 | `fix(server): pass scoreBreakdown through ConversationDetailLead` |
+| 2 | `docs(tracker): stamp TODO-237 complete with hashes` |
+
+### Hard constraints
+
+- `pnpm typecheck && pnpm test && pnpm build` green.
+- No schema change (scoreBreakdown already exists as Json on Lead).
+- No new endpoint.
+- No dashboard code changes — the UI is already wired, just starved
+  of data.
+
+---
+
 ## TODO-234b — Widget markdown renderer audit (numbered lists, bold, links)
 
 **Status:** `[x]` Shipped 2026-04-23 on `dashboard-redesign-handoff`
