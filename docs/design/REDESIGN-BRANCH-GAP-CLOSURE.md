@@ -1834,8 +1834,8 @@ Twelve commits on `dashboard-redesign-handoff`, folding in all four accepted Pha
 
 - [TODO-220-hardening](#todo-220-hardening--per-ip-sse-connection-bound) — bound concurrent persistent-SSE connections per IP.
 - [TODO-220-email](#todo-220-email--email-fallback-for-offline-agent-replies) — email fallback for offline-agent replies (gated on TODO-107c shipping per-tenant SMTP).
-- [TODO-230](#todo-230--bot-hallucinates-day-of-week) — inject tenant-timezone current-context block into system prompt so the bot stops guessing the day.
-- [TODO-231](#todo-231--contact-form-label-collision) — distinct dashboard labels for contact-form pending vs submitted states.
+- [TODO-230](#todo-230--bot-hallucinates-day-of-week) — `[x]` shipped 2026-04-23. Tenant-timezone current-context block now prepended to system prompt (`de7e5aa`, `adb5919`).
+- [TODO-231](#todo-231--contact-form-label-collision) — `[x]` shipped 2026-04-23. Distinct dashboard labels `"Contact form · requested"` vs `"Contact form · submitted"` (`e27c020`, `7553b8f`).
 
 ---
 
@@ -1885,11 +1885,26 @@ Once TODO-107c lands, add an email fallback:
 
 ## TODO-230 — Bot hallucinates day of week
 
-**Status:** `[ ]`
-**Effort:** 1.5h
+**Status:** `[x]`
+**Effort:** 1.5h (~1.3h actual)
 **Type:** Bug — LLM prompt construction
 **Priority:** High (trust-eroding, affects every tenant with day-scoped knowledge)
 **Discovered:** 2026-04-23 during TODO-220 post-ship manual smoke test
+**Shipped:** 2026-04-23
+
+**Commits:**
+
+- `c03edb0` docs(tracker): log TODO-230 and TODO-231 before investigation
+- `de7e5aa` feat(chat): inject tenant-timezone current-context block into system prompt
+- `adb5919` test(chat): assert current-context block stamps tenant-timezone day
+
+**Phase 2 adjustments adopted from Phase 1 signoff:**
+
+- Fallback chain collapsed to `BotSchedule.timezone → "Asia/Kolkata"` (skipped the `tenant.config.timezone` intermediate — not in `TenantConfigSchema`, adding it would be scope creep for a bug fix).
+- `formatCurrentContext(timezone, now)` helper in `chat.service.ts`. `Intl.DateTimeFormat` pinned to `en-IN` locale so the day name is always English regardless of the Node process locale.
+- Block prepended to the system prompt (before `"You are ${tenantName}'s..."`). Includes disputation safety net ("If the user disputes the current day or date, acknowledge that you may be mistaken...").
+- `resolveTenantTimezone(tenantId)` private method on `ChatService` — one indexed single-row query, piggybacks on the existing RAG + product-search Promise.all fan-out in the streaming path (no extra sequential DB hit). Non-streaming path resolves it in parallel with `buildContext`.
+- Six unit tests: three on the `buildSystemPrompt` output (day-of-week stamping, cross-midnight IST-vs-UTC regression guard, no-timezone fallback), three on `resolveTenantTimezone` (BotSchedule row present, absent, lookup throws).
 
 ### Context
 
@@ -1962,11 +1977,27 @@ The second paragraph is the safety net for the "I think you are wrong" failure m
 
 ## TODO-231 — Contact form label collision
 
-**Status:** `[ ]`
-**Effort:** 0.5h
+**Status:** `[x]`
+**Effort:** 0.5h (~0.6h actual)
 **Type:** Bug — dashboard transcript renderer
 **Priority:** Medium (visual confusion for tenant admins; no data loss)
 **Discovered:** 2026-04-23 during TODO-220 post-ship manual smoke test
+**Shipped:** 2026-04-23
+
+**Commits:**
+
+- `c03edb0` docs(tracker): log TODO-230 and TODO-231 before investigation
+- `e27c020` fix(dashboard): distinct labels for contact-form pending vs submitted
+- `7553b8f` test(dashboard): assert contact-form pending and submitted labels are distinct
+
+**Phase 2 adjustments adopted from Phase 1 signoff:**
+
+- Defect class was NOT (a) hardcoded-label or (b) branch-collapse as the original prompt hypothesised. Actual class (c) was state-chip drift: `ContactFormPromptBubble` used a state-dependent chip keyed off `meta.state`, and when the visitor filled the form the same `ChatMessage` row's metadata flipped `pending→submitted`, so the prompt bubble's chip now read "submitted" — visually collapsing into the receipt bubble's hardcoded "Contact form submitted" label.
+- Fix drops the state-dependent chip from `ContactFormPromptBubble` entirely. Prompt bubble now always renders `"Contact form · requested"`. The receipt bubble's presence in the transcript IS the submission signal — state text on the prompt bubble was redundant.
+- Receipt bubble label: `"Contact form submitted"` → `"Contact form · submitted"` (middle-dot separator for visual parity with the prompt bubble).
+- Exported `ContactFormPromptBubble`, `ContactFormReceiptBubble`, `Message`, `ContactFormField`, `ContactFormPromptMeta`, `ContactFormResponseMeta` from `ConversationDetailPage.tsx` so Commit 4's tests can render the bubbles in isolation. No behavior change, just `export` keyword additions.
+- Widget side (`packages/widget/src/ui/contact-form.ts`) untouched — Phase 1 confirmed the widget renders a user-facing `"Thanks — our team will reply shortly."` string on submit instead of a state-text label, so no equivalent bug exists there.
+- Five unit tests: prompt with `state='pending'` → "requested", prompt with `state='submitted'` → STILL "requested" (regression guard), receipt → "submitted", receipt renders captured values, distinctness assertion (prompt and receipt labels are neither equal nor substring-equal).
 
 ### Context
 
