@@ -2345,21 +2345,23 @@ None. If the LeadsPage or other pages need the same viewport-bounded treatment i
 
 ## TODO-234 — Widget markdown renderer audit (numbered lists, bold, links)
 
-**Status:** `[ ]` (in progress)
-**Effort:** Low-to-medium — depends on whether widget uses a library (marked / markdown-it) or a custom parser
-**Type:** UX-bug (rendering)
+**Status:** `[x]` Shipped 2026-04-23 on `dashboard-redesign-handoff`
+**Effort:** ~1h — Phase 1 audit (find + reproduce + security check + main-branch diff) + Phase 2 stack-based parser rewrite
+**Type:** UX-bug (rendering) + latent bug surfaced by Phase-5 product-recommendation output shape
 **Priority:** High
 **Discovered:** 2026-04-23 from manual widget smoke test post-TODO-233
+**Shipped:** 2026-04-23
 
 > **Numbering note:** originally stubbed as TODO-235 in an earlier
 > Phase-1 commit (`afea8c6`) because an identically-numbered TODO-234
 > entry already existed in this tracker (ConversationDetail right-rail
 > sticky fix). The Notion card for this work is TODO-234 and the
 > user's numbering scheme is authoritative; renumbered back to TODO-234
-> at the start of Phase 2. The earlier right-rail TODO-234 entry above
-> (shipped 2026-04-23) remains in place — ignore the in-tracker
-> duplicate-heading collision; both tasks ship under the same label
-> per the user's adjudication.
+> at the start of Phase 2 (commit `6535f3f`). The earlier right-rail
+> TODO-234 entry above (shipped 2026-04-23, subsequently superseded by
+> TODO-236) remains in place — two `## TODO-234` headings coexist in
+> this file per the user's adjudication. Grep for TODO-234 will
+> surface both; readers should use the `Type` line to disambiguate.
 
 ### Context
 
@@ -2467,42 +2469,183 @@ Regardless of shape:
   render through the same path — they must still look correct
   post-fix.
 
-### Commit plan
+### Phase 1 findings — adjudicated adjustments
 
-| # | Commit |
-|---|---|
-| 0 | `docs(tracker): log TODO-235 before investigation` (pre-rename; see `afea8c6`) |
-| 0.5 | `docs(tracker): correct TODO-235 reference to TODO-234` |
-| 1 | `fix(widget): parse nested markdown lists with indent-aware stack` |
-| 2 | `test(widget): cover nested-list numbering continuity and structure` |
-| 3 | `docs(tracker): stamp TODO-234 complete with hashes` |
+Phase 1 investigation reproduced the Littmann sample against
+`packages/widget/src/lib/markdown.ts` and found:
 
-Phase-1 dropped the originally-planned security-hardening commit
-because the Phase-1 audit confirmed the renderer already emits
-`rel="noopener noreferrer" target="_blank"` on every `<a>`, already
-enforces an `^https?://` allowlist that strips `javascript:`/`data:`
-URIs, already HTML-escapes before inline parsing, and already
-escapes attribute quotes. Final Phase-2 commit count is 3 (plus
-the 0.5 renumber correction).
+- **Renderer is hand-rolled, no library.** 55 lines, zero markdown
+  dependencies in `packages/widget/package.json`. Shape D (custom
+  parser rewrite) confirmed; shapes A/B/C/E ruled out.
+- **Bug 1 (numbered-list reset) is real.** Root cause: the parser's
+  `inList: 'ul' | 'ol' | null` is a single-slot flag with no
+  indent/nesting awareness. Nested sub-bullet lines matched the ul
+  regex, closed the active `<ol>`, opened a `<ul>`; the next
+  numbered item then closed that `<ul>` and opened a **fresh**
+  `<ol>` which browsers start numbering at 1.
+- **Bug 2 (bold) is NOT a renderer bug.** Parser emits
+  `<strong>` correctly; the "stripped" perception was likely the
+  `font-weight: 600` (semibold) rendering visually lighter than a
+  browser's default 700 `<strong>`. Out of scope — visual judgment
+  call deferred.
+- **Bug 3 (links) is NOT a renderer bug.** Parser emits
+  `<a href="..." target="_blank" rel="noopener noreferrer">` with
+  correct sanitization. `__View Product__` in the user ticket was
+  ASCII shorthand for the underlined link styling, not literal
+  double underscores.
+- **Hidden companion bug surfaced:** sub-bullets are DOM siblings
+  of the `<ol>`, not children of the parent `<li>`. Same root
+  cause as Bug 1 — fixed together.
+- **Security audit clean.** `rel="noopener noreferrer"`,
+  `target="_blank"`, `^https?://` scheme allowlist (strips
+  `javascript:`/`data:`), `escapeHtml` pre-parse, href quote escape
+  all already in place. Originally-planned Commit 3 (security
+  hardening) dropped.
+- **Rule 8 (main as ground truth) does not apply.**
+  `git show main:packages/widget/src/lib/markdown.ts` is
+  byte-identical to the redesign-branch version. The bug has been
+  latent since the widget shipped; it only surfaced now because
+  Phase-5 product-recommendation flows started emitting nested
+  numbered lists with attribute sub-bullets. Fix is net-new, not a
+  port.
 
-### Hard constraints
+User accepted all five adjustments (signoff: PROCEED WITH
+ADJUSTMENTS) and Phase 2 proceeded with 3 commits + a renumber
+correction.
+
+### Commits
+
+| # | Commit | Hash |
+|---|---|---|
+| 0 | `docs(tracker): log TODO-235 before investigation` (pre-rename stub) | [`afea8c6`](../../commit/afea8c6) |
+| 0.5 | `docs(tracker): correct TODO-235 reference to TODO-234` | [`6535f3f`](../../commit/6535f3f) |
+| 1 | `fix(widget): parse nested markdown lists with indent-aware stack` | [`25055cf`](../../commit/25055cf) |
+| 2 | `test(widget): cover nested-list numbering continuity and structure` | [`a38b7b6`](../../commit/a38b7b6) |
+| 3 | `docs(tracker): stamp TODO-234 complete with hashes` | _this commit_ |
+
+### What shipped
+
+- **Indent-aware list parser rewrite** in
+  `packages/widget/src/lib/markdown.ts`. Replaced the single-slot
+  `inList` flag with a `ListFrame[]` stack carrying
+  `{ type, indent, liOpenIndex }` per open list. Deeper indent
+  pushes a nested list inside the currently-open `<li>` (parent
+  `<li>` stays open); same indent + same type continues the list
+  as a sibling; same indent + different type closes the current
+  frame and opens a new one; shallower indent pops frames until
+  the top matches.
+- **Flat-list single-line output preserved** via `liOpenIndex`:
+  when the `<li>` is closed with no intervening content, the
+  parser mutates the stored slot to `<li>foo</li>` in place so the
+  legacy test shape (e.g. `contains('<li>First</li>')`) still
+  holds and stray whitespace doesn't leak inside the `<li>` under
+  `white-space: pre-wrap`.
+- **Blank-line-inside-list behavior flipped.** The old parser
+  closed the list on any blank line (non-CommonMark); the new
+  parser drops blank lines while any list frame is open, so the
+  "1. Foo / blank / 2. Bar" shape the bot actually emits stays
+  inside one `<ol>`. Blank lines outside lists still pass through
+  to preserve paragraph separation.
+- **Bold, link, and inline-code paths untouched.** `renderInline`
+  is byte-identical to the pre-fix version; security posture
+  preserved exactly.
+- **Widget bundle:** 58.29 kB (unchanged in gzip) — pure
+  code-path swap, no new dependency added.
+- **Test suite: 104 → 111 widget tests.** All 17 pre-existing
+  `renderMarkdown` tests stay green unchanged. Seven new cases
+  under `describe('nested lists [TODO-234]')`: Littmann sample
+  numbering, DOM-child nesting, 3-level dedent pop-multiple,
+  single-item base case, nested-link security, javascript: URI
+  neutralization, and nested-HTML-escape regression guard.
+
+### Verification
+
+- `pnpm typecheck` green across all packages.
+- `pnpm test` green — widget suite 111/111; no other package
+  depends on `packages/widget/src/lib/markdown.ts`.
+- `pnpm build` green — widget emitted 58.29 kB / 15.87 kB gzipped,
+  unchanged in size despite ~40 LoC added because minification
+  and tree-shaking absorb the new helpers.
+- Rule 2 (white-label) grep: built bundle contains no new
+  `chatforge` strings; `rule2-wire-guards.test.ts` stays green.
+
+**Visual smoke test:** not performed in-browser during this
+session (widget dev-server not booted). User should eyeball the
+Surgical Shoppe dev widget with a multi-product query ("do you
+have Littmann stethoscopes in stock") and confirm:
+
+1. Numbered items display as 1, 2, 3 (not 1, 1, 1).
+2. Product names are visibly bold (`<strong>` + `font-weight: 600`).
+3. "View Product" links are underlined, brand-colored, and open
+   in a new tab on click.
+4. Sub-bullets appear visually indented *under* the numbered item
+   (not as a flat list below). DevTools check: each top-level
+   `<li>` inside the `<ol>` should contain a child `<ul>`.
+
+### Surprises during implementation
+
+1. **Two of the three reported "bugs" weren't renderer bugs.**
+   Bold and link rendering were correct in the HTML output — the
+   user's ticket captured ASCII shorthand (`__underlined__`) as if
+   it were literal DOM content, and `font-weight: 600` read
+   visually weak. Phase 1 reproducing against the actual parser
+   output instead of eyeballing the widget was the call that
+   prevented a scope blow-up.
+2. **Main branch has the same latent bug.** `git show main:` on
+   the renderer is byte-identical. The bug has been there since
+   the widget shipped; Phase-5 nested-numbered-list responses from
+   the product-recommendation flow are what finally exercised the
+   broken path.
+3. **Blank-line semantics needed inverting.** The old parser's
+   "blank line closes list" behavior was *causing* the numbering
+   reset on the exact shape the bot actually emits (numbered item
+   / blank / numbered item). The fix had to flip that to
+   CommonMark-style "blank line inside list is a separator, not a
+   terminator." No existing test depended on the old behavior so
+   the flip was safe, but it meant the diff was larger than a
+   pure "add nesting" change would have been.
+4. **jsdom `:scope >` selector is unreliable in `querySelectorAll`.**
+   Initial nested-list tests used `querySelectorAll(':scope > li')`
+   and failed — jsdom matched descendants regardless of the
+   combinator restriction. Switched to a small `directChildrenByTag`
+   helper that walks `.children` directly. Known jsdom edge;
+   other widget tests don't hit it because they don't need
+   direct-child filtering on deeply-nested DOM.
+5. **Numbering collision in the tracker.** This work was stubbed
+   as TODO-235 in the Phase-1 log commit because the tracker
+   already had a shipped TODO-234 (right-rail sticky, later
+   superseded by TODO-236). The Notion card is TODO-234, and the
+   user adjudicated that the Notion numbering wins. Commit
+   `afea8c6` was no longer HEAD by the time Phase 2 started
+   (TODO-236 had landed between Phase 1 and Phase 2), so amend
+   was not viable — a corrective commit (`6535f3f`) renamed the
+   tracker heading in place. Two `## TODO-234` headings now
+   coexist in this file. Flagged in the numbering-note block.
+
+### Follow-ups logged
+
+None. If the `font-weight: 600` semibold reads too light on the
+widget in practice, a one-line bump to `700` in
+`packages/widget/src/styles.ts:378-380` is a separate visual-polish
+pass. That's not blocking anyone today and doesn't need to live in
+a rendering-fix TODO.
+
+### Hard constraints (honored)
 
 - `pnpm typecheck && pnpm test && pnpm build` green after every
-  commit. Pre-commit hook runs test but not build; run `pnpm build`
-  manually between commits.
-- No new markdown library installed unless adjudicated with user.
-- Do NOT touch the dashboard markdown render path
-  (ConversationDetailPage.tsx TranscriptBubble). Dashboard already
-  renders correctly.
-- Do NOT touch the contact-form prompt bubble, human-reply byline
-  bubble, or handoff button. Those are separate render paths from
-  markdown body content.
+  commit. Pre-commit hook runs `pnpm test` but not `pnpm build`;
+  manual `pnpm build` ran between each commit as documented.
+- No new markdown library installed. Fix stayed inside the same
+  file.
+- Dashboard markdown render path (ConversationDetailPage.tsx
+  TranscriptBubble) untouched.
+- Contact-form prompt bubble, human-reply byline bubble, handoff
+  button — separate render paths, untouched.
 - Rule 2 grep: final widget build contains no new `chatforge`
   strings.
-- Scope fence: fix numbered lists, bold, links. Do not add new
-  markdown features (tables, strikethrough, images, code fences,
-  etc.) even if the library supports them out of the box. Extra
-  features are future work.
+- Scope fence held: fix is scoped to list-handling logic. No
+  tables, strikethrough, images, code fences, task lists, or any
+  other markdown feature added.
 
 ---
 
