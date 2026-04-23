@@ -34,6 +34,10 @@ export function createChatRouter(): Router {
     controller.submitFeedback(req, res).catch(next);
   });
 
+  router.post('/messages/:messageId/form-response', (req, res, next) => {
+    controller.submitFormResponse(req, res).catch(next);
+  });
+
   router.post('/leads', (req, res, next) => {
     controller.captureLead(req, res).catch(next);
   });

@@ -1,7 +1,15 @@
 import type { Request, Response } from 'express';
 
-import { HTTP_STATUS } from '@chatforge/core';
+import {
+  HTTP_STATUS,
+  type ContactFormField,
+  type ContactFormPromptMetadata,
+  type ContactFormResponseMetadata,
+} from '@chatforge/core';
 
+import { getDatabase } from '../../config/database.js';
+import { AppError } from '../../lib/errors.js';
+import { generateId } from '@chatforge/core';
 import { getTenantId } from '../../lib/request-context.js';
 import { chatMessagesTotal, activeSseConnections } from '../../middleware/metrics.js';
 import {
@@ -13,6 +21,8 @@ import {
   MessageFeedbackSchema,
   MessageFeedbackParamsSchema,
   RecordVisitSchema,
+  FormResponseParamsSchema,
+  FormResponseBodySchema,
 } from './chat.schema.js';
 import { ChatService, type TenantConfig } from './chat.service.js';
 import type { ProductSearchService } from './productSearch.service.js';
@@ -20,6 +30,12 @@ import { LeadService } from '../lead/lead.service.js';
 import { FeedbackService } from './feedback.service.js';
 import { AnalyticsService } from '../analytics/analytics.service.js';
 import { isBotUserAgent } from '../../lib/is-bot-ua.js';
+import {
+  validateEmail,
+  validateName,
+  validatePhone,
+  DEFAULT_COUNTRY_CODE_BY_TENANT,
+} from './lead-intel.validators.js';
 
 function extractTenantConfig(res: Response): { tenantId: string; tenantConfig: TenantConfig } {
   const tenantId = getTenantId(res);
@@ -168,6 +184,135 @@ export class ChatController {
     });
 
     res.status(HTTP_STATUS.CREATED).json(lead);
+  }
+
+  /**
+   * Submits a visitor's contact-form response. Persists a receipt ChatMessage
+   * with `metadata.type = 'contact-form-response'`, flips the prompt row's
+   * `state` to `'submitted'`, and upserts a Lead with the normalized values.
+   *
+   * Cross-tenant safety: the prompt ChatMessage's conversation must belong to
+   * the resolved tenant; mismatch returns 404 (not 403) to avoid leaking
+   * existence. Validation errors return 400 with a `fieldErrors` object so
+   * the widget can render inline per-field errors.
+   */
+  async submitFormResponse(req: Request, res: Response): Promise<void> {
+    const { messageId } = FormResponseParamsSchema.parse(req.params);
+    const body = FormResponseBodySchema.parse(req.body);
+    const tenantId = getTenantId(res);
+    const tenantConfig = extractTenantConfig(res).tenantConfig;
+    const tenant = res.locals['tenant'] as { config: Record<string, unknown> };
+
+    const db = getDatabase();
+    const prompt = await db.chatMessage.findUnique({
+      where: { id: messageId },
+      include: { conversation: { select: { id: true, tenantId: true } } },
+    });
+
+    if (!prompt || prompt.conversation.tenantId !== tenantId) {
+      throw new AppError('Form prompt not found', HTTP_STATUS.NOT_FOUND, 'FORM_NOT_FOUND');
+    }
+
+    const promptMeta = (prompt.metadata ?? {}) as Partial<ContactFormPromptMetadata>;
+    if (promptMeta.type !== 'contact-form') {
+      throw new AppError('Form prompt not found', HTTP_STATUS.NOT_FOUND, 'FORM_NOT_FOUND');
+    }
+    if (promptMeta.state === 'submitted') {
+      // Idempotent replay — already persisted. Don't double-capture the Lead.
+      res.status(HTTP_STATUS.OK).json({ ok: true, alreadySubmitted: true });
+      return;
+    }
+
+    // Server-side validation. Reuses the same validators the LLM extractor
+    // pipeline uses so the Lead.phone / Lead.email columns stay uniformly
+    // normalized across ingestion paths (form, extractor, scanner).
+    const countryCode = DEFAULT_COUNTRY_CODE_BY_TENANT(tenant.config);
+    const fieldErrors: Partial<Record<ContactFormField, string>> = {};
+
+    const normalizedFirstName = validateName(body.values.firstName);
+    if (!normalizedFirstName) fieldErrors.firstName = 'Enter a valid first name';
+
+    const normalizedLastName = body.values.lastName
+      ? validateName(body.values.lastName)
+      : null;
+    // lastName is optional; only flag as error when provided but invalid.
+    if (body.values.lastName && !normalizedLastName) {
+      fieldErrors.lastName = 'Enter a valid last name';
+    }
+
+    const normalizedEmail = validateEmail(body.values.email);
+    if (!normalizedEmail) fieldErrors.email = 'Enter a valid email address';
+
+    const normalizedPhone = validatePhone(body.values.phone, countryCode);
+    if (!normalizedPhone) fieldErrors.phone = 'Enter a valid phone number';
+
+    if (Object.keys(fieldErrors).length > 0) {
+      res.status(HTTP_STATUS.BAD_REQUEST).json({ error: 'Invalid form values', fieldErrors });
+      return;
+    }
+
+    const normalizedName = normalizedLastName
+      ? `${normalizedFirstName} ${normalizedLastName}`
+      : normalizedFirstName!;
+
+    // --- Persist the receipt row. role=user so the two-row pattern (prompt +
+    // receipt) attributes the filled state to the visitor's action in the
+    // transcript. `parentMessageId` links back to the prompt so renderers
+    // can collapse the pair into a single "form filled" card if they want.
+    const receiptId = generateId();
+    const receiptMetadata: ContactFormResponseMetadata = {
+      type: 'contact-form-response',
+      parentMessageId: messageId,
+      values: {
+        firstName: normalizedFirstName!,
+        ...(normalizedLastName ? { lastName: normalizedLastName } : {}),
+        email: normalizedEmail!,
+        phone: normalizedPhone!,
+      },
+    };
+
+    await db.chatMessage.create({
+      data: {
+        id: receiptId,
+        conversationId: prompt.conversation.id,
+        role: 'user',
+        content: '',
+        metadata: receiptMetadata as unknown as Record<string, string | number | boolean | string[]>,
+      },
+    });
+
+    // --- Flip the prompt's state to 'submitted' so the widget (on history
+    // replay) renders the collapsed filled-state card instead of the live
+    // inputs. Merge the full metadata object so fields/required/prefilled
+    // survive the update.
+    const updatedPromptMeta: ContactFormPromptMetadata = {
+      ...(promptMeta as ContactFormPromptMetadata),
+      state: 'submitted',
+    };
+    await db.chatMessage.update({
+      where: { id: messageId },
+      data: {
+        metadata: updatedPromptMeta as unknown as Record<
+          string,
+          string | number | boolean | string[]
+        >,
+      },
+    });
+
+    // --- Upsert Lead via existing service so webhook delivery, scoring,
+    // and visitorId-first dedupe all flow through a single path.
+    await this.leadService.capture({
+      tenantId,
+      conversationId: prompt.conversation.id,
+      visitorId: body.visitorId,
+      email: normalizedEmail!,
+      phone: normalizedPhone!,
+      name: normalizedName,
+      source: 'contact-form',
+      webhookUrl: tenantConfig.webhookUrl,
+    });
+
+    res.status(HTTP_STATUS.OK).json({ ok: true, messageId: receiptId });
   }
 
   async getHistory(req: Request, res: Response): Promise<void> {
