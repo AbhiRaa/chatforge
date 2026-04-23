@@ -2157,6 +2157,65 @@ None expected. If H3's schema change triggers an unrelated data-migration issue 
 
 ---
 
+## TODO-245 — Overview: Recent Leads is score-ranked (should be recent-first) + Attention mixes handoff/lead rows
+
+**Status:** `[ ]` (in progress)
+**Effort:** ~30 minutes — two back-end + two dashboard changes + test updates
+**Type:** Data-wiring bug (sort + filter)
+**Priority:** Medium (dashboard home shows wrong data)
+**Discovered:** 2026-04-24 user review post-TODO-244
+
+### Context
+
+Two independent bugs on `/`:
+
+**A. Recent Leads card is score-desc, not recent.** `admin.service.ts:481` sets `orderBy: [{ score: 'desc' }, { createdAt: 'desc' }]` on `getLeads`. That's the right default for `/leads` (score-ranked triage), but the dashboard's "Recent leads · Fresh captures" card hits the same endpoint and inherits the score order. New leads with low scores never appear; the card shows whichever 5 leads are highest-scored over all time.
+
+**B. "Needs your attention" mixes handoff + lead rows and only looks at the most-recent 5 conversations.** `buildAttentionItems` in DashboardPage has two branches: `needsHuman` and `hasLead`. It's fed from the general `/admin/conversations?limit=5` list, so:
+- If the latest 5 conversations don't include any handoffs, the card shows "new lead" rows instead.
+- If there's an open handoff from 6+ conversations ago, it's never shown.
+User wants: handoffs only, most-recent-first, even if they're not in the latest-5 window.
+
+### Fix direction
+
+**Part A — server + dashboard:**
+
+1. Add `sort: 'score' | 'recent'` to `ListLeadsOptions` (default `'score'` — preserves `/leads` behavior).
+2. Add `sort` to `ListLeadsQuerySchema` in `admin.controller.ts` with the same enum + default.
+3. Branch `getLeads`'s `orderBy`:
+   - `sort === 'recent'` → `[{ createdAt: 'desc' }]`
+   - else → `[{ score: 'desc' }, { createdAt: 'desc' }]` (unchanged)
+4. Dashboard `recentLeads` useQuery passes `sort: 'recent'` in params.
+5. Update `admin.service.test.ts` — add a test case for `sort=recent`, keep the existing default-score case.
+
+**Part B — dashboard only (server filter already exists):**
+
+`listConversations` already supports `handoff: boolean` (admin.service.ts:159-160, admin.controller.ts:26, 100). Just wire the dashboard to use it:
+
+1. Split the existing `dashboard-conversations` useQuery into two:
+   - `dashboard-recent-conversations` — unchanged, feeds Recent Conversations card
+   - `dashboard-attention` — new, hits `/admin/conversations?limit=5&handoff=true`, feeds the attention list
+2. Drop the `else if (c.hasLead)` branch from `buildAttentionItems`. With the handoff filter on the source query, every row qualifies for the handoff-style rendering.
+3. Rename the function and its per-item type hint if it helps readability (e.g. just keep the name but simplify internals).
+
+### Commit plan
+
+| # | Commit |
+|---|---|
+| 0 | `docs(tracker): log TODO-245 before fix` |
+| 1 | `feat(server): add sort=recent to /admin/leads for dashboard Recent Leads card` |
+| 2 | `fix(dashboard): point Attention list at handoff-filtered conversations and drop lead branch` |
+| 3 | `docs(tracker): stamp TODO-245 complete with hashes` |
+
+### Hard constraints
+
+- `pnpm typecheck && pnpm test && pnpm build` green after every commit.
+- Default `/admin/leads` ordering stays `score desc` so /leads page doesn't regress.
+- Attention card's keyboard nav + routing stays (click → /conversations/:id).
+- No schema change.
+
+---
+
 ## TODO-244 — Chart metric segmented control uses h-7; buttons overflow container
 
 **Status:** `[x]` Shipped 2026-04-24 on `dashboard-redesign-handoff`
