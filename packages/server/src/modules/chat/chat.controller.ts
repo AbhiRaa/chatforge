@@ -96,8 +96,8 @@ export class ChatController {
     });
 
     try {
-      const { conversationId, assistantMessageId, stream, products, needsHandoff } =
-        await this.chatService.sendMessageStream(tenantId, input, tenantConfig);
+      const result = await this.chatService.sendMessageStream(tenantId, input, tenantConfig);
+      const { conversationId, assistantMessageId, stream, products, needsHandoff } = result;
 
       // Send product cards before text stream if available
       if (products && products.length > 0) {
@@ -121,12 +121,21 @@ export class ChatController {
         res.write(`data: ${JSON.stringify({ token })}\n\n`);
       }
 
+      // Contact-form payload is set either synchronously before the stream
+      // starts (top-level guard, Sites 3 & 4) or by the generator's Site 1
+      // block mid-drain. Either way, it's safe to read after the for-await
+      // loop exits. Emit as a dedicated chunk so the widget can render the
+      // form bubble distinctly from any preceding bot reply.
+      if (result.contactForm) {
+        res.write(`data: ${JSON.stringify({ contactForm: result.contactForm })}\n\n`);
+      }
+
       const donePayload: Record<string, unknown> = {
         done: true,
         conversationId,
         messageId: assistantMessageId,
       };
-      if (needsHandoff) {
+      if (needsHandoff || result.contactForm) {
         donePayload['needsHandoff'] = true;
       }
 
