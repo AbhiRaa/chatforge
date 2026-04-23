@@ -2343,7 +2343,7 @@ None. If the LeadsPage or other pages need the same viewport-bounded treatment i
 
 ---
 
-## TODO-235 — Widget markdown renderer audit (numbered lists, bold, links)
+## TODO-234 — Widget markdown renderer audit (numbered lists, bold, links)
 
 **Status:** `[ ]` (in progress)
 **Effort:** Low-to-medium — depends on whether widget uses a library (marked / markdown-it) or a custom parser
@@ -2351,10 +2351,15 @@ None. If the LeadsPage or other pages need the same viewport-bounded treatment i
 **Priority:** High
 **Discovered:** 2026-04-23 from manual widget smoke test post-TODO-233
 
-> **Numbering note:** this task was originally drafted as TODO-234
-> in the session prompt; renumbered to TODO-235 at log time because
-> TODO-234 (ConversationDetail right-rail sticky fix) was already
-> allocated and shipped earlier the same day.
+> **Numbering note:** originally stubbed as TODO-235 in an earlier
+> Phase-1 commit (`afea8c6`) because an identically-numbered TODO-234
+> entry already existed in this tracker (ConversationDetail right-rail
+> sticky fix). The Notion card for this work is TODO-234 and the
+> user's numbering scheme is authoritative; renumbered back to TODO-234
+> at the start of Phase 2. The earlier right-rail TODO-234 entry above
+> (shipped 2026-04-23) remains in place — ignore the in-tracker
+> duplicate-heading collision; both tasks ship under the same label
+> per the user's adjudication.
 
 ### Context
 
@@ -2466,11 +2471,19 @@ Regardless of shape:
 
 | # | Commit |
 |---|---|
-| 0 | `docs(tracker): log TODO-235 before investigation` |
-| 1 | `fix(widget): <specific-fix-shape per Phase 1>` |
-| 2 | `test(widget): cover numbered-list numbering, bold, link rendering` |
-| 3 | `(conditional) fix(widget): security hardening on renderer output` |
-| 4 | `docs(tracker): stamp TODO-235 complete with hashes` |
+| 0 | `docs(tracker): log TODO-235 before investigation` (pre-rename; see `afea8c6`) |
+| 0.5 | `docs(tracker): correct TODO-235 reference to TODO-234` |
+| 1 | `fix(widget): parse nested markdown lists with indent-aware stack` |
+| 2 | `test(widget): cover nested-list numbering continuity and structure` |
+| 3 | `docs(tracker): stamp TODO-234 complete with hashes` |
+
+Phase-1 dropped the originally-planned security-hardening commit
+because the Phase-1 audit confirmed the renderer already emits
+`rel="noopener noreferrer" target="_blank"` on every `<a>`, already
+enforces an `^https?://` allowlist that strips `javascript:`/`data:`
+URIs, already HTML-escapes before inline parsing, and already
+escapes attribute quotes. Final Phase-2 commit count is 3 (plus
+the 0.5 renumber correction).
 
 ### Hard constraints
 
