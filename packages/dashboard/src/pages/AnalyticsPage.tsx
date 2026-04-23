@@ -39,11 +39,18 @@ interface DeltaWindow {
   sparkline: number[];
 }
 
+interface SessionDurationStats {
+  avgSessionSec: number;
+  medianSessionSec: number;
+  count: number;
+}
+
 interface AnalyticsDeltas {
   timezone: string;
   conversations: DeltaWindow;
   leads: DeltaWindow;
   handoffs: DeltaWindow;
+  sessionDuration: SessionDurationStats;
 }
 
 type RangeId = '7d' | '30d' | '90d';
@@ -108,11 +115,11 @@ export function AnalyticsPage() {
   const maxKeywordCount = topKeywords[0]?.count ?? 1;
 
   // Today/yesterday deltas come from /admin/analytics/deltas, which is
-  // tenant-timezone aware. Avg session and deflection rate aren't tracked
-  // yet — their tiles render a "tracking lands in v1.1" sub.
+  // tenant-timezone aware. Deflection rate is still preview-only pending
+  // TODO-209e-deflection.
   const conversationsDelta = deltas?.conversations ?? null;
   const leadsDelta = deltas?.leads ?? null;
-  const avgSessionSec = 222; // 3m 42s placeholder
+  const sessionStats = deltas?.sessionDuration ?? null;
   const deflectionRate = 71;
 
   const hasAnyData =
@@ -231,10 +238,24 @@ export function AnalyticsPage() {
           <KpiCell
             kicker="Avg session"
             value={
-              <span className="opacity-60">{formatDuration(avgSessionSec)}</span>
+              sessionStats && sessionStats.count > 0 ? (
+                formatDuration(sessionStats.avgSessionSec)
+              ) : (
+                <span className="text-fg-subtle">—</span>
+              )
             }
-            trend={<PreviewBadge />}
-            sub={<PreviewNote />}
+            sub={
+              sessionStats && sessionStats.count > 0 ? (
+                <span className="mono text-[11px] text-fg-subtle">
+                  P50 {formatDuration(sessionStats.medianSessionSec)} ·{' '}
+                  {formatNumber(sessionStats.count)} closed
+                </span>
+              ) : (
+                <span className="text-[11px] text-fg-subtle">
+                  no closed sessions in 7d
+                </span>
+              )
+            }
           />
           <KpiCell
             kicker="Deflection rate"
