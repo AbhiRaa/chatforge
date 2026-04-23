@@ -177,6 +177,18 @@ export function DashboardPage() {
     queryFn: () => api.get('/admin/conversations', { params: { limit: 5 } }).then((r) => r.data),
   });
 
+  // Separate query for "Needs your attention" so we can filter to handoffs
+  // server-side. Without this, the attention list is whatever the latest 5
+  // conversations happen to contain — an open handoff from the 6th-most-recent
+  // conversation would be invisible.
+  const { data: attentionData } = useQuery<{ conversations: ConversationItem[]; total: number }>({
+    queryKey: ['dashboard-attention'],
+    queryFn: () =>
+      api
+        .get('/admin/conversations', { params: { limit: 5, handoff: true } })
+        .then((r) => r.data),
+  });
+
   const { data: leadsData } = useQuery<RecentLeadsResponse>({
     queryKey: ['dashboard-recent-leads'],
     // sort=recent so the dashboard shows the 5 most-recently-captured leads
@@ -187,6 +199,7 @@ export function DashboardPage() {
   });
 
   const recentConversations = conversationsData?.conversations ?? [];
+  const attentionConversations = attentionData?.conversations ?? [];
   const recentLeads = leadsData?.leads ?? [];
   const now = new Date();
   const greeting = greetingFor(now.getHours());
@@ -272,7 +285,7 @@ export function DashboardPage() {
       ? `${m.handoffsActive === 1 ? 'One conversation needs' : `${m.handoffsActive} conversations need`} a human.`
       : `Everything's handled.`;
 
-  const attentionItems = buildAttentionItems(recentConversations);
+  const attentionItems = buildAttentionItems(attentionConversations);
 
   return (
     <div className="cf-page">
@@ -601,33 +614,25 @@ interface AttentionItem {
   railClass: string;
 }
 
+// Build at most 3 attention rows from the handoff-filtered conversation list.
+// Caller passes in a list already filtered server-side (handoff=true), so
+// every row here is a handoff row — no secondary "hasLead" branch. List is
+// already ordered startedAt desc by the server so items are most-recent first.
 function buildAttentionItems(conversations: ConversationItem[]): AttentionItem[] {
   const items: AttentionItem[] = [];
   for (const c of conversations) {
     if (items.length >= 3) break;
-    if (c.needsHuman) {
-      items.push({
-        id: c.id,
-        visitorId: c.visitorId,
-        title: c.lastMessage?.split('\n')[0]?.slice(0, 80) ?? 'Handoff requested',
-        excerpt: c.lastMessage ?? 'Visitor asked to talk to a human.',
-        time: `${relativeTime(c.startedAt)} waiting`,
-        chip: 'handoff',
-        chipClass: 'chip-danger',
-        railClass: 'rail-danger',
-      });
-    } else if (c.hasLead) {
-      items.push({
-        id: c.id,
-        visitorId: c.visitorId,
-        title: c.lastMessage?.split('\n')[0]?.slice(0, 80) ?? 'New lead captured',
-        excerpt: c.lastMessage ?? 'Lead captured in this conversation.',
-        time: relativeTime(c.startedAt),
-        chip: 'hot',
-        chipClass: 'chip-accent',
-        railClass: 'rail-accent',
-      });
-    }
+    if (!c.needsHuman) continue; // defensive; server filter should guarantee this
+    items.push({
+      id: c.id,
+      visitorId: c.visitorId,
+      title: c.lastMessage?.split('\n')[0]?.slice(0, 80) ?? 'Handoff requested',
+      excerpt: c.lastMessage ?? 'Visitor asked to talk to a human.',
+      time: `${relativeTime(c.startedAt)} waiting`,
+      chip: 'handoff',
+      chipClass: 'chip-danger',
+      railClass: 'rail-danger',
+    });
   }
   return items;
 }
