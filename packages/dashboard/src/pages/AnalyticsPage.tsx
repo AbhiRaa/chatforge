@@ -11,7 +11,6 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { Download } from 'lucide-react';
 import { api } from '../api/client.js';
 import { ErrorBanner } from '../components/ErrorBanner.js';
 import {
@@ -21,13 +20,12 @@ import {
   SegmentedControl,
   ProgressBar,
 } from '../components/ui/index.js';
-import { ExportConversationsModal } from '../components/modals/ExportConversationsModal.js';
 import { formatNumber, formatCompactNumber } from '../lib/format.js';
-import { downloadReport } from '../lib/csv.js';
 import { useChartColors } from '../lib/chart-colors.js';
 
 interface AnalyticsData {
   chatsOverTime: Array<{ date: string; count: number }>;
+  leadsOverTime: Array<{ date: string; count: number }>;
   popularQuestions: Array<{ question: string; count: number }>;
   busiestHours: Array<{ hour: number; count: number }>;
 }
@@ -90,7 +88,6 @@ const RANGES: ReadonlyArray<{ id: RangeId; label: string; days: number }> = [
 
 export function AnalyticsPage() {
   const [range, setRange] = useState<RangeId>('30d');
-  const [exportOpen, setExportOpen] = useState(false);
   const days = RANGES.find((r) => r.id === range)?.days ?? 30;
   const chartColors = useChartColors();
 
@@ -101,8 +98,11 @@ export function AnalyticsPage() {
   });
 
   const { data: deltas } = useQuery<AnalyticsDeltas>({
-    queryKey: ['analytics-deltas'],
-    queryFn: () => api.get('/admin/analytics/deltas').then((r) => r.data),
+    // Key on `days` so switching the range toggle refetches — the server
+    // uses this to widen sessionDuration / feedback / funnel sample windows.
+    queryKey: ['analytics-deltas', days],
+    queryFn: () =>
+      api.get('/admin/analytics/deltas', { params: { days } }).then((r) => r.data),
     refetchOnWindowFocus: true,
   });
 
@@ -129,16 +129,12 @@ export function AnalyticsPage() {
   }
 
   const chatsOverTime = data?.chatsOverTime ?? [];
+  const leadsOverTime = data?.leadsOverTime ?? [];
   const popularQuestions = data?.popularQuestions ?? [];
   const busiestHours = data?.busiestHours ?? [];
 
   const totalChats = chatsOverTime.reduce((sum, d) => sum + d.count, 0);
-  const activeDays = chatsOverTime.filter((d) => d.count > 0).length;
-  const avgPerDay = activeDays > 0 ? Math.round(totalChats / activeDays) : 0;
-  const peakHour = busiestHours.reduce<{ hour: number; count: number } | null>(
-    (best, h) => (best === null || h.count > best.count ? h : best),
-    null,
-  );
+  const totalLeads = leadsOverTime.reduce((sum, d) => sum + d.count, 0);
   const topKeywords = popularQuestions.slice(0, 8);
   const maxKeywordCount = topKeywords[0]?.count ?? 1;
 
@@ -150,67 +146,6 @@ export function AnalyticsPage() {
   const feedbackStats = deltas?.feedback ?? null;
   const funnelStats = deltas?.funnel ?? null;
   const deflectionStats = deltas?.deflection ?? null;
-
-  const hasAnyData =
-    chatsOverTime.length > 0 ||
-    popularQuestions.length > 0 ||
-    busiestHours.some((h) => h.count > 0);
-
-  const exportCsv = () => {
-    const today = new Date().toISOString().slice(0, 10);
-    const rangeStart = new Date(Date.now() - (days - 1) * 86_400_000)
-      .toISOString()
-      .slice(0, 10);
-    const totalKeywordMentions = popularQuestions.reduce((s, q) => s + q.count, 0);
-
-    downloadReport(`chatforge-analytics-${days}d-${today}.csv`, {
-      title: 'ChatForge Analytics Report',
-      meta: [
-        ['Generated', new Date().toISOString()],
-        ['Range', `Last ${days} days`],
-        ['From', rangeStart],
-        ['To', today],
-      ],
-      sections: [
-        {
-          title: 'Summary',
-          columns: ['Metric', 'Value'],
-          rows: [
-            ['Total chats', totalChats],
-            ['Active days', activeDays],
-            ['Avg chats per active day', avgPerDay],
-            [
-              'Peak hour',
-              peakHour && peakHour.count > 0
-                ? `${peakHour.hour.toString().padStart(2, '0')}:00 (${peakHour.count} chats)`
-                : '—',
-            ],
-            ['Tracked keywords', popularQuestions.length],
-            ['Total keyword mentions', totalKeywordMentions],
-          ],
-        },
-        {
-          title: 'Daily Chats',
-          columns: ['Date', 'Chats'],
-          rows: chatsOverTime.map((d) => [d.date, d.count]),
-          totals: ['Total', totalChats],
-        },
-        {
-          title: 'Hourly Distribution',
-          columns: ['Hour', 'Chats'],
-          rows: busiestHours.map((h) => [
-            `${h.hour.toString().padStart(2, '0')}:00`,
-            h.count,
-          ]),
-        },
-        {
-          title: 'Popular Keywords',
-          columns: ['Keyword', 'Mentions'],
-          rows: popularQuestions.map((q) => [q.question, q.count]),
-        },
-      ],
-    });
-  };
 
   return (
     <div className="cf-page">
@@ -225,14 +160,6 @@ export function AnalyticsPage() {
               value={range}
               onChange={setRange}
             />
-            <button
-              type="button"
-              className="btn btn-ghost"
-              disabled={!hasAnyData}
-              onClick={() => setExportOpen(true)}
-            >
-              <Download size={14} /> Export CSV
-            </button>
           </>
         }
       />
@@ -253,9 +180,7 @@ export function AnalyticsPage() {
           />
           <KpiCell
             kicker="Leads"
-            value={
-              leadsDelta ? formatNumber(leadsDelta.today) : formatNumber(0)
-            }
+            value={formatNumber(totalLeads)}
             sub={
               leadsDelta ? (
                 <DeltaBadge delta={leadsDelta} metric="leads" />
@@ -281,7 +206,7 @@ export function AnalyticsPage() {
                 </span>
               ) : (
                 <span className="text-[11px] text-fg-subtle">
-                  no closed sessions in 7d
+                  no closed sessions in {days}d
                 </span>
               )
             }
@@ -302,7 +227,7 @@ export function AnalyticsPage() {
                 <DeflectionDeltaBadge deltaPercent={deflectionStats.deltaPercent} />
               ) : (
                 <span className="text-[11px] text-fg-subtle">
-                  no conversations in 7d
+                  no conversations in {days}d
                 </span>
               )
             }
@@ -427,16 +352,6 @@ export function AnalyticsPage() {
           </div>
         </section>
       </div>
-
-      <ExportConversationsModal
-        open={exportOpen}
-        onClose={() => setExportOpen(false)}
-        estimatedCount={totalChats}
-        onSubmit={() => {
-          exportCsv();
-          setExportOpen(false);
-        }}
-      />
     </div>
   );
 }
