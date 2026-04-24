@@ -1,11 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Download, ExternalLink, RefreshCw, Search } from 'lucide-react';
 import { api } from '../api/client.js';
 import { ErrorBanner } from '../components/ErrorBanner.js';
-import { exportToCsv } from '../lib/export.js';
 import { TagPill } from '../lib/lead-tags.js';
+import {
+  ExportLeadsModal,
+  type ExportLeadsPayload,
+} from '../components/modals/ExportLeadsModal.js';
 import {
   LoadingSkeleton,
   ProgressBar,
@@ -146,11 +149,20 @@ export function LeadsPage() {
   const queryClient = useQueryClient();
   const { toast } = useToast();
   const { user } = useAuth();
+  const [searchParams] = useSearchParams();
   const [tab, setTab] = useState<TabId>('all');
-  const [search, setSearch] = useState('');
+  // Seed from ?search= so deep-links from Overview (Top Questions) and
+  // other pages pre-fill the filter.
+  const [search, setSearch] = useState(() => searchParams.get('search') ?? '');
   const [page, setPage] = useState(1);
   const [retryingId, setRetryingId] = useState<string | null>(null);
+  // Bulk-selection state. Persists across pages by id; select-all toggles only
+  // the current page's rows — same pattern as ConversationsPage (TODO-246).
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const [exportOpen, setExportOpen] = useState(false);
+  const [exportLoading, setExportLoading] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
+  const selectAllRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
@@ -204,26 +216,93 @@ export function LeadsPage() {
   const hotCount = data?.leads.filter((l) => (l.score ?? 0) >= 80).length ?? 0;
   const totalPages = Math.max(1, Math.ceil((data?.total ?? 0) / PAGE_SIZE));
 
-  function handleExportCsv() {
-    if (!data?.leads.length) return;
-    const rows = data.leads.map((lead) => ({
-      name: lead.name ?? '',
-      organization: lead.organization ?? '',
-      email: lead.email ?? '',
-      phone: lead.phone ?? '',
-      type: lead.type,
-      priority: lead.priority,
-      score: lead.score ?? 0,
-      source: lead.source,
-      interestedProduct: lead.interestedProduct ?? '',
-      productInterests: lead.productInterests.join(', '),
-      tags: lead.tags.join(', '),
-      webhookStatus: lead.webhookStatus,
-      webhookRetryCount: lead.webhookRetryCount,
-      createdAt: lead.createdAt,
-    }));
-    exportToCsv(rows, 'leads.csv');
-  }
+  // Tri-state select-all for the current page.
+  const currentPageIds = data?.leads.map((l) => l.id) ?? [];
+  const pageSelectedCount = currentPageIds.filter((id) => selectedIds.has(id)).length;
+  const allPageSelected = currentPageIds.length > 0 && pageSelectedCount === currentPageIds.length;
+  const somePageSelected = pageSelectedCount > 0 && !allPageSelected;
+
+  useEffect(() => {
+    if (selectAllRef.current) {
+      selectAllRef.current.indeterminate = somePageSelected;
+    }
+  }, [somePageSelected]);
+
+  const toggleOne = (id: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const toggleAllCurrentPage = () => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (allPageSelected) {
+        for (const id of currentPageIds) next.delete(id);
+      } else {
+        for (const id of currentPageIds) next.add(id);
+      }
+      return next;
+    });
+  };
+
+  const clearSelection = () => setSelectedIds(new Set());
+
+  const handleExport = async (payload: ExportLeadsPayload) => {
+    setExportLoading(true);
+    try {
+      const hasSelection = selectedIds.size > 0;
+      const body = {
+        format: payload.format,
+        range: payload.range,
+        ...(payload.customFrom ? { customFrom: payload.customFrom } : {}),
+        ...(payload.customTo ? { customTo: payload.customTo } : {}),
+        include: payload.include,
+        ...(hasSelection
+          ? { ids: Array.from(selectedIds) }
+          : {
+              filters: {
+                ...(search.trim() ? { search: search.trim() } : {}),
+                ...(tab !== 'all' ? { type: tab } : {}),
+              },
+            }),
+      };
+
+      const response = await api.post('/admin/leads/export', body, {
+        responseType: 'blob',
+      });
+
+      const contentDisposition = response.headers['content-disposition'] as string | undefined;
+      const match = contentDisposition?.match(/filename="([^"]+)"/);
+      const filename =
+        match?.[1] ?? `leads-${new Date().toISOString().split('T')[0]}.${payload.format}`;
+
+      const url = URL.createObjectURL(response.data as Blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+
+      const rowCount = response.headers['x-row-count'];
+      toast.success(
+        `Exported ${rowCount ?? '?'} lead${rowCount === '1' ? '' : 's'} as ${payload.format.toUpperCase()}.`,
+      );
+      setExportOpen(false);
+    } catch (err) {
+      const message =
+        (err as { response?: { data?: { message?: string } } })?.response?.data?.message ??
+        'Export failed. Please try again.';
+      toast.error(message);
+    } finally {
+      setExportLoading(false);
+    }
+  };
 
   return (
     <div className="cf-page">
@@ -235,11 +314,12 @@ export function LeadsPage() {
           <>
             <button
               type="button"
-              className="btn btn-ghost"
-              onClick={handleExportCsv}
-              disabled={!data?.leads.length}
+              className="btn btn-primary"
+              onClick={() => setExportOpen(true)}
+              disabled={!data?.leads.length && selectedIds.size === 0}
             >
-              <Download size={14} /> Export CSV
+              <Download size={14} />
+              {selectedIds.size > 0 ? 'Export selected' : 'Export CSV'}
             </button>
           </>
         }
@@ -309,13 +389,36 @@ export function LeadsPage() {
           </div>
         )}
 
+        {selectedIds.size > 0 && (
+          <div className="flex items-center gap-3 px-4 h-10 rounded-md border border-line bg-bg-elev">
+            <span className="text-[13px] text-fg">
+              <span className="mono tnum">{selectedIds.size}</span> selected
+            </span>
+            <div className="flex-1" />
+            <button
+              type="button"
+              className="text-[11.5px] text-fg-muted hover:text-fg underline underline-offset-2 decoration-line hover:decoration-fg"
+              onClick={clearSelection}
+            >
+              Clear
+            </button>
+          </div>
+        )}
+
         {/* Table */}
         <div className="cf-card overflow-hidden">
           <table className="w-full text-[13px]">
             <thead className="bg-bg-sunken">
               <tr className="text-[10.5px] mono uppercase tracking-wider text-fg-subtle">
                 <th className="text-left font-normal px-5 py-2.5 w-8">
-                  <input type="checkbox" aria-label="Select all" />
+                  <input
+                    ref={selectAllRef}
+                    type="checkbox"
+                    aria-label="Select all leads on this page"
+                    checked={allPageSelected}
+                    onChange={toggleAllCurrentPage}
+                    disabled={currentPageIds.length === 0}
+                  />
                 </th>
                 <th className="text-left font-normal py-2.5">Lead</th>
                 <th className="text-left font-normal py-2.5">Interests</th>
@@ -367,7 +470,12 @@ export function LeadsPage() {
                       }}
                     >
                       <td className="px-5 py-3" onClick={(e) => e.stopPropagation()}>
-                        <input type="checkbox" aria-label={`Select ${lead.name ?? 'lead'}`} />
+                        <input
+                          type="checkbox"
+                          aria-label={`Select lead ${lead.name ?? lead.email ?? lead.id}`}
+                          checked={selectedIds.has(lead.id)}
+                          onChange={() => toggleOne(lead.id)}
+                        />
                       </td>
                       <td className="py-3">
                         <div className="flex items-center gap-2.5">
@@ -517,6 +625,14 @@ export function LeadsPage() {
         </div>
       </div>
 
+      <ExportLeadsModal
+        open={exportOpen}
+        onClose={() => setExportOpen(false)}
+        estimatedCount={selectedIds.size > 0 ? selectedIds.size : data?.total ?? 0}
+        selectionCount={selectedIds.size}
+        loading={exportLoading}
+        onSubmit={handleExport}
+      />
     </div>
   );
 }
