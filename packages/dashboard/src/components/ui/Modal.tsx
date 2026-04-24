@@ -1,6 +1,6 @@
 import { useEffect, useRef, type ReactNode } from 'react';
 import { X } from 'lucide-react';
-import { Button } from './Button.js';
+import { ModalShell, ModalHeader, ModalBody, ModalFooter } from './ModalShell.js';
 
 type ModalSize = 'md' | 'lg' | 'xl';
 
@@ -98,23 +98,26 @@ export function ConfirmModal({
   variant = 'primary',
   loading = false,
 }: ConfirmModalProps) {
+  const titleId = 'confirm-modal-title';
   return (
-    <Modal
-      open={open}
-      onClose={onClose}
-      title={title}
-      footer={
-        <div className="flex items-center justify-end gap-3">
-          <Button variant="secondary" onClick={onClose} disabled={loading}>
-            Cancel
-          </Button>
-          <Button variant={variant} onClick={onConfirm} loading={loading}>
-            {confirmLabel}
-          </Button>
-        </div>
-      }
-    >
-      <p className="text-sm text-gray-600">{description}</p>
-    </Modal>
+    <ModalShell open={open} onClose={onClose} size="sm" labelledBy={titleId}>
+      <ModalHeader
+        kind={variant === 'danger' ? 'danger' : null}
+        title={title}
+        titleId={titleId}
+      />
+      <ModalBody>
+        {description && (
+          <p className="text-[13px] leading-relaxed text-fg-muted">{description}</p>
+        )}
+      </ModalBody>
+      <ModalFooter
+        primaryLabel={confirmLabel}
+        onPrimary={onConfirm}
+        onCancel={onClose}
+        destructive={variant === 'danger'}
+        primaryLoading={loading}
+      />
+    </ModalShell>
   );
 }
