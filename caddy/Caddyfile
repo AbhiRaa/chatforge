@@ -1,0 +1,58 @@
+{
+    # HTTP-only test-prod deploy. No Let's Encrypt, no TLS, no ACME.
+    auto_https off
+    # Disable the admin API — nothing on this VPS talks to it.
+    admin off
+}
+
+:80 {
+    # SSE long-polling: must come BEFORE /api/* so the flush_interval
+    # directive wins over the regular reverse_proxy.
+    @sse path /api/chat/stream/*
+    handle @sse {
+        reverse_proxy server:3000 {
+            flush_interval -1
+        }
+    }
+
+    # Widget bundle served as a static asset. Cache-Control short
+    # enough to roll out a patch inside a work day without busting
+    # every tenant.
+    handle /widget.js {
+        root * /srv/widget
+        try_files /widget.js =404
+        file_server
+        header Cache-Control "public, max-age=300"
+    }
+
+    # Tester landing page — lets the user open the widget on the VPS
+    # origin without needing to embed it on a third-party HTTPS site.
+    handle /dev.html {
+        root * /srv/widget
+        try_files /dev.html =404
+        file_server
+    }
+
+    # Node API + health + metrics routes.
+    handle /api/* {
+        reverse_proxy server:3000
+    }
+    handle /healthz {
+        reverse_proxy server:3000
+    }
+    handle /health {
+        reverse_proxy server:3000
+    }
+    handle /metrics {
+        reverse_proxy server:3000
+    }
+
+    # Dashboard SPA fallback — anything not matched above serves the
+    # built React bundle, with /index.html as the client-side router
+    # fallback so deep links work.
+    handle {
+        root * /srv/dashboard
+        try_files {path} /index.html
+        file_server
+    }
+}

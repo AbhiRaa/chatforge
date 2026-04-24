@@ -50,6 +50,13 @@ export function createApp(): { app: Express; logger: pino.Logger; env: Env } {
   const logger = pino({ level: env.NODE_ENV === 'production' ? 'info' : 'debug' });
   const app = express();
 
+  // Trust the first hop in front of us (Caddy / Nginx / any reverse
+  // proxy) so req.ip surfaces the real client IP from X-Forwarded-For
+  // instead of 127.0.0.1. Without this, the Redis rate limiter at
+  // middleware/rate-limit.ts keys every anonymous visitor into a
+  // single bucket and one visitor can knock chat offline for everyone.
+  app.set('trust proxy', 1);
+
   app.use(helmet());
   app.use(cors({ origin: env.CORS_ORIGINS.split(','), credentials: true }));
   app.use(express.json());

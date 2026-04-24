@@ -3,8 +3,17 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    ports:
-      - "${PORT:-3000}:3000"
+      args:
+        # VITE_* are baked into the dashboard bundle at build time.
+        # The deploy.sh / bootstrap-vps.sh script sources .env before
+        # running `docker compose build` so these substitute from the
+        # host environment.
+        VITE_API_URL: ${VITE_API_URL}
+        VITE_EMBED_WIDGET_SRC: ${VITE_EMBED_WIDGET_SRC}
+        VITE_EMBED_API_URL: ${VITE_EMBED_API_URL}
+    # Internal-only. Caddy is the only public entry point.
+    expose:
+      - "3000"
     environment:
       NODE_ENV: production
       PORT: 3000
@@ -13,6 +22,7 @@ services:
       JWT_SECRET: ${JWT_SECRET}
       JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-15m}
       REFRESH_TOKEN_EXPIRES_IN: ${REFRESH_TOKEN_EXPIRES_IN:-30d}
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY}
       API_BASE_URL: ${API_BASE_URL:-http://localhost:3000}
       LLM_PROVIDER: ${LLM_PROVIDER:-openai}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
@@ -24,12 +34,38 @@ services:
       RATE_LIMIT_WINDOW_MS: ${RATE_LIMIT_WINDOW_MS:-60000}
       RATE_LIMIT_MAX_REQUESTS: ${RATE_LIMIT_MAX_REQUESTS:-60}
       BULL_REDIS_URL: redis://redis:6379
+      BREVO_API_KEY: ${BREVO_API_KEY:-}
+      EMAIL_FROM_ADDRESS: ${EMAIL_FROM_ADDRESS:-noreply@chatforge.dev}
+      EMAIL_DOMAIN: ${EMAIL_DOMAIN:-mail.chatforge.dev}
     depends_on:
       postgres:
         condition: service_healthy
       redis:
         condition: service_healthy
     restart: unless-stopped
+    networks:
+      - chatforge-net
+    volumes:
+      # Shared static-asset volumes. The entrypoint copies the built
+      # widget + dashboard dist into these on every boot; Caddy mounts
+      # the same named volumes read-only and serves them.
+      - widget-dist:/srv/widget
+      - dashboard-dist:/srv/dashboard
+
+  caddy:
+    image: caddy:2-alpine
+    ports:
+      - "80:80"
+    restart: unless-stopped
+    volumes:
+      - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - widget-dist:/srv/widget:ro
+      - dashboard-dist:/srv/dashboard:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      server:
+        condition: service_started
     networks:
       - chatforge-net
 
@@ -39,8 +75,9 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-chatforge}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-chatforge}
       POSTGRES_DB: ${POSTGRES_DB:-chatforge}
-    ports:
-      - "${POSTGRES_PORT:-5432}:5432"
+    # Internal-only. No host port exposure.
+    expose:
+      - "5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -54,8 +91,9 @@ services:
 
   redis:
     image: redis:7-alpine
-    ports:
-      - "${REDIS_PORT:-6379}:6379"
+    # Internal-only. No host port exposure.
+    expose:
+      - "6379"
     volumes:
       - redisdata:/data
     healthcheck:
@@ -70,6 +108,10 @@ services:
 volumes:
   pgdata:
   redisdata:
+  widget-dist:
+  dashboard-dist:
+  caddy-data:
+  caddy-config:
 
 networks:
   chatforge-net:
