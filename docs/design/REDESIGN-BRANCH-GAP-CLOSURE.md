@@ -2157,6 +2157,52 @@ None expected. If H3's schema change triggers an unrelated data-migration issue 
 
 ---
 
+## DEPLOY-HTTP — One-shot HTTP test-prod deployment bundle on Hostinger KVM 2
+
+**Status:** `[ ]` In progress on `dashboard-redesign-handoff`
+**Effort:** ~3h (6 commits: code fixes for all 6 DEPLOY-001 BLOCKERs + one-shot bootstrap script)
+**Type:** Deploy enablement — code + ops
+**Priority:** CRITICAL — blocks every tester exposure past this point
+**Discovered:** 2026-04-24 — DEPLOY-001 audit identified 6 BLOCKERs; user provisioned Hostinger KVM 2 and wants a one-shot bootstrap
+
+### Context (verbatim from prompt)
+
+User has a Hostinger KVM 2 VPS at `91.108.104.175` (Ubuntu 24.04 LTS, root password rotated via Hostinger dashboard). Time-boxed, test-prod scope, HTTP-only (no domain, no TLS). Testers will visit `http://91.108.104.175/dev.html`. Widget cannot embed on Surgical Shoppe's real HTTPS site (mixed content) — user has accepted this.
+
+This bundle produces: (1) all 6 DEPLOY-001 BLOCKER code fixes (migrations, static serving, trust proxy, env template); (2) a `scripts/bootstrap-vps.sh` that automates the entire VPS side — apt installs, Docker, firewall, fail2ban, git clone, env prompts, build, deploy, admin creation. User runs EXACTLY 3 commands on the VPS (curl + chmod + ./bootstrap.sh); everything else is automated or interactive prompts within the script.
+
+### Scope (6 commits)
+
+1. **Commit 1** — feat(deploy): Prisma baseline migration + container migrate-deploy. Collapses 24 dev migrations into one baseline. Fixes BLOCKERs 1 + 2.
+2. **Commit 2** — feat(deploy): `app.set('trust proxy', 1)` + Caddy HTTP reverse proxy with `auto_https off`. Fixes BLOCKERs 3 + 4. Part D cookie-secure check: no cookie setters in code (JWT-in-header auth), `COOKIES_SECURE` env var skipped.
+3. **Commit 3** — feat(deploy): `.env.production.example` template + `scripts/deploy.sh` + VITE_* build args threaded through Dockerfile. Fixes BLOCKERs 5 + 6.
+4. **Commit 4** — feat(deploy): `packages/server/src/scripts/create-admin.ts` one-shot first-admin bootstrap. Idempotent (upsert tenant, skip user if exists). Uses existing `bcrypt ^6.0.0` (not bcryptjs), `password` (not passwordHash) field, `email_tenantId` compound unique, `owner` role.
+5. **Commit 5** — feat(deploy): `scripts/bootstrap-vps.sh` — idempotent one-shot VPS bootstrap. Installs Docker + ufw + fail2ban, prompts for GH creds + OpenAI key + admin creds, writes `.env` with server-generated `ENCRYPTION_KEY`/`JWT_SECRET` (600 perms), prints secrets for password-manager backup, builds + starts services, creates first admin.
+6. **Commit 6** — docs(deploy): `docs/deployment/TEST-PROD-HTTP-RUNBOOK.md` + stamp tracker [x]. Documents the 3-command VPS sequence, operational commands, and HTTP-only caveats (mixed-content blocking prevents real-site embed).
+
+### Commits
+
+| # | Commit | Hash |
+|---|---|---|
+| 0 | `docs(tracker): log HTTP test-prod deployment bundle` | _this commit_ |
+| 1 | `feat(deploy): baseline prisma migrations + container migrate-deploy` | _pending_ |
+| 2 | `feat(deploy): trust proxy + caddy http reverse proxy` | _pending_ |
+| 3 | `feat(deploy): .env.production.example + deploy script + VITE build args` | _pending_ |
+| 4 | `feat(deploy): create-admin bootstrap script` | _pending_ |
+| 5 | `feat(deploy): bootstrap-vps.sh — one-shot VPS setup` | _pending_ |
+| 6 | `docs(deploy): test-prod HTTP runbook + tracker stamp` | _pending_ |
+
+### Hard constraints
+
+- No new npm deps.
+- `auto_https off` in Caddy — no Let's Encrypt, HTTP only.
+- Bootstrap script idempotent — re-running after a partial failure does not corrupt `.env` or lose data.
+- `ENCRYPTION_KEY` and `JWT_SECRET` generated in-script, not committed. Printed to user for password-manager backup.
+- Minimum diff. No observability, no backups, no CI/CD — that's DEPLOY-006/007.
+- `pnpm test` green after every commit (pre-commit hook runs test via Husky).
+
+---
+
 ## DEPLOY-001 — Hostinger deployment-readiness audit (Phase 1 only)
 
 **Status:** `[x]` Shipped 2026-04-24 on `dashboard-redesign-handoff`
