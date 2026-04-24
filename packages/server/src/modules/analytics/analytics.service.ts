@@ -452,10 +452,18 @@ export class AnalyticsService {
    * which are both indexed by (tenantId, startedAt/createdAt) and cheap over
    * a 7-day window.
    */
-  async getDeltas(tenantId: string, now: Date = new Date()): Promise<AnalyticsDeltas> {
+  async getDeltas(
+    tenantId: string,
+    now: Date = new Date(),
+    windowDays: number = 7,
+  ): Promise<AnalyticsDeltas> {
     const db = getDatabase();
 
-    const windowStart = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
+    // `windowDays` sets how far back we fetch for sample-based stats
+    // (sessionDuration, feedback, funnel). The today/yesterday bucketing
+    // inside buildDeltaWindow is always calendar-day in tenant tz and
+    // independent of this window.
+    const windowStart = new Date(now.getTime() - windowDays * 24 * 60 * 60 * 1000);
 
     const [
       schedule,

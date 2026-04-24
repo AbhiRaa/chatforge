@@ -888,6 +888,26 @@ describe('AnalyticsService', () => {
       );
     });
 
+    it('accepts windowDays to shift the lower bound (30-day window)', async () => {
+      mockBotScheduleFindUnique.mockResolvedValue({ timezone: 'UTC' });
+      mockConversationFindMany.mockResolvedValue([]);
+      mockLeadFindMany.mockResolvedValue([]);
+
+      await service.getDeltas(TENANT_ID, NOW, 30);
+
+      const thirtyDaysAgo = new Date(NOW.getTime() - 30 * 24 * 60 * 60 * 1000);
+
+      const leadCall = mockLeadFindMany.mock.calls[0]![0];
+      expect((leadCall.where.createdAt.gte as Date).getTime()).toBe(
+        thirtyDaysAgo.getTime(),
+      );
+
+      const convCall = mockConversationFindMany.mock.calls[0]![0];
+      expect((convCall.where.startedAt.gte as Date).getTime()).toBe(
+        thirtyDaysAgo.getTime(),
+      );
+    });
+
     it('falls back to UTC when BotSchedule is missing (typical for tenants without schedule configured)', async () => {
       mockBotScheduleFindUnique.mockResolvedValue(null);
       mockConversationFindMany.mockResolvedValue([]);

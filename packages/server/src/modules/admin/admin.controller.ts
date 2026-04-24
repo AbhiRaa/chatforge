@@ -216,7 +216,10 @@ export class AdminController {
 
   async getAnalyticsDeltas(req: Request, res: Response): Promise<void> {
     const tenantId = getAuthUser(req).tenantId;
-    const deltas = await this.adminService.getAnalyticsDeltas(tenantId);
+    const parsed = z
+      .object({ days: z.coerce.number().int().min(1).max(90).default(7) })
+      .parse(req.query);
+    const deltas = await this.adminService.getAnalyticsDeltas(tenantId, parsed.days);
     res.status(HTTP_STATUS.OK).json(deltas);
   }
 

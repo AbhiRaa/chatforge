@@ -723,8 +723,8 @@ export class AdminService {
     };
   }
 
-  async getAnalyticsDeltas(tenantId: string) {
-    return this.analyticsService.getDeltas(tenantId);
+  async getAnalyticsDeltas(tenantId: string, days: number = 7) {
+    return this.analyticsService.getDeltas(tenantId, new Date(), days);
   }
 
   async getLeads(tenantId: string, options: ListLeadsOptions = {}) {
