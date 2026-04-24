@@ -5,7 +5,7 @@ import {
   ModalHeader,
   ModalBody,
   ModalFooter,
-  SegmentedControl,
+  PreviewBadge,
 } from '../ui/index.js';
 
 type Tab = 'paste' | 'upload' | 'url';
@@ -31,10 +31,18 @@ interface AddDocumentModalProps {
   prefillTitle?: string;
 }
 
-const TABS: ReadonlyArray<{ id: Tab; label: string }> = [
-  { id: 'paste', label: 'Paste' },
-  { id: 'upload', label: 'Upload' },
-  { id: 'url', label: 'URL' },
+/**
+ * Tab availability. Upload and URL are disabled until the corresponding
+ * server pipelines ship — TODO-251.
+ * - Upload: file-parsing (PDF/markdown/txt → text extraction) not implemented
+ *   server-side. Modal's `canSubmit` also hardcodes false on this tab.
+ * - URL: no server-side fetcher; the modal's "Fetch content" button was
+ *   setting a fake placeholder string as `content` on submit.
+ */
+const TABS: ReadonlyArray<{ id: Tab; label: string; disabled: boolean }> = [
+  { id: 'paste', label: 'Paste', disabled: false },
+  { id: 'upload', label: 'Upload', disabled: true },
+  { id: 'url', label: 'URL', disabled: true },
 ];
 
 const TYPES: ReadonlyArray<{ id: DocType; label: string }> = [
@@ -130,7 +138,29 @@ export function AddDocumentModal({
       />
       <ModalBody>
         <div className="field">
-          <SegmentedControl options={TABS} value={tab} onChange={setTab} />
+          {/* Inline tab row (not the shared SegmentedControl) so disabled
+              tabs can carry a Preview badge. */}
+          <div className="seg flex h-9 p-0.5 text-[12px]" role="tablist">
+            {TABS.map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                role="tab"
+                aria-selected={tab === t.id}
+                disabled={t.disabled}
+                onClick={() => {
+                  if (!t.disabled) setTab(t.id);
+                }}
+                className={`${tab === t.id ? 'is-active' : ''} px-3 rounded-[5px] whitespace-nowrap inline-flex items-center gap-1.5 ${
+                  t.disabled ? 'opacity-60 cursor-not-allowed' : ''
+                }`.trim()}
+                title={t.disabled ? 'Coming soon — backend pipeline in progress' : undefined}
+              >
+                {t.label}
+                {t.disabled && <PreviewBadge />}
+              </button>
+            ))}
+          </div>
         </div>
 
         <div className="field">
