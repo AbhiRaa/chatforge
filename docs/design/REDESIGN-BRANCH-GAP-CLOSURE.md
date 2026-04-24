@@ -2159,11 +2159,12 @@ None expected. If H3's schema change triggers an unrelated data-migration issue 
 
 ## DEPLOY-HTTP — One-shot HTTP test-prod deployment bundle on Hostinger KVM 2
 
-**Status:** `[ ]` In progress on `dashboard-redesign-handoff`
+**Status:** `[x]` Shipped 2026-04-24 on `dashboard-redesign-handoff`
 **Effort:** ~3h (6 commits: code fixes for all 6 DEPLOY-001 BLOCKERs + one-shot bootstrap script)
 **Type:** Deploy enablement — code + ops
 **Priority:** CRITICAL — blocks every tester exposure past this point
 **Discovered:** 2026-04-24 — DEPLOY-001 audit identified 6 BLOCKERs; user provisioned Hostinger KVM 2 and wants a one-shot bootstrap
+**Shipped:** 2026-04-24
 
 ### Context (verbatim from prompt)
 
@@ -2184,22 +2185,58 @@ This bundle produces: (1) all 6 DEPLOY-001 BLOCKER code fixes (migrations, stati
 
 | # | Commit | Hash |
 |---|---|---|
-| 0 | `docs(tracker): log HTTP test-prod deployment bundle` | _this commit_ |
-| 1 | `feat(deploy): baseline prisma migrations + container migrate-deploy` | _pending_ |
-| 2 | `feat(deploy): trust proxy + caddy http reverse proxy` | _pending_ |
-| 3 | `feat(deploy): .env.production.example + deploy script + VITE build args` | _pending_ |
-| 4 | `feat(deploy): create-admin bootstrap script` | _pending_ |
-| 5 | `feat(deploy): bootstrap-vps.sh — one-shot VPS setup` | _pending_ |
-| 6 | `docs(deploy): test-prod HTTP runbook + tracker stamp` | _pending_ |
+| 0 | `docs(tracker): log HTTP test-prod deployment bundle` | [`5728969`](../../commit/5728969) |
+| 1 | `feat(deploy): baseline prisma migrations + container migrate-deploy` | [`2532951`](../../commit/2532951) |
+| 2 | `feat(deploy): trust proxy + caddy http reverse proxy` | [`b6acfbb`](../../commit/b6acfbb) |
+| 3 | `feat(deploy): .env.production.example + deploy script + VITE build args` | [`eb75698`](../../commit/eb75698) |
+| 4 | `feat(deploy): create-admin bootstrap script` | [`60de664`](../../commit/60de664) |
+| 5 | `feat(deploy): bootstrap-vps.sh one-shot VPS setup` | [`759e7dc`](../../commit/759e7dc) |
+| 6 | `docs(deploy): test-prod HTTP runbook + tracker stamp` | _this commit_ |
 
-### Hard constraints
+### What shipped
 
-- No new npm deps.
-- `auto_https off` in Caddy — no Let's Encrypt, HTTP only.
-- Bootstrap script idempotent — re-running after a partial failure does not corrupt `.env` or lose data.
-- `ENCRYPTION_KEY` and `JWT_SECRET` generated in-script, not committed. Printed to user for password-manager backup.
-- Minimum diff. No observability, no backups, no CI/CD — that's DEPLOY-006/007.
-- `pnpm test` green after every commit (pre-commit hook runs test via Husky).
+**Commit 1 — Prisma baseline + container migrate-deploy (`2532951`).** 24 dev-only migrations collapsed into one synthetic baseline `20260424104239_baseline/migration.sql` (606 lines) generated against a fresh `pgvector/pgvector:pg16` Postgres. HNSW vector index (`knowledge_chunks_embedding_hnsw_idx`) appended by hand — Prisma's schema language doesn't describe custom index access methods. Baseline applies cleanly on empty DB (verified: `form_shown` column present, HNSW index present). `.gitignore` updated to track `packages/server/prisma/migrations/` going forward. `scripts/entrypoint.sh` (new) runs `prisma migrate deploy` AND publishes `/app/packages/widget/dist` + `/app/packages/dashboard/dist` into `/srv/widget` + `/srv/dashboard` named volumes for Caddy to serve. Dockerfile: COPY entrypoint + `packages/widget/dev.html`, mkdir `/srv/{widget,dashboard}` chown node:node, `ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]`.
+
+**Commit 2 — trust proxy + Caddy HTTP reverse proxy (`b6acfbb`).** `app.set('trust proxy', 1)` at top of `createApp()` before any middleware that reads `req.ip`. Without this the Redis Lua rate limiter collapses every anonymous visitor into `ratelimit:<tenant>:127.0.0.1`. `caddy/Caddyfile` with `auto_https off`, `admin off`, route matchers for `/widget.js` (short cache), `/dev.html` (tester landing), `/api/*` + `/healthz` + `/metrics` (reverse_proxy to `server:3000`), SSE path `/api/chat/stream/*` matched first with `flush_interval -1`, everything else → dashboard SPA with `/index.html` client-router fallback. `docker-compose.prod.yml` rewired: server/postgres/redis use `expose:` (internal-only), caddy is the only public entry point (`80:80`). Named volumes `widget-dist` + `dashboard-dist` shared between server (rw) and caddy (ro). Threaded `VITE_API_URL`, `VITE_EMBED_WIDGET_SRC`, `VITE_EMBED_API_URL` as `build.args` so deploy.sh can bake dashboard URLs at build time. **Part D** of the spec — grepped for cookie setters (`secure:`, `res.cookie`, `express-session`, `cookie-parser`): nothing found. Auth is JWT-in-header only, `COOKIES_SECURE` env var skipped.
+
+**Commit 3 — .env template + deploy script + VITE build args (`eb75698`).** `.env.production.example` at repo root documents every required + optional variable, URLs templated as `http://<VPS-IP>`, secrets blank with openssl generation instructions inline. `.env` confirmed gitignored. `scripts/deploy.sh` is the idempotent redeploy path: `git pull`, source `.env` so VITE_* substitute, fail fast on `<VPS-IP>` placeholder, build + up -d, poll `/healthz` up to 30×5s attempts, print tester URLs. Dockerfile builder stage declares `ARG VITE_API_URL` + `VITE_EMBED_WIDGET_SRC` + `VITE_EMBED_API_URL` and promotes them to ENV before `pnpm build`.
+
+**Commit 4 — create-admin bootstrap script (`60de664`).** `packages/server/src/scripts/create-admin.ts` — one-shot first-admin bootstrap. Idempotent: upserts tenant by slug, findUnique via `email_tenantId` composite, skips if user exists. Matches existing auth conventions: bcrypt ^6.0.0 (not bcryptjs), SALT_ROUNDS = 12, `User.password` (not passwordHash), `role: 'owner'`. Reads `ADMIN_EMAIL` + `ADMIN_PASSWORD` env; tenant slug/name + admin display name overridable. Compiles to `packages/server/dist/scripts/create-admin.js` via existing tsconfig — no separate build target.
+
+**Commit 5 — bootstrap-vps.sh (`759e7dc`).** 224-line idempotent VPS bootstrap. User runs 3 commands (`curl + chmod + ./bootstrap.sh`). 7 stages: apt update + install packages → Docker via `get.docker.com` + docker-compose-plugin (skipped if present) → ufw (22 + 80) + fail2ban (reset guarded behind `ufw status | grep Active`) → interactive prompts (GitHub PAT, OpenAI key, admin email/password min 8 chars) → clone to `/opt/chatforge` (pull if re-run) → write `.env` with openssl-generated `ENCRYPTION_KEY`/`JWT_SECRET` (existing `.env` backed up), 600 perms, secrets printed to stderr for password-manager backup → `docker compose build + up -d`, poll `/healthz` up to 60×5s, then `docker compose exec server node dist/scripts/create-admin.js` to seed the first owner on `surgicalshoppe` tenant.
+
+**Commit 6 — this commit.** `docs/deployment/TEST-PROD-HTTP-RUNBOOK.md` documents the 3-command VPS sequence, operational commands (logs/restart/redeploy/psql/re-create admin), troubleshooting, and upgrade path to TLS / real email. Tracker entry stamped [x] with all 6 commit hashes above.
+
+### Hard constraints (verified)
+
+- No new npm deps. ✓ `packages/server/package.json` unchanged, `bcrypt ^6.0.0` reused.
+- `auto_https off` in Caddy — no Let's Encrypt, HTTP only. ✓
+- Bootstrap script idempotent — re-running after a partial failure does not corrupt `.env` or lose data. ✓ `.env` backed up before overwrite, `ufw reset` guarded, `git pull` on existing clone, `create-admin` skips existing user.
+- `ENCRYPTION_KEY` and `JWT_SECRET` generated in-script, not committed. ✓ printed to user for password-manager backup.
+- Minimum diff. No observability, no backups, no CI/CD. ✓ — that's DEPLOY-006/007.
+- Pre-commit hook (`pnpm test`) green on every commit. ✓
+
+### Verification
+
+- Baseline applied cleanly against fresh pgvector:pg16: `form_shown` column + `knowledge_chunks_embedding_hnsw_idx` both present post-deploy.
+- `docker-compose.prod.yml`: `expose: 3000` on server, `expose: 5432` on postgres, `expose: 6379` on redis. Only caddy binds `80:80`. No service except caddy is reachable from the host network.
+- `bash -n scripts/bootstrap-vps.sh` — shell syntax clean.
+- `pnpm --filter @chatforge/server typecheck + build` — green. `dist/scripts/create-admin.js` produced.
+
+### Next-step TODOs (not built here)
+
+- DEPLOY-003 — hardening pass: swap SSH to key-only + disable root login, swap Hostinger-assigned password, audit fail2ban config.
+- DEPLOY-006 — observability: firewall `/metrics`, UptimeRobot ping on `/healthz`, log shipping.
+- DEPLOY-007 — nightly `pg_dump` to Hostinger object storage + restore rehearsal.
+- DEPLOY-008 — swap `auto_https off` for a real domain + Let's Encrypt once a domain is picked.
+
+### Surprises
+
+- The baseline migration generated empty on first try. Reason: `prisma migrate dev --create-only` applies the existing migrations in the folder before computing the diff. Fix: delete the 24 existing migration dirs AND reset the throwaway DB before regeneration. 606-line baseline produced on the second pass.
+- Prisma doesn't describe custom vector index access methods (HNSW) in its schema language. The SQL from the deleted `20260411000000_add_indexes_and_token_hash/migration.sql` had to be appended to the baseline by hand — otherwise every RAG query would seq-scan in production.
+- Caddy needs the widget + dashboard dist files available at mount time. Since those live inside the server image (not on the host), the entrypoint now does `cp -r` into shared named volumes on every boot. This was not in the original spec's entrypoint snippet but was required for the Caddy static routes to work.
+- Commit 5's subject hit commitlint's subject-case rule on the em-dash + "VPS" token. Reworded to avoid uppercase tokens; body preserved via `--amend` before push.
+- **Part D skipped.** Spec asked to grep for cookie `secure:` flags and gate them behind `COOKIES_SECURE` env var. No cookie setters exist in the codebase — auth is JWT-in-header only. `COOKIES_SECURE=false` left in `.env.example` as a TODO anchor for when cookie-based auth lands.
 
 ---
 
