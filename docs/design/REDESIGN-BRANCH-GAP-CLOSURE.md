@@ -2218,6 +2218,50 @@ Export CSV on this page duplicates the conversations export shipped in TODO-246;
 
 ---
 
+## TODO-255 — SchedulersPage Jobs card: clean row layout + description tooltip + icon-only actions
+
+**Status:** `[ ]` Logged 2026-04-24 — stub before fix
+**Effort:** ~20 minutes
+**Type:** Visual alignment + UX (row density, action controls)
+**Priority:** Low — Schedulers page layout feedback
+**Discovered:** 2026-04-24 user review of /schedulers
+
+### Context
+
+Jobs card at `packages/dashboard/src/pages/SchedulersPage.tsx:289-367` renders scheduled queues with:
+
+- A pencil-like **Configure** icon button (`Settings2`) on every row — the configure endpoint is not yet shipped (the handler toasts "read-only until the admin endpoint ships"), so the button is pure noise.
+- Descriptions rendered under the scheduler name in a `truncate max-w-[320px]` div — they clip on anything but the widest viewports.
+- Unbalanced column widths: Name column gets `px-5`, others get nothing, so Cadence / Status / Queue cram together while Last run / Next run breathe.
+- `Run now` and `Retry` buttons render icon + label. User wants icon-only (tight action cluster, label in `title=` for hover discoverability).
+
+### Plan
+
+1. **Drop the Configure icon button** from `ActionButtons` — remove `onConfigure` prop, remove `configureTarget` state + `<EditSchedulerModal>` render, remove `EditSchedulerModal` import. The modal file stays on disk (no-op in this tree) but the page no longer mounts it.
+2. **Info-icon tooltip next to the label.** Import `lucide-react`'s `Info`; wrap the tooltip trigger in a `<div className="relative">` and use `Popover` (`components/ui/Popover.tsx`) to render the description on click. One `openDescFor: string | null` piece of state at the page level — only one tooltip open at a time. Drop the inline `<div>{s.description}</div>` sub-row.
+3. **Column widths via `<colgroup>`** — Name 28%, Cadence 18%, Status 12%, Queue 14%, Last run 12%, Next run 12%, Actions 4%. Keeps Name + Cadence comfortable while balancing the rest.
+4. **Icon-only action buttons.** `Run now` / `Queued` / `Running…` / `Connect` / `Retry` swap to `btn btn-ghost h-8 w-8 p-0` with the icon centered and the label moved to `title=`. `Starting…` stays as spinner-only. Retry in Dead letters list gets the same treatment.
+5. Use existing tokens — no bespoke styling.
+
+### Critical files
+
+- `packages/dashboard/src/pages/SchedulersPage.tsx` — the whole change lives here
+
+### Commit plan
+
+| # | Commit |
+|---|---|
+| 0 | `docs(tracker): log TODO-255 before fix` |
+| 1 | `fix(dashboard): refine Schedulers Jobs table layout and actions` |
+| 2 | `docs(tracker): stamp TODO-255 complete with hashes` |
+
+### Verification
+
+- `pnpm --filter @chatforge/dashboard typecheck && pnpm --filter @chatforge/dashboard test && pnpm --filter @chatforge/dashboard build` green.
+- Visual: Name column comfortable, description reachable via `Info` popover, no pencil icon, Run now / Retry are icon-only with `title` tooltips. Dead letters Retry same shape.
+
+---
+
 ## TODO-253 — Integrations WooCommerce card: redesign button styling + legacy Input/Button swap
 
 **Status:** `[x]` Shipped 2026-04-24 on `dashboard-redesign-handoff`
