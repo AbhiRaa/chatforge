@@ -2220,45 +2220,45 @@ Export CSV on this page duplicates the conversations export shipped in TODO-246;
 
 ## TODO-255 — SchedulersPage Jobs card: clean row layout + description tooltip + icon-only actions
 
-**Status:** `[ ]` Logged 2026-04-24 — stub before fix
+**Status:** `[x]` Shipped 2026-04-24 on `dashboard-redesign-handoff`
 **Effort:** ~20 minutes
 **Type:** Visual alignment + UX (row density, action controls)
 **Priority:** Low — Schedulers page layout feedback
 **Discovered:** 2026-04-24 user review of /schedulers
+**Shipped:** 2026-04-24
 
 ### Context
 
-Jobs card at `packages/dashboard/src/pages/SchedulersPage.tsx:289-367` renders scheduled queues with:
+Jobs card at `packages/dashboard/src/pages/SchedulersPage.tsx` rendered:
 
-- A pencil-like **Configure** icon button (`Settings2`) on every row — the configure endpoint is not yet shipped (the handler toasts "read-only until the admin endpoint ships"), so the button is pure noise.
-- Descriptions rendered under the scheduler name in a `truncate max-w-[320px]` div — they clip on anything but the widest viewports.
-- Unbalanced column widths: Name column gets `px-5`, others get nothing, so Cadence / Status / Queue cram together while Last run / Next run breathe.
-- `Run now` and `Retry` buttons render icon + label. User wants icon-only (tight action cluster, label in `title=` for hover discoverability).
+- A pencil-like **Configure** icon button (`Settings2`) on every row — the configure endpoint is not yet shipped (the handler toasted "read-only until the admin endpoint ships"), so the button was pure noise.
+- Descriptions in a `truncate max-w-[320px]` sub-row under the name — clipped on anything but the widest viewports.
+- Unbalanced columns: Name got `px-5`, the rest got nothing, so Cadence / Status / Queue crammed together while Last run / Next run breathed.
+- `Run now` and `Retry` buttons rendered icon + label — user wants icon-only (tight action cluster, label in `title=` for hover discoverability).
 
-### Plan
+### Fix
 
-1. **Drop the Configure icon button** from `ActionButtons` — remove `onConfigure` prop, remove `configureTarget` state + `<EditSchedulerModal>` render, remove `EditSchedulerModal` import. The modal file stays on disk (no-op in this tree) but the page no longer mounts it.
-2. **Info-icon tooltip next to the label.** Import `lucide-react`'s `Info`; wrap the tooltip trigger in a `<div className="relative">` and use `Popover` (`components/ui/Popover.tsx`) to render the description on click. One `openDescFor: string | null` piece of state at the page level — only one tooltip open at a time. Drop the inline `<div>{s.description}</div>` sub-row.
-3. **Column widths via `<colgroup>`** — Name 28%, Cadence 18%, Status 12%, Queue 14%, Last run 12%, Next run 12%, Actions 4%. Keeps Name + Cadence comfortable while balancing the rest.
-4. **Icon-only action buttons.** `Run now` / `Queued` / `Running…` / `Connect` / `Retry` swap to `btn btn-ghost h-8 w-8 p-0` with the icon centered and the label moved to `title=`. `Starting…` stays as spinner-only. Retry in Dead letters list gets the same treatment.
-5. Use existing tokens — no bespoke styling.
+1. **Dropped the Configure icon button** from `ActionButtons` — removed `onConfigure` prop, removed `configureTarget` state + `<EditSchedulerModal>` render + `EditSchedulerModal` import. Modal file stays on disk (unused) but the page no longer mounts it.
+2. **Info-icon popover next to the label.** Added a `DescriptionTooltip` sub-component that wraps `lucide-react`'s `Info` in a `<div className="relative">` and renders the description via the existing `Popover` primitive. Single `openDescFor: string | null` at the page level keeps only one tooltip open at a time. The clipping sub-row is gone.
+3. **`<colgroup>` column widths** — Name 28%, Cadence 18%, Status 12%, Queue 14%, Last run 12%, Next run 12%, Actions 4%. Table is now `table-fixed` so the widths actually hold.
+4. **Icon-only action buttons.** `Run now` / `Queued` / `Running…` / `Connect` / `Retry` all render as `btn btn-ghost h-8 w-8 p-0` with `Play`/`Clock`/`Loader2`/`Plug`/`RotateCw` icons. Labels (including the "N jobs currently processing" context) moved to `title=` + `aria-label`. Dead letters Retry button matches.
 
-### Critical files
+### Commits
 
-- `packages/dashboard/src/pages/SchedulersPage.tsx` — the whole change lives here
-
-### Commit plan
-
-| # | Commit |
-|---|---|
-| 0 | `docs(tracker): log TODO-255 before fix` |
-| 1 | `fix(dashboard): refine Schedulers Jobs table layout and actions` |
-| 2 | `docs(tracker): stamp TODO-255 complete with hashes` |
+| # | Commit | Hash |
+|---|---|---|
+| 0 | `docs(tracker): log TODO-255 before fix` | [`af832ea`](../../commit/af832ea) |
+| 1 | `fix(dashboard): refine Schedulers Jobs table layout and actions` | [`bdf81d8`](../../commit/bdf81d8) |
+| 2 | `docs(tracker): stamp TODO-255 complete with hashes` | _this commit_ |
 
 ### Verification
 
-- `pnpm --filter @chatforge/dashboard typecheck && pnpm --filter @chatforge/dashboard test && pnpm --filter @chatforge/dashboard build` green.
-- Visual: Name column comfortable, description reachable via `Info` popover, no pencil icon, Run now / Retry are icon-only with `title` tooltips. Dead letters Retry same shape.
+- `pnpm --filter @chatforge/dashboard typecheck && pnpm --filter @chatforge/dashboard test && pnpm --filter @chatforge/dashboard build` green. 74/74 dashboard tests pass.
+- Visual smoke pending: `/schedulers` rows should be comfortable on Name + Cadence, description reachable via `Info` icon popover, no pencil button, Run now / Retry are icon-only with title tooltips; dead letters Retry matches.
+
+### Follow-ups logged
+
+- `packages/dashboard/src/components/modals/EditSchedulerModal.tsx` is now orphaned — only caller was this page. Leaving in-tree until the admin scheduler-config endpoint ships; can re-wire when it lands. Flagged here so it isn't accidentally deleted as dead code before the backend arrives.
 
 ---
 
