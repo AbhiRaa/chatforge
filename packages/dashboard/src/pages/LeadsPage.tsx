@@ -1,7 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { Download, ExternalLink, RefreshCw, Search } from 'lucide-react';
+import {
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
+  Download,
+  ExternalLink,
+  RefreshCw,
+  Search,
+} from 'lucide-react';
 import { api } from '../api/client.js';
 import { ErrorBanner } from '../components/ErrorBanner.js';
 import { TagPill } from '../lib/lead-tags.js';
@@ -176,6 +184,11 @@ export function LeadsPage() {
   const [webhookFilter, setWebhookFilter] = useState<WebhookFilter>('any');
   const [actionableOnly, setActionableOnly] = useState(false);
   const [unreviewedOnly, setUnreviewedOnly] = useState(false);
+  // Sortable columns. Default unset → server falls back to `sort=score`
+  // (score desc, createdAt desc). Click a column header to cycle
+  // unset → desc → asc → unset.
+  const [sortBy, setSortBy] = useState<'name' | 'score' | 'createdAt' | null>(null);
+  const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('desc');
   const [retryingId, setRetryingId] = useState<string | null>(null);
   // Bulk-selection state. Persists across pages by id; select-all toggles only
   // the current page's rows — same pattern as ConversationsPage (TODO-246).
@@ -210,6 +223,10 @@ export function LeadsPage() {
   if (webhookFilter !== 'any') params['webhookStatus'] = webhookFilter;
   if (actionableOnly) params['minScore'] = 60;
   if (unreviewedOnly) params['reviewed'] = false;
+  if (sortBy) {
+    params['sortBy'] = sortBy;
+    params['sortOrder'] = sortOrder;
+  }
 
   const { data, isLoading, isError, error, refetch } = useQuery<LeadsResponse>({
     queryKey: [
@@ -221,9 +238,30 @@ export function LeadsPage() {
       webhookFilter,
       actionableOnly,
       unreviewedOnly,
+      sortBy,
+      sortOrder,
     ],
     queryFn: () => api.get('/admin/leads', { params }).then((r) => r.data),
   });
+
+  // Cycle: unset → desc → asc → unset on repeated header clicks for the
+  // same column. New column: start at desc.
+  const toggleSort = (col: 'name' | 'score' | 'createdAt') => {
+    if (sortBy !== col) {
+      setSortBy(col);
+      setSortOrder('desc');
+      setPage(1);
+      return;
+    }
+    if (sortOrder === 'desc') {
+      setSortOrder('asc');
+      setPage(1);
+      return;
+    }
+    setSortBy(null);
+    setSortOrder('desc');
+    setPage(1);
+  };
 
   // Click-to-toggle — clicking the current selection deselects it.
   const togglePriority = (next: Exclude<PriorityFilter, 'any'>) => {
@@ -522,13 +560,38 @@ export function LeadsPage() {
                     disabled={currentPageIds.length === 0}
                   />
                 </th>
-                <th className="text-left font-normal py-2.5">Lead</th>
+                <th className="text-left font-normal py-2.5">
+                  <SortHeader
+                    label="Lead"
+                    col="name"
+                    activeCol={sortBy}
+                    order={sortOrder}
+                    onToggle={toggleSort}
+                  />
+                </th>
                 <th className="text-left font-normal py-2.5">Interests</th>
                 <th className="text-left font-normal py-2.5">Type</th>
                 <th className="text-left font-normal py-2.5">Priority</th>
-                <th className="text-left font-normal py-2.5 w-[120px]">Score</th>
+                <th className="text-left font-normal py-2.5 w-[120px]">
+                  <SortHeader
+                    label="Score"
+                    col="score"
+                    activeCol={sortBy}
+                    order={sortOrder}
+                    onToggle={toggleSort}
+                  />
+                </th>
                 <th className="text-left font-normal py-2.5">Webhook</th>
-                <th className="text-right font-normal px-5 py-2.5">Captured</th>
+                <th className="text-right font-normal px-5 py-2.5">
+                  <SortHeader
+                    label="Captured"
+                    col="createdAt"
+                    activeCol={sortBy}
+                    order={sortOrder}
+                    onToggle={toggleSort}
+                    align="right"
+                  />
+                </th>
               </tr>
             </thead>
             <tbody className="divide-y divide-line">
@@ -789,5 +852,34 @@ function Kpi({ k, v, s, accent, danger, onClick }: KpiProps) {
         />
       )}
     </div>
+  );
+}
+
+type SortCol = 'name' | 'score' | 'createdAt';
+
+interface SortHeaderProps {
+  label: string;
+  col: SortCol;
+  activeCol: SortCol | null;
+  order: 'asc' | 'desc';
+  onToggle: (col: SortCol) => void;
+  align?: 'left' | 'right';
+}
+
+function SortHeader({ label, col, activeCol, order, onToggle, align = 'left' }: SortHeaderProps) {
+  const active = activeCol === col;
+  const Icon = active ? (order === 'desc' ? ArrowDown : ArrowUp) : ArrowUpDown;
+  return (
+    <button
+      type="button"
+      onClick={() => onToggle(col)}
+      className={`inline-flex items-center gap-1 ${
+        align === 'right' ? 'justify-end w-full' : ''
+      } ${active ? 'text-fg' : 'text-fg-subtle hover:text-fg'}`}
+      aria-sort={active ? (order === 'desc' ? 'descending' : 'ascending') : 'none'}
+    >
+      <span className="uppercase tracking-wider">{label}</span>
+      <Icon size={11} className={active ? 'opacity-100' : 'opacity-50'} />
+    </button>
   );
 }
