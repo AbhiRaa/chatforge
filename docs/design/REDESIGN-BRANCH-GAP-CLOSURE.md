@@ -2157,6 +2157,52 @@ None expected. If H3's schema change triggers an unrelated data-migration issue 
 
 ---
 
+## TODO-248 — Conversations export polish: primary button color, compact Clear, range-disabled in selection mode
+
+**Status:** `[x]` Shipped 2026-04-24 on `dashboard-redesign-handoff`
+**Effort:** ~10 minutes — single commit
+**Type:** UX polish (TODO-247 follow-up)
+**Priority:** Low
+**Discovered:** 2026-04-24 user review post-TODO-247
+**Shipped:** 2026-04-24
+
+### Context
+
+Three small polish items after TODO-247's refactor:
+
+1. Unified Export button (set to `btn-ghost` by TODO-247) should be `btn-primary` — user wants the themed filled button style.
+2. Selection toolbar's Clear button felt too heavy at full button chrome; shrink to a compact underlined link.
+3. When rows are selected, the Export modal's Date Range selector is meaningless (server uses `ids` and ignores range). Should be disabled with a helper note.
+
+### Fix
+
+- `ConversationsPage.tsx` Export button: `btn btn-ghost` → `btn btn-primary`. `.btn-primary` uses `var(--fg)` fill + `var(--bg)` text so it inverts correctly in dark mode.
+- Clear button: swap `btn btn-ghost text-[12px]` for `text-[11.5px] text-fg-muted hover:text-fg underline underline-offset-2 decoration-line hover:decoration-fg` — inline link style, much more compact next to the "N selected" count.
+- `ExportConversationsModal`: new `selectionCount?: number` prop. When `> 0`, sets `selectionMode = true`; Range `<select>` becomes `disabled`, value pinned to `'all'`, and a helper paragraph explains "Exporting N selected row(s). Date range doesn't apply when specific rows are chosen." Custom from/to date fields don't render. `submit()` also normalizes the payload so disabled-UI values can't leak into the POST body.
+
+### Commits
+
+| # | Commit | Hash |
+|---|---|---|
+| 1 | `feat(dashboard): make Export primary and compact the Clear button` | [`60c6590`](../../commit/60c6590) |
+| 2 | `docs(tracker): stamp TODO-248 complete with hash` | _this commit_ |
+
+### Verification
+
+- `pnpm typecheck && pnpm test && pnpm build` green
+- 65/65 dashboard tests pass — no tests broke; existing ones asserted the button exists + the submit payload, not specific classes
+- Visual smoke pending: Export button should now be solid (black in light / white in dark), Clear should be a small underlined link, and opening the Export modal with selection active should show a disabled Range dropdown + helper line
+
+### Surprises
+
+commitlint rejected the first commit subject (>100 chars); retried with a shorter subject. Same pattern as TODO-242.
+
+### Follow-ups logged
+
+None.
+
+---
+
 ## TODO-247 — Conversations: remove Filter popover + multi-select tabs + unified Export button
 
 **Status:** `[x]` Shipped 2026-04-24 on `dashboard-redesign-handoff`
