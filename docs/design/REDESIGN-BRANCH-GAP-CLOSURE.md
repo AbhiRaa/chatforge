@@ -2239,7 +2239,7 @@ The WidgetConfigPage preview renders `${headerName} · ${form.companyName}` in t
 
 | # | Commit | Hash |
 |---|---|---|
-| 0 | `fix(widget): append Brand Name to header to match dashboard preview` | _this commit_ |
+| 0 | `fix(widget): append Brand Name to header to match dashboard preview` | [`a798545`](../../commit/a798545) |
 
 ### Verification
 
