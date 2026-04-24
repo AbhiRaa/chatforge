@@ -1,5 +1,5 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { AlertCircle, LogOut } from 'lucide-react';
 import { api } from '../api/client.js';
@@ -140,13 +140,51 @@ export function SettingsPage() {
   const domainError = domainValidationError(form.domain);
   const hasValidationErrors = Boolean(nameError) || Boolean(domainError);
 
+  const clickedAtRef = useRef<number>(0);
+
   const scrollTo = (id: NavId) => {
     setActive(id);
+    clickedAtRef.current = Date.now();
     const el = document.getElementById(`settings-${id}`);
     if (el) {
       el.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
   };
+
+  useEffect(() => {
+    if (isLoading) return;
+    const root = document.getElementById('app-scroll');
+    if (!root) return;
+
+    const targets = NAV_ITEMS
+      .map((item) => document.getElementById(`settings-${item.id}`))
+      .filter((el): el is HTMLElement => !!el);
+    if (targets.length === 0) return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        // Honor a recent click for ~700ms so the smooth-scroll lands on the
+        // clicked item without the observer racing it as sections cross in.
+        if (Date.now() - clickedAtRef.current < 700) return;
+
+        const visible = entries
+          .filter((e) => e.isIntersecting)
+          .sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top);
+        const top = visible[0]?.target as HTMLElement | undefined;
+        if (!top) return;
+        const id = top.id.replace(/^settings-/, '') as NavId;
+        setActive(id);
+      },
+      {
+        root,
+        rootMargin: '-25% 0px -65% 0px',
+        threshold: 0,
+      },
+    );
+
+    targets.forEach((el) => observer.observe(el));
+    return () => observer.disconnect();
+  }, [isLoading]);
 
   if (isLoading) {
     return (
