@@ -2218,6 +2218,45 @@ Export CSV on this page duplicates the conversations export shipped in TODO-246;
 
 ---
 
+## TODO-256 — SettingsPage: scroll-spy the left nav
+
+**Status:** `[ ]` Logged 2026-04-24 — stub before fix
+**Effort:** ~10 minutes
+**Type:** UX polish (nav feedback)
+**Priority:** Low — Settings page scroll behaviour
+**Discovered:** 2026-04-24 user review of /settings
+
+### Context
+
+`SettingsPage.tsx:143-149` sets `active` only when the user clicks a nav item — `scrollTo(id)` fires `scrollIntoView` and assigns `setActive(id)`. Manual scroll through the cards (Workspace → Account → Members → Bot schedule → Email → Password → Danger zone) leaves the left rail stuck on whichever item was last clicked, so the highlight drifts from the section actually on screen.
+
+### Plan
+
+Wire an `IntersectionObserver` in an effect:
+
+- Root is `#app-scroll` (the scroll container — confirmed in `AppShell.tsx:182` and `ModalShell.tsx:42`).
+- Observe every `section[id^="settings-"]` (plus the two sub-sections already rendered by `MembersSection` / `BotScheduleSection` / `EmailSection`).
+- `rootMargin: '-25% 0px -65% 0px'` — creates a thin active band near the top-quarter of the viewport so the section whose heading crosses in becomes active without flicker while two sections are partly visible.
+- On each intersection, pick the entry closest to the top of the root that `isIntersecting` and `setActive(id)`.
+- Effect deps: `[isLoading, role]` so the observer rebinds after `MembersSection` etc. mount. Cleanup disconnects.
+
+Nav click path unchanged (`scrollTo` still sets `active` + scrolls) — the observer takes over as soon as the user scrolls.
+
+### Commit plan
+
+| # | Commit |
+|---|---|
+| 0 | `docs(tracker): log TODO-256 before fix` |
+| 1 | `fix(dashboard): scroll-spy Settings left nav` |
+| 2 | `docs(tracker): stamp TODO-256 complete with hashes` |
+
+### Verification
+
+- `pnpm --filter @chatforge/dashboard typecheck && pnpm --filter @chatforge/dashboard test && pnpm --filter @chatforge/dashboard build` green.
+- Visual: scroll the Settings page; the left-rail highlight follows. Click a rail item; it still smooth-scrolls and snaps the highlight to that item.
+
+---
+
 ## TODO-255 — SchedulersPage Jobs card: clean row layout + description tooltip + icon-only actions
 
 **Status:** `[x]` Shipped 2026-04-24 on `dashboard-redesign-handoff`
