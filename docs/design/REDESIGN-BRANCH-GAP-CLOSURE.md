@@ -2251,6 +2251,7 @@ Jobs card at `packages/dashboard/src/pages/SchedulersPage.tsx` rendered:
 | 1 | `fix(dashboard): refine Schedulers Jobs table layout and actions` | [`bdf81d8`](../../commit/bdf81d8) |
 | 2 | `docs(tracker): stamp TODO-255 complete with hashes` | [`6886248`](../../commit/6886248) |
 | 3 | `fix(dashboard): match Schedulers actions to ApiKeys style` | [`8278267`](../../commit/8278267) — follow-up: Actions 4% colgroup clipped the header; dropped the fixed widths, added `pr-6` gutters, and matched `ApiKeysPage`'s `IconButton` (p-1.5, hover:bg-sunken, rounded). Dead-letter Retry uses the same helper. |
+| 4 | `fix(dashboard): port shared ConfirmModal onto ModalShell primitives` | [`0acbe3f`](../../commit/0acbe3f) — follow-up: the Run/Retry/Replay prompts on Schedulers (and the Reset prompt on WidgetConfig) still rendered through the legacy `Modal` (bg-white/text-gray-600/border-gray-200) with no dark-mode support. Rewrote `ConfirmModal` on top of `ModalShell`/`ModalHeader`/`ModalBody`/`ModalFooter`; danger variant → `kind="danger"` + destructive footer. |
 
 ### Verification
 
