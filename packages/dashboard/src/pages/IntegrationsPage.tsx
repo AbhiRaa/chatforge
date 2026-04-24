@@ -12,10 +12,8 @@ import { canWrite, canManageTeam } from '../lib/role-helpers.js';
 import { formatRelative } from '../lib/format.js';
 import { ErrorBanner } from '../components/ErrorBanner.js';
 import {
-  Input,
   LoadingSkeleton,
   useToast,
-  Button,
   SectionHeader,
 } from '../components/ui/index.js';
 import { ConnectIntegrationModal } from '../components/modals/ConnectIntegrationModal.js';
@@ -617,10 +615,13 @@ export function IntegrationsPage() {
                   />
                 </div>
               </div>
+              {/* Action column — Resync is the main action (primary), Configure
+                  toggles the rotate form (ghost), Disconnect is destructive (danger).
+                  All three use tokens.css btn-* variants; no inline color overrides. */}
               <div className="flex flex-col gap-2">
                 <button
                   type="button"
-                  className="btn btn-ghost"
+                  className="btn btn-primary"
                   onClick={() => syncMutation.mutate()}
                   disabled={!canEditCredentials || !canSync || syncMutation.isPending}
                   title={
@@ -659,11 +660,7 @@ export function IntegrationsPage() {
                 </button>
                 <button
                   type="button"
-                  className="btn btn-ghost"
-                  style={{
-                    color: 'var(--danger)',
-                    borderColor: 'var(--danger)',
-                  }}
+                  className="btn btn-danger"
                   onClick={() => setShowDisconnect(true)}
                   disabled={!canEditCredentials}
                   title={
@@ -683,56 +680,74 @@ export function IntegrationsPage() {
                   Save only fires after the new keys pass a live Test & Save.
                 </p>
                 <div className="space-y-3">
-                  <Input
-                    label="New Site URL"
-                    type="url"
-                    value={rotateForm.siteUrl}
-                    onChange={(e) => setRotateForm({ ...rotateForm, siteUrl: e.target.value })}
-                    placeholder={status?.siteUrl ?? 'https://yourstore.com'}
-                    {...(rotateValidation.urlError
-                      ? { error: rotateValidation.urlError }
-                      : {})}
-                  />
-                  <Input
-                    label="New Consumer Key"
-                    type="text"
-                    value={rotateForm.consumerKey}
-                    onChange={(e) => setRotateForm({ ...rotateForm, consumerKey: e.target.value })}
-                    placeholder="ck_..."
-                    {...(rotateValidation.keyError
-                      ? { error: rotateValidation.keyError }
-                      : {})}
-                  />
-                  <Input
-                    label="New Consumer Secret"
-                    type="password"
-                    value={rotateForm.consumerSecret}
-                    onChange={(e) =>
-                      setRotateForm({ ...rotateForm, consumerSecret: e.target.value })
-                    }
-                    placeholder="cs_..."
-                    {...(rotateValidation.secretError
-                      ? { error: rotateValidation.secretError }
-                      : {})}
-                  />
+                  <div className="field">
+                    <label htmlFor="rotate-site-url">New Site URL</label>
+                    <input
+                      id="rotate-site-url"
+                      type="url"
+                      className="input"
+                      value={rotateForm.siteUrl}
+                      onChange={(e) => setRotateForm({ ...rotateForm, siteUrl: e.target.value })}
+                      placeholder={status?.siteUrl ?? 'https://yourstore.com'}
+                    />
+                    {rotateValidation.urlError && (
+                      <p className="text-[11.5px] mt-1" style={{ color: 'var(--danger)' }}>
+                        {rotateValidation.urlError}
+                      </p>
+                    )}
+                  </div>
+                  <div className="field">
+                    <label htmlFor="rotate-consumer-key">New Consumer Key</label>
+                    <input
+                      id="rotate-consumer-key"
+                      type="text"
+                      className="input mono"
+                      value={rotateForm.consumerKey}
+                      onChange={(e) => setRotateForm({ ...rotateForm, consumerKey: e.target.value })}
+                      placeholder="ck_..."
+                    />
+                    {rotateValidation.keyError && (
+                      <p className="text-[11.5px] mt-1" style={{ color: 'var(--danger)' }}>
+                        {rotateValidation.keyError}
+                      </p>
+                    )}
+                  </div>
+                  <div className="field">
+                    <label htmlFor="rotate-consumer-secret">New Consumer Secret</label>
+                    <input
+                      id="rotate-consumer-secret"
+                      type="password"
+                      className="input mono"
+                      value={rotateForm.consumerSecret}
+                      onChange={(e) =>
+                        setRotateForm({ ...rotateForm, consumerSecret: e.target.value })
+                      }
+                      placeholder="cs_..."
+                    />
+                    {rotateValidation.secretError && (
+                      <p className="text-[11.5px] mt-1" style={{ color: 'var(--danger)' }}>
+                        {rotateValidation.secretError}
+                      </p>
+                    )}
+                  </div>
                   <TestResultBanner result={rotateTestResult} />
                   <div className="flex justify-end">
-                    <Button
-                      size="sm"
+                    <button
+                      type="button"
+                      className="btn btn-primary"
                       onClick={handleTestAndRotate}
                       disabled={
                         !rotateValidation.canSubmit ||
                         rotateTesting ||
                         saveMutation.isPending
                       }
-                      loading={rotateTesting || saveMutation.isPending}
                     >
                       {rotateTesting
                         ? 'Testing…'
                         : saveMutation.isPending
                           ? 'Saving…'
                           : 'Test & Save'}
-                    </Button>
+                    </button>
                   </div>
                 </div>
               </div>
@@ -757,35 +772,54 @@ export function IntegrationsPage() {
                 </p>
 
                 <div className="mt-4 space-y-3 max-w-xl">
-                  <Input
-                    label="Site URL"
-                    type="url"
-                    value={wooForm.siteUrl}
-                    onChange={(e) => setWooForm({ ...wooForm, siteUrl: e.target.value })}
-                    placeholder="https://yourstore.com"
-                    {...(connectValidation.urlError
-                      ? { error: connectValidation.urlError }
-                      : {})}
-                  />
-                  <Input
-                    label="Consumer Key"
-                    value={wooForm.consumerKey}
-                    onChange={(e) => setWooForm({ ...wooForm, consumerKey: e.target.value })}
-                    placeholder="ck_..."
-                    {...(connectValidation.keyError
-                      ? { error: connectValidation.keyError }
-                      : {})}
-                  />
-                  <Input
-                    label="Consumer Secret"
-                    type="password"
-                    value={wooForm.consumerSecret}
-                    onChange={(e) => setWooForm({ ...wooForm, consumerSecret: e.target.value })}
-                    placeholder="cs_..."
-                    {...(connectValidation.secretError
-                      ? { error: connectValidation.secretError }
-                      : {})}
-                  />
+                  <div className="field">
+                    <label htmlFor="connect-site-url">Site URL</label>
+                    <input
+                      id="connect-site-url"
+                      type="url"
+                      className="input"
+                      value={wooForm.siteUrl}
+                      onChange={(e) => setWooForm({ ...wooForm, siteUrl: e.target.value })}
+                      placeholder="https://yourstore.com"
+                    />
+                    {connectValidation.urlError && (
+                      <p className="text-[11.5px] mt-1" style={{ color: 'var(--danger)' }}>
+                        {connectValidation.urlError}
+                      </p>
+                    )}
+                  </div>
+                  <div className="field">
+                    <label htmlFor="connect-consumer-key">Consumer Key</label>
+                    <input
+                      id="connect-consumer-key"
+                      type="text"
+                      className="input mono"
+                      value={wooForm.consumerKey}
+                      onChange={(e) => setWooForm({ ...wooForm, consumerKey: e.target.value })}
+                      placeholder="ck_..."
+                    />
+                    {connectValidation.keyError && (
+                      <p className="text-[11.5px] mt-1" style={{ color: 'var(--danger)' }}>
+                        {connectValidation.keyError}
+                      </p>
+                    )}
+                  </div>
+                  <div className="field">
+                    <label htmlFor="connect-consumer-secret">Consumer Secret</label>
+                    <input
+                      id="connect-consumer-secret"
+                      type="password"
+                      className="input mono"
+                      value={wooForm.consumerSecret}
+                      onChange={(e) => setWooForm({ ...wooForm, consumerSecret: e.target.value })}
+                      placeholder="cs_..."
+                    />
+                    {connectValidation.secretError && (
+                      <p className="text-[11.5px] mt-1" style={{ color: 'var(--danger)' }}>
+                        {connectValidation.secretError}
+                      </p>
+                    )}
+                  </div>
                   <TestResultBanner result={testResult} />
                   <div className="flex items-center justify-between gap-3">
                     <a
@@ -797,21 +831,22 @@ export function IntegrationsPage() {
                       <KeyRound size={12} />
                       Where do I get these keys?
                     </a>
-                    <Button
+                    <button
+                      type="button"
+                      className="btn btn-primary"
                       onClick={handleTestAndConnect}
                       disabled={
                         !connectValidation.canSubmit ||
                         testing ||
                         saveMutation.isPending
                       }
-                      loading={testing || saveMutation.isPending}
                     >
                       {testing
                         ? 'Testing…'
                         : saveMutation.isPending
                           ? 'Saving…'
                           : 'Test & Connect'}
-                    </Button>
+                    </button>
                   </div>
                 </div>
               </div>
