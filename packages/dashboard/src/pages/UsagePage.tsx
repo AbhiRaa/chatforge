@@ -369,7 +369,13 @@ export function UsagePage() {
             </div>
           ) : (
             <>
-              <div className="flex items-end gap-[2px] h-48">
+              {/* Flex row of bars. Each bar fills the h-48 height (default
+                  items-stretch); inside, flex-col-reverse pins segments to
+                  the bottom. Previously `items-end` on the row stopped the
+                  cross-axis stretch and the inner `%` heights computed
+                  against a 0-height container — bars rendered as invisible
+                  1px stubs. */}
+              <div className="flex gap-[2px] h-48">
                 {tokenBars.map((bar, i) => (
                   <div
                     key={i}
