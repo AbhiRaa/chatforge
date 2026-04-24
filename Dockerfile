@@ -23,6 +23,17 @@ COPY packages/server/ ./packages/server/
 COPY packages/widget/ ./packages/widget/
 COPY packages/dashboard/ ./packages/dashboard/
 
+# Dashboard bundle bakes these URLs in at build time via
+# import.meta.env.VITE_*. The docker-compose.prod.yml build.args
+# stanza passes them through from the host .env. Defaults preserve
+# dev behaviour when the Dockerfile is built without args.
+ARG VITE_API_URL=http://localhost:3000/api
+ARG VITE_EMBED_WIDGET_SRC
+ARG VITE_EMBED_API_URL
+ENV VITE_API_URL=$VITE_API_URL \
+    VITE_EMBED_WIDGET_SRC=$VITE_EMBED_WIDGET_SRC \
+    VITE_EMBED_API_URL=$VITE_EMBED_API_URL
+
 # Generate Prisma client
 RUN pnpm --filter @chatforge/server db:generate
 
