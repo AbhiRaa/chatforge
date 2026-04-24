@@ -2159,11 +2159,12 @@ None expected. If H3's schema change triggers an unrelated data-migration issue 
 
 ## TODO-251 — AddDocumentModal: disable Upload + URL tabs until backend ships
 
-**Status:** `[ ]` (in progress)
-**Effort:** ~15 minutes — inline the tab row, disable two tabs with Preview badges
+**Status:** `[x]` Shipped 2026-04-24 on `dashboard-redesign-handoff`
+**Effort:** ~10 minutes
 **Type:** Honesty pass (feature-preview)
 **Priority:** Low
 **Discovered:** 2026-04-24 during Knowledge page wiring check
+**Shipped:** 2026-04-24
 
 ### Context
 
@@ -2181,18 +2182,27 @@ User: "add a preview orange tag for upload and url — make disable on these tog
 
 ### Commits
 
-| # | Commit |
-|---|---|
-| 0 | `docs(tracker): log TODO-251 before fix` |
-| 1 | `fix(dashboard): disable AddDocumentModal Upload + URL tabs with Preview badge` |
-| 2 | `docs(tracker): stamp TODO-251 complete with hashes` |
+| # | Commit | Hash |
+|---|---|---|
+| 0 | `docs(tracker): log TODO-251 before fix` | [`791c774`](../../commit/791c774) |
+| 1 | `fix(dashboard): disable AddDocumentModal Upload + URL tabs with Preview badge` | [`b31081d`](../../commit/b31081d) |
+| 2 | `docs(tracker): stamp TODO-251 complete with hashes` | _this commit_ |
 
-### Hard constraints
+### What shipped
 
-- `pnpm typecheck && pnpm test && pnpm build` green.
-- Paste tab unchanged — user verified this flow works.
-- Upload and URL tab bodies stay in the file (commented out or simply unreachable) so re-enabling them later is a one-line change.
-- Don't touch the Paste-mode wiring to `POST /admin/knowledge`.
+- `AddDocumentModal.tsx` — `TABS` metadata gained a `disabled: boolean` field; Upload and URL are flagged `disabled: true` with a JSDoc explaining why (Upload = no server file-parsing + `canSubmit` hardcoded false; URL = server has no URL fetcher, submit sent a fake placeholder string as content).
+- Inline tab row replaces `<SegmentedControl>` usage so each tab renders a `<PreviewBadge>` chip next to the label when disabled, plus `opacity-60 cursor-not-allowed` + `title="Coming soon — backend pipeline in progress"`. Disabled tabs don't fire `setTab`.
+- Upload and URL tab bodies left in place (unreachable because the user can't switch to those tabs). Re-enabling later is literally `disabled: true → false` per tab, with the body JSX still wired to state.
+- Paste mode untouched — remains fully wired to `POST /admin/knowledge`.
+
+### Verification
+
+`pnpm typecheck && pnpm test && pnpm build` green. 74/74 dashboard tests pass. Reload `/knowledge`, click Add Document — Upload and URL should appear grayed out with an orange "Preview" chip; clicking them is a no-op; only Paste is usable.
+
+### Follow-ups logged
+
+- **Upload backend**: requires server-side file parsing (PDF via `pdf-parse` or similar, .md/.txt passthrough). When that lands, flip `disabled: true → false` on the Upload tab entry, fix the `canSubmit` return-false hack at the bottom of the Upload branch, and remove the client-side `file.text()` silent-drop for PDFs.
+- **URL backend**: requires a server-side fetcher that respects the existing `validateOutboundUrl` SSRF guard (packages/server/src/lib/url-guard.ts) and then chunks the response HTML/text. When that lands, replace the modal's fake `handleFetchUrl` with a real `POST /admin/knowledge/fetch-url` or similar that returns the extracted text, then flip `disabled: true → false` on the URL tab.
 
 ---
 
