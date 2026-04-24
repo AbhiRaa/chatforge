@@ -2157,6 +2157,52 @@ None expected. If H3's schema change triggers an unrelated data-migration issue 
 
 ---
 
+## TODO-250 — LeadReviewPage score breakdown: align with ConversationDetailPage
+
+**Status:** `[ ]` (in progress)
+**Effort:** ~15 minutes — extract shared helper + rewire two call sites
+**Type:** Consistency (display polish)
+**Priority:** Low
+**Discovered:** 2026-04-24 post-TODO-249 review
+
+### Context
+
+ConversationDetailPage's `LeadScoreCard` went through three fixes across TODO-237 (server passthrough), TODO-238 (metadata filter + sort + camelCase prettify), and TODO-239 (show-all instead of slice(0,5)). LeadReviewPage has a parallel "Score breakdown" card at `LeadReviewPage.tsx:358-378` that was never updated and still has all the original bugs:
+
+- No metadata-key filter → `subtotal` / `final` / `lowConfidenceMultiplier` / `staleAgeMultiplier` render as if they were signals
+- `Object.entries(...).slice(0, 5)` with no magnitude sort → can hide high-magnitude contributions behind insertion order
+- `.replace(/_/g, ' ')` label prettify doesn't handle camelCase, so `bulkInquiry` stays as `bulkInquiry` (scorer output is camelCase, not snake_case)
+
+The "Signals" stat tile subtitle at `LeadReviewPage.tsx:352` also uses the unfiltered set, so it can show "subtotal, final, bulkInquiry" or similar.
+
+User: "score breakdown should be same as lead score breakdown on conversation detail page."
+
+### Fix
+
+Extract a shared helper at `packages/dashboard/src/lib/lead-score-breakdown.ts` exposing:
+
+- `SCORE_METADATA_KEYS` (Set of `'subtotal'`, `'final'`, `'lowConfidenceMultiplier'`, `'staleAgeMultiplier'`)
+- `prettifyBreakdownKey(raw: string): string` — handles both snake_case and camelCase
+- `getVisibleScoreSignals(breakdown): Array<[string, number]>` — filter + magnitude-desc sort
+
+Rewire both pages to import from there. Delete the inline copies on ConversationDetailPage. Update LeadReviewPage's "Score breakdown" card + the "Signals" stat-tile subtitle to use the filtered list.
+
+### Commits
+
+| # | Commit |
+|---|---|
+| 0 | `docs(tracker): log TODO-250 before fix` |
+| 1 | `refactor(dashboard): extract lead score breakdown helper; sync LeadReviewPage` |
+| 2 | `docs(tracker): stamp TODO-250 complete with hashes` |
+
+### Hard constraints
+
+- `pnpm typecheck && pnpm test && pnpm build` green.
+- No server change.
+- Don't alter ConversationDetailPage's visual output — just move code.
+
+---
+
 ## TODO-249 — Leads page audit: selection, filter chips, sortable headers, server export, equal column widths
 
 **Status:** `[x]` Shipped 2026-04-24 on `dashboard-redesign-handoff`
