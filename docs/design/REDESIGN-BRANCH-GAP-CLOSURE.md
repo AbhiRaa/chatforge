@@ -2159,11 +2159,12 @@ None expected. If H3's schema change triggers an unrelated data-migration issue 
 
 ## TODO-252 — KnowledgeDetailPage delete modal + edit form: redesign styling + rename re-index → re-sync
 
-**Status:** `[ ]` (in progress)
-**Effort:** ~20 minutes — swap legacy ui → ModalShell/.input/btn-*, rename button
+**Status:** `[x]` Shipped 2026-04-24 on `dashboard-redesign-handoff`
+**Effort:** ~15 minutes
 **Type:** Visual alignment (legacy-primitive cleanup)
 **Priority:** Low
 **Discovered:** 2026-04-24 — user review of KnowledgeDetailPage
+**Shipped:** 2026-04-24
 
 ### Context
 
@@ -2183,17 +2184,25 @@ Rewrite both surfaces against the redesign primitives:
 
 ### Commits
 
-| # | Commit |
-|---|---|
-| 0 | `docs(tracker): log TODO-252 before fix` |
-| 1 | `fix(dashboard): redesign Knowledge delete modal + edit form; rename to re-sync` |
-| 2 | `docs(tracker): stamp TODO-252 complete with hashes` |
+| # | Commit | Hash |
+|---|---|---|
+| 0 | `docs(tracker): log TODO-252 before fix` | [`a2281ad`](../../commit/a2281ad) |
+| 1 | `fix(dashboard): redesign Knowledge delete modal + edit form; rename to re-sync` | [`3be8b47`](../../commit/3be8b47) |
+| 2 | `docs(tracker): stamp TODO-252 complete with hashes` | _this commit_ |
 
-### Hard constraints
+### What shipped
 
-- `pnpm typecheck && pnpm test && pnpm build` green.
-- No behavior change beyond the button label — wiring, mutation calls, and state stay identical.
-- Toast message "Document updated — re-indexed" can stay for now (internal operation name; only the button surface was renamed per user ask).
+- **Delete modal** rewritten against `ModalShell` + `ModalHeader(kind="danger", icon=Trash2)` + `ModalBody` (with a `<Callout kind="danger">` for impact) + `ModalFooter(primaryLabel="Delete document" destructive primaryLoading)`. Error row uses CSS-var tokens (`var(--danger-weak)` / `var(--danger)`) instead of `bg-red-50` / `text-red-800`. Matches `RejectLeadModal` shape.
+- **EditForm** rewritten using `.field` divs + `className="input"` on native `<input>` / `<select>` / `<textarea>`. Amber warning callout replaced with `<Callout kind="warn">`. Cancel + save buttons are now `btn btn-ghost` and `btn btn-primary`. Legacy imports (`Modal`, `Button`, `Input`, `Select`, `Textarea`, `ImpactRow`, `AlertCircle`, `FileText`) dropped.
+- **Button rename + copy consistency**: "Save & re-index" → "Save & re-sync" on the primary action; the post-save toast ("Document updated — re-indexed" → "re-synced") and the empty-state hint ("re-index the document to regenerate chunks" → "re-sync") updated to match so user-facing copy stays in one vocabulary.
+
+### Verification
+
+`pnpm typecheck && pnpm test && pnpm build` green. 74/74 dashboard tests pass (no test file touched this page directly). Load `/knowledge/:id`, click Edit → form should use redesign inputs + btn-* buttons; click Delete → modal should match the Reject / Export modal visual language.
+
+### Follow-ups logged
+
+- Legacy `Modal`, `Button`, `Input`, `Select`, `Textarea`, `ImpactRow` are still exported from `components/ui/index.ts` and may be used by other pages. An audit + migration pass would finish the cleanup but is out of scope for this ticket.
 
 ---
 
