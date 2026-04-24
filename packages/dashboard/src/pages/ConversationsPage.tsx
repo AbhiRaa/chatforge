@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { Download, Search, SlidersHorizontal } from 'lucide-react';
+import { Download, Search } from 'lucide-react';
 import { api } from '../api/client.js';
 import { ErrorBanner } from '../components/ErrorBanner.js';
-import { LoadingSkeleton, Popover, SectionHeader, useToast } from '../components/ui/index.js';
+import { LoadingSkeleton, SectionHeader, useToast } from '../components/ui/index.js';
 import {
   ExportConversationsModal,
   type ExportConversationsPayload,
@@ -39,33 +39,13 @@ interface ConversationsResponse {
   counts: ConversationListCounts;
 }
 
-type TabId = 'all' | 'active' | 'handoff' | 'withLead' | 'ended';
+// Multi-select filter chips. Status is mutex (Active XOR Ended, or neither);
+// Flag toggles are independent (handoff and hasLead can both be on).
 type StatusFilter = 'all' | 'active' | 'ended';
-type FlagFilter = 'any' | 'handoff' | 'hasLead';
-
-const TABS: Array<{ id: TabId; label: string }> = [
-  { id: 'all', label: 'All' },
-  { id: 'active', label: 'Active' },
-  { id: 'handoff', label: 'Handoff' },
-  { id: 'withLead', label: 'With lead' },
-  { id: 'ended', label: 'Ended' },
-];
-
-// Tabs are presets that set both filter states; the popover refines within.
-const TAB_TO_STATUS: Record<TabId, StatusFilter> = {
-  all: 'all',
-  active: 'active',
-  ended: 'ended',
-  handoff: 'all',
-  withLead: 'all',
-};
-const TAB_TO_FLAG: Record<TabId, FlagFilter> = {
-  all: 'any',
-  active: 'any',
-  ended: 'any',
-  handoff: 'handoff',
-  withLead: 'hasLead',
-};
+interface FlagFilters {
+  handoff: boolean;
+  hasLead: boolean;
+}
 
 function relativeTime(iso: string): string {
   const diff = Date.now() - new Date(iso).getTime();
@@ -81,7 +61,6 @@ function relativeTime(iso: string): string {
 export function ConversationsPage() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  const [tab, setTab] = useState<TabId>('all');
   // Seed the search input from ?search= so that deep-links from other
   // pages (e.g. DashboardPage Top Questions rows) pre-fill the filter.
   const [search, setSearch] = useState(() => searchParams.get('search') ?? '');
@@ -89,18 +68,18 @@ export function ConversationsPage() {
   const [exportOpen, setExportOpen] = useState(false);
   const [exportLoading, setExportLoading] = useState(false);
   const { toast } = useToast();
-  // Popover filter state — source of truth for the query. Tabs and the
-  // Filter popover both write here; tabs act as presets that set both
-  // values at once, the popover refines within a tab.
+  // Filter state — status is mutex, flags are independent. The tab chips write
+  // here directly (no popover/separate filter UI).
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
-  const [flagFilter, setFlagFilter] = useState<FlagFilter>('any');
-  const [filterOpen, setFilterOpen] = useState(false);
+  const [flagFilters, setFlagFilters] = useState<FlagFilters>({
+    handoff: false,
+    hasLead: false,
+  });
   // Bulk-selection state. Persists across pages by id; select-all only
   // affects current-page rows — matches typical admin-UI UX.
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const searchRef = useRef<HTMLInputElement>(null);
   const selectAllRef = useRef<HTMLInputElement>(null);
-  const filterBtnRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
@@ -124,30 +103,43 @@ export function ConversationsPage() {
   const params: Record<string, string | number> = { page, limit: 20 };
   if (search.trim()) params['search'] = search.trim();
   if (statusFilter !== 'all') params['status'] = statusFilter;
-  if (flagFilter === 'handoff') params['handoff'] = 'true';
-  if (flagFilter === 'hasLead') params['hasLead'] = 'true';
+  if (flagFilters.handoff) params['handoff'] = 'true';
+  if (flagFilters.hasLead) params['hasLead'] = 'true';
 
   const { data, isLoading, isError, error, refetch } = useQuery<ConversationsResponse>({
-    queryKey: ['conversations', page, search, statusFilter, flagFilter],
+    queryKey: [
+      'conversations',
+      page,
+      search,
+      statusFilter,
+      flagFilters.handoff,
+      flagFilters.hasLead,
+    ],
     queryFn: () => api.get('/admin/conversations', { params }).then((r) => r.data),
   });
 
-  const selectTab = (next: TabId) => {
-    setTab(next);
-    setStatusFilter(TAB_TO_STATUS[next]);
-    setFlagFilter(TAB_TO_FLAG[next]);
-    setPage(1);
-  };
-
-  const clearFilters = () => {
+  // "All" chip shortcut — resets everything to defaults.
+  const resetAll = () => {
     setStatusFilter('all');
-    setFlagFilter('any');
-    setTab('all');
+    setFlagFilters({ handoff: false, hasLead: false });
     setPage(1);
   };
 
-  const activeFilterCount =
-    (statusFilter !== 'all' ? 1 : 0) + (flagFilter !== 'any' ? 1 : 0);
+  // Active/Ended toggle chips — mutually exclusive. Clicking the current
+  // selection deselects it (back to 'all').
+  const toggleStatus = (next: Exclude<StatusFilter, 'all'>) => {
+    setStatusFilter((prev) => (prev === next ? 'all' : next));
+    setPage(1);
+  };
+
+  // Handoff/WithLead toggle chips — independent.
+  const toggleFlag = (key: keyof FlagFilters) => {
+    setFlagFilters((prev) => ({ ...prev, [key]: !prev[key] }));
+    setPage(1);
+  };
+
+  const noFiltersActive =
+    statusFilter === 'all' && !flagFilters.handoff && !flagFilters.hasLead;
 
   const handleExport = async (payload: ExportConversationsPayload) => {
     setExportLoading(true);
@@ -168,8 +160,8 @@ export function ConversationsPage() {
               filters: {
                 ...(search.trim() ? { search: search.trim() } : {}),
                 ...(statusFilter !== 'all' ? { status: statusFilter } : {}),
-                ...(flagFilter === 'handoff' ? { handoff: true } : {}),
-                ...(flagFilter === 'hasLead' ? { hasLead: true } : {}),
+                ...(flagFilters.handoff ? { handoff: true } : {}),
+                ...(flagFilters.hasLead ? { hasLead: true } : {}),
               },
             }),
       };
@@ -260,117 +252,68 @@ export function ConversationsPage() {
         subtitle={subtitle}
         actions={
           <>
+            {/* Multi-select filter chips. Status (Active/Ended) is mutex; Flag
+                chips (Handoff, With lead) are independent. Combines via AND
+                server-side. Filter popover was removed — these chips are the
+                only filter UI now (TODO-247). */}
             <div className="seg flex h-8 p-0.5 text-[12px]">
-              {TABS.map((t) => (
-                <button
-                  key={t.id}
-                  type="button"
-                  onClick={() => selectTab(t.id)}
-                  className={`${tab === t.id ? 'is-active' : ''} px-3 rounded-[5px]`.trim()}
-                >
-                  {t.label}
-                  {t.id === 'active' && counts.active > 0 && (
-                    <span className="mono text-fg-subtle ml-1">{counts.active}</span>
-                  )}
-                  {t.id === 'handoff' && counts.handoff > 0 && (
-                    <span className="text-accent ml-1">{counts.handoff}</span>
-                  )}
-                </button>
-              ))}
-            </div>
-            <div className="relative">
               <button
-                ref={filterBtnRef}
                 type="button"
-                className={`btn btn-ghost${filterOpen ? ' is-active' : ''}`}
-                onClick={() => setFilterOpen((v) => !v)}
-                aria-expanded={filterOpen}
-                aria-haspopup="dialog"
+                onClick={resetAll}
+                className={`${noFiltersActive ? 'is-active' : ''} px-3 rounded-[5px]`.trim()}
+                title="Show every conversation"
               >
-                <SlidersHorizontal size={14} /> Filter
-                {activeFilterCount > 0 && (
-                  <span className="ml-1.5 chip chip-accent">{activeFilterCount}</span>
+                All
+              </button>
+              <button
+                type="button"
+                onClick={() => toggleStatus('active')}
+                className={`${statusFilter === 'active' ? 'is-active' : ''} px-3 rounded-[5px]`.trim()}
+                aria-pressed={statusFilter === 'active'}
+              >
+                Active
+                {counts.active > 0 && (
+                  <span className="mono text-fg-subtle ml-1">{counts.active}</span>
                 )}
               </button>
-              <Popover
-                open={filterOpen}
-                onClose={() => setFilterOpen(false)}
-                triggerRef={filterBtnRef}
-                align="end"
-                width={260}
+              <button
+                type="button"
+                onClick={() => toggleFlag('handoff')}
+                className={`${flagFilters.handoff ? 'is-active' : ''} px-3 rounded-[5px]`.trim()}
+                aria-pressed={flagFilters.handoff}
               >
-                <div className="space-y-3">
-                  <div>
-                    <label
-                      htmlFor="conv-filter-status"
-                      className="text-[11px] mono uppercase tracking-wider text-fg-subtle block mb-1"
-                    >
-                      Status
-                    </label>
-                    <select
-                      id="conv-filter-status"
-                      className="input w-full"
-                      value={statusFilter}
-                      onChange={(e) => {
-                        setStatusFilter(e.target.value as StatusFilter);
-                        setPage(1);
-                      }}
-                    >
-                      <option value="all">All</option>
-                      <option value="active">Active</option>
-                      <option value="ended">Ended</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label
-                      htmlFor="conv-filter-flag"
-                      className="text-[11px] mono uppercase tracking-wider text-fg-subtle block mb-1"
-                    >
-                      Flag
-                    </label>
-                    <select
-                      id="conv-filter-flag"
-                      className="input w-full"
-                      value={flagFilter}
-                      onChange={(e) => {
-                        setFlagFilter(e.target.value as FlagFilter);
-                        setPage(1);
-                      }}
-                    >
-                      <option value="any">Any</option>
-                      <option value="handoff">Handoff requested</option>
-                      <option value="hasLead">With lead</option>
-                    </select>
-                  </div>
-                  <div className="pt-2 flex items-center justify-between border-t border-line">
-                    <button
-                      type="button"
-                      className="text-[12px] text-fg-muted hover:text-fg"
-                      onClick={() => {
-                        clearFilters();
-                        setFilterOpen(false);
-                      }}
-                      disabled={activeFilterCount === 0}
-                    >
-                      Clear
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-primary text-[12px]"
-                      onClick={() => setFilterOpen(false)}
-                    >
-                      Done
-                    </button>
-                  </div>
-                </div>
-              </Popover>
+                Handoff
+                {counts.handoff > 0 && (
+                  <span className="text-accent ml-1">{counts.handoff}</span>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => toggleFlag('hasLead')}
+                className={`${flagFilters.hasLead ? 'is-active' : ''} px-3 rounded-[5px]`.trim()}
+                aria-pressed={flagFilters.hasLead}
+              >
+                With lead
+              </button>
+              <button
+                type="button"
+                onClick={() => toggleStatus('ended')}
+                className={`${statusFilter === 'ended' ? 'is-active' : ''} px-3 rounded-[5px]`.trim()}
+                aria-pressed={statusFilter === 'ended'}
+              >
+                Ended
+              </button>
             </div>
+            {/* Single unified Export button. Label adapts to selection state;
+                clicks open the modal, which then posts with `ids` when a
+                selection is active (handleExport). */}
             <button
               type="button"
               className="btn btn-ghost"
               onClick={() => setExportOpen(true)}
             >
-              <Download size={14} /> Export CSV
+              <Download size={14} />
+              {selectedIds.size > 0 ? 'Export selected' : 'Export CSV'}
             </button>
           </>
         }
@@ -405,19 +348,15 @@ export function ConversationsPage() {
               <span className="mono tnum">{selectedIds.size}</span> selected
             </span>
             <div className="flex-1" />
+            {/* Header's Export button handles the dispatch when selection is
+                active (its label flips to "Export selected"). Keep just Clear
+                here so the toolbar isn't redundant. */}
             <button
               type="button"
               className="btn btn-ghost text-[12px]"
               onClick={clearSelection}
             >
               Clear
-            </button>
-            <button
-              type="button"
-              className="btn btn-primary text-[12px]"
-              onClick={() => setExportOpen(true)}
-            >
-              <Download size={14} /> Export selected
             </button>
           </div>
         )}

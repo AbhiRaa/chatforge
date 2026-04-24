@@ -202,7 +202,7 @@ describe('ConversationsPage', () => {
     ).toBeInTheDocument();
   });
 
-  it('Filter popover writes status + flag into the query params', async () => {
+  it('multi-select filter chips combine status + flag in the query params', async () => {
     const user = userEvent.setup();
     mockGet.mockResolvedValue(conversationsResponse());
 
@@ -212,13 +212,10 @@ describe('ConversationsPage', () => {
       expect(screen.getByText('Do you ship internationally?')).toBeInTheDocument();
     });
 
-    await user.click(screen.getByRole('button', { name: /Filter/i }));
-
-    const statusSelect = screen.getByLabelText('Status');
-    await user.selectOptions(statusSelect, 'active');
-
-    const flagSelect = screen.getByLabelText('Flag');
-    await user.selectOptions(flagSelect, 'handoff');
+    // Active and Handoff chips both toggleable; clicking both sends
+    // status=active AND handoff=true combined via AND.
+    await user.click(screen.getByRole('button', { name: /^Active/ }));
+    await user.click(screen.getByRole('button', { name: /^Handoff/ }));
 
     await waitFor(() => {
       expect(mockGet).toHaveBeenCalledWith(
@@ -228,6 +225,66 @@ describe('ConversationsPage', () => {
         }),
       );
     });
+  });
+
+  it('Active/Ended chips are mutually exclusive — clicking Ended clears Active', async () => {
+    const user = userEvent.setup();
+    mockGet.mockResolvedValue(conversationsResponse());
+
+    renderConversationsPage();
+
+    await waitFor(() => {
+      expect(screen.getByText('Do you ship internationally?')).toBeInTheDocument();
+    });
+
+    await user.click(screen.getByRole('button', { name: /^Active/ }));
+    await user.click(screen.getByRole('button', { name: /^Ended/ }));
+
+    await waitFor(() => {
+      const lastCall = mockGet.mock.calls[mockGet.mock.calls.length - 1]!;
+      const params = (lastCall[1] as { params: Record<string, unknown> }).params;
+      expect(params['status']).toBe('ended');
+    });
+  });
+
+  it('All chip resets every filter', async () => {
+    const user = userEvent.setup();
+    mockGet.mockResolvedValue(conversationsResponse());
+
+    renderConversationsPage();
+
+    await waitFor(() => {
+      expect(screen.getByText('Do you ship internationally?')).toBeInTheDocument();
+    });
+
+    await user.click(screen.getByRole('button', { name: /^Handoff/ }));
+    await user.click(screen.getByRole('button', { name: 'All' }));
+
+    await waitFor(() => {
+      const lastCall = mockGet.mock.calls[mockGet.mock.calls.length - 1]!;
+      const params = (lastCall[1] as { params: Record<string, unknown> }).params;
+      expect(params['handoff']).toBeUndefined();
+      expect(params['status']).toBeUndefined();
+    });
+  });
+
+  it('header Export button label flips to "Export selected" when rows are checked', async () => {
+    const user = userEvent.setup();
+    mockGet.mockResolvedValue(conversationsResponse());
+
+    renderConversationsPage();
+
+    // Wait for the row data to render (otherwise there are no row checkboxes).
+    await screen.findByText('Do you ship internationally?');
+    expect(screen.getByRole('button', { name: /Export CSV/i })).toBeInTheDocument();
+
+    const rowCheckboxes = screen.getAllByLabelText(/Select conversation/i);
+    await user.click(rowCheckboxes[0]!);
+
+    expect(
+      await screen.findByRole('button', { name: /Export selected/i }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Export CSV/i })).not.toBeInTheDocument();
   });
 
   it('Export submit posts to /admin/conversations/export with current filter state', async () => {
