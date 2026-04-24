@@ -39,6 +39,12 @@ interface ExportConversationsModalProps {
    * should leave this false/omitted.
    */
   featurePreview?: boolean;
+  /**
+   * Number of explicitly selected rows. When > 0, the export targets those
+   * rows specifically — date range is meaningless (selection wins server-side)
+   * so the Range selector is disabled with a helper note.
+   */
+  selectionCount?: number;
 }
 
 const RANGE_OPTIONS: ReadonlyArray<{ id: ExportRange; label: string }> = [
@@ -56,7 +62,9 @@ export function ExportConversationsModal({
   loading = false,
   estimatedCount = 0,
   featurePreview = false,
+  selectionCount = 0,
 }: ExportConversationsModalProps) {
+  const selectionMode = selectionCount > 0;
   const [format, setFormat] = useState<ExportFormat>('csv');
   const [range, setRange] = useState<ExportRange>('30d');
   const [customFrom, setCustomFrom] = useState('');
@@ -89,11 +97,15 @@ export function ExportConversationsModal({
     setInclude((prev) => ({ ...prev, [key]: !prev[key] }));
 
   const submit = () => {
+    // In selection mode the server uses `ids` and ignores range + dates, so
+    // normalize the payload to the safest defaults regardless of what the
+    // disabled UI is showing.
+    const effectiveRange: ExportRange = selectionMode ? 'all' : range;
     onSubmit({
       format,
-      range,
-      customFrom: range === 'custom' ? customFrom : undefined,
-      customTo: range === 'custom' ? customTo : undefined,
+      range: effectiveRange,
+      customFrom: !selectionMode && effectiveRange === 'custom' ? customFrom : undefined,
+      customTo: !selectionMode && effectiveRange === 'custom' ? customTo : undefined,
       include,
     });
   };
@@ -144,8 +156,10 @@ export function ExportConversationsModal({
           <select
             id="export-range"
             className="input"
-            value={range}
+            value={selectionMode ? 'all' : range}
             onChange={(e) => setRange(e.target.value as ExportRange)}
+            disabled={selectionMode}
+            aria-describedby={selectionMode ? 'export-range-note' : undefined}
           >
             {RANGE_OPTIONS.map((r) => (
               <option key={r.id} value={r.id}>
@@ -153,9 +167,19 @@ export function ExportConversationsModal({
               </option>
             ))}
           </select>
+          {selectionMode && (
+            <p
+              id="export-range-note"
+              className="mt-1.5 text-[11.5px] text-fg-subtle"
+            >
+              Exporting {selectionCount} selected row
+              {selectionCount === 1 ? '' : 's'}. Date range doesn't apply when
+              specific rows are chosen.
+            </p>
+          )}
         </div>
 
-        {range === 'custom' && (
+        {range === 'custom' && !selectionMode && (
           <div className="field-row">
             <div>
               <label htmlFor="export-from">From</label>

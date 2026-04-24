@@ -306,10 +306,11 @@ export function ConversationsPage() {
             </div>
             {/* Single unified Export button. Label adapts to selection state;
                 clicks open the modal, which then posts with `ids` when a
-                selection is active (handleExport). */}
+                selection is active (handleExport). `btn-primary` — fg-fill
+                contrast button, matches theme in both light and dark. */}
             <button
               type="button"
-              className="btn btn-ghost"
+              className="btn btn-primary"
               onClick={() => setExportOpen(true)}
             >
               <Download size={14} />
@@ -350,10 +351,11 @@ export function ConversationsPage() {
             <div className="flex-1" />
             {/* Header's Export button handles the dispatch when selection is
                 active (its label flips to "Export selected"). Keep just Clear
-                here so the toolbar isn't redundant. */}
+                here so the toolbar isn't redundant. Compact size — secondary
+                action next to the "N selected" count. */}
             <button
               type="button"
-              className="btn btn-ghost text-[12px]"
+              className="text-[11.5px] text-fg-muted hover:text-fg underline underline-offset-2 decoration-line hover:decoration-fg"
               onClick={clearSelection}
             >
               Clear
@@ -477,6 +479,7 @@ export function ConversationsPage() {
         open={exportOpen}
         onClose={() => setExportOpen(false)}
         estimatedCount={selectedIds.size > 0 ? selectedIds.size : data?.total ?? 0}
+        selectionCount={selectedIds.size}
         loading={exportLoading}
         onSubmit={handleExport}
       />
