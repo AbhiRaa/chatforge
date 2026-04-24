@@ -28,9 +28,6 @@ Thumbs.db
 # Turbo
 .turbo/
 
-# Prisma
-packages/server/prisma/migrations/
-
 # Test coverage
 coverage/
 

@@ -59,13 +59,28 @@ COPY --from=builder /app/packages/server/dist/ ./packages/server/dist/
 COPY --from=builder /app/packages/server/node_modules/ ./packages/server/node_modules/
 COPY --from=builder /app/packages/server/prisma/ ./packages/server/prisma/
 
-# Copy widget build output (served as static assets)
+# Copy widget build output (served as static assets via Caddy)
 COPY --from=builder /app/packages/widget/package.json ./packages/widget/
 COPY --from=builder /app/packages/widget/dist/ ./packages/widget/dist/
+# dev.html is the HTTP-only tester landing page served at /dev.html
+COPY --from=builder /app/packages/widget/dev.html ./packages/widget/dev.html
 
-# Copy dashboard build output (served as static assets)
+# Copy dashboard build output (served as static assets via Caddy)
 COPY --from=builder /app/packages/dashboard/package.json ./packages/dashboard/
 COPY --from=builder /app/packages/dashboard/dist/ ./packages/dashboard/dist/
+
+# Container entrypoint — runs prisma migrate deploy and publishes
+# widget + dashboard dist into shared volumes for Caddy before
+# starting the Node server.
+COPY scripts/entrypoint.sh /usr/local/bin/entrypoint.sh
+RUN chmod +x /usr/local/bin/entrypoint.sh
+
+# Pre-create the shared static-asset volume mount points with node
+# ownership. Named volumes inherit their initial ownership from the
+# directory inside the image at the mount point, so this lets the
+# entrypoint (running as the unprivileged `node` user) populate
+# /srv/widget and /srv/dashboard at boot.
+RUN mkdir -p /srv/widget /srv/dashboard && chown -R node:node /srv
 
 # Run as non-root user
 USER node
@@ -75,4 +90,5 @@ EXPOSE 3000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
   CMD wget --no-verbose --tries=1 --spider http://localhost:3000/healthz || exit 1
 
+ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
 CMD ["node", "packages/server/dist/app.js"]
