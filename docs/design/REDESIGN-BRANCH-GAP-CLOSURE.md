@@ -2159,11 +2159,12 @@ None expected. If H3's schema change triggers an unrelated data-migration issue 
 
 ## TODO-253 — Integrations WooCommerce card: redesign button styling + legacy Input/Button swap
 
-**Status:** `[ ]` (in progress)
-**Effort:** ~25 minutes — three button restyles + two forms converted to `.field`/`.input`/`btn-*`
+**Status:** `[x]` Shipped 2026-04-24 on `dashboard-redesign-handoff`
+**Effort:** ~20 minutes
 **Type:** Visual alignment (legacy-primitive cleanup)
 **Priority:** Low
 **Discovered:** 2026-04-24 — user review of IntegrationsPage WooCommerce card
+**Shipped:** 2026-04-24
 
 ### Context
 
@@ -2186,18 +2187,35 @@ None expected. If H3's schema change triggers an unrelated data-migration issue 
 
 ### Commits
 
-| # | Commit |
-|---|---|
-| 0 | `docs(tracker): log TODO-253 before fix` |
-| 1 | `fix(dashboard): redesign Integrations WooCommerce buttons + forms` |
-| 2 | `docs(tracker): stamp TODO-253 complete with hashes` |
+| # | Commit | Hash |
+|---|---|---|
+| 0 | `docs(tracker): log TODO-253 before fix` | [`a079594`](../../commit/a079594) |
+| 1 | `fix(dashboard): redesign Integrations WooCommerce buttons + forms` | [`0690056`](../../commit/0690056) |
+| 2 | `docs(tracker): stamp TODO-253 complete with hashes` | _this commit_ |
 
-### Hard constraints
+### What shipped
 
-- `pnpm typecheck && pnpm test && pnpm build` green.
-- No behavior change — validation, mutations, test results, toast copy all stay identical.
-- Don't touch TestResultBanner (already CSS-var-tokenized).
-- Don't touch the disabled-admin tooltip messages (tenant-editor-only safeguards).
+**Connected-state action column** (3 buttons) now differentiated by intent:
+- `Resync` → `btn btn-primary` (solid theme fill — main action)
+- `Configure` → `btn btn-ghost` (unchanged — secondary/toggle)
+- `Disconnect` → `btn btn-danger` (solid red from tokens.css; dropped the inline `color: var(--danger); borderColor: var(--danger)` override)
+
+**Rotate / configure form** (Configure button toggles this) — 3 legacy `<Input>` swapped for `.field` divs with native `<input className="input">`, inline error paragraphs styled `color: var(--danger)` when validation fails. `<Button>` swapped for `<button className="btn btn-primary">` with preserved loading copy.
+
+**Disconnected-state connect form** — same treatment as above. `<Input>` × 3 → `.field` + `.input` with inline errors; Test & Connect `<Button>` → `btn btn-primary`.
+
+Legacy imports dropped: `Input`, `Button` removed from `ui/index.js` import. `TestResultBanner` untouched — already uses CSS-var tokens.
+
+### Verification
+
+`pnpm typecheck && pnpm test && pnpm build` green. 74/74 dashboard tests pass. Reload `/integrations`:
+- Connected: Resync reads as primary/solid, Configure as outlined, Disconnect as solid red
+- Click Configure → inline form uses redesign `.input` styling; Test & Save button is primary
+- Click Disconnect → modal confirms → form switches to disconnected state → same redesign styling on the Connect form
+
+### Follow-ups logged
+
+None.
 
 ---
 
