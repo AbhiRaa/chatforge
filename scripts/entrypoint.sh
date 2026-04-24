@@ -20,8 +20,12 @@ if [ -d /srv/dashboard ]; then
 fi
 
 echo "[entrypoint] Running prisma migrate deploy..."
-cd /app/packages/server
-npx prisma migrate deploy
+# Run in a subshell so the `cd` doesn't persist into `exec "$@"` —
+# Dockerfile CMD is a relative path (`node packages/server/dist/app.js`)
+# resolved from WORKDIR /app, and a lingering cd to /app/packages/server
+# corrupts that into /app/packages/server/packages/server/dist/app.js
+# (MODULE_NOT_FOUND).
+(cd /app/packages/server && npx prisma migrate deploy)
 
 echo "[entrypoint] Starting server."
 exec "$@"

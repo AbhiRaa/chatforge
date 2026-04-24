@@ -29,7 +29,10 @@ if [ "$(id -u)" -ne 0 ]; then
 fi
 
 # ----- Detect VPS public IP -----
-VPS_IP=$(curl -fsS https://ifconfig.me 2>/dev/null || curl -fsS https://icanhazip.com 2>/dev/null || echo "")
+# Force IPv4: Hostinger VPS is dual-stack and returns the IPv6
+# address first, which fails Zod's URL validation in env.ts because
+# a bare IPv6 literal without brackets is not a valid URL.
+VPS_IP=$(curl -4 -fsS https://ifconfig.me 2>/dev/null || curl -4 -fsS https://icanhazip.com 2>/dev/null || echo "")
 if [ -z "$VPS_IP" ]; then
   yellow "Couldn't detect VPS IP automatically. Enter manually:"
   read -r VPS_IP
