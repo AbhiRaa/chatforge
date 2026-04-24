@@ -2159,8 +2159,8 @@ None expected. If H3's schema change triggers an unrelated data-migration issue 
 
 ## TODO-249 — Leads page audit: selection, filter chips, sortable headers, server export, equal column widths
 
-**Status:** `[ ]` (in progress)
-**Effort:** ~3-4h estimated across 10 commits
+**Status:** `[x]` Shipped 2026-04-24 on `dashboard-redesign-handoff`
+**Effort:** ~2.5h actual across 10 commits
 **Type:** Mixed — server feature (sort + export), Rule-7 restoration (dead checkboxes, dropped filters), UX polish (sortable headers, clickable KPIs, column widths)
 **Priority:** Medium — third page of the branch-wide audit
 **Discovered:** 2026-04-24 post-Conversations (TODO-246 → TODO-248)
@@ -2188,16 +2188,56 @@ Audit findings on `/leads`:
 
 | # | Commit | Hash |
 |---|---|---|
-| 0 | `docs(tracker): log TODO-249 before fix` | _this commit_ |
-| 1 | `feat(server): add sortBy + sortOrder to /admin/leads` | TBD |
-| 2 | `feat(server): add POST /admin/leads/export streaming CSV/JSON/JSONL` | TBD |
-| 3 | `feat(dashboard): wire Leads checkboxes, selection toolbar, URL-seeded search` | TBD |
-| 4 | `feat(dashboard): add Priority/Actionable/Reviewed/Webhook filter chips` | TBD |
-| 5 | `feat(dashboard): sortable column headers (Name/Score/Captured)` | TBD |
-| 6 | `feat(dashboard): clickable KPI tiles jump to filter presets` | TBD |
-| 7 | `feat(dashboard): equal column widths + wire Leads Export modal to server` | TBD |
-| 8 | `test(dashboard): cover Leads selection, filters, sort, export submit` | TBD |
-| 9 | `docs(tracker): stamp TODO-249 complete with hashes` | TBD |
+| 0 | `docs(tracker): log TODO-249 before fix` | [`3be0666`](../../commit/3be0666) |
+| 1 | `feat(server): add sortBy + sortOrder to /admin/leads` | [`54d8765`](../../commit/54d8765) |
+| 2 | `feat(server): add POST /admin/leads/export streaming CSV/JSON/JSONL` | [`7cefff6`](../../commit/7cefff6) |
+| 3 | `feat(dashboard): wire Leads checkboxes, selection toolbar, URL seed, export modal` | [`30a4517`](../../commit/30a4517) |
+| 4 | `feat(dashboard): add Priority/Actionable/Unreviewed/Webhook filter chips` | [`6e1c3b5`](../../commit/6e1c3b5) |
+| 5 | `feat(dashboard): sortable Name/Score/Captured column headers on Leads` | [`85dd780`](../../commit/85dd780) |
+| 6 | `feat(dashboard): clickable Leads KPI tiles jump to filter presets` | [`96a5ce9`](../../commit/96a5ce9) |
+| 7 | `feat(dashboard): equal column widths for Leads Type/Priority/Score/Webhook` | [`a360224`](../../commit/a360224) |
+| 8 | `test(dashboard): cover Leads selection, filters, sort, export submit` | [`abad943`](../../commit/abad943) |
+| 9 | `docs(tracker): stamp TODO-249 complete with hashes` | _this commit_ |
+
+### What shipped
+
+**Server:**
+- `ListLeadsOptions` gains `sortBy` (`score` / `createdAt` / `name`) + `sortOrder` (`asc` / `desc`); legacy `sort=recent|score` stays backward-compat as a fallback. Helper `buildLeadsOrderBy` centralizes the precedence.
+- New `exportLeads` service + `POST /admin/leads/export` route + Zod schema. Tenant-scoped; streams CSV / JSON / JSONL with a 10k row safety cap. `ids` overrides filters + range (same pattern as exportConversations); otherwise filters (search/type/priority/minScore/reviewed/webhookStatus) + range (7d/30d/90d/all/custom) apply. Include toggles control columns: contact (name/email/phone/org), interests (interestedProduct + productInterests), signals (tags), scoreBreakdown.
+- 8 new admin.service tests (2 sort branches + 6 export cases). 76/76 admin.service pass.
+
+**Dashboard:**
+- New `ExportLeadsModal` (sibling to ExportConversationsModal) with lead-specific include labels.
+- LeadsPage state reshape: `selectedIds` set, `exportOpen`/`exportLoading`, `priorityFilter`/`webhookFilter`/`actionableOnly`/`unreviewedOnly`, `sortBy`/`sortOrder`.
+- URL-seeded search via `useSearchParams().get('search')` (matches TODO-241 ConversationsPage pattern).
+- Checkboxes wired — per-row `checked`/`onChange`; select-all tri-state via `selectAllRef.current.indeterminate`; stopPropagation on checkbox cells; "N selected — Clear" toolbar above the table.
+- Unified Export button (`btn-primary`) relabels `Export CSV` ↔ `Export selected`. Opens new ExportLeadsModal; `handleExport` posts to `/admin/leads/export` with filters + selection + includes, triggers browser download via `createObjectURL` anchor.
+- Filter chips in the header (between type tabs and search): **Priority** chip group (Low/Normal/High/Urgent mutex), **Actionable** toggle (minScore=60), **Unreviewed** toggle (reviewed=false), **Webhook** chip group (Delivered/Retrying/Dead mutex). Clicking an active chip deselects. `aria-pressed` reflects state.
+- Sortable column headers on Lead, Score, Captured — `SortHeader` helper cycles unset → desc → asc → unset; asc/desc arrow icon reflects state; `aria-sort` attribute wired for screen readers.
+- Clickable KPI tiles: Total (resets all filters), Actionable (sets minScore=60), Hot 80+ (minScore=60 + sort by score desc), Review pending (navigates `/leads/review`), Dead webhooks (sets webhookFilter=dead).
+- Equal column widths: Type / Priority / Score = `w-[120px]`; Webhook = `w-[140px]` (needs extra room for the retry button). Interests cell keeps its `max-w-[260px]` from TODO-233.
+- 9 new dashboard tests: export label flip, clear resets selection, export submit payload, 4 filter-chip assertions, sort tri-state cycle, URL seed pre-fills search input.
+
+### Verification
+
+- `pnpm typecheck && pnpm test && pnpm build` green
+- 76/76 admin.service + 74/74 dashboard tests
+- Visual smoke pending: load `/leads`, try the new chips (Priority + Actionable + Unreviewed + Webhook), click column headers to sort, click KPI tiles, select rows and export.
+
+### Surprises
+
+1. **Prisma select clause** for leads in `listConversations` nested query was `{id, score}` only — fixed with `email: true` addition in TODO-246; noted here because it's still a pattern worth watching (one-line mapper changes often need matching select-clause extensions).
+2. **Test timing** tripped on two cases — `await findByText(row)` for sync, and `/^score$/i` anchor to disambiguate the Score column header from the Hot KPI's "≥ 80 score" subtitle.
+3. **No MessageFeedback.reason column** caught speculative selects in TODO-246's export; kept the discipline here by limiting include options to actual Lead model columns.
+
+### Follow-ups logged
+
+- Help modal restoration (Tier C, skipped per user)
+- StatTile component swap (cosmetic)
+- Multi-select server filters — current priority/webhookStatus are single-enum server-side. If users want "show me urgent + high together", extend the schemas to accept an array.
+- Date-captured range filter — not yet exposed in the in-header chip row. Could add a "7d / 30d / all" chip group next to the others if needed.
+
+---
 
 ### Hard constraints
 
