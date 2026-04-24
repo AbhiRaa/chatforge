@@ -1,6 +1,16 @@
 import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Download, Sparkles } from 'lucide-react';
+import {
+  CartesianGrid,
+  Line,
+  LineChart,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts';
+import { useChartColors } from '../lib/chart-colors.js';
 import { api } from '../api/client.js';
 import { ErrorBanner } from '../components/ErrorBanner.js';
 import {
@@ -96,6 +106,7 @@ export function UsagePage() {
   const [range, setRange] = useState<RangeId>('30d');
   const [upgradeOpen, setUpgradeOpen] = useState(false);
   const { toast } = useToast();
+  const chartColors = useChartColors();
   const days = RANGES.find((r) => r.id === range)?.days ?? 30;
 
   const { data, isLoading, isError, error, refetch, dataUpdatedAt } = useQuery<UsageData>({
@@ -120,28 +131,21 @@ export function UsagePage() {
   // Real input/output split comes from TenantUsage.inputTokens /
   // outputTokens (captured from the LLM provider's usage metadata since
   // 2026-04-23). Rows dated before the cutover have 0/0 split but a real
-  // totalTokens heuristic — we render those as a solid output-only bar and
-  // surface a caption explaining the transition.
+  // totalTokens heuristic — for those rows we route totalTokens into the
+  // "outputTokens" line so the chart still shows movement pre-cutover, and
+  // the caption above explains what changed. Recharts reads the three
+  // numeric fields: `inputTokens`, `outputTokens`, `tokens` (tooltip).
   const tokenBars = useMemo(() => {
     if (sortedAsc.length === 0) return [];
-    const maxTotal = Math.max(...sortedAsc.map((r) => r.totalTokens), 1);
     return sortedAsc.slice(-30).map((record) => {
       const input = record.inputTokens ?? 0;
       const output = record.outputTokens ?? 0;
       const hasSplit = input + output > 0;
-      const inputPct = hasSplit ? (input / maxTotal) * 100 : 0;
-      const outputPct = hasSplit
-        ? (output / maxTotal) * 100
-        : (record.totalTokens / maxTotal) * 100;
       return {
         date: record.date,
-        messages: record.totalMessages,
         tokens: record.totalTokens,
         inputTokens: input,
-        outputTokens: output,
-        hasSplit,
-        inputPct,
-        outputPct,
+        outputTokens: hasSplit ? output : record.totalTokens,
       };
     });
   }, [sortedAsc]);
@@ -369,52 +373,71 @@ export function UsagePage() {
             </div>
           ) : (
             <>
-              {/* Flex row of bars. Each bar fills the h-48 height (default
-                  items-stretch); inside, flex-col-reverse pins segments to
-                  the bottom. Previously `items-end` on the row stopped the
-                  cross-axis stretch and the inner `%` heights computed
-                  against a 0-height container — bars rendered as invisible
-                  1px stubs. */}
-              <div className="flex gap-[2px] h-48">
-                {tokenBars.map((bar, i) => (
-                  <div
-                    key={i}
-                    className="flex-1 flex flex-col-reverse"
-                    title={`${formatShortDate(bar.date)} · ${formatNumber(
-                      bar.tokens,
-                    )} tokens`}
+              {/* Recharts line chart — two lines (input + output tokens)
+                  matching the legend colors (var(--fg) + var(--accent)). */}
+              <div className="h-48">
+                <ResponsiveContainer width="100%" height="100%">
+                  <LineChart
+                    data={tokenBars}
+                    margin={{ top: 6, right: 6, left: 0, bottom: 0 }}
                   >
-                    <div
-                      style={{
-                        height: `${Math.max(bar.inputPct, 1)}%`,
-                        background: 'var(--fg)',
-                        borderTopLeftRadius: 2,
-                        borderTopRightRadius: 2,
-                      }}
+                    <CartesianGrid
+                      vertical={false}
+                      stroke={chartColors.grid}
+                      strokeDasharray="2 3"
                     />
-                    <div
-                      style={{
-                        height: `${Math.max(bar.outputPct, 1)}%`,
-                        background: 'var(--accent)',
-                      }}
+                    <XAxis
+                      dataKey="date"
+                      tick={{ fontSize: 10, fill: chartColors.axisText }}
+                      tickFormatter={(v: string) => formatShortDate(v)}
+                      axisLine={false}
+                      tickLine={false}
+                      minTickGap={24}
                     />
-                  </div>
-                ))}
-              </div>
-              <div className="flex justify-between text-[10.5px] mono text-fg-subtle mt-2">
-                <span>{tokenBars[0] ? formatShortDate(tokenBars[0].date) : ''}</span>
-                <span>
-                  {tokenBars[Math.floor(tokenBars.length / 2)]
-                    ? formatShortDate(
-                        tokenBars[Math.floor(tokenBars.length / 2)]!.date,
-                      )
-                    : ''}
-                </span>
-                <span>
-                  {tokenBars[tokenBars.length - 1]
-                    ? formatShortDate(tokenBars[tokenBars.length - 1]!.date)
-                    : ''}
-                </span>
+                    <YAxis
+                      tick={{ fontSize: 10, fill: chartColors.axisText }}
+                      allowDecimals={false}
+                      tickFormatter={(v: number) => formatCompactNumber(v)}
+                      axisLine={false}
+                      tickLine={false}
+                      width={40}
+                    />
+                    <Tooltip
+                      contentStyle={{
+                        fontSize: 12,
+                        borderRadius: 8,
+                        border: `1px solid ${chartColors.tooltipBorder}`,
+                        background: chartColors.tooltipBg,
+                        color: chartColors.tooltipText,
+                      }}
+                      labelStyle={{ color: chartColors.tooltipText }}
+                      itemStyle={{ color: chartColors.tooltipText }}
+                      labelFormatter={(v) =>
+                        typeof v === 'string' ? formatShortDate(v) : String(v)
+                      }
+                      formatter={(value, name) => [
+                        formatNumber(Number(value)),
+                        name === 'inputTokens' ? 'Input' : 'Output',
+                      ]}
+                    />
+                    <Line
+                      type="monotone"
+                      dataKey="inputTokens"
+                      stroke="var(--fg)"
+                      strokeWidth={1.75}
+                      dot={false}
+                      activeDot={{ r: 3 }}
+                    />
+                    <Line
+                      type="monotone"
+                      dataKey="outputTokens"
+                      stroke="var(--accent)"
+                      strokeWidth={1.75}
+                      dot={false}
+                      activeDot={{ r: 3 }}
+                    />
+                  </LineChart>
+                </ResponsiveContainer>
               </div>
             </>
           )}
