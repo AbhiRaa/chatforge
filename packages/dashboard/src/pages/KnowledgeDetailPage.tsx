@@ -7,19 +7,16 @@ import {
   Trash2,
   Copy,
   Check,
-  FileText,
-  AlertCircle,
 } from 'lucide-react';
 import { api } from '../api/client.js';
 import { ErrorBanner } from '../components/ErrorBanner.js';
 import {
-  Modal,
-  Button,
-  Input,
-  Select,
-  Textarea,
+  Callout,
   LoadingSkeleton,
-  ImpactRow,
+  ModalShell,
+  ModalHeader,
+  ModalBody,
+  ModalFooter,
   useToast,
 } from '../components/ui/index.js';
 import {
@@ -118,7 +115,7 @@ export function KnowledgeDetailPage() {
       setMode('view');
       setEditDraft(null);
       setEditError(null);
-      toast.success('Document updated — re-indexed');
+      toast.success('Document updated — re-synced');
     },
     onError: (err) => {
       const msg = extractApiError(err, 'Failed to update document');
@@ -331,7 +328,7 @@ export function KnowledgeDetailPage() {
               <div className="text-[13px] text-fg-subtle py-6 text-center">
                 {doc.status === 'processing'
                   ? 'This document is still being indexed.'
-                  : 'No chunks yet — re-index the document to regenerate chunks.'}
+                  : 'No chunks yet — re-sync the document to regenerate chunks.'}
               </div>
             ) : (
               <KnowledgeChunkVisualizer
@@ -441,8 +438,9 @@ export function KnowledgeDetailPage() {
         </aside>
       </div>
 
-      {/* Delete modal */}
-      <Modal
+      {/* Delete modal — redesign primitives (ModalShell + .input + btn-*).
+          Matches RejectLeadModal's shape. */}
+      <ModalShell
         open={showDelete}
         onClose={() => {
           if (!deleteMutation.isPending) {
@@ -450,56 +448,42 @@ export function KnowledgeDetailPage() {
             setDeleteError(null);
           }
         }}
-        title="Delete Document"
-        footer={
-          <div className="flex items-center justify-end gap-3">
-            <Button
-              variant="secondary"
-              onClick={() => {
-                setShowDelete(false);
-                setDeleteError(null);
-              }}
-              disabled={deleteMutation.isPending}
-            >
-              Cancel
-            </Button>
-            <Button
-              variant="danger"
-              onClick={() => deleteMutation.mutate()}
-              loading={deleteMutation.isPending}
-            >
-              Delete
-            </Button>
-          </div>
-        }
+        size="sm"
+        labelledBy="delete-doc-title"
       >
-        <div className="space-y-3">
-          <p className="text-sm text-gray-600">
-            This removes the document and its indexed chunks immediately — the chatbot will
-            no longer be able to retrieve it.
-          </p>
-          <div className="rounded-lg border border-gray-200 divide-y divide-gray-100">
-            <ImpactRow
-              icon={<FileText size={14} className="text-gray-600" />}
-              iconBg="bg-gray-100"
-              title="Removes the document"
-              detail="The document row disappears from your knowledge base."
-            />
-            <ImpactRow
-              icon={<Trash2 size={14} className="text-red-600" />}
-              iconBg="bg-red-100"
-              title="Deletes indexed chunks"
-              detail="Search and retrieval stop using this content right away."
-            />
-          </div>
+        <ModalHeader
+          icon={<Trash2 size={16} />}
+          kind="danger"
+          title="Delete document"
+          subtitle="Removes the document and its indexed chunks."
+          titleId="delete-doc-title"
+        />
+        <ModalBody>
+          <Callout kind="danger">
+            The chatbot will stop retrieving this content immediately. Existing
+            chunks are deleted; there's no undo.
+          </Callout>
           {deleteError && (
-            <div className="rounded-lg border border-red-200 bg-red-50 p-3 flex items-start gap-2">
-              <AlertCircle size={16} className="text-red-600 shrink-0 mt-0.5" />
-              <p className="text-sm text-red-800">{deleteError}</p>
+            <div
+              role="alert"
+              className="rounded-md px-3 py-2 text-[12.5px] mt-3"
+              style={{ background: 'var(--danger-weak)', color: 'var(--danger)' }}
+            >
+              {deleteError}
             </div>
           )}
-        </div>
-      </Modal>
+        </ModalBody>
+        <ModalFooter
+          primaryLabel="Delete document"
+          onPrimary={() => deleteMutation.mutate()}
+          onCancel={() => {
+            setShowDelete(false);
+            setDeleteError(null);
+          }}
+          destructive
+          primaryLoading={deleteMutation.isPending}
+        />
+      </ModalShell>
     </div>
   );
 }
@@ -540,23 +524,33 @@ function EditForm({
 }) {
   return (
     <div className="space-y-3">
-      <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
-        Editing content re-splits and re-embeds this document. Existing chunks are replaced.
-      </div>
+      <Callout kind="warn">
+        Editing content re-splits and re-embeds this document. Existing chunks
+        are replaced.
+      </Callout>
       {error && (
-        <div className="rounded-lg border border-red-200 bg-red-50 p-3 flex items-start gap-2">
-          <AlertCircle size={16} className="text-red-600 shrink-0 mt-0.5" />
-          <p className="text-sm text-red-800">{error}</p>
+        <div
+          role="alert"
+          className="rounded-md px-3 py-2 text-[12.5px]"
+          style={{ background: 'var(--danger-weak)', color: 'var(--danger)' }}
+        >
+          {error}
         </div>
       )}
-      <Input
-        label="Title"
-        value={draft.title}
-        onChange={(e) => setDraft({ ...draft, title: e.target.value })}
-      />
-      <div>
-        <label className="block text-sm font-medium text-gray-700 mb-1">Type</label>
-        <Select
+      <div className="field">
+        <label htmlFor="edit-doc-title">Title</label>
+        <input
+          id="edit-doc-title"
+          className="input"
+          value={draft.title}
+          onChange={(e) => setDraft({ ...draft, title: e.target.value })}
+        />
+      </div>
+      <div className="field">
+        <label htmlFor="edit-doc-type">Type</label>
+        <select
+          id="edit-doc-type"
+          className="input"
           value={draft.type}
           onChange={(e) => setDraft({ ...draft, type: e.target.value as DocType })}
         >
@@ -565,21 +559,37 @@ function EditForm({
               {t}
             </option>
           ))}
-        </Select>
+        </select>
       </div>
-      <Textarea
-        label="Content"
-        value={draft.content}
-        onChange={(e) => setDraft({ ...draft, content: e.target.value })}
-        rows={18}
-      />
+      <div className="field">
+        <label htmlFor="edit-doc-content">Content</label>
+        <textarea
+          id="edit-doc-content"
+          className="input mono"
+          value={draft.content}
+          onChange={(e) => setDraft({ ...draft, content: e.target.value })}
+          rows={18}
+          style={{ fontSize: 12.5 }}
+        />
+      </div>
       <div className="flex items-center justify-end gap-2 pt-2">
-        <Button variant="secondary" onClick={onCancel} disabled={saving}>
+        <button
+          type="button"
+          className="btn btn-ghost"
+          onClick={onCancel}
+          disabled={saving}
+        >
           Cancel
-        </Button>
-        <Button onClick={onSave} loading={saving} icon={<Check size={14} />}>
-          Save & re-index
-        </Button>
+        </button>
+        <button
+          type="button"
+          className="btn btn-primary"
+          onClick={onSave}
+          disabled={saving}
+        >
+          <Check size={14} />
+          {saving ? 'Saving…' : 'Save & re-sync'}
+        </button>
       </div>
     </div>
   );
