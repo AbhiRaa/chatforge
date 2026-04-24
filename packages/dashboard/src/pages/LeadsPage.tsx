@@ -604,8 +604,8 @@ export function LeadsPage() {
                   />
                 </th>
                 <th className="text-left font-normal py-2.5">Interests</th>
-                <th className="text-left font-normal py-2.5">Type</th>
-                <th className="text-left font-normal py-2.5">Priority</th>
+                <th className="text-left font-normal py-2.5 w-[120px]">Type</th>
+                <th className="text-left font-normal py-2.5 w-[120px]">Priority</th>
                 <th className="text-left font-normal py-2.5 w-[120px]">
                   <SortHeader
                     label="Score"
@@ -615,7 +615,7 @@ export function LeadsPage() {
                     onToggle={toggleSort}
                   />
                 </th>
-                <th className="text-left font-normal py-2.5">Webhook</th>
+                <th className="text-left font-normal py-2.5 w-[140px]">Webhook</th>
                 <th className="text-right font-normal px-5 py-2.5">
                   <SortHeader
                     label="Captured"
