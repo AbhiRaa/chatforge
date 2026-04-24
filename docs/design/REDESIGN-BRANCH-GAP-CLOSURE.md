@@ -2157,6 +2157,50 @@ None expected. If H3's schema change triggers an unrelated data-migration issue 
 
 ---
 
+## TODO-253 — Integrations WooCommerce card: redesign button styling + legacy Input/Button swap
+
+**Status:** `[ ]` (in progress)
+**Effort:** ~25 minutes — three button restyles + two forms converted to `.field`/`.input`/`btn-*`
+**Type:** Visual alignment (legacy-primitive cleanup)
+**Priority:** Low
+**Discovered:** 2026-04-24 — user review of IntegrationsPage WooCommerce card
+
+### Context
+
+`/integrations` WooCommerce card uses legacy primitives in three places:
+
+1. **Connected-state action column** — Resync, Configure, Disconnect buttons. Currently all `btn btn-ghost`; Disconnect adds inline `style={{ color: var(--danger), borderColor: var(--danger) }}`. Not differentiated enough — Resync is the primary action, Disconnect is destructive, neither reads as such today.
+2. **Rotate / configure form** (shown when Configure is clicked on a connected store) — 3 `<Input>` + 1 `<Button>` for "Test & Save".
+3. **Disconnected-state connect form** — same 3 `<Input>` + 1 `<Button>` for "Test & Connect".
+
+`TestResultBanner` already uses CSS-var tokens. `Input`'s `error` prop needs to be replaced with inline `<p style={{ color: 'var(--danger)' }}>` below each field.
+
+### Fix
+
+- Connected buttons:
+  - `Resync` → `btn btn-primary` (main action, solid theme)
+  - `Configure` → `btn btn-ghost` (secondary, toggles form; already ghost, keep)
+  - `Disconnect` → `btn btn-danger` (solid red from tokens.css; drops the inline border/color override)
+- Both forms (rotate + connect) → `.field` divs with native `<input>` + `className="input"`; inline error paragraphs under fields using `var(--danger)`
+- Both "Test &…" buttons → `<button className="btn btn-primary">`
+
+### Commits
+
+| # | Commit |
+|---|---|
+| 0 | `docs(tracker): log TODO-253 before fix` |
+| 1 | `fix(dashboard): redesign Integrations WooCommerce buttons + forms` |
+| 2 | `docs(tracker): stamp TODO-253 complete with hashes` |
+
+### Hard constraints
+
+- `pnpm typecheck && pnpm test && pnpm build` green.
+- No behavior change — validation, mutations, test results, toast copy all stay identical.
+- Don't touch TestResultBanner (already CSS-var-tokenized).
+- Don't touch the disabled-admin tooltip messages (tenant-editor-only safeguards).
+
+---
+
 ## TODO-252 — KnowledgeDetailPage delete modal + edit form: redesign styling + rename re-index → re-sync
 
 **Status:** `[x]` Shipped 2026-04-24 on `dashboard-redesign-handoff`
