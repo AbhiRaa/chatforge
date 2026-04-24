@@ -2249,6 +2249,15 @@ Test-prod at `91.108.104.175` went live after three manual VPS fixes that weren'
 
 ---
 
+## INVESTIGATE-ORDER-LOOKUP — Is the bot returning real order data?
+Status: [in progress]
+Priority: CRITICAL (correctness risk)
+Discovered: 2026-04-24 during test-prod tenant #1 bringup
+Scope: Phase 1 investigation — identify the source of the bot's
+  order-data responses. No code changes in this TODO.
+
+---
+
 ## DEPLOY-001 — Hostinger deployment-readiness audit (Phase 1 only)
 
 **Status:** `[x]` Shipped 2026-04-24 on `dashboard-redesign-handoff`
