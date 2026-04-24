@@ -2157,6 +2157,46 @@ None expected. If H3's schema change triggers an unrelated data-migration issue 
 
 ---
 
+## TODO-252 — KnowledgeDetailPage delete modal + edit form: redesign styling + rename re-index → re-sync
+
+**Status:** `[ ]` (in progress)
+**Effort:** ~20 minutes — swap legacy ui → ModalShell/.input/btn-*, rename button
+**Type:** Visual alignment (legacy-primitive cleanup)
+**Priority:** Low
+**Discovered:** 2026-04-24 — user review of KnowledgeDetailPage
+
+### Context
+
+`/knowledge/:id` still uses the old UI library on two surfaces:
+
+1. **Delete modal** — `<Modal>` + `<Button variant=…>` + `<ImpactRow>` + hardcoded Tailwind palette (`bg-red-50`, `border-red-200`, `text-red-800`, `bg-amber-50`, `text-amber-900`, `border-gray-200`, etc.). Other redesign modals (ExportConversationsModal, ExportLeadsModal, RejectLeadModal, AddDocumentModal) use `ModalShell` / `ModalHeader` / `ModalBody` / `ModalFooter` + CSS-var tokens.
+2. **EditForm** (inline edit panel, triggered from the Edit button) — `<Input label=…>` / `<Select>` / `<Textarea label=…>` / `<Button variant="secondary">` — all legacy. Same palette drift in the "Editing content re-splits…" callout.
+
+User: rename "Save & re-index" → "Save & re-sync", fix the styling.
+
+### Fix
+
+Rewrite both surfaces against the redesign primitives:
+
+- **Delete modal** → `<ModalShell size="sm">` + `<ModalHeader icon={<Trash2>} kind="danger" …>` + `<ModalBody>` with a `Callout` for the impact explanation + a plain `{deleteError && <div className="rounded-md px-3 py-2" style={{ background: 'var(--danger-weak)' }}>…</div>}` error row + `<ModalFooter primaryLabel="Delete document" destructive primaryLoading>`. Matches RejectLeadModal shape.
+- **EditForm** → plain `.field` divs with `className="input"` on `<input>` / `<select>` / `<textarea>`; swap `<Button>` for `<button className="btn btn-ghost">` and `<button className="btn btn-primary">`. Callout row uses `Callout` or inline CSS-var styling. Button label reads "Save & re-sync".
+
+### Commits
+
+| # | Commit |
+|---|---|
+| 0 | `docs(tracker): log TODO-252 before fix` |
+| 1 | `fix(dashboard): redesign Knowledge delete modal + edit form; rename to re-sync` |
+| 2 | `docs(tracker): stamp TODO-252 complete with hashes` |
+
+### Hard constraints
+
+- `pnpm typecheck && pnpm test && pnpm build` green.
+- No behavior change beyond the button label — wiring, mutation calls, and state stay identical.
+- Toast message "Document updated — re-indexed" can stay for now (internal operation name; only the button surface was renamed per user ask).
+
+---
+
 ## TODO-251 — AddDocumentModal: disable Upload + URL tabs until backend ships
 
 **Status:** `[x]` Shipped 2026-04-24 on `dashboard-redesign-handoff`
