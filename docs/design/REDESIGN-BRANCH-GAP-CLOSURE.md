@@ -2220,40 +2220,40 @@ Export CSV on this page duplicates the conversations export shipped in TODO-246;
 
 ## TODO-256 — SettingsPage: scroll-spy the left nav
 
-**Status:** `[ ]` Logged 2026-04-24 — stub before fix
+**Status:** `[x]` Shipped 2026-04-24 on `dashboard-redesign-handoff`
 **Effort:** ~10 minutes
 **Type:** UX polish (nav feedback)
 **Priority:** Low — Settings page scroll behaviour
 **Discovered:** 2026-04-24 user review of /settings
+**Shipped:** 2026-04-24
 
 ### Context
 
-`SettingsPage.tsx:143-149` sets `active` only when the user clicks a nav item — `scrollTo(id)` fires `scrollIntoView` and assigns `setActive(id)`. Manual scroll through the cards (Workspace → Account → Members → Bot schedule → Email → Password → Danger zone) leaves the left rail stuck on whichever item was last clicked, so the highlight drifts from the section actually on screen.
+`SettingsPage.tsx:143-149` set `active` only on click — `scrollTo(id)` fired `scrollIntoView` and assigned `setActive(id)`. Manual scroll through the cards (Workspace → Account → Members → Bot schedule → Email → Password → Danger zone) left the left rail stuck on whichever item was last clicked, so the highlight drifted from the section actually on screen.
 
-### Plan
+### Fix
 
-Wire an `IntersectionObserver` in an effect:
+Added an `IntersectionObserver` in a `useEffect`:
 
-- Root is `#app-scroll` (the scroll container — confirmed in `AppShell.tsx:182` and `ModalShell.tsx:42`).
-- Observe every `section[id^="settings-"]` (plus the two sub-sections already rendered by `MembersSection` / `BotScheduleSection` / `EmailSection`).
-- `rootMargin: '-25% 0px -65% 0px'` — creates a thin active band near the top-quarter of the viewport so the section whose heading crosses in becomes active without flicker while two sections are partly visible.
-- On each intersection, pick the entry closest to the top of the root that `isIntersecting` and `setActive(id)`.
-- Effect deps: `[isLoading, role]` so the observer rebinds after `MembersSection` etc. mount. Cleanup disconnects.
+- Root is `#app-scroll` (the scroll container — see `AppShell.tsx:182`).
+- Observes every `settings-*` section (the seven `NAV_ITEMS`); `MembersSection` / `BotScheduleSection` / `EmailSection` already ship with the expected ids.
+- `rootMargin: '-25% 0px -65% 0px'` creates a stable band near the top-quarter of the viewport so the topmost intersecting section wins without flicker when two cards overlap.
+- On each intersection event, the topmost `isIntersecting` entry wins and `setActive(id)` runs.
+- Effect deps `[isLoading]` — rebinds after the loading skeleton unmounts and the sub-sections render. Cleanup disconnects.
+- `clickedAtRef` (Date.now stamp) — nav click path sets it, observer early-returns for ~700ms so the smooth scroll lands on the clicked item without the observer racing the animation.
 
-Nav click path unchanged (`scrollTo` still sets `active` + scrolls) — the observer takes over as soon as the user scrolls.
+### Commits
 
-### Commit plan
-
-| # | Commit |
-|---|---|
-| 0 | `docs(tracker): log TODO-256 before fix` |
-| 1 | `fix(dashboard): scroll-spy Settings left nav` |
-| 2 | `docs(tracker): stamp TODO-256 complete with hashes` |
+| # | Commit | Hash |
+|---|---|---|
+| 0 | `docs(tracker): log TODO-256 before fix` | [`3a64794`](../../commit/3a64794) |
+| 1 | `fix(dashboard): scroll-spy Settings left nav` | [`8d00e6a`](../../commit/8d00e6a) |
+| 2 | `docs(tracker): stamp TODO-256 complete with hashes` | _this commit_ |
 
 ### Verification
 
-- `pnpm --filter @chatforge/dashboard typecheck && pnpm --filter @chatforge/dashboard test && pnpm --filter @chatforge/dashboard build` green.
-- Visual: scroll the Settings page; the left-rail highlight follows. Click a rail item; it still smooth-scrolls and snaps the highlight to that item.
+- `pnpm --filter @chatforge/dashboard typecheck && pnpm --filter @chatforge/dashboard test && pnpm --filter @chatforge/dashboard build` green. 74/74 dashboard tests pass.
+- Visual smoke pending: scroll /settings and the left-rail highlight follows the topmost card; click a rail item and it still smooth-scrolls + snaps the highlight to that item.
 
 ---
 
