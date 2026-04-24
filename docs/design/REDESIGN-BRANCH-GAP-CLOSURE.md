@@ -2159,11 +2159,12 @@ None expected. If H3's schema change triggers an unrelated data-migration issue 
 
 ## TODO-254 — AnalyticsPage: respect 7d/30d/90d toggle everywhere, drop Export
 
-**Status:** `[ ]` (in progress)
-**Effort:** ~30 minutes — server param thread + dashboard wiring + export removal
+**Status:** `[x]` Shipped 2026-04-24 on `dashboard-redesign-handoff`
+**Effort:** ~20 minutes
 **Type:** Data-wiring bug + feature removal
-**Priority:** Medium — KPI tiles on /analytics don't reflect the range toggle
+**Priority:** Medium — KPI tiles on /analytics didn't reflect the range toggle
 **Discovered:** 2026-04-24 user review of /analytics
+**Shipped:** 2026-04-24
 
 ### Context
 
@@ -2184,19 +2185,36 @@ Export CSV on this page duplicates the conversations export shipped in TODO-246;
 
 ### Commits
 
-| # | Commit |
-|---|---|
-| 0 | `docs(tracker): log TODO-254 before fix` |
-| 1 | `feat(server): accept days on /admin/analytics/deltas` |
-| 2 | `fix(dashboard): wire Analytics deltas to range toggle, drop export` |
-| 3 | `docs(tracker): stamp TODO-254 complete with hashes` |
+| # | Commit | Hash |
+|---|---|---|
+| 0 | `docs(tracker): log TODO-254 before fix` | [`8ce079d`](../../commit/8ce079d) |
+| 1 | `feat(server): accept days on /admin/analytics/deltas` | [`b6deab5`](../../commit/b6deab5) |
+| 2 | `fix(dashboard): wire Analytics deltas to range toggle, drop export` | [`6c85e32`](../../commit/6c85e32) |
+| 3 | `docs(tracker): stamp TODO-254 complete with hashes` | _this commit_ |
 
-### Hard constraints
+### What shipped
 
-- `pnpm typecheck && pnpm test && pnpm build` green.
-- `buildDeltaWindow` semantics unchanged (today/yesterday bucketing stays calendar-day in tenant tz).
-- Chats-over-time regression guard.
-- No schema change.
+**Server:**
+- `analytics.service.getDeltas(tenantId, now, windowDays=7)` — third arg widens the lower bound on `sessionDuration`, `feedback`, and `funnel` source queries. `buildDeltaWindow` (today/yesterday calendar bucketing in tenant tz) unchanged.
+- `admin.service.getAnalyticsDeltas(tenantId, days?)` threads through.
+- `admin.controller.getAnalyticsDeltas` parses `?days=` with Zod (`coerce.number().int().min(1).max(90).default(7)`) and passes to the service.
+- One new `getDeltas` test case asserting the 30-day variant sets `where.startedAt.gte` / `where.createdAt.gte` to the shifted floor. 66/66 analytics.service tests pass (was 65 + 1).
+
+**Dashboard:**
+- `AnalyticsData` interface adds `leadsOverTime: Array<{date, count}>` (server has emitted this since TODO-241).
+- `deltas` `useQuery` now `['analytics-deltas', days]` with `params: { days }` — refetches on range change.
+- **Leads KPI** value swapped from `leadsDelta.today` to `leadsOverTime.reduce(sum)` (range total); `DeltaBadge` stays in the sub for today-vs-yesterday context.
+- Empty-state copy on Avg session / Deflection uses `in ${days}d` instead of hardcoded `in 7d`.
+- Export CSV removed: `exportOpen` state, `exportCsv` function, `<ExportConversationsModal>` render, `Download` icon + `downloadReport` + modal imports all dropped. Along with now-dead derivations (`peakHour`, `hasAnyData`, `activeDays`, `avgPerDay`) that only existed to feed the CSV builder.
+
+### Verification
+
+- `pnpm typecheck && pnpm test && pnpm build` green. 74/74 dashboard tests pass (no test file touched).
+- Visual smoke pending: `/analytics` with real data should show non-zero Leads count in 30d/90d when there are any captured leads, Avg session + Deflection update when the range changes, empty-state copy reads "no closed sessions in 30d" (or whichever range), no Export button in the header.
+
+### Follow-ups logged
+
+- `downloadReport` helper at `packages/dashboard/src/lib/csv.js` is now orphaned if nothing else uses it. Quick grep shows no other callers — could delete in a cleanup pass but not in scope here.
 
 ---
 
