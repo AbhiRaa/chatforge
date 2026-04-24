@@ -2157,6 +2157,64 @@ None expected. If H3's schema change triggers an unrelated data-migration issue 
 
 ---
 
+## TODO-249 — Leads page audit: selection, filter chips, sortable headers, server export, equal column widths
+
+**Status:** `[ ]` (in progress)
+**Effort:** ~3-4h estimated across 10 commits
+**Type:** Mixed — server feature (sort + export), Rule-7 restoration (dead checkboxes, dropped filters), UX polish (sortable headers, clickable KPIs, column widths)
+**Priority:** Medium — third page of the branch-wide audit
+**Discovered:** 2026-04-24 post-Conversations (TODO-246 → TODO-248)
+
+### Context
+
+Audit findings on `/leads`:
+
+1. **BLOCKER**: Checkboxes are dead (header + rows) — same as Conversations pre-TODO-246.
+2. **BLOCKER**: Four main-branch filter dropdowns dropped (`priority`, `webhookStatus`, `reviewed`, `actionable`). Server still accepts the params; dashboard UI just gone.
+3. **BLOCKER**: Export CSV uses client-side `exportToCsv(data.leads, …)` — only the 20 visible rows, not all filtered. No selection support.
+4. MEDIUM: Search not URL-seeded (ConversationsPage does this post-TODO-241).
+5. MEDIUM: Only 1/5 KPI tile ("Review pending") is clickable.
+6. LOW: Help modal dropped (skipped per user).
+7. LOW: Custom `Kpi` vs shared `StatTile` component — visual inconsistency.
+
+### Fix direction (user adjudicated)
+
+- **Scope**: Tier D minus help modal.
+- **Filter chip placement**: in the header to the right of type tabs (not a new row).
+- **Export default**: all filtered rows (respecting search + type + priority + webhook + reviewed + actionable).
+- **Extras**: sortable Name / Score / Captured column headers. Equal spacing between Type / Priority / Score / Webhook columns.
+
+### Commits
+
+| # | Commit | Hash |
+|---|---|---|
+| 0 | `docs(tracker): log TODO-249 before fix` | _this commit_ |
+| 1 | `feat(server): add sortBy + sortOrder to /admin/leads` | TBD |
+| 2 | `feat(server): add POST /admin/leads/export streaming CSV/JSON/JSONL` | TBD |
+| 3 | `feat(dashboard): wire Leads checkboxes, selection toolbar, URL-seeded search` | TBD |
+| 4 | `feat(dashboard): add Priority/Actionable/Reviewed/Webhook filter chips` | TBD |
+| 5 | `feat(dashboard): sortable column headers (Name/Score/Captured)` | TBD |
+| 6 | `feat(dashboard): clickable KPI tiles jump to filter presets` | TBD |
+| 7 | `feat(dashboard): equal column widths + wire Leads Export modal to server` | TBD |
+| 8 | `test(dashboard): cover Leads selection, filters, sort, export submit` | TBD |
+| 9 | `docs(tracker): stamp TODO-249 complete with hashes` | TBD |
+
+### Hard constraints
+
+- `pnpm typecheck && pnpm test && pnpm build` green after every commit.
+- Existing `sort=recent` param stays backward-compatible (Overview page uses it).
+- Tenant scoping on every new server endpoint.
+- No schema change.
+- Preserve TODO-233's Interests-column chip render + webhook retry button.
+
+### Follow-ups logged
+
+- Help modal (skipped) — standalone ~15 min job if ever wanted.
+- StatTile component swap — cosmetic, worth considering later if Kpi/StatTile drift matters.
+- Priority / Webhook status as multi-select server-side (currently single-enum) — if users ask to pick multiple priorities at once.
+
+---
+
 ## TODO-248 — Conversations export polish: primary button color, compact Clear, range-disabled in selection mode
 
 **Status:** `[x]` Shipped 2026-04-24 on `dashboard-redesign-handoff`
