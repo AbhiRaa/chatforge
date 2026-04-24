@@ -2159,11 +2159,12 @@ None expected. If H3's schema change triggers an unrelated data-migration issue 
 
 ## DEPLOY-001 — Hostinger deployment-readiness audit (Phase 1 only)
 
-**Status:** `[ ]` In progress on `dashboard-redesign-handoff`
+**Status:** `[x]` Shipped 2026-04-24 on `dashboard-redesign-handoff`
 **Effort:** ~2h (investigation + write-up)
 **Type:** Investigation — no code changes, single markdown deliverable
 **Priority:** High — blocks first external tester exposure
 **Discovered:** 2026-04-24 — need to provision Hostinger VPS for real-tester exposure of Surgical Shoppe tenant
+**Shipped:** 2026-04-24
 
 ### Context (verbatim from prompt)
 
@@ -2192,18 +2193,35 @@ Current constraints:
 
 | # | Commit | Hash |
 |---|---|---|
-| 0 | `docs(tracker): log DEPLOY-001 before investigation` | _this commit_ |
-| 1 | `docs(deployment): Hostinger deployment-readiness audit` | _pending_ |
-| 2 | `docs(tracker): stamp DEPLOY-001 complete with audit doc reference` | _pending_ |
+| 0 | `docs(tracker): log DEPLOY-001 before investigation` | [`f16f442`](../../commit/f16f442) |
+| 1 | `docs(deployment): hostinger deployment-readiness audit (DEPLOY-001)` | [`c49be86`](../../commit/c49be86) |
+| 2 | `docs(tracker): stamp DEPLOY-001 complete with audit doc reference` | _this commit_ |
 
-### Ground rules (applied to this session)
+### Deliverable
 
-- Investigation only — no `packages/*` source file edits, no schema changes, no test additions.
-- Every claim backed by file:line or command output — empirical, not hypothetical.
-- Every finding severity-tagged: BLOCKER / WARN / INFO.
-- Bugs discovered during audit get logged in Appendix A, not fixed.
-- No Phase 2 proposal — follow-up TODOs created separately.
-- Security-critical findings (exposed secrets, injection vectors) escalate to a separate TODO immediately, not folded into §8.
+`docs/deployment/READINESS-AUDIT.md` (373 lines) — eight-section audit: env vars, external service dependencies, database + migration state, hardcoded values, build + runtime profile, operational surfaces, Hostinger plan recommendation, decisions required.
+
+### Top-level findings
+
+- **6 BLOCKERS.** (1) Prisma migrations gitignored — only 1 of 24 local migrations tracked (including TODO-232 `form_shown`); (2) Dockerfile copies `packages/widget/dist` + `packages/dashboard/dist` but Express never serves them, so every tenant's embed script 404s; (3) `app.set('trust proxy', …)` missing — rate-limit Lua bucket collapses into `127.0.0.1` behind Nginx/Caddy; (4) `BULL_REDIS_URL` parser drops auth/TLS (colocated-only workaround); (5) no `prisma migrate deploy` on container startup; (6) `CORS_ORIGINS` / `API_BASE_URL` / dashboard `VITE_API_URL` default to `http://localhost:*`.
+- **Migration strategy recommendation: Option C hybrid baseline.** Un-gitignore `migrations/`, create one synthetic baseline matching current schema, delete 24 dev migrations, wire `prisma migrate deploy` into container boot. Rationale + concrete steps in §3 of the audit doc.
+- **Hostinger plan recommendation: KVM 2 (2 vCPU / 8 GB RAM / 100 GB NVMe / Mumbai region).** KVM 1 works at idle but has no headroom for daily analytics aggregation or content-sync re-embed spikes; KVM 4 is overspec'd for tenant #1. Full sizing rationale in §7 of the audit doc.
+- **7 follow-up TODOs proposed.** DEPLOY-002 (migration strategy execution), DEPLOY-003 (VPS provisioning), DEPLOY-004 (env var provisioning), DEPLOY-005 (deploy pipeline + trust-proxy + static-asset wiring), DEPLOY-006 (observability), DEPLOY-007 (backups + DR), DEPLOY-008 (DNS + domain setup).
+- **12 decisions-required for the user.** Listed in §8 of the audit doc — migration strategy, VPS plan, reverse proxy choice (recommend Caddy), domain single-origin vs split, TLS source, secrets management, ENCRYPTION_KEY provenance, CORS allowlist, Brevo domain verification timing, log retention, backup cadence, deploy trigger.
+
+### Bugs discovered (logged, not fixed)
+
+- `RATE_LIMIT_WINDOW_MS` / `RATE_LIMIT_MAX_REQUESTS` env vars declared but unused — `app.ts:90` passes hardcoded literals to `createRateLimiter`.
+- `BULL_REDIS_URL` parser drops auth/TLS credentials (`lib/queue/index.ts:17-26`).
+- Per-IP SSE connection bound still open (tracker TODO-220-hardening; known, re-surfaced).
+- Legacy HNSW-index migration committed in `20260411000000_add_indexes_and_token_hash` is the only tracked migration — will be superseded by the DEPLOY-002 hybrid baseline.
+
+None of the bugs are deploy-blocking. No security-critical finding requiring immediate escalation.
+
+### Verification
+
+- `pnpm test` green (FULL TURBO cache hit, 5/5 tasks) on Commit 1.
+- No `packages/*` code changes, no schema changes, no test additions — per Ground Rules of this TODO.
 
 ---
 
