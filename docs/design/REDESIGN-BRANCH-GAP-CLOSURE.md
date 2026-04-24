@@ -2197,7 +2197,8 @@ Audit findings on `/leads`:
 | 6 | `feat(dashboard): clickable Leads KPI tiles jump to filter presets` | [`96a5ce9`](../../commit/96a5ce9) |
 | 7 | `feat(dashboard): equal column widths for Leads Type/Priority/Score/Webhook` | [`a360224`](../../commit/a360224) |
 | 8 | `test(dashboard): cover Leads selection, filters, sort, export submit` | [`abad943`](../../commit/abad943) |
-| 9 | `docs(tracker): stamp TODO-249 complete with hashes` | _this commit_ |
+| 9 | `docs(tracker): stamp TODO-249 complete with hashes` | [`b77291a`](../../commit/b77291a) |
+| 10 | `refactor(dashboard): drop Actionable/Unreviewed, default sort=captured desc, push webhook right` (user rescope post-stamp) | [`da08f60`](../../commit/da08f60) |
 
 ### What shipped
 
@@ -2217,6 +2218,14 @@ Audit findings on `/leads`:
 - Clickable KPI tiles: Total (resets all filters), Actionable (sets minScore=60), Hot 80+ (minScore=60 + sort by score desc), Review pending (navigates `/leads/review`), Dead webhooks (sets webhookFilter=dead).
 - Equal column widths: Type / Priority / Score = `w-[120px]`; Webhook = `w-[140px]` (needs extra room for the retry button). Interests cell keeps its `max-w-[260px]` from TODO-233.
 - 9 new dashboard tests: export label flip, clear resets selection, export submit payload, 4 filter-chip assertions, sort tri-state cycle, URL seed pre-fills search input.
+
+**User rescope (commit 10, same-day):**
+
+- Dropped `Actionable` + `Unreviewed` toggle buttons entirely — they sat awkwardly between the Priority `.seg` group and the Webhook `.seg` group, breaking the rhythm of the chip row. Related state (`actionableOnly` / `unreviewedOnly` / `toggleActionable` / `toggleUnreviewed`) removed; server still accepts `minScore` + `reviewed` query params for other callers but the dashboard no longer sends them.
+- Webhook `.seg` group + search input are now wrapped in a right-aligned `ml-auto` flex container so they sit at the right edge of the filter row, with the Priority chips tight against the type tabs on the left.
+- Default sort changed from "unset → server falls back to score desc" to **`createdAt` desc** — most-recently-captured leads surface first. "Unset" sort state removed; toggleSort now flips desc ↔ asc and setting a new column starts at desc.
+- KPI tiles repointed: Total resets to defaults (incl. `sortBy=createdAt`, `sortOrder=desc`); Actionable + Hot tiles now sort by score desc (no minScore filter available anymore).
+- Two tests deleted (Actionable/Unreviewed toggle assertions), Score-header test updated to cover the new desc/asc-only cycle + the initial-default assertion. 72/72 dashboard tests pass (was 74; -2 for removed buttons).
 
 ### Verification
 
