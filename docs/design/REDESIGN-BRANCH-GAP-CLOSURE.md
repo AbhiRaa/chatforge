@@ -2218,6 +2218,36 @@ Export CSV on this page duplicates the conversations export shipped in TODO-246;
 
 ---
 
+## TODO-257 — Widget header: surface Brand Name like the WidgetConfig preview
+
+**Status:** `[x]` Shipped 2026-04-24 on `dashboard-redesign-handoff`
+**Effort:** ~10 minutes
+**Type:** Widget runtime parity with dashboard preview
+**Priority:** Low — visible divergence between preview and widget
+**Discovered:** 2026-04-24 user review of /widget-config preview vs live widget
+**Shipped:** 2026-04-24
+
+### Context
+
+The WidgetConfigPage preview renders `${headerName} · ${form.companyName}` in the widget header (`WidgetConfigPage.tsx:1101-1102`). But the live widget's `chat-window.ts:51` and `:118` pass only `headerLabel = headerTitle ?? botName ?? tenantName` to `createHeader`. `tenantName` is a fallback — never concatenated — so setting Brand Name in the dashboard updates the preview but never reaches the widget header.
+
+### Fix
+
+`packages/widget/src/ui/chat-window.ts` — added a `composeHeaderName(label, tenantName)` helper that returns `${label} · ${tenantName}` when `tenantName` is set and differs from the label (skip when falsy or equal to avoid "Acme · Acme" when only Brand Name is set). Both the initial `createHeader(...)` call and the `updateConfig` path route through the helper, so live config edits update the header immediately.
+
+### Commits
+
+| # | Commit | Hash |
+|---|---|---|
+| 0 | `fix(widget): append Brand Name to header to match dashboard preview` | _this commit_ |
+
+### Verification
+
+- `pnpm --filter @chatforge/widget typecheck && pnpm --filter @chatforge/widget test && pnpm --filter @chatforge/widget build` green. 111/111 widget tests pass.
+- Visual smoke pending: set a Brand Name in /widget-config and save; the widget header now reads `${headerTitle or botName} · ${brandName}` just like the preview.
+
+---
+
 ## TODO-256 — SettingsPage: scroll-spy the left nav
 
 **Status:** `[x]` Shipped 2026-04-24 on `dashboard-redesign-handoff`

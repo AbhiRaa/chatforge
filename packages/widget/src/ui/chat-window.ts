@@ -49,7 +49,11 @@ export function createChatWindow(
 
   const botLabel = tenantConfig.botName ?? tenantConfig.tenantName;
   const headerLabel = tenantConfig.headerTitle ?? botLabel;
-  let header = createHeader(headerLabel, tenantConfig.avatar, onClose);
+  let header = createHeader(
+    composeHeaderName(headerLabel, tenantConfig.tenantName),
+    tenantConfig.avatar,
+    onClose,
+  );
   const messageList = createMessageList(onFeedback, onSubmitContactForm);
   const inputArea = createInputArea(onSend);
 
@@ -116,7 +120,11 @@ export function createChatWindow(
       container.setAttribute('aria-label', `Chat with ${cfg.tenantName}`);
 
       const newHeaderLabel = cfg.headerTitle ?? cfg.botName ?? cfg.tenantName;
-      const newHeader = createHeader(newHeaderLabel, cfg.avatar, onClose);
+      const newHeader = createHeader(
+        composeHeaderName(newHeaderLabel, cfg.tenantName),
+        cfg.avatar,
+        onClose,
+      );
       container.replaceChild(newHeader, header);
       header = newHeader;
 
@@ -133,6 +141,18 @@ export function createChatWindow(
       renderQuickActions(cfg.quickActions);
     },
   };
+}
+
+/**
+ * Mirror the dashboard preview (WidgetConfigPage) — `${headerLabel} · ${tenantName}`
+ * — so the Brand Name (config.companyName) actually surfaces in the widget
+ * header. Skip the suffix when tenantName is falsy or already the visible
+ * label (avoids "Acme · Acme" when only Brand Name is set).
+ */
+function composeHeaderName(label: string, tenantName: string | undefined): string {
+  const trimmedTenant = tenantName?.trim();
+  if (!trimmedTenant || trimmedTenant === label.trim()) return label;
+  return `${label} · ${trimmedTenant}`;
 }
 
 function createPoweredByFooter(): HTMLElement {
