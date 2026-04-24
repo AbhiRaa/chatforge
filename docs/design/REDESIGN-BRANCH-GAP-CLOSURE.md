@@ -2191,7 +2191,8 @@ This bundle produces: (1) all 6 DEPLOY-001 BLOCKER code fixes (migrations, stati
 | 3 | `feat(deploy): .env.production.example + deploy script + VITE build args` | [`eb75698`](../../commit/eb75698) |
 | 4 | `feat(deploy): create-admin bootstrap script` | [`60de664`](../../commit/60de664) |
 | 5 | `feat(deploy): bootstrap-vps.sh one-shot VPS setup` | [`759e7dc`](../../commit/759e7dc) |
-| 6 | `docs(deploy): test-prod HTTP runbook + tracker stamp` | _this commit_ |
+| 6 | `docs(deploy): test-prod HTTP runbook + tracker stamp` | [`84d531c`](../../commit/84d531c) |
+| 7 | `fix(deploy): pgvector tag, entrypoint subshell, IPv4 for VPS IP` (hotfix — VPS-discovered) | [`d027834`](../../commit/d027834) |
 
 ### What shipped
 
@@ -2229,6 +2230,14 @@ This bundle produces: (1) all 6 DEPLOY-001 BLOCKER code fixes (migrations, stati
 - DEPLOY-006 — observability: firewall `/metrics`, UptimeRobot ping on `/healthz`, log shipping.
 - DEPLOY-007 — nightly `pg_dump` to Hostinger object storage + restore rehearsal.
 - DEPLOY-008 — swap `auto_https off` for a real domain + Let's Encrypt once a domain is picked.
+
+### Hotfix (`d027834`) — three VPS-discovered issues
+
+Test-prod at `91.108.104.175` went live after three manual VPS fixes that weren't in the committed bundle. Roundtripped into the repo as a single commit:
+
+1. **`docker-compose.prod.yml` — pgvector image tag.** `pgvector/pgvector:pg16-alpine` does not exist on Docker Hub (only `:pg16`, `:pg16-bookworm`, etc.). Changed to `:pg16`. This was copied from the dev `docker-compose.yml`'s comment-adjacent image but never verified against the registry.
+2. **`scripts/entrypoint.sh` — subshell wrap for `prisma migrate`.** The `cd /app/packages/server` before `npx prisma migrate deploy` persisted into `exec "$@"`, so the Dockerfile's relative `CMD ["node", "packages/server/dist/app.js"]` resolved from the wrong WORKDIR and produced `/app/packages/server/packages/server/dist/app.js` (MODULE_NOT_FOUND). Fix: `(cd /app/packages/server && npx prisma migrate deploy)` scopes the cd to a subshell. In-line comment in the file explains the subtlety.
+3. **`scripts/bootstrap-vps.sh` — force IPv4 for VPS IP detection.** Hostinger KVM 2 is dual-stack; `curl -s https://ifconfig.me` returned the IPv6 address (`2a02:4780:12:3833::1`) first, which got written into `API_BASE_URL` / `CORS_ORIGINS` / `VITE_API_URL` in `.env`. `env.ts`'s Zod `.url()` validator rejects a bare IPv6 literal without `[]` brackets, failing the server at parseEnv(). Fix: `curl -4 -fsS …` forces IPv4.
 
 ### Surprises
 
