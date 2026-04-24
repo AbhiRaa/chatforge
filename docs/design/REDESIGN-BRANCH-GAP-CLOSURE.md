@@ -2218,6 +2218,36 @@ Export CSV on this page duplicates the conversations export shipped in TODO-246;
 
 ---
 
+## TODO-258 — ChatForge flame on preview caption and Powered by footer (dashboard + widget)
+
+**Status:** `[x]` Shipped 2026-04-24 on `dashboard-redesign-handoff`
+**Effort:** ~15 minutes
+**Type:** Branding polish
+**Priority:** Low — visual brand presence
+**Discovered:** 2026-04-24 user ask
+**Shipped:** 2026-04-24
+
+### Fix
+
+- `WidgetConfigPage.tsx` — prefixed `<FlameMark size={12} />` on the "Preview is approximate…" caption and `<FlameMark size={11} />` on the preview's Powered by ChatForge footer (gap-1.5 / gap-1, flex center). Import extended to pull `FlameMark` from `components/ui`.
+- `FlameMark.tsx` — inner `.flame-spark` is now scaled proportionally to the container (`round(size * 0.36)`). Previously fixed at 10px, which at size=11/12 made the mark read as a solid block.
+- `packages/widget/src/ui/chat-window.ts` — added a `<span class="cf-flame" aria-hidden></span>` prefix inside `cf-powered-by` so the live widget footer matches the preview. Widget can't import the React `FlameMark`, so styled as CSS-only.
+- `packages/widget/src/styles.ts` — added `.cf-flame` + `.cf-flame::before` rules (em-based width/height/border-radius so the glyph tracks the surrounding font size; same diamond-on-dark-tile look as the dashboard `FlameMark`).
+
+### Commits
+
+| # | Commit | Hash |
+|---|---|---|
+| 0 | `feat(dashboard, widget): prefix ChatForge flame on preview caption + Powered by footer` | [`538d70b`](../../commit/538d70b) |
+
+### Verification
+
+- Dashboard: `typecheck + test + build` green, 74/74 tests.
+- Widget: `typecheck + test + build` green, 111/111 tests.
+- Visual smoke pending: /widget-config should show a tiny flame in front of the approximation caption and the preview's Powered by line; toggling `showPoweredBy` on a real embed should show the same flame next to the text inside the widget.
+
+---
+
 ## TODO-257 — Widget header: surface Brand Name like the WidgetConfig preview
 
 **Status:** `[x]` Shipped 2026-04-24 on `dashboard-redesign-handoff`
