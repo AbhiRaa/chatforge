@@ -2249,7 +2249,8 @@ Jobs card at `packages/dashboard/src/pages/SchedulersPage.tsx` rendered:
 |---|---|---|
 | 0 | `docs(tracker): log TODO-255 before fix` | [`af832ea`](../../commit/af832ea) |
 | 1 | `fix(dashboard): refine Schedulers Jobs table layout and actions` | [`bdf81d8`](../../commit/bdf81d8) |
-| 2 | `docs(tracker): stamp TODO-255 complete with hashes` | _this commit_ |
+| 2 | `docs(tracker): stamp TODO-255 complete with hashes` | [`6886248`](../../commit/6886248) |
+| 3 | `fix(dashboard): match Schedulers actions to ApiKeys style` | [`8278267`](../../commit/8278267) — follow-up: Actions 4% colgroup clipped the header; dropped the fixed widths, added `pr-6` gutters, and matched `ApiKeysPage`'s `IconButton` (p-1.5, hover:bg-sunken, rounded). Dead-letter Retry uses the same helper. |
 
 ### Verification
 
