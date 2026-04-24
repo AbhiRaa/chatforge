@@ -103,6 +103,10 @@ export function createAdminRouter(): Router {
     controller.getLeads(req, res).catch(next);
   });
 
+  router.post('/leads/export', requireMemberOrAbove, (req, res, next) => {
+    controller.exportLeads(req, res).catch(next);
+  });
+
   router.get('/leads/review', (req, res, next) => {
     controller.listLeadsForReview(req, res).catch(next);
   });

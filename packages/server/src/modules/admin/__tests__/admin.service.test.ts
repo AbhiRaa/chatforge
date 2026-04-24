@@ -484,6 +484,115 @@ describe('AdminService', () => {
     });
   });
 
+  describe('exportLeads', () => {
+    const baseLead = {
+      id: 'lead-1',
+      conversationId: 'conv-1',
+      type: 'b2b',
+      priority: 'high',
+      score: 85,
+      webhookStatus: 'delivered',
+      webhookRetryCount: 0,
+      reviewed: false,
+      createdAt: new Date('2026-04-20T10:00:00Z'),
+      name: 'Rohan Gupta',
+      email: 'rohan@blk.com',
+      phone: null,
+      organization: 'BLK Hospital',
+      interestedProduct: null,
+      productInterests: ['wheelchair'],
+      tags: ['bulk_inquiry', 'exit_intent'],
+      scoreBreakdown: { email: 15, phone: 20, organization: 20, bulkInquiry: 15 },
+    };
+    const basePayload = {
+      format: 'csv' as const,
+      range: 'all' as const,
+      include: { contact: true, interests: true, signals: true, scoreBreakdown: false },
+    };
+
+    it('produces a CSV with contact + interests + signals columns', async () => {
+      mockDb.lead.findMany.mockResolvedValue([baseLead]);
+
+      const result = await service.exportLeads('tenant-1', basePayload);
+
+      expect(result.contentType).toBe('text/csv; charset=utf-8');
+      expect(result.filename).toMatch(/^leads-\d{4}-\d{2}-\d{2}\.csv$/);
+      expect(result.rowCount).toBe(1);
+      const lines = result.body.split('\n');
+      expect(lines[0]).toContain('email');
+      expect(lines[0]).toContain('productInterests');
+      expect(lines[0]).toContain('tags');
+      expect(lines[1]).toContain('Rohan Gupta');
+    });
+
+    it('produces JSON with nested arrays preserved', async () => {
+      mockDb.lead.findMany.mockResolvedValue([baseLead]);
+
+      const result = await service.exportLeads('tenant-1', {
+        ...basePayload,
+        format: 'json',
+      });
+
+      const parsed = JSON.parse(result.body);
+      expect(parsed[0].productInterests).toEqual(['wheelchair']);
+      expect(parsed[0].tags).toEqual(['bulk_inquiry', 'exit_intent']);
+    });
+
+    it('scopes every export by tenantId', async () => {
+      mockDb.lead.findMany.mockResolvedValue([]);
+
+      await service.exportLeads('tenant-42', basePayload);
+
+      const call = mockDb.lead.findMany.mock.calls[0]![0] as {
+        where: { tenantId: string };
+      };
+      expect(call.where.tenantId).toBe('tenant-42');
+    });
+
+    it('ids override filters + range when provided', async () => {
+      mockDb.lead.findMany.mockResolvedValue([]);
+
+      await service.exportLeads('tenant-1', {
+        ...basePayload,
+        range: '7d',
+        ids: ['id-1'],
+        filters: { type: 'warm', reviewed: true },
+      });
+
+      const call = mockDb.lead.findMany.mock.calls[0]![0] as {
+        where: Record<string, unknown>;
+      };
+      expect(call.where['id']).toEqual({ in: ['id-1'] });
+      expect(call.where['type']).toBeUndefined();
+      expect(call.where['reviewed']).toBeUndefined();
+      expect(call.where['createdAt']).toBeUndefined();
+    });
+
+    it('filters reviewed + priority + minScore when passed', async () => {
+      mockDb.lead.findMany.mockResolvedValue([]);
+
+      await service.exportLeads('tenant-1', {
+        ...basePayload,
+        filters: { priority: 'urgent', minScore: 80, reviewed: false },
+      });
+
+      const call = mockDb.lead.findMany.mock.calls[0]![0] as {
+        where: Record<string, unknown>;
+      };
+      expect(call.where['priority']).toBe('urgent');
+      expect(call.where['score']).toEqual({ gte: 80 });
+      expect(call.where['reviewed']).toBe(false);
+    });
+
+    it('omits scoreBreakdown column when include.scoreBreakdown is false', async () => {
+      mockDb.lead.findMany.mockResolvedValue([baseLead]);
+
+      const result = await service.exportLeads('tenant-1', basePayload);
+
+      expect(result.body.split('\n')[0]).not.toContain('scoreBreakdown');
+    });
+  });
+
   describe('getKnowledgeDocuments', () => {
     it('should return documents for tenant', async () => {
       const mockDocs = [

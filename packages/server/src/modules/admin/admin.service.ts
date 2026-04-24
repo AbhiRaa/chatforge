@@ -158,6 +158,32 @@ export interface ExportConversationsResult {
  *  follow-up (TODO-246 scope doc). */
 export const EXPORT_MAX_ROWS = 10_000;
 
+export interface ExportLeadsPayload {
+  format: 'csv' | 'json' | 'jsonl';
+  range: '7d' | '30d' | '90d' | 'all' | 'custom';
+  customFrom?: string;
+  customTo?: string;
+  include: {
+    contact: boolean;
+    interests: boolean;
+    signals: boolean;
+    scoreBreakdown: boolean;
+  };
+  filters?: {
+    search?: string;
+    type?: 'warm' | 'contact' | 'customer' | 'b2b' | 'rejected';
+    priority?: 'low' | 'normal' | 'high' | 'urgent';
+    minScore?: number;
+    reviewed?: boolean;
+    webhookStatus?: 'none' | 'queued' | 'delivered' | 'failed_retrying' | 'dead';
+  };
+  /**
+   * Explicit row selection. When non-empty, overrides filters + range.
+   * Mirror of ExportConversationsPayload.ids.
+   */
+  ids?: string[];
+}
+
 /**
  * Build Prisma `orderBy` for /admin/leads. New callers pass `sortBy` +
  * `sortOrder` directly; the legacy `sort` param (Overview's "Recent leads"
@@ -772,6 +798,145 @@ export class AdminService {
     };
 
     return { leads, total, counts };
+  }
+
+  /**
+   * Build and return a serialized lead export. Tenant-scoped sync-only stream
+   * — same contract as exportConversations. Selection (ids) overrides filters
+   * + range; otherwise range applies to Lead.createdAt and filters map 1:1 to
+   * the getLeads where clause.
+   */
+  async exportLeads(
+    tenantId: string,
+    payload: ExportLeadsPayload,
+  ): Promise<ExportConversationsResult> {
+    const db = getDatabase();
+
+    const where: Record<string, unknown> = { tenantId };
+
+    if (payload.ids && payload.ids.length > 0) {
+      where['id'] = { in: payload.ids };
+    } else {
+      const f = payload.filters ?? {};
+      if (f.search) {
+        where['OR'] = [
+          { email: { contains: f.search, mode: 'insensitive' } },
+          { name: { contains: f.search, mode: 'insensitive' } },
+          { organization: { contains: f.search, mode: 'insensitive' } },
+          { phone: { contains: f.search } },
+        ];
+      }
+      if (f.type) where['type'] = f.type;
+      if (f.priority) where['priority'] = f.priority;
+      if (typeof f.minScore === 'number') where['score'] = { gte: f.minScore };
+      if (typeof f.reviewed === 'boolean') where['reviewed'] = f.reviewed;
+      if (f.webhookStatus) where['webhookStatus'] = f.webhookStatus;
+
+      const now = Date.now();
+      const DAY_MS = 86_400_000;
+      let createdAtFilter: { gte?: Date; lte?: Date } | null = null;
+      if (payload.range === '7d') createdAtFilter = { gte: new Date(now - 7 * DAY_MS) };
+      else if (payload.range === '30d') createdAtFilter = { gte: new Date(now - 30 * DAY_MS) };
+      else if (payload.range === '90d') createdAtFilter = { gte: new Date(now - 90 * DAY_MS) };
+      else if (payload.range === 'custom') {
+        const c: { gte?: Date; lte?: Date } = {};
+        if (payload.customFrom) c.gte = new Date(payload.customFrom);
+        if (payload.customTo) c.lte = new Date(payload.customTo);
+        if (c.gte || c.lte) createdAtFilter = c;
+      }
+      if (createdAtFilter) where['createdAt'] = createdAtFilter;
+    }
+
+    const leads = await db.lead.findMany({
+      where,
+      orderBy: [{ score: 'desc' as const }, { createdAt: 'desc' as const }],
+      take: EXPORT_MAX_ROWS,
+    });
+
+    const includeContact = payload.include.contact;
+    const includeInterests = payload.include.interests;
+    const includeSignals = payload.include.signals;
+    const includeScoreBreakdown = payload.include.scoreBreakdown;
+
+    const rows = leads.map((lead) => {
+      const row: Record<string, unknown> = {
+        id: lead.id,
+        conversationId: lead.conversationId,
+        type: lead.type,
+        priority: lead.priority,
+        score: lead.score,
+        webhookStatus: lead.webhookStatus,
+        webhookRetryCount: lead.webhookRetryCount,
+        reviewed: lead.reviewed,
+        createdAt: lead.createdAt.toISOString(),
+      };
+      if (includeContact) {
+        row['name'] = lead.name;
+        row['email'] = lead.email;
+        row['phone'] = lead.phone;
+        row['organization'] = lead.organization;
+      }
+      if (includeInterests) {
+        row['interestedProduct'] = lead.interestedProduct;
+        row['productInterests'] = lead.productInterests;
+      }
+      if (includeSignals) {
+        row['tags'] = lead.tags;
+      }
+      if (includeScoreBreakdown) {
+        row['scoreBreakdown'] = lead.scoreBreakdown;
+      }
+      return row;
+    });
+
+    const timestamp = new Date().toISOString().split('T')[0];
+    const baseName = `leads-${timestamp}`;
+
+    if (payload.format === 'json') {
+      return {
+        filename: `${baseName}.json`,
+        contentType: 'application/json; charset=utf-8',
+        body: JSON.stringify(rows, null, 2),
+        rowCount: rows.length,
+      };
+    }
+
+    if (payload.format === 'jsonl') {
+      return {
+        filename: `${baseName}.jsonl`,
+        contentType: 'application/x-ndjson; charset=utf-8',
+        body: rows.map((r) => JSON.stringify(r)).join('\n'),
+        rowCount: rows.length,
+      };
+    }
+
+    // CSV — flat columns per lead. Array/JSON fields serialize to JSON strings
+    // so the cell stays single-line and spreadsheet-friendly.
+    const columns: string[] = [
+      'id',
+      'conversationId',
+      'type',
+      'priority',
+      'score',
+      'webhookStatus',
+      'webhookRetryCount',
+      'reviewed',
+      'createdAt',
+    ];
+    if (includeContact) columns.push('name', 'email', 'phone', 'organization');
+    if (includeInterests) columns.push('interestedProduct', 'productInterests');
+    if (includeSignals) columns.push('tags');
+    if (includeScoreBreakdown) columns.push('scoreBreakdown');
+
+    const header = columns.join(',');
+    const lines = rows.map((r) => columns.map((col) => csvEscape(r[col])).join(','));
+
+    return {
+      filename: `${baseName}.csv`,
+      contentType: 'text/csv; charset=utf-8',
+      body: [header, ...lines].join('\n'),
+      rowCount: rows.length,
+    };
   }
 
   async retryLeadWebhook(tenantId: string, leadId: string, userId: string) {

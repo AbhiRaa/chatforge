@@ -87,6 +87,32 @@ const ExportConversationsSchema = z.object({
   ids: z.array(z.string().uuid()).max(10_000).optional(),
 });
 
+const ExportLeadsSchema = z.object({
+  format: z.enum(['csv', 'json', 'jsonl']),
+  range: z.enum(['7d', '30d', '90d', 'all', 'custom']),
+  customFrom: z.string().optional(),
+  customTo: z.string().optional(),
+  include: z.object({
+    contact: z.boolean(),
+    interests: z.boolean(),
+    signals: z.boolean(),
+    scoreBreakdown: z.boolean(),
+  }),
+  filters: z
+    .object({
+      search: z.string().optional(),
+      type: z.enum(['warm', 'contact', 'customer', 'b2b', 'rejected']).optional(),
+      priority: z.enum(['low', 'normal', 'high', 'urgent']).optional(),
+      minScore: z.number().int().min(0).max(100).optional(),
+      reviewed: z.boolean().optional(),
+      webhookStatus: z
+        .enum(['none', 'queued', 'delivered', 'failed_retrying', 'dead'])
+        .optional(),
+    })
+    .optional(),
+  ids: z.array(z.string().uuid()).max(10_000).optional(),
+});
+
 const ReplyConversationSchema = z.object({
   content: z.string().trim().min(1).max(4000),
 });
@@ -287,6 +313,26 @@ export class AdminController {
       ...(parsed.sortOrder ? { sortOrder: parsed.sortOrder } : {}),
     });
     res.status(HTTP_STATUS.OK).json(result);
+  }
+
+  /**
+   * Sync leads export. Same download contract as exportConversations —
+   * body streams as the requested format with a `Content-Disposition:
+   * attachment; filename=…` header.
+   */
+  async exportLeads(req: Request, res: Response): Promise<void> {
+    const tenantId = getAuthUser(req).tenantId;
+    const payload = ExportLeadsSchema.parse(req.body);
+
+    const result = await this.adminService.exportLeads(tenantId, payload);
+
+    res.setHeader('Content-Type', result.contentType);
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="${result.filename}"`,
+    );
+    res.setHeader('X-Row-Count', String(result.rowCount));
+    res.status(HTTP_STATUS.OK).send(result.body);
   }
 
   async retryLeadWebhook(req: Request, res: Response): Promise<void> {
