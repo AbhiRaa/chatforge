@@ -282,9 +282,9 @@ export function KnowledgeDetailPage() {
                   .then(() => toast.success('Content copied'))
                   .catch(() => toast.error('Copy failed'));
               }}
-              title="Duplicate source"
+              title="Copy content to clipboard"
             >
-              <Copy size={14} /> Duplicate
+              <Copy size={14} /> Copy content
             </button>
             <button
               type="button"
