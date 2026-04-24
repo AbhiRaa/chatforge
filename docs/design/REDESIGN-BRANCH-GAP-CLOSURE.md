@@ -2199,6 +2199,7 @@ Audit findings on `/leads`:
 | 8 | `test(dashboard): cover Leads selection, filters, sort, export submit` | [`abad943`](../../commit/abad943) |
 | 9 | `docs(tracker): stamp TODO-249 complete with hashes` | [`b77291a`](../../commit/b77291a) |
 | 10 | `refactor(dashboard): drop Actionable/Unreviewed, default sort=captured desc, push webhook right` (user rescope post-stamp) | [`da08f60`](../../commit/da08f60) |
+| 11 | `refactor(dashboard): tighten Leads filter gap + wire KPI score filter` (second rescope) | [`98a22b8`](../../commit/98a22b8) |
 
 ### What shipped
 
@@ -2226,6 +2227,13 @@ Audit findings on `/leads`:
 - Default sort changed from "unset → server falls back to score desc" to **`createdAt` desc** — most-recently-captured leads surface first. "Unset" sort state removed; toggleSort now flips desc ↔ asc and setting a new column starts at desc.
 - KPI tiles repointed: Total resets to defaults (incl. `sortBy=createdAt`, `sortOrder=desc`); Actionable + Hot tiles now sort by score desc (no minScore filter available anymore).
 - Two tests deleted (Actionable/Unreviewed toggle assertions), Score-header test updated to cover the new desc/asc-only cycle + the initial-default assertion. 72/72 dashboard tests pass (was 74; -2 for removed buttons).
+
+**User rescope #2 (commit 11, same-day):**
+
+- Filter row gap closed. The previous layout wrapped webhook chips + search in a single `ml-auto` container, which created a visible empty gap between Priority and Webhook. Unwrapped the container so only the search input carries `ml-auto`; webhook chips now sit flush against priority chips on the left.
+- Actionable + Hot KPI tile clicks actually filter now (were sort-only post-commit 10). Added `minScoreFilter: number | null` state threaded into `params['minScore']` + queryKey. Actionable sets 60, Hot sets 80 + sort=score desc. Total KPI also resets `minScoreFilter` to null.
+- Dismissible active-filter pill above the table ("Actionable · ≥60 ×" or "Hot · ≥80 ×") so operators see the active score filter even though there's no chip in the filter row. Click × to clear.
+- 2 new tests (Actionable KPI click + pill dismiss; Hot KPI click). 74/74 dashboard tests pass.
 
 ### Verification
 
