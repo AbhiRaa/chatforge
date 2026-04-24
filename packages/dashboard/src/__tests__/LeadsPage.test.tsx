@@ -332,6 +332,71 @@ describe('LeadsPage — filter chips in header', () => {
     });
   });
 
+  it('Actionable KPI click adds minScore=60 and surfaces a dismissible pill', async () => {
+    const user = userEvent.setup();
+    mockGet.mockResolvedValue(leadsResponse([leadRow()]));
+
+    renderLeadsPage();
+
+    await screen.findByText('Rahul Kumar');
+    // KPI tiles render as role=button via onClick; the Actionable tile's
+    // accessible name starts with "Actionable".
+    // KPI labels are rendered lowercase in the DOM; CSS uppercase is purely
+    // visual. textContent returns the raw "Actionable" / "Hot (80+)" text.
+    const actionableTile = screen
+      .getAllByRole('button')
+      .find((b) => b.textContent?.startsWith('Actionable'));
+    expect(actionableTile).toBeTruthy();
+    await user.click(actionableTile!);
+
+    await waitFor(() => {
+      const params = (
+        mockGet.mock.calls[mockGet.mock.calls.length - 1]![1] as {
+          params: Record<string, unknown>;
+        }
+      ).params;
+      expect(params['minScore']).toBe(60);
+    });
+
+    // Dismissible pill is visible; × clears the filter.
+    expect(screen.getByLabelText(/Active score filter/i)).toBeInTheDocument();
+    await user.click(screen.getByLabelText(/Clear score filter/i));
+
+    await waitFor(() => {
+      const params = (
+        mockGet.mock.calls[mockGet.mock.calls.length - 1]![1] as {
+          params: Record<string, unknown>;
+        }
+      ).params;
+      expect(params['minScore']).toBeUndefined();
+    });
+  });
+
+  it('Hot KPI click adds minScore=80 and sorts by score desc', async () => {
+    const user = userEvent.setup();
+    mockGet.mockResolvedValue(leadsResponse([leadRow()]));
+
+    renderLeadsPage();
+
+    await screen.findByText('Rahul Kumar');
+    const hotTile = screen
+      .getAllByRole('button')
+      .find((b) => b.textContent?.startsWith('Hot'));
+    expect(hotTile).toBeTruthy();
+    await user.click(hotTile!);
+
+    await waitFor(() => {
+      const params = (
+        mockGet.mock.calls[mockGet.mock.calls.length - 1]![1] as {
+          params: Record<string, unknown>;
+        }
+      ).params;
+      expect(params['minScore']).toBe(80);
+      expect(params['sortBy']).toBe('score');
+      expect(params['sortOrder']).toBe('desc');
+    });
+  });
+
   it('Webhook Dead chip sets webhookStatus=dead', async () => {
     const user = userEvent.setup();
     mockGet.mockResolvedValue(leadsResponse([leadRow()]));

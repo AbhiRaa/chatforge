@@ -182,6 +182,10 @@ export function LeadsPage() {
   // webhook); actionable + unreviewed are independent boolean toggles.
   const [priorityFilter, setPriorityFilter] = useState<PriorityFilter>('any');
   const [webhookFilter, setWebhookFilter] = useState<WebhookFilter>('any');
+  // Hidden score-threshold filter driven by the Actionable / Hot KPI tiles.
+  // No chip in the filter row — surfaced via a small dismissible pill above
+  // the table when active. null = no minScore filter applied.
+  const [minScoreFilter, setMinScoreFilter] = useState<number | null>(null);
   // Sortable columns. Default = most-recent captured first. Clicking a
   // column header flips between desc / asc; no "unset" state — always have
   // a sort active so the list is deterministic.
@@ -219,6 +223,7 @@ export function LeadsPage() {
   if (tab !== 'all') params['type'] = tab;
   if (priorityFilter !== 'any') params['priority'] = priorityFilter;
   if (webhookFilter !== 'any') params['webhookStatus'] = webhookFilter;
+  if (minScoreFilter != null) params['minScore'] = minScoreFilter;
   params['sortBy'] = sortBy;
   params['sortOrder'] = sortOrder;
 
@@ -230,6 +235,7 @@ export function LeadsPage() {
       tab,
       priorityFilter,
       webhookFilter,
+      minScoreFilter,
       sortBy,
       sortOrder,
     ],
@@ -406,6 +412,7 @@ export function LeadsPage() {
               setTab('all');
               setPriorityFilter('any');
               setWebhookFilter('any');
+              setMinScoreFilter(null);
               setSortBy('createdAt');
               setSortOrder('desc');
               setSearch('');
@@ -418,10 +425,10 @@ export function LeadsPage() {
             s="ready to contact"
             accent
             onClick={() => {
-              // Actionable/Unreviewed filters were removed per user — tile now
-              // surfaces the highest-scored leads by sorting score desc.
-              setSortBy('score');
-              setSortOrder('desc');
+              // Filter to score ≥ 60 (the "actionable" threshold the count
+              // shows). Surfaced via a dismissible pill above the table so
+              // operators see the active filter.
+              setMinScoreFilter(60);
               setPage(1);
             }}
           />
@@ -430,6 +437,9 @@ export function LeadsPage() {
             v={formatNumber(hotCount)}
             s="≥ 80 score"
             onClick={() => {
+              // Filter to score ≥ 80 and sort by score desc so the hottest
+              // leads surface first.
+              setMinScoreFilter(80);
               setSortBy('score');
               setSortOrder('desc');
               setPage(1);
@@ -489,26 +499,26 @@ export function LeadsPage() {
             ))}
           </div>
 
-          {/* Webhook chips + search both pushed to the right edge of the row
-              via an ml-auto wrapper. Actionable + Unreviewed toggles were
-              removed (TODO-249 follow-up) — users can reach the same leads
-              via the Actionable KPI tile and priority chips. */}
-          <div className="ml-auto flex items-center gap-2 flex-wrap justify-end">
-            <div className="seg flex h-8 p-0.5 text-[12px]">
-              {WEBHOOK_CHIPS.map((c) => (
-                <button
-                  key={c.id}
-                  type="button"
-                  onClick={() => toggleWebhook(c.id)}
-                  className={`${webhookFilter === c.id ? 'is-active' : ''} px-3 rounded-[5px]`.trim()}
-                  aria-pressed={webhookFilter === c.id}
-                >
-                  {c.label}
-                </button>
-              ))}
-            </div>
+          {/* Webhook chips sit flush against Priority on the left; only the
+              search input is pushed to the right edge via `ml-auto`.
+              Actionable + Unreviewed toggles removed per user — the same
+              leads are reachable via the Actionable/Hot KPI tiles which
+              set a minScore filter. */}
+          <div className="seg flex h-8 p-0.5 text-[12px]">
+            {WEBHOOK_CHIPS.map((c) => (
+              <button
+                key={c.id}
+                type="button"
+                onClick={() => toggleWebhook(c.id)}
+                className={`${webhookFilter === c.id ? 'is-active' : ''} px-3 rounded-[5px]`.trim()}
+                aria-pressed={webhookFilter === c.id}
+              >
+                {c.label}
+              </button>
+            ))}
+          </div>
 
-            <div className="flex items-center gap-2 h-9 px-3 rounded-md border border-line bg-bg-elev w-[300px] max-w-full">
+          <div className="ml-auto flex items-center gap-2 h-9 px-3 rounded-md border border-line bg-bg-elev w-[300px] max-w-full">
             <Search size={14} className="text-fg-subtle" />
             <input
               ref={searchRef}
@@ -521,13 +531,34 @@ export function LeadsPage() {
               className="flex-1 bg-transparent text-[13px] outline-none placeholder:text-fg-subtle text-fg"
             />
             <span className="kbd">/</span>
-            </div>
           </div>
         </div>
 
         {isError && (
           <div>
             <ErrorBanner message={(error as Error)?.message} onRetry={() => refetch()} />
+          </div>
+        )}
+
+        {minScoreFilter != null && (
+          <div className="flex items-center gap-2">
+            <span
+              className="inline-flex items-center gap-1.5 text-[12px] text-accent-ink bg-accent-weak border border-transparent rounded-full px-2.5 py-1"
+              aria-label="Active score filter"
+            >
+              {minScoreFilter >= 80 ? 'Hot' : 'Actionable'} · ≥{minScoreFilter}
+              <button
+                type="button"
+                onClick={() => {
+                  setMinScoreFilter(null);
+                  setPage(1);
+                }}
+                className="text-accent-ink hover:text-fg"
+                aria-label="Clear score filter"
+              >
+                ×
+              </button>
+            </span>
           </div>
         )}
 
