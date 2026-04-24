@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import { LeadsPage } from '../pages/LeadsPage.js';
@@ -216,5 +217,259 @@ describe('LeadsPage — Interests column', () => {
     // against regressions from the Interests-column rewrite.
     expect(screen.getByText('contact')).toBeInTheDocument();
     expect(screen.getByText('normal')).toBeInTheDocument();
+  });
+});
+
+describe('LeadsPage — selection + export', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('toggling row checkbox flips Export button label', async () => {
+    const user = userEvent.setup();
+    mockGet.mockResolvedValue(
+      leadsResponse([leadRow({ id: 'l1', name: 'Rahul' }), leadRow({ id: 'l2', name: 'Anurag' })]),
+    );
+
+    renderLeadsPage();
+
+    // Wait for data to render (row checkboxes don't exist until then).
+    await screen.findByText('Rahul');
+    expect(screen.getByRole('button', { name: /Export CSV/i })).toBeInTheDocument();
+
+    const rowCheckboxes = screen.getAllByLabelText(/Select lead/i);
+    await user.click(rowCheckboxes[0]!);
+
+    expect(
+      await screen.findByRole('button', { name: /Export selected/i }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Export CSV/i })).not.toBeInTheDocument();
+  });
+
+  it('Clear resets selection and hides the toolbar', async () => {
+    const user = userEvent.setup();
+    mockGet.mockResolvedValue(leadsResponse([leadRow(), leadRow({ id: 'l2' })]));
+
+    renderLeadsPage();
+
+    const rowCheckboxes = await screen.findAllByLabelText(/Select lead/i);
+    await user.click(rowCheckboxes[0]!);
+
+    await user.click(await screen.findByRole('button', { name: /Clear/ }));
+
+    await waitFor(() => {
+      expect(screen.queryByRole('button', { name: /Clear/ })).not.toBeInTheDocument();
+    });
+  });
+
+  it('Export submit posts to /admin/leads/export with filter payload', async () => {
+    const user = userEvent.setup();
+    mockGet.mockResolvedValue(leadsResponse([leadRow()]));
+    mockPost.mockResolvedValue({
+      data: new Blob(['id\n'], { type: 'text/csv' }),
+      headers: {
+        'content-disposition': 'attachment; filename="leads-2026-04-24.csv"',
+        'x-row-count': '1',
+      },
+    });
+
+    const createObjectURL = vi.fn(() => 'blob:mock');
+    const revokeObjectURL = vi.fn();
+    Object.defineProperty(globalThis.URL, 'createObjectURL', { value: createObjectURL });
+    Object.defineProperty(globalThis.URL, 'revokeObjectURL', { value: revokeObjectURL });
+
+    renderLeadsPage();
+
+    await screen.findByText('Rahul Kumar');
+    await user.click(screen.getByRole('button', { name: /Export CSV/i }));
+    await user.click(await screen.findByRole('button', { name: /Start export/i }));
+
+    await waitFor(() => {
+      expect(mockPost).toHaveBeenCalledWith(
+        '/admin/leads/export',
+        expect.objectContaining({
+          format: 'csv',
+          include: expect.objectContaining({ contact: true, interests: true }),
+        }),
+        expect.objectContaining({ responseType: 'blob' }),
+      );
+    });
+    expect(createObjectURL).toHaveBeenCalled();
+  });
+});
+
+describe('LeadsPage — filter chips in header', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('Priority chip sets priority query param; clicking again clears it', async () => {
+    const user = userEvent.setup();
+    mockGet.mockResolvedValue(leadsResponse([leadRow()]));
+
+    renderLeadsPage();
+
+    await screen.findByText('Rahul Kumar');
+    await user.click(screen.getByRole('button', { name: 'Urgent' }));
+
+    await waitFor(() => {
+      const params = (
+        mockGet.mock.calls[mockGet.mock.calls.length - 1]![1] as {
+          params: Record<string, unknown>;
+        }
+      ).params;
+      expect(params['priority']).toBe('urgent');
+    });
+
+    await user.click(screen.getByRole('button', { name: 'Urgent' }));
+    await waitFor(() => {
+      const params = (
+        mockGet.mock.calls[mockGet.mock.calls.length - 1]![1] as {
+          params: Record<string, unknown>;
+        }
+      ).params;
+      expect(params['priority']).toBeUndefined();
+    });
+  });
+
+  it('Actionable toggle adds minScore=60', async () => {
+    const user = userEvent.setup();
+    mockGet.mockResolvedValue(leadsResponse([leadRow()]));
+
+    renderLeadsPage();
+
+    await screen.findByText('Rahul Kumar');
+    await user.click(screen.getByRole('button', { name: 'Actionable' }));
+
+    await waitFor(() => {
+      const params = (
+        mockGet.mock.calls[mockGet.mock.calls.length - 1]![1] as {
+          params: Record<string, unknown>;
+        }
+      ).params;
+      expect(params['minScore']).toBe(60);
+    });
+  });
+
+  it('Unreviewed toggle adds reviewed=false', async () => {
+    const user = userEvent.setup();
+    mockGet.mockResolvedValue(leadsResponse([leadRow()]));
+
+    renderLeadsPage();
+
+    await screen.findByText('Rahul Kumar');
+    await user.click(screen.getByRole('button', { name: 'Unreviewed' }));
+
+    await waitFor(() => {
+      const params = (
+        mockGet.mock.calls[mockGet.mock.calls.length - 1]![1] as {
+          params: Record<string, unknown>;
+        }
+      ).params;
+      expect(params['reviewed']).toBe(false);
+    });
+  });
+
+  it('Webhook Dead chip sets webhookStatus=dead', async () => {
+    const user = userEvent.setup();
+    mockGet.mockResolvedValue(leadsResponse([leadRow()]));
+
+    renderLeadsPage();
+
+    await screen.findByText('Rahul Kumar');
+    await user.click(screen.getByRole('button', { name: 'Dead' }));
+
+    await waitFor(() => {
+      const params = (
+        mockGet.mock.calls[mockGet.mock.calls.length - 1]![1] as {
+          params: Record<string, unknown>;
+        }
+      ).params;
+      expect(params['webhookStatus']).toBe('dead');
+    });
+  });
+});
+
+describe('LeadsPage — sortable columns', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('clicking Score header adds sortBy=score sortOrder=desc; again asc; again clears', async () => {
+    const user = userEvent.setup();
+    mockGet.mockResolvedValue(leadsResponse([leadRow()]));
+
+    renderLeadsPage();
+
+    await screen.findByText('Rahul Kumar');
+
+    // SortHeader's accessible name is the exact uppercased column label
+    // ("SCORE"). Use ^…$ anchors to avoid matching the KPI tile's subtitle
+    // "≥ 80 score" or any other text containing "score".
+    const scoreHeader = screen.getByRole('button', { name: /^score$/i });
+
+    await user.click(scoreHeader);
+    await waitFor(() => {
+      const params = (
+        mockGet.mock.calls[mockGet.mock.calls.length - 1]![1] as {
+          params: Record<string, unknown>;
+        }
+      ).params;
+      expect(params['sortBy']).toBe('score');
+      expect(params['sortOrder']).toBe('desc');
+    });
+
+    await user.click(scoreHeader);
+    await waitFor(() => {
+      const params = (
+        mockGet.mock.calls[mockGet.mock.calls.length - 1]![1] as {
+          params: Record<string, unknown>;
+        }
+      ).params;
+      expect(params['sortOrder']).toBe('asc');
+    });
+
+    await user.click(scoreHeader);
+    await waitFor(() => {
+      const params = (
+        mockGet.mock.calls[mockGet.mock.calls.length - 1]![1] as {
+          params: Record<string, unknown>;
+        }
+      ).params;
+      expect(params['sortBy']).toBeUndefined();
+      expect(params['sortOrder']).toBeUndefined();
+    });
+  });
+});
+
+describe('LeadsPage — URL search seed', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('pre-fills the search input from ?search=', async () => {
+    mockGet.mockResolvedValue(leadsResponse([]));
+
+    const queryClient = createQueryClient();
+    render(
+      <QueryClientProvider client={queryClient}>
+        <ToastProvider>
+          <MemoryRouter initialEntries={['/leads?search=wheelchair']}>
+            <LeadsPage />
+          </MemoryRouter>
+        </ToastProvider>
+      </QueryClientProvider>,
+    );
+
+    const searchInput = (await screen.findByPlaceholderText(/Search leads/i)) as HTMLInputElement;
+    expect(searchInput.value).toBe('wheelchair');
+    await waitFor(() => {
+      const params = (
+        mockGet.mock.calls[mockGet.mock.calls.length - 1]![1] as {
+          params: Record<string, unknown>;
+        }
+      ).params;
+      expect(params['search']).toBe('wheelchair');
+    });
   });
 });
