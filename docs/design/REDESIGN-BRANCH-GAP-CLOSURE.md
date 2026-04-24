@@ -2218,6 +2218,35 @@ Export CSV on this page duplicates the conversations export shipped in TODO-246;
 
 ---
 
+## TODO-259 — Knowledge Gaps card: Preview badge + disable Create doc
+
+**Status:** `[x]` Shipped 2026-04-24 on `dashboard-redesign-handoff`
+**Effort:** ~5 minutes
+**Type:** Honest-preview labeling
+**Priority:** Low — Knowledge page cleanup
+**Discovered:** 2026-04-24 user ask
+**Shipped:** 2026-04-24
+
+### Fix
+
+`KnowledgePage.tsx` — Knowledge Gaps card renders from `PLACEHOLDER_GAPS` (hardcoded sample data), so the Create doc button just prefills an AddDocument modal from fake input.
+
+- Added `<PreviewBadge title="Sample gaps — live coverage tracking ships in v1.1" />` next to the "Gaps · knowledge not covered" kicker.
+- Create doc button is `disabled` with a `title` that explains the preview status.
+- Dropped the now-unused `prefillFromGap` helper.
+
+### Commits
+
+| # | Commit | Hash |
+|---|---|---|
+| 0 | `fix(dashboard): mark Knowledge Gaps card as Preview, disable Create doc` | [`9d925fa`](../../commit/9d925fa) |
+
+### Verification
+
+- `pnpm --filter @chatforge/dashboard typecheck && pnpm --filter @chatforge/dashboard test && pnpm --filter @chatforge/dashboard build` green. 74/74 dashboard tests pass.
+
+---
+
 ## TODO-258 — ChatForge flame on preview caption and Powered by footer (dashboard + widget)
 
 **Status:** `[x]` Shipped 2026-04-24 on `dashboard-redesign-handoff`
