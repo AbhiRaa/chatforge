@@ -182,12 +182,10 @@ export function LeadsPage() {
   // webhook); actionable + unreviewed are independent boolean toggles.
   const [priorityFilter, setPriorityFilter] = useState<PriorityFilter>('any');
   const [webhookFilter, setWebhookFilter] = useState<WebhookFilter>('any');
-  const [actionableOnly, setActionableOnly] = useState(false);
-  const [unreviewedOnly, setUnreviewedOnly] = useState(false);
-  // Sortable columns. Default unset → server falls back to `sort=score`
-  // (score desc, createdAt desc). Click a column header to cycle
-  // unset → desc → asc → unset.
-  const [sortBy, setSortBy] = useState<'name' | 'score' | 'createdAt' | null>(null);
+  // Sortable columns. Default = most-recent captured first. Clicking a
+  // column header flips between desc / asc; no "unset" state — always have
+  // a sort active so the list is deterministic.
+  const [sortBy, setSortBy] = useState<'name' | 'score' | 'createdAt'>('createdAt');
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('desc');
   const [retryingId, setRetryingId] = useState<string | null>(null);
   // Bulk-selection state. Persists across pages by id; select-all toggles only
@@ -221,12 +219,8 @@ export function LeadsPage() {
   if (tab !== 'all') params['type'] = tab;
   if (priorityFilter !== 'any') params['priority'] = priorityFilter;
   if (webhookFilter !== 'any') params['webhookStatus'] = webhookFilter;
-  if (actionableOnly) params['minScore'] = 60;
-  if (unreviewedOnly) params['reviewed'] = false;
-  if (sortBy) {
-    params['sortBy'] = sortBy;
-    params['sortOrder'] = sortOrder;
-  }
+  params['sortBy'] = sortBy;
+  params['sortOrder'] = sortOrder;
 
   const { data, isLoading, isError, error, refetch } = useQuery<LeadsResponse>({
     queryKey: [
@@ -236,30 +230,21 @@ export function LeadsPage() {
       tab,
       priorityFilter,
       webhookFilter,
-      actionableOnly,
-      unreviewedOnly,
       sortBy,
       sortOrder,
     ],
     queryFn: () => api.get('/admin/leads', { params }).then((r) => r.data),
   });
 
-  // Cycle: unset → desc → asc → unset on repeated header clicks for the
-  // same column. New column: start at desc.
+  // Column header click: if same column, flip asc/desc; if different column,
+  // set it to desc. No "unset" state — list is always deterministically sorted.
   const toggleSort = (col: 'name' | 'score' | 'createdAt') => {
-    if (sortBy !== col) {
+    if (sortBy === col) {
+      setSortOrder((prev) => (prev === 'desc' ? 'asc' : 'desc'));
+    } else {
       setSortBy(col);
       setSortOrder('desc');
-      setPage(1);
-      return;
     }
-    if (sortOrder === 'desc') {
-      setSortOrder('asc');
-      setPage(1);
-      return;
-    }
-    setSortBy(null);
-    setSortOrder('desc');
     setPage(1);
   };
 
@@ -270,14 +255,6 @@ export function LeadsPage() {
   };
   const toggleWebhook = (next: Exclude<WebhookFilter, 'any'>) => {
     setWebhookFilter((prev) => (prev === next ? 'any' : next));
-    setPage(1);
-  };
-  const toggleActionable = () => {
-    setActionableOnly((v) => !v);
-    setPage(1);
-  };
-  const toggleUnreviewed = () => {
-    setUnreviewedOnly((v) => !v);
     setPage(1);
   };
 
@@ -425,12 +402,12 @@ export function LeadsPage() {
             v={formatNumber(counts.total)}
             s="captured"
             onClick={() => {
+              // Reset everything back to defaults: no filters, newest-first sort.
               setTab('all');
               setPriorityFilter('any');
               setWebhookFilter('any');
-              setActionableOnly(false);
-              setUnreviewedOnly(false);
-              setSortBy(null);
+              setSortBy('createdAt');
+              setSortOrder('desc');
               setSearch('');
               setPage(1);
             }}
@@ -441,7 +418,10 @@ export function LeadsPage() {
             s="ready to contact"
             accent
             onClick={() => {
-              setActionableOnly(true);
+              // Actionable/Unreviewed filters were removed per user — tile now
+              // surfaces the highest-scored leads by sorting score desc.
+              setSortBy('score');
+              setSortOrder('desc');
               setPage(1);
             }}
           />
@@ -450,7 +430,6 @@ export function LeadsPage() {
             v={formatNumber(hotCount)}
             s="≥ 80 score"
             onClick={() => {
-              setActionableOnly(true);
               setSortBy('score');
               setSortOrder('desc');
               setPage(1);
@@ -510,38 +489,26 @@ export function LeadsPage() {
             ))}
           </div>
 
-          <button
-            type="button"
-            onClick={toggleActionable}
-            className={`btn btn-ghost h-8 text-[12px]${actionableOnly ? ' is-active' : ''}`}
-            aria-pressed={actionableOnly}
-          >
-            Actionable
-          </button>
-          <button
-            type="button"
-            onClick={toggleUnreviewed}
-            className={`btn btn-ghost h-8 text-[12px]${unreviewedOnly ? ' is-active' : ''}`}
-            aria-pressed={unreviewedOnly}
-          >
-            Unreviewed
-          </button>
+          {/* Webhook chips + search both pushed to the right edge of the row
+              via an ml-auto wrapper. Actionable + Unreviewed toggles were
+              removed (TODO-249 follow-up) — users can reach the same leads
+              via the Actionable KPI tile and priority chips. */}
+          <div className="ml-auto flex items-center gap-2 flex-wrap justify-end">
+            <div className="seg flex h-8 p-0.5 text-[12px]">
+              {WEBHOOK_CHIPS.map((c) => (
+                <button
+                  key={c.id}
+                  type="button"
+                  onClick={() => toggleWebhook(c.id)}
+                  className={`${webhookFilter === c.id ? 'is-active' : ''} px-3 rounded-[5px]`.trim()}
+                  aria-pressed={webhookFilter === c.id}
+                >
+                  {c.label}
+                </button>
+              ))}
+            </div>
 
-          <div className="seg flex h-8 p-0.5 text-[12px]">
-            {WEBHOOK_CHIPS.map((c) => (
-              <button
-                key={c.id}
-                type="button"
-                onClick={() => toggleWebhook(c.id)}
-                className={`${webhookFilter === c.id ? 'is-active' : ''} px-3 rounded-[5px]`.trim()}
-                aria-pressed={webhookFilter === c.id}
-              >
-                {c.label}
-              </button>
-            ))}
-          </div>
-
-          <div className="ml-auto flex items-center gap-2 h-9 px-3 rounded-md border border-line bg-bg-elev w-[300px] max-w-full">
+            <div className="flex items-center gap-2 h-9 px-3 rounded-md border border-line bg-bg-elev w-[300px] max-w-full">
             <Search size={14} className="text-fg-subtle" />
             <input
               ref={searchRef}
@@ -554,6 +521,7 @@ export function LeadsPage() {
               className="flex-1 bg-transparent text-[13px] outline-none placeholder:text-fg-subtle text-fg"
             />
             <span className="kbd">/</span>
+            </div>
           </div>
         </div>
 

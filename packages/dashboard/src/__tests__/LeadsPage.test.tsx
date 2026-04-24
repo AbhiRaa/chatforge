@@ -332,44 +332,6 @@ describe('LeadsPage — filter chips in header', () => {
     });
   });
 
-  it('Actionable toggle adds minScore=60', async () => {
-    const user = userEvent.setup();
-    mockGet.mockResolvedValue(leadsResponse([leadRow()]));
-
-    renderLeadsPage();
-
-    await screen.findByText('Rahul Kumar');
-    await user.click(screen.getByRole('button', { name: 'Actionable' }));
-
-    await waitFor(() => {
-      const params = (
-        mockGet.mock.calls[mockGet.mock.calls.length - 1]![1] as {
-          params: Record<string, unknown>;
-        }
-      ).params;
-      expect(params['minScore']).toBe(60);
-    });
-  });
-
-  it('Unreviewed toggle adds reviewed=false', async () => {
-    const user = userEvent.setup();
-    mockGet.mockResolvedValue(leadsResponse([leadRow()]));
-
-    renderLeadsPage();
-
-    await screen.findByText('Rahul Kumar');
-    await user.click(screen.getByRole('button', { name: 'Unreviewed' }));
-
-    await waitFor(() => {
-      const params = (
-        mockGet.mock.calls[mockGet.mock.calls.length - 1]![1] as {
-          params: Record<string, unknown>;
-        }
-      ).params;
-      expect(params['reviewed']).toBe(false);
-    });
-  });
-
   it('Webhook Dead chip sets webhookStatus=dead', async () => {
     const user = userEvent.setup();
     mockGet.mockResolvedValue(leadsResponse([leadRow()]));
@@ -395,7 +357,7 @@ describe('LeadsPage — sortable columns', () => {
     vi.clearAllMocks();
   });
 
-  it('clicking Score header adds sortBy=score sortOrder=desc; again asc; again clears', async () => {
+  it('default sort is createdAt desc; clicking Score switches to score desc; clicking again flips asc', async () => {
     const user = userEvent.setup();
     mockGet.mockResolvedValue(leadsResponse([leadRow()]));
 
@@ -403,9 +365,18 @@ describe('LeadsPage — sortable columns', () => {
 
     await screen.findByText('Rahul Kumar');
 
+    // Initial render: default sort is most-recent-first.
+    const initialParams = (
+      mockGet.mock.calls[mockGet.mock.calls.length - 1]![1] as {
+        params: Record<string, unknown>;
+      }
+    ).params;
+    expect(initialParams['sortBy']).toBe('createdAt');
+    expect(initialParams['sortOrder']).toBe('desc');
+
     // SortHeader's accessible name is the exact uppercased column label
     // ("SCORE"). Use ^…$ anchors to avoid matching the KPI tile's subtitle
-    // "≥ 80 score" or any other text containing "score".
+    // "≥ 80 score".
     const scoreHeader = screen.getByRole('button', { name: /^score$/i });
 
     await user.click(scoreHeader);
@@ -427,17 +398,6 @@ describe('LeadsPage — sortable columns', () => {
         }
       ).params;
       expect(params['sortOrder']).toBe('asc');
-    });
-
-    await user.click(scoreHeader);
-    await waitFor(() => {
-      const params = (
-        mockGet.mock.calls[mockGet.mock.calls.length - 1]![1] as {
-          params: Record<string, unknown>;
-        }
-      ).params;
-      expect(params['sortBy']).toBeUndefined();
-      expect(params['sortOrder']).toBeUndefined();
     });
   });
 });
