@@ -2157,6 +2157,65 @@ None expected. If H3's schema change triggers an unrelated data-migration issue 
 
 ---
 
+## TODO-247 — Conversations: remove Filter popover + multi-select tabs + unified Export button
+
+**Status:** `[x]` Shipped 2026-04-24 on `dashboard-redesign-handoff`
+**Effort:** ~20 minutes — three related UX simplifications in one commit
+**Type:** UX rescope (TODO-246 follow-up)
+**Priority:** Medium — removes duplicate UI surface and a non-themed button
+**Discovered:** 2026-04-24 user review of `/conversations` after TODO-246
+**Shipped:** 2026-04-24
+
+### Context
+
+After TODO-246, the Conversations header had **three** overlapping control surfaces:
+
+1. Tab row (single-select: All / Active / Handoff / With lead / Ended)
+2. Filter popover (dropdowns for status + flag, multi-dimension)
+3. Two Export buttons — `Export CSV` in the header AND `Export selected` (solid black `btn-primary`) in the selection toolbar when rows are checked
+
+User flagged:
+
+- Filter popover's dropdowns duplicate what the tabs already express — one-of-each dimension.
+- User wants multi-select tabs instead (e.g. "Active" AND "Handoff" simultaneously), making the popover obsolete.
+- The two Export buttons are redundant; should be one button that relabels dynamically.
+- `btn-primary`'s `var(--fg)` fill renders as solid black and doesn't match the rest of the chip-outlined header. Move to `btn-ghost` for consistency.
+
+### Fix
+
+1. **Drop the Filter popover + button entirely.** `Popover` import removed from ConversationsPage (component stays in `components/ui/` for future use). `filterOpen`/`filterBtnRef` state removed.
+2. **Multi-select tab chips.** `statusFilter: 'all' | 'active' | 'ended'` (mutex), `flagFilters: { handoff: boolean; hasLead: boolean }` (independent). Chip click handlers:
+   - `All` → `resetAll()` sets status='all' + both flags=false
+   - `Active` / `Ended` → `toggleStatus(next)` flips between `next` and `'all'`; clicking one clears the other
+   - `Handoff` / `With lead` → `toggleFlag(key)` flips the boolean independently
+   Each chip has `aria-pressed` reflecting state. `is-active` styling applies per-chip so multiple can be highlighted simultaneously.
+3. **Unified Export button.** Single `btn-ghost` in the header; label flips `Export CSV` ↔ `Export selected` based on `selectedIds.size`. `handleExport` already sends `ids: [...]` when a selection is active, so behavior is identical. Duplicate toolbar button removed; toolbar now shows only "N selected" + Clear.
+4. **Query params derivation** simplified: `statusFilter`, `flagFilters.handoff`, `flagFilters.hasLead` map 1:1 to `status` / `handoff` / `hasLead` params. useQuery key depends on all three atomic values (cache splits correctly).
+5. Removed dead code: `TabId`, `TABS`, `TAB_TO_STATUS`, `TAB_TO_FLAG`, `FlagFilter` (string enum), `selectTab`, `clearFilters`, `activeFilterCount`.
+
+### Commits
+
+| # | Commit | Hash |
+|---|---|---|
+| 1 | `refactor(dashboard): remove Filter popover, multi-select tabs, unify Export button` | [`f67f2e4`](../../commit/f67f2e4) |
+| 2 | `docs(tracker): stamp TODO-247 complete with hash` | _this commit_ |
+
+### Verification
+
+- `pnpm typecheck && pnpm test && pnpm build` green
+- 65/65 dashboard tests pass (was 62 + 4 new: Active/Ended mutex, All reset, multi-chip AND combine, Export label flip)
+- Visual smoke pending: tabs are toggleable independently; "Export CSV" changes to "Export selected" when a row is checked; selection toolbar shows only Clear.
+
+### Surprises
+
+- One test ran before the data loaded (loading skeleton was up, so no row checkboxes existed). Fix: `await findByText` for a row field before looking for checkboxes. Same pattern as TODO-241's test timing fix.
+
+### Follow-ups logged
+
+None.
+
+---
+
 ## TODO-246 — Conversations page audit: email passthrough + Filter popover + checkbox selection + real Export
 
 **Status:** `[x]` Shipped 2026-04-24 on `dashboard-redesign-handoff`
