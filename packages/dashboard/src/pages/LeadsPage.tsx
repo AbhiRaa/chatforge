@@ -65,6 +65,8 @@ interface LeadsResponse {
 }
 
 type TabId = 'all' | 'warm' | 'contact' | 'customer' | 'b2b' | 'rejected';
+type PriorityFilter = 'any' | 'low' | 'normal' | 'high' | 'urgent';
+type WebhookFilter = 'any' | 'none' | 'queued' | 'delivered' | 'failed_retrying' | 'dead';
 
 const TABS: Array<{ id: TabId; label: string }> = [
   { id: 'all', label: 'All' },
@@ -73,6 +75,19 @@ const TABS: Array<{ id: TabId; label: string }> = [
   { id: 'customer', label: 'Customer' },
   { id: 'b2b', label: 'B2B' },
   { id: 'rejected', label: 'Rejected' },
+];
+
+const PRIORITY_CHIPS: Array<{ id: Exclude<PriorityFilter, 'any'>; label: string }> = [
+  { id: 'low', label: 'Low' },
+  { id: 'normal', label: 'Normal' },
+  { id: 'high', label: 'High' },
+  { id: 'urgent', label: 'Urgent' },
+];
+
+const WEBHOOK_CHIPS: Array<{ id: Exclude<WebhookFilter, 'any'>; label: string }> = [
+  { id: 'delivered', label: 'Delivered' },
+  { id: 'failed_retrying', label: 'Retrying' },
+  { id: 'dead', label: 'Dead' },
 ];
 
 const PAGE_SIZE = 20;
@@ -155,6 +170,12 @@ export function LeadsPage() {
   // other pages pre-fill the filter.
   const [search, setSearch] = useState(() => searchParams.get('search') ?? '');
   const [page, setPage] = useState(1);
+  // In-header filter chips. Each dimension is mutex per group (priority,
+  // webhook); actionable + unreviewed are independent boolean toggles.
+  const [priorityFilter, setPriorityFilter] = useState<PriorityFilter>('any');
+  const [webhookFilter, setWebhookFilter] = useState<WebhookFilter>('any');
+  const [actionableOnly, setActionableOnly] = useState(false);
+  const [unreviewedOnly, setUnreviewedOnly] = useState(false);
   const [retryingId, setRetryingId] = useState<string | null>(null);
   // Bulk-selection state. Persists across pages by id; select-all toggles only
   // the current page's rows — same pattern as ConversationsPage (TODO-246).
@@ -182,14 +203,45 @@ export function LeadsPage() {
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
-  const params: Record<string, string | number> = { page, limit: PAGE_SIZE };
+  const params: Record<string, string | number | boolean> = { page, limit: PAGE_SIZE };
   if (search.trim()) params['search'] = search.trim();
   if (tab !== 'all') params['type'] = tab;
+  if (priorityFilter !== 'any') params['priority'] = priorityFilter;
+  if (webhookFilter !== 'any') params['webhookStatus'] = webhookFilter;
+  if (actionableOnly) params['minScore'] = 60;
+  if (unreviewedOnly) params['reviewed'] = false;
 
   const { data, isLoading, isError, error, refetch } = useQuery<LeadsResponse>({
-    queryKey: ['leads', page, search, tab],
+    queryKey: [
+      'leads',
+      page,
+      search,
+      tab,
+      priorityFilter,
+      webhookFilter,
+      actionableOnly,
+      unreviewedOnly,
+    ],
     queryFn: () => api.get('/admin/leads', { params }).then((r) => r.data),
   });
+
+  // Click-to-toggle — clicking the current selection deselects it.
+  const togglePriority = (next: Exclude<PriorityFilter, 'any'>) => {
+    setPriorityFilter((prev) => (prev === next ? 'any' : next));
+    setPage(1);
+  };
+  const toggleWebhook = (next: Exclude<WebhookFilter, 'any'>) => {
+    setWebhookFilter((prev) => (prev === next ? 'any' : next));
+    setPage(1);
+  };
+  const toggleActionable = () => {
+    setActionableOnly((v) => !v);
+    setPage(1);
+  };
+  const toggleUnreviewed = () => {
+    setUnreviewedOnly((v) => !v);
+    setPage(1);
+  };
 
   const retryMutation = useMutation({
     mutationFn: async (leadId: string) =>
@@ -350,7 +402,11 @@ export function LeadsPage() {
           />
         </section>
 
-        {/* Filter row */}
+        {/* Filter row. Type tabs (mutex), then in-header chip groups for the
+            common triage dimensions: Priority (mutex), single toggles for
+            Actionable (score ≥60) and Unreviewed (reviewed=false), and the
+            Webhook-status chips. Popover was dropped in favor of flat chips
+            per TODO-247's discipline. */}
         <div className="flex items-center gap-2 flex-wrap">
           <div className="seg flex h-8 p-0.5 text-[12px]">
             {TABS.map((t) => (
@@ -367,6 +423,52 @@ export function LeadsPage() {
               </button>
             ))}
           </div>
+
+          <div className="seg flex h-8 p-0.5 text-[12px]">
+            {PRIORITY_CHIPS.map((c) => (
+              <button
+                key={c.id}
+                type="button"
+                onClick={() => togglePriority(c.id)}
+                className={`${priorityFilter === c.id ? 'is-active' : ''} px-3 rounded-[5px]`.trim()}
+                aria-pressed={priorityFilter === c.id}
+              >
+                {c.label}
+              </button>
+            ))}
+          </div>
+
+          <button
+            type="button"
+            onClick={toggleActionable}
+            className={`btn btn-ghost h-8 text-[12px]${actionableOnly ? ' is-active' : ''}`}
+            aria-pressed={actionableOnly}
+          >
+            Actionable
+          </button>
+          <button
+            type="button"
+            onClick={toggleUnreviewed}
+            className={`btn btn-ghost h-8 text-[12px]${unreviewedOnly ? ' is-active' : ''}`}
+            aria-pressed={unreviewedOnly}
+          >
+            Unreviewed
+          </button>
+
+          <div className="seg flex h-8 p-0.5 text-[12px]">
+            {WEBHOOK_CHIPS.map((c) => (
+              <button
+                key={c.id}
+                type="button"
+                onClick={() => toggleWebhook(c.id)}
+                className={`${webhookFilter === c.id ? 'is-active' : ''} px-3 rounded-[5px]`.trim()}
+                aria-pressed={webhookFilter === c.id}
+              >
+                {c.label}
+              </button>
+            ))}
+          </div>
+
           <div className="ml-auto flex items-center gap-2 h-9 px-3 rounded-md border border-line bg-bg-elev w-[300px] max-w-full">
             <Search size={14} className="text-fg-subtle" />
             <input
