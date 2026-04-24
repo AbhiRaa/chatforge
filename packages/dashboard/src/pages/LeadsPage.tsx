@@ -416,16 +416,46 @@ export function LeadsPage() {
       />
 
       <div className="px-8 py-6 space-y-6">
-        {/* KPI strip */}
+        {/* KPI strip — each tile clickable to jump to the matching filter
+            preset. "Review pending" stays a page navigation (/leads/review
+            is a dedicated workflow). Others set the in-page filter state. */}
         <section className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3">
-          <Kpi k="Total" v={formatNumber(counts.total)} s="captured" />
+          <Kpi
+            k="Total"
+            v={formatNumber(counts.total)}
+            s="captured"
+            onClick={() => {
+              setTab('all');
+              setPriorityFilter('any');
+              setWebhookFilter('any');
+              setActionableOnly(false);
+              setUnreviewedOnly(false);
+              setSortBy(null);
+              setSearch('');
+              setPage(1);
+            }}
+          />
           <Kpi
             k="Actionable"
             v={formatNumber(counts.actionable)}
             s="ready to contact"
             accent
+            onClick={() => {
+              setActionableOnly(true);
+              setPage(1);
+            }}
           />
-          <Kpi k="Hot (80+)" v={formatNumber(hotCount)} s="≥ 80 score" />
+          <Kpi
+            k="Hot (80+)"
+            v={formatNumber(hotCount)}
+            s="≥ 80 score"
+            onClick={() => {
+              setActionableOnly(true);
+              setSortBy('score');
+              setSortOrder('desc');
+              setPage(1);
+            }}
+          />
           <Kpi
             k="Review pending"
             v={formatNumber(counts.reviewPending)}
@@ -437,6 +467,10 @@ export function LeadsPage() {
             v={formatNumber(counts.deadWebhooks)}
             s="retry exhausted"
             danger
+            onClick={() => {
+              setWebhookFilter('dead');
+              setPage(1);
+            }}
           />
         </section>
 
