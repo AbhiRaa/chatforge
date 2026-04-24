@@ -293,24 +293,15 @@ export function SchedulersPage() {
               Every scheduled queue and its current state
             </div>
           </div>
-          <table className="w-full text-[13px] table-fixed">
-            <colgroup>
-              <col style={{ width: '28%' }} />
-              <col style={{ width: '18%' }} />
-              <col style={{ width: '12%' }} />
-              <col style={{ width: '14%' }} />
-              <col style={{ width: '12%' }} />
-              <col style={{ width: '12%' }} />
-              <col style={{ width: '4%' }} />
-            </colgroup>
+          <table className="w-full text-[13px]">
             <thead className="bg-bg-sunken">
               <tr className="text-[10.5px] mono uppercase tracking-wider text-fg-subtle">
                 <th className="text-left font-normal px-5 py-2.5">Name</th>
-                <th className="text-left font-normal py-2.5">Cadence</th>
-                <th className="text-left font-normal py-2.5">Status</th>
-                <th className="text-left font-normal py-2.5">Queue</th>
-                <th className="text-right font-normal py-2.5">Last run</th>
-                <th className="text-right font-normal py-2.5">Next run</th>
+                <th className="text-left font-normal py-2.5 pr-6">Cadence</th>
+                <th className="text-left font-normal py-2.5 pr-6">Status</th>
+                <th className="text-left font-normal py-2.5 pr-6">Queue</th>
+                <th className="text-right font-normal py-2.5 pr-6">Last run</th>
+                <th className="text-right font-normal py-2.5 pr-6">Next run</th>
                 <th className="text-right font-normal px-5 py-2.5">Actions</th>
               </tr>
             </thead>
@@ -345,23 +336,23 @@ export function SchedulersPage() {
                           />
                         </div>
                       </td>
-                      <td className="py-3 text-fg-muted">{s.cadence}</td>
-                      <td className="py-3">
+                      <td className="py-3 pr-6 text-fg-muted">{s.cadence}</td>
+                      <td className="py-3 pr-6">
                         <span className={chip.cls} title={chip.title}>
                           {chip.label}
                         </span>
                       </td>
-                      <td className="py-3 mono text-[11.5px] text-fg-subtle truncate">
+                      <td className="py-3 pr-6 mono text-[11.5px] text-fg-subtle">
                         {s.queue}
                       </td>
-                      <td className="py-3 text-right mono tnum text-[11.5px] text-fg-subtle whitespace-nowrap">
+                      <td className="py-3 pr-6 text-right mono tnum text-[11.5px] text-fg-subtle whitespace-nowrap">
                         {formatRelative(s.lastRunAt)}
                       </td>
-                      <td className="py-3 text-right mono tnum text-[11.5px] text-fg-subtle whitespace-nowrap">
+                      <td className="py-3 pr-6 text-right mono tnum text-[11.5px] text-fg-subtle whitespace-nowrap">
                         {s.nextRunAt ? formatUntil(s.nextRunAt) : '—'}
                       </td>
                       <td className="px-5 py-3 text-right">
-                        <div className="flex items-center justify-end gap-1.5">
+                        <div className="flex items-center justify-end gap-0.5">
                           <ActionButtons
                             scheduler={s}
                             running={
@@ -419,15 +410,12 @@ export function SchedulersPage() {
                   <span className="text-[11.5px] mono text-fg-subtle whitespace-nowrap">
                     {formatRelative(lead.lastAttemptAt)} · {lead.retryCount} retries
                   </span>
-                  <button
-                    type="button"
-                    className="btn btn-ghost h-8 w-8 p-0"
+                  <IconButton
                     onClick={() => setPending({ kind: 'replay', lead })}
-                    title="Retry webhook"
-                    aria-label="Retry webhook"
+                    label="Retry webhook"
                   >
                     <RotateCw size={14} />
-                  </button>
+                  </IconButton>
                 </li>
               ))}
             </ul>
@@ -554,15 +542,12 @@ function ActionButtons({
     !scheduler.integrationConnected
   ) {
     return (
-      <button
-        type="button"
-        className="btn btn-ghost h-8 w-8 p-0"
+      <IconButton
         onClick={onConnect}
-        title="Integration not connected — connect"
-        aria-label="Connect integration"
+        label="Integration not connected — connect"
       >
         <Plug size={14} />
-      </button>
+      </IconButton>
     );
   }
 
@@ -593,28 +578,39 @@ function ActionButtons({
 
   return (
     <>
-      <button
-        type="button"
-        className="btn btn-ghost h-8 w-8 p-0"
-        onClick={onRun}
-        disabled={runDisabled}
-        title={runLabel}
-        aria-label={runLabel}
-      >
+      <IconButton onClick={onRun} label={runLabel} disabled={runDisabled}>
         {runIcon}
-      </button>
+      </IconButton>
       {scheduler.counts.failed > 0 && (
-        <button
-          type="button"
-          className="btn btn-ghost h-8 w-8 p-0"
-          onClick={onRetry}
-          disabled={retrying}
-          title="Retry failed jobs"
-          aria-label="Retry failed jobs"
-        >
+        <IconButton onClick={onRetry} label="Retry failed jobs" disabled={retrying}>
           <RotateCw size={14} className={retrying ? 'animate-spin' : ''} />
-        </button>
+        </IconButton>
       )}
     </>
+  );
+}
+
+function IconButton({
+  onClick,
+  label,
+  children,
+  disabled,
+}: {
+  onClick: () => void;
+  label: string;
+  children: React.ReactNode;
+  disabled?: boolean;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled}
+      className="p-1.5 text-fg-subtle hover:text-fg hover:bg-bg-sunken rounded disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-transparent disabled:hover:text-fg-subtle transition-colors"
+      title={label}
+      aria-label={label}
+    >
+      {children}
+    </button>
   );
 }
