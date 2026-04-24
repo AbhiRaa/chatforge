@@ -12,7 +12,6 @@ import {
   Timer,
   Settings as SettingsIcon,
   Key,
-  LayoutGrid,
 } from 'lucide-react';
 
 type IconComponent = ComponentType<{ size?: number; className?: string }>;
@@ -98,16 +97,8 @@ export const NAV_SECTIONS: NavSection[] = [
     items: [
       { id: 'settings', label: 'Settings', to: '/settings', icon: SettingsIcon },
       { id: 'apiKeys', label: 'API Keys', to: '/api-keys', icon: Key },
-      ...(import.meta.env.DEV
-        ? [
-            {
-              id: 'dialogs',
-              label: 'Dialogs',
-              to: '/dev/dialogs',
-              icon: LayoutGrid,
-            },
-          ]
-        : []),
+      // Dev-only Dialogs showcase is hidden from the sidebar; route still
+      // mounted at /dev/dialogs for direct access when debugging primitives.
     ],
   },
 ];
