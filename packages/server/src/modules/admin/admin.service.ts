@@ -92,12 +92,15 @@ export interface ListLeadsOptions {
   webhookStatus?: 'none' | 'queued' | 'delivered' | 'failed_retrying' | 'dead';
   search?: string;
   /**
-   * 'score' (default) — rank by score desc, then createdAt desc. Used by the
-   * /leads triage page where operators want the highest-scored leads first.
-   * 'recent' — pure createdAt desc. Used by the dashboard "Recent leads" card
-   * which shows the 5 most-recently-captured leads regardless of score.
+   * Legacy shortcut. 'score' (default) maps to sortBy=score, sortOrder=desc;
+   * 'recent' maps to sortBy=createdAt, sortOrder=desc. New callers should use
+   * `sortBy` + `sortOrder` directly; this param stays backward-compat for
+   * the Overview Recent Leads card which ships `sort=recent`.
    */
   sort?: 'score' | 'recent';
+  /** Column to sort by. Precedence over `sort` when both present. */
+  sortBy?: 'score' | 'createdAt' | 'name';
+  sortOrder?: 'asc' | 'desc';
 }
 
 export interface ConversationDetail {
@@ -154,6 +157,25 @@ export interface ExportConversationsResult {
 /** Safety cap on export size. Sync path only — larger tenants get an async
  *  follow-up (TODO-246 scope doc). */
 export const EXPORT_MAX_ROWS = 10_000;
+
+/**
+ * Build Prisma `orderBy` for /admin/leads. New callers pass `sortBy` +
+ * `sortOrder` directly; the legacy `sort` param (Overview's "Recent leads"
+ * card) is still honored when sortBy is absent. Default is score desc then
+ * createdAt desc — score-ranked triage.
+ */
+function buildLeadsOrderBy(
+  options: ListLeadsOptions,
+): Array<Record<string, 'asc' | 'desc'>> {
+  if (options.sortBy) {
+    const order = options.sortOrder ?? 'desc';
+    return [{ [options.sortBy]: order }];
+  }
+  if (options.sort === 'recent') {
+    return [{ createdAt: 'desc' }];
+  }
+  return [{ score: 'desc' }, { createdAt: 'desc' }];
+}
 
 function csvEscape(v: unknown): string {
   if (v === null || v === undefined) return '';
@@ -719,10 +741,7 @@ export class AdminService {
     ] = await Promise.all([
       db.lead.findMany({
         where,
-        orderBy:
-          options.sort === 'recent'
-            ? [{ createdAt: 'desc' as const }]
-            : [{ score: 'desc' as const }, { createdAt: 'desc' as const }],
+        orderBy: buildLeadsOrderBy(options),
         skip,
         take: limit,
       }),

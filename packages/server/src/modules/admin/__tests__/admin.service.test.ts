@@ -1195,6 +1195,34 @@ describe('AdminService', () => {
       };
       expect(call.orderBy).toEqual([{ createdAt: 'desc' }]);
     });
+
+    it('sortBy + sortOrder win over legacy sort when both present', async () => {
+      mockDb.lead.findMany.mockResolvedValue([]);
+      mockDb.lead.count.mockResolvedValue(0);
+
+      await service.getLeads('tenant-1', {
+        sort: 'recent',
+        sortBy: 'name',
+        sortOrder: 'asc',
+      });
+
+      const call = mockDb.lead.findMany.mock.calls[0]![0] as {
+        orderBy: Array<Record<string, string>>;
+      };
+      expect(call.orderBy).toEqual([{ name: 'asc' }]);
+    });
+
+    it('sortBy without sortOrder defaults to desc', async () => {
+      mockDb.lead.findMany.mockResolvedValue([]);
+      mockDb.lead.count.mockResolvedValue(0);
+
+      await service.getLeads('tenant-1', { sortBy: 'createdAt' });
+
+      const call = mockDb.lead.findMany.mock.calls[0]![0] as {
+        orderBy: Array<Record<string, string>>;
+      };
+      expect(call.orderBy).toEqual([{ createdAt: 'desc' }]);
+    });
   });
 
   describe('retryLeadWebhook', () => {

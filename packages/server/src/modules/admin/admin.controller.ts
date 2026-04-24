@@ -56,6 +56,8 @@ const ListLeadsQuerySchema = z.object({
     .optional(),
   search: z.string().trim().min(1).optional(),
   sort: z.enum(['score', 'recent']).optional(),
+  sortBy: z.enum(['score', 'createdAt', 'name']).optional(),
+  sortOrder: z.enum(['asc', 'desc']).optional(),
 });
 
 const LeadReviewQuerySchema = z.object({
@@ -281,6 +283,8 @@ export class AdminController {
       ...(parsed.webhookStatus ? { webhookStatus: parsed.webhookStatus } : {}),
       ...(parsed.search ? { search: parsed.search } : {}),
       ...(parsed.sort ? { sort: parsed.sort } : {}),
+      ...(parsed.sortBy ? { sortBy: parsed.sortBy } : {}),
+      ...(parsed.sortOrder ? { sortOrder: parsed.sortOrder } : {}),
     });
     res.status(HTTP_STATUS.OK).json(result);
   }
