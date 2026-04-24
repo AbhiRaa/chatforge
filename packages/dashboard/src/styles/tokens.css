@@ -250,6 +250,11 @@ select.input { appearance: none; background-image: linear-gradient(45deg, transp
 .btn-accent { background: var(--accent); color: #fff; }
 html.dark .btn-accent { color: #0b0b0a; }
 .btn-danger { background: var(--danger); color: #fff; }
+/* Dark-mode override: `--danger` in dark mode is `#e78686`, intentionally
+   light so it reads as TEXT on dark-weak-red callouts/chips. As a button
+   BACKGROUND it looked faded. Keep a saturated red here so destructive
+   buttons stay visually strong across themes. */
+html.dark .btn-danger { background: #c92a2a; color: #fff; }
 
 /* --- Labels + chips ----------------------------------------- */
 .lbl {
