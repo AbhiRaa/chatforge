@@ -14,6 +14,10 @@ import { formatDuration } from '../lib/format.js';
 import { useAuth } from '../hooks/use-auth.js';
 import { canWrite } from '../lib/role-helpers.js';
 import { TagPill } from '../lib/lead-tags.js';
+import {
+  getVisibleScoreSignals,
+  prettifyBreakdownKey,
+} from '../lib/lead-score-breakdown.js';
 
 export type ContactFormField = 'firstName' | 'lastName' | 'email' | 'phone';
 
@@ -601,34 +605,11 @@ export function ContactFormReceiptBubble({
   );
 }
 
-// ScoreBreakdown stores both per-signal weights (name +5, email +15, …)
-// and required bookkeeping fields (subtotal, final, *Multiplier) that must
-// not render as if they were signals. See lead-scorer.ts:50-53.
-const SCORE_METADATA_KEYS = new Set([
-  'subtotal',
-  'final',
-  'lowConfidenceMultiplier',
-  'staleAgeMultiplier',
-]);
-
-function prettifyBreakdownKey(raw: string): string {
-  return raw
-    .replace(/_/g, ' ')
-    .replace(/([a-z])([A-Z])/g, '$1 $2')
-    .toLowerCase();
-}
-
 function LeadScoreCard({ lead }: { lead: LeadSummary }) {
   const breakdown = (lead.scoreBreakdown ?? {}) as Record<string, number | undefined>;
-  // Show every contributing signal — max is 11 (lead-scorer.ts WEIGHTS),
-  // the aside is viewport-bounded (TODO-236) so tall cards scroll
-  // internally. Slicing would hide real contributions and break
-  // reconciliation between the visible bars and the Total score.
-  const entries = (
-    Object.entries(breakdown).filter(
-      ([k, v]) => typeof v === 'number' && !SCORE_METADATA_KEYS.has(k),
-    ) as Array<[string, number]>
-  ).sort(([, a], [, b]) => Math.abs(b) - Math.abs(a));
+  // Shared helper — same filter + sort logic as LeadReviewPage so the two
+  // breakdowns always stay in sync. See lib/lead-score-breakdown.ts.
+  const entries = getVisibleScoreSignals(breakdown);
 
   return (
     <div className="cf-card p-5">

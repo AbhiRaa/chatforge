@@ -12,6 +12,10 @@ import {
 import { RejectLeadModal } from '../components/modals/RejectLeadModal.js';
 import { useAuth } from '../hooks/use-auth.js';
 import { canWrite } from '../lib/role-helpers.js';
+import {
+  getVisibleScoreSignals,
+  prettifyBreakdownKey,
+} from '../lib/lead-score-breakdown.js';
 
 interface ReviewLead {
   id: string;
@@ -261,10 +265,12 @@ function ReviewMain({
   const org = lead.organization ?? null;
   const score = lead.score ?? 0;
   const category = inferCategory(lead);
-  const signals = Object.entries(lead.scoreBreakdown ?? {}).filter(
-    ([, v]) => typeof v === 'number',
-  ) as Array<[string, number]>;
-  const topSignals = signals.slice(0, 5);
+  // Shared helper — filters out scorer bookkeeping keys (subtotal / final /
+  // multipliers), sorts by |value| desc. Matches ConversationDetailPage's
+  // LeadScoreCard exactly. TODO-250.
+  const signals = getVisibleScoreSignals(
+    (lead.scoreBreakdown ?? {}) as Record<string, number | undefined>,
+  );
   const signalCount = signals.length;
 
   const contextParts: string[] = [];
@@ -349,25 +355,27 @@ function ReviewMain({
               {signalCount} captured
             </div>
             <div className="text-[11.5px] text-fg-subtle truncate">
-              {topSignals.map(([k]) => k.replace(/_/g, ' ')).slice(0, 3).join(', ') || '—'}
+              {signals.slice(0, 3).map(([k]) => prettifyBreakdownKey(k)).join(', ') || '—'}
             </div>
           </div>
         </div>
       </div>
 
-      {/* Score breakdown */}
+      {/* Score breakdown — same filter + sort + prettify as ConversationDetail's
+          LeadScoreCard. Renders every contributing signal (no slice cap), so the
+          visible bars sum to the Total score when no multipliers are active. */}
       <div className="cf-card p-6">
         <div className="lbl mb-3">Score breakdown</div>
-        {topSignals.length === 0 ? (
-          <div className="text-[13px] text-fg-subtle">No breakdown available.</div>
+        {signals.length === 0 ? (
+          <div className="text-[13px] text-fg-subtle">No signals captured.</div>
         ) : (
-          topSignals.map(([label, value]) => {
+          signals.map(([label, value]) => {
             const pct = Math.min(100, Math.abs(value) * 3);
             const display = value >= 0 ? `+${value}` : `${value}`;
             return (
               <div key={label} className="mb-3">
                 <div className="flex justify-between text-[12.5px] text-fg">
-                  <span>{label.replace(/_/g, ' ')}</span>
+                  <span>{prettifyBreakdownKey(label)}</span>
                   <span className="mono">{display}</span>
                 </div>
                 <ProgressBar value={pct} height={6} className="mt-1" />
