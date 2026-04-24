@@ -2157,6 +2157,49 @@ None expected. If H3's schema change triggers an unrelated data-migration issue 
 
 ---
 
+## TODO-254 — AnalyticsPage: respect 7d/30d/90d toggle everywhere, drop Export
+
+**Status:** `[ ]` (in progress)
+**Effort:** ~30 minutes — server param thread + dashboard wiring + export removal
+**Type:** Data-wiring bug + feature removal
+**Priority:** Medium — KPI tiles on /analytics don't reflect the range toggle
+**Discovered:** 2026-04-24 user review of /analytics
+
+### Context
+
+The range toggle (7d/30d/90d) only rewires `/admin/analytics` (chats-over-time, popular questions, busiest hours, total chats). The Leads / Avg session / Deflection tiles read from `/admin/analytics/deltas` which:
+
+- Server (`analytics.service.ts:455`): hardcodes `windowStart = now − 7 days` regardless of caller.
+- Dashboard (`AnalyticsPage.tsx:103`): useQuery key `['analytics-deltas']` has no `days` arg so it never refetches.
+
+Plus the Leads KPI shows `leadsDelta.today` — stays 0 on any range when today is empty.
+
+Export CSV on this page duplicates the conversations export shipped in TODO-246; user wants it gone.
+
+### Fix
+
+1. **Server**: `getDeltas(tenantId, now, windowDays=7)` gains third param; `admin.service.getAnalyticsDeltas(tenantId, days?)` threads it; controller parses `?days=` via Zod. Default 7 preserved.
+2. **Dashboard**: `AnalyticsData` gains `leadsOverTime: Array<{date, count}>` (server already emits this post-TODO-241). Deltas query becomes `['analytics-deltas', days]` with params `{days}`. Leads KPI value = `leadsOverTime.reduce(sum)` instead of `leadsDelta.today`. Empty-state copy "in 7d" → `in ${days}d`.
+3. **Remove Export**: drop `exportOpen` state, `exportCsv` function, `<ExportConversationsModal>` render, Export CSV button, related imports.
+
+### Commits
+
+| # | Commit |
+|---|---|
+| 0 | `docs(tracker): log TODO-254 before fix` |
+| 1 | `feat(server): accept days on /admin/analytics/deltas` |
+| 2 | `fix(dashboard): wire Analytics deltas to range toggle, drop export` |
+| 3 | `docs(tracker): stamp TODO-254 complete with hashes` |
+
+### Hard constraints
+
+- `pnpm typecheck && pnpm test && pnpm build` green.
+- `buildDeltaWindow` semantics unchanged (today/yesterday bucketing stays calendar-day in tenant tz).
+- Chats-over-time regression guard.
+- No schema change.
+
+---
+
 ## TODO-253 — Integrations WooCommerce card: redesign button styling + legacy Input/Button swap
 
 **Status:** `[x]` Shipped 2026-04-24 on `dashboard-redesign-handoff`
