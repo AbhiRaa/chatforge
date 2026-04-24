@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -8,18 +8,18 @@ import {
   Clock,
   Loader2,
   Plug,
-  Settings2,
+  Info,
 } from 'lucide-react';
 import { api } from '../api/client.js';
 import { ErrorBanner } from '../components/ErrorBanner.js';
 import {
   ConfirmModal,
   LoadingSkeleton,
+  Popover,
   SectionHeader,
   KpiCell,
   useToast,
 } from '../components/ui/index.js';
-import { EditSchedulerModal } from '../components/modals/EditSchedulerModal.js';
 import { formatNumber, formatRelative } from '../lib/format.js';
 
 type Scope = 'tenant' | 'global' | 'none';
@@ -134,7 +134,7 @@ export function SchedulersPage() {
   const qc = useQueryClient();
   const navigate = useNavigate();
   const [pending, setPending] = useState<ConfirmAction | null>(null);
-  const [configureTarget, setConfigureTarget] = useState<Scheduler | null>(null);
+  const [openDescFor, setOpenDescFor] = useState<string | null>(null);
 
   const schedulersQuery = useQuery<SchedulersResponse>({
     queryKey: ['schedulers'],
@@ -293,7 +293,16 @@ export function SchedulersPage() {
               Every scheduled queue and its current state
             </div>
           </div>
-          <table className="w-full text-[13px]">
+          <table className="w-full text-[13px] table-fixed">
+            <colgroup>
+              <col style={{ width: '28%' }} />
+              <col style={{ width: '18%' }} />
+              <col style={{ width: '12%' }} />
+              <col style={{ width: '14%' }} />
+              <col style={{ width: '12%' }} />
+              <col style={{ width: '12%' }} />
+              <col style={{ width: '4%' }} />
+            </colgroup>
             <thead className="bg-bg-sunken">
               <tr className="text-[10.5px] mono uppercase tracking-wider text-fg-subtle">
                 <th className="text-left font-normal px-5 py-2.5">Name</th>
@@ -321,9 +330,19 @@ export function SchedulersPage() {
                   return (
                     <tr key={s.id} className="hover:bg-bg-sunken">
                       <td className="px-5 py-3">
-                        <div className="mono text-[12.5px] text-fg">{s.label}</div>
-                        <div className="text-[11.5px] text-fg-subtle truncate max-w-[320px]">
-                          {s.description}
+                        <div className="flex items-center gap-2 min-w-0">
+                          <div className="mono text-[12.5px] text-fg truncate">
+                            {s.label}
+                          </div>
+                          <DescriptionTooltip
+                            schedulerId={s.id}
+                            description={s.description}
+                            open={openDescFor === s.id}
+                            onToggle={() =>
+                              setOpenDescFor((prev) => (prev === s.id ? null : s.id))
+                            }
+                            onClose={() => setOpenDescFor(null)}
+                          />
                         </div>
                       </td>
                       <td className="py-3 text-fg-muted">{s.cadence}</td>
@@ -332,7 +351,7 @@ export function SchedulersPage() {
                           {chip.label}
                         </span>
                       </td>
-                      <td className="py-3 mono text-[11.5px] text-fg-subtle">
+                      <td className="py-3 mono text-[11.5px] text-fg-subtle truncate">
                         {s.queue}
                       </td>
                       <td className="py-3 text-right mono tnum text-[11.5px] text-fg-subtle whitespace-nowrap">
@@ -342,7 +361,7 @@ export function SchedulersPage() {
                         {s.nextRunAt ? formatUntil(s.nextRunAt) : '—'}
                       </td>
                       <td className="px-5 py-3 text-right">
-                        <div className="flex items-center justify-end gap-2">
+                        <div className="flex items-center justify-end gap-1.5">
                           <ActionButtons
                             scheduler={s}
                             running={
@@ -354,7 +373,6 @@ export function SchedulersPage() {
                             onRun={() => setPending({ kind: 'run', scheduler: s })}
                             onRetry={() => setPending({ kind: 'retry', scheduler: s })}
                             onConnect={() => navigate('/integrations')}
-                            onConfigure={() => setConfigureTarget(s)}
                           />
                         </div>
                       </td>
@@ -403,10 +421,12 @@ export function SchedulersPage() {
                   </span>
                   <button
                     type="button"
-                    className="btn btn-ghost"
+                    className="btn btn-ghost h-8 w-8 p-0"
                     onClick={() => setPending({ kind: 'replay', lead })}
+                    title="Retry webhook"
+                    aria-label="Retry webhook"
                   >
-                    <RotateCw size={12} /> Retry
+                    <RotateCw size={14} />
                   </button>
                 </li>
               ))}
@@ -467,36 +487,47 @@ export function SchedulersPage() {
         loading={replayMutation.isPending}
       />
 
-      <EditSchedulerModal
-        open={!!configureTarget}
-        onClose={() => setConfigureTarget(null)}
-        jobName={configureTarget?.label ?? ''}
-        initial={
-          configureTarget
-            ? {
-                queue: configureTarget.queue,
-                cadence:
-                  configureTarget.cadence.toLowerCase().includes('5m')
-                    ? 'every_5m'
-                    : configureTarget.cadence.toLowerCase().includes('hour')
-                      ? 'every_hour'
-                      : configureTarget.cadence.toLowerCase().includes('6h')
-                        ? 'every_6h'
-                        : configureTarget.cadence.toLowerCase().includes('daily')
-                          ? 'daily'
-                          : configureTarget.cadence.toLowerCase().includes('week')
-                            ? 'weekly'
-                            : 'custom',
-                customCron: configureTarget.cadence,
-                paused: configureTarget.paused,
-              }
-            : undefined
-        }
-        onSubmit={() => {
-          toast.info('Scheduler configuration is read-only until the admin endpoint ships.');
-          setConfigureTarget(null);
-        }}
-      />
+    </div>
+  );
+}
+
+interface DescriptionTooltipProps {
+  schedulerId: string;
+  description: string;
+  open: boolean;
+  onToggle: () => void;
+  onClose: () => void;
+}
+
+function DescriptionTooltip({
+  schedulerId,
+  description,
+  open,
+  onToggle,
+  onClose,
+}: DescriptionTooltipProps) {
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  return (
+    <div className="relative shrink-0">
+      <button
+        ref={triggerRef}
+        type="button"
+        className="text-fg-subtle hover:text-fg transition-colors"
+        onClick={onToggle}
+        aria-label={`About ${schedulerId}`}
+        aria-expanded={open}
+      >
+        <Info size={13} />
+      </button>
+      <Popover
+        open={open}
+        onClose={onClose}
+        triggerRef={triggerRef}
+        align="start"
+        width={280}
+      >
+        <p className="text-[12px] leading-snug text-fg-muted">{description}</p>
+      </Popover>
     </div>
   );
 }
@@ -508,7 +539,6 @@ interface ActionProps {
   onRun: () => void;
   onRetry: () => void;
   onConnect: () => void;
-  onConfigure: () => void;
 }
 
 function ActionButtons({
@@ -518,7 +548,6 @@ function ActionButtons({
   onRun,
   onRetry,
   onConnect,
-  onConfigure,
 }: ActionProps) {
   if (
     scheduler.requiresIntegration &&
@@ -527,11 +556,12 @@ function ActionButtons({
     return (
       <button
         type="button"
-        className="btn btn-ghost"
+        className="btn btn-ghost h-8 w-8 p-0"
         onClick={onConnect}
-        title="Integration not connected"
+        title="Integration not connected — connect"
+        aria-label="Connect integration"
       >
-        <Plug size={12} /> Connect
+        <Plug size={14} />
       </button>
     );
   }
@@ -539,72 +569,52 @@ function ActionButtons({
   const isActive = scheduler.counts.active > 0;
   const isQueued = !isActive && scheduler.counts.waiting > 0;
 
-  let runContent = (
-    <>
-      <Play size={12} /> Run now
-    </>
-  );
+  let runIcon = <Play size={14} />;
+  let runLabel = 'Run now';
   let runDisabled = !scheduler.canRunNow || running;
-  let runTitle: string | undefined;
 
   if (running) {
-    runContent = (
-      <>
-        <Loader2 size={12} className="animate-spin" /> Starting…
-      </>
-    );
+    runIcon = <Loader2 size={14} className="animate-spin" />;
+    runLabel = 'Starting…';
     runDisabled = true;
   } else if (isActive) {
-    runContent = (
-      <>
-        <Loader2 size={12} className="animate-spin" /> Running…
-      </>
-    );
-    runDisabled = true;
-    runTitle = `${scheduler.counts.active} job${
+    runIcon = <Loader2 size={14} className="animate-spin" />;
+    runLabel = `${scheduler.counts.active} job${
       scheduler.counts.active === 1 ? '' : 's'
     } currently processing`;
+    runDisabled = true;
   } else if (isQueued) {
-    runContent = (
-      <>
-        <Clock size={12} /> Queued
-      </>
-    );
+    runIcon = <Clock size={14} />;
+    runLabel = 'Queued';
     runDisabled = true;
   } else if (!scheduler.canRunNow) {
-    runTitle = 'Event-driven — cannot be run manually';
+    runLabel = 'Event-driven — cannot be run manually';
   }
 
   return (
     <>
       <button
         type="button"
-        className="btn btn-ghost"
+        className="btn btn-ghost h-8 w-8 p-0"
         onClick={onRun}
         disabled={runDisabled}
-        title={runTitle}
+        title={runLabel}
+        aria-label={runLabel}
       >
-        {runContent}
+        {runIcon}
       </button>
       {scheduler.counts.failed > 0 && (
         <button
           type="button"
-          className="btn btn-ghost"
+          className="btn btn-ghost h-8 w-8 p-0"
           onClick={onRetry}
           disabled={retrying}
+          title="Retry failed jobs"
+          aria-label="Retry failed jobs"
         >
-          <RotateCw size={12} className={retrying ? 'animate-spin' : ''} /> Retry
+          <RotateCw size={14} className={retrying ? 'animate-spin' : ''} />
         </button>
       )}
-      <button
-        type="button"
-        className="btn btn-ghost"
-        onClick={onConfigure}
-        title="Configure"
-        aria-label="Configure"
-      >
-        <Settings2 size={12} />
-      </button>
     </>
   );
 }
