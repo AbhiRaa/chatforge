@@ -13,6 +13,7 @@ import { api } from '../api/client.js';
 import { ErrorBanner } from '../components/ErrorBanner.js';
 import {
   ConfirmModal,
+  FlameMark,
   useToast,
   SectionHeader,
   SegmentedControl,
@@ -888,7 +889,8 @@ export function WidgetConfigPage() {
             proactiveEnabled={proactiveEnabled}
             isDark={isDark}
           />
-          <p className="text-[11.5px] text-fg-subtle mt-3 text-center">
+          <p className="text-[11.5px] text-fg-subtle mt-3 text-center flex items-center justify-center gap-1.5">
+            <FlameMark size={12} />
             Preview is approximate. Test on a real page for final fidelity.
           </p>
         </div>
@@ -1237,19 +1239,22 @@ function WidgetPreview({
           </div>
           {showPoweredBy && (
             <div
-              className={`px-3 py-1.5 border-t text-center text-[10.5px] ${
+              className={`px-3 py-1.5 border-t text-center text-[10.5px] flex items-center justify-center gap-1 ${
                 isDark
                   ? 'border-gray-700 bg-gray-900 text-gray-500'
                   : 'border-gray-200 bg-white text-gray-500'
               }`}
             >
-              Powered by{' '}
-              <span
-                className={`font-medium ${
-                  isDark ? 'text-gray-300' : 'text-gray-700'
-                }`}
-              >
-                ChatForge
+              <FlameMark size={11} />
+              <span>
+                Powered by{' '}
+                <span
+                  className={`font-medium ${
+                    isDark ? 'text-gray-300' : 'text-gray-700'
+                  }`}
+                >
+                  ChatForge
+                </span>
               </span>
             </div>
           )}

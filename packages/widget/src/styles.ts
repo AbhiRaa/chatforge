@@ -988,6 +988,33 @@ export function getStyles(): string {
   text-decoration: underline;
 }
 
+/* Flame glyph — mirrors the dashboard's FlameMark. em-scaled so it
+   tracks the surrounding font size exactly (same visual weight as the
+   text). */
+.cf-flame {
+  display: inline-block;
+  width: 1em;
+  height: 1em;
+  border-radius: 0.2em;
+  background: linear-gradient(180deg, #2f2d29, #121210);
+  position: relative;
+  vertical-align: -0.15em;
+  margin-right: 0.4em;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.05);
+}
+.cf-flame::before {
+  content: "";
+  position: absolute;
+  width: 0.36em;
+  height: 0.36em;
+  border-radius: 0.08em;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%) rotate(45deg);
+  background: linear-gradient(135deg, #ffb066, #e56a1a 55%, #973d0f);
+  box-shadow: 0 0 0.6em rgba(229, 106, 26, 0.7);
+}
+
 /* ===== Error Banner ===== */
 .cf-error {
   padding: 8px 16px;

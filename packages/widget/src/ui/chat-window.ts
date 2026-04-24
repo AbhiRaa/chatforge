@@ -159,8 +159,9 @@ function createPoweredByFooter(): HTMLElement {
   const el = document.createElement('div');
   el.className = 'cf-powered-by';
   // Small unobtrusive attribution. Only rendered when the tenant has
-  // explicitly opted in via `showPoweredBy: true`.
+  // explicitly opted in via `showPoweredBy: true`. The flame glyph is
+  // sized in em so it tracks the footer text exactly.
   el.innerHTML =
-    'Powered by <a href="https://chatforge.io" target="_blank" rel="noopener noreferrer">ChatForge</a>';
+    '<span class="cf-flame" aria-hidden></span>Powered by <a href="https://chatforge.io" target="_blank" rel="noopener noreferrer">ChatForge</a>';
   return el;
 }
