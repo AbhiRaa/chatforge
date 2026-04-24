@@ -2157,6 +2157,45 @@ None expected. If H3's schema change triggers an unrelated data-migration issue 
 
 ---
 
+## TODO-251 — AddDocumentModal: disable Upload + URL tabs until backend ships
+
+**Status:** `[ ]` (in progress)
+**Effort:** ~15 minutes — inline the tab row, disable two tabs with Preview badges
+**Type:** Honesty pass (feature-preview)
+**Priority:** Low
+**Discovered:** 2026-04-24 during Knowledge page wiring check
+
+### Context
+
+Traced the full wiring of `/knowledge` → Add document modal → server.
+
+- **Paste**: fully wired. Modal posts `{ title, content, type }` to `POST /admin/knowledge`. Server `addKnowledgeDocument` chunks + embeds. Works end-to-end.
+- **Upload**: `AddDocumentModal.tsx:107` hardcodes `return false` in `canSubmit` on this tab → the primary button is permanently disabled. File is read client-side via `file.text()` which silently drops PDF bytes. Zero-value tab today.
+- **URL**: modal's `handleFetchUrl` is a fake optimistic preview (line 86-96) that sets `fetchedPreview` to the literal string "Content will be fetched and chunked server-side from <url> when you submit." On submit, that placeholder string is sent as `content`. Server has no URL-fetch logic — it just persists the garbage string. Actively broken.
+
+User: "add a preview orange tag for upload and url — make disable on these toggle, just paste for now."
+
+### Fix
+
+`SegmentedControl` has no per-item disabled state or badge slot, so inline the tab row in `AddDocumentModal.tsx` using the `.seg` CSS directly. Render `PreviewBadge` next to Upload + URL labels. Disabled state via `<button disabled>`.
+
+### Commits
+
+| # | Commit |
+|---|---|
+| 0 | `docs(tracker): log TODO-251 before fix` |
+| 1 | `fix(dashboard): disable AddDocumentModal Upload + URL tabs with Preview badge` |
+| 2 | `docs(tracker): stamp TODO-251 complete with hashes` |
+
+### Hard constraints
+
+- `pnpm typecheck && pnpm test && pnpm build` green.
+- Paste tab unchanged — user verified this flow works.
+- Upload and URL tab bodies stay in the file (commented out or simply unreachable) so re-enabling them later is a one-line change.
+- Don't touch the Paste-mode wiring to `POST /admin/knowledge`.
+
+---
+
 ## TODO-250 — LeadReviewPage score breakdown: align with ConversationDetailPage
 
 **Status:** `[x]` Shipped 2026-04-24 on `dashboard-redesign-handoff`
