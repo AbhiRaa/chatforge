@@ -2159,11 +2159,12 @@ None expected. If H3's schema change triggers an unrelated data-migration issue 
 
 ## TODO-250 — LeadReviewPage score breakdown: align with ConversationDetailPage
 
-**Status:** `[ ]` (in progress)
+**Status:** `[x]` Shipped 2026-04-24 on `dashboard-redesign-handoff`
 **Effort:** ~15 minutes — extract shared helper + rewire two call sites
 **Type:** Consistency (display polish)
 **Priority:** Low
 **Discovered:** 2026-04-24 post-TODO-249 review
+**Shipped:** 2026-04-24
 
 ### Context
 
@@ -2189,17 +2190,30 @@ Rewire both pages to import from there. Delete the inline copies on Conversation
 
 ### Commits
 
-| # | Commit |
-|---|---|
-| 0 | `docs(tracker): log TODO-250 before fix` |
-| 1 | `refactor(dashboard): extract lead score breakdown helper; sync LeadReviewPage` |
-| 2 | `docs(tracker): stamp TODO-250 complete with hashes` |
+| # | Commit | Hash |
+|---|---|---|
+| 0 | `docs(tracker): log TODO-250 before fix` | [`af5865c`](../../commit/af5865c) |
+| 1 | `refactor(dashboard): extract lead score breakdown helper; sync LeadReviewPage` | [`371ff14`](../../commit/371ff14) |
+| 2 | `docs(tracker): stamp TODO-250 complete with hashes` | _this commit_ |
 
-### Hard constraints
+### What shipped
 
-- `pnpm typecheck && pnpm test && pnpm build` green.
-- No server change.
-- Don't alter ConversationDetailPage's visual output — just move code.
+- New shared helper at `packages/dashboard/src/lib/lead-score-breakdown.ts` exposing `SCORE_METADATA_KEYS`, `prettifyBreakdownKey`, `getVisibleScoreSignals`. Comment documents the scorer-output shape and the three prior TODOs (237/238/239/250) that shaped the contract.
+- ConversationDetailPage's `LeadScoreCard` now imports from the helper instead of declaring the set + function inline. Visual output identical (same filter, same sort, same labels).
+- LeadReviewPage's `signals` / `topSignals` derivation, the "Signals" stat-tile subtitle (line 358), and the "Score breakdown" card (lines 367-382) all now use the helper. Three previously-broken behaviors fixed on this page:
+  1. `subtotal` / `final` no longer appear as rendered signals
+  2. Magnitude-desc sort surfaces the biggest contributors
+  3. `bulkInquiry` / `wcCustomer` / `handoffRequested` render as human-readable ("bulk inquiry", etc.) instead of raw camelCase
+- `slice(0, 5)` cap removed — renders all contributing signals (matches TODO-239 invariant: visible bars sum to the displayed score when no multipliers fire).
+- Empty-state copy standardized to "No signals captured." (was "No breakdown available.").
+
+### Verification
+
+`pnpm typecheck && pnpm test && pnpm build` green. 74/74 dashboard tests pass (no test changes needed — helper was extracted cleanly, behavior preserved on ConversationDetailPage). Visual smoke test pending on your end; both `/conversations/:id` and `/leads/review?id=…` should now show the same breakdown shape for a given lead.
+
+### Follow-ups logged
+
+None.
 
 ---
 
