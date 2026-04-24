@@ -2157,6 +2157,56 @@ None expected. If H3's schema change triggers an unrelated data-migration issue 
 
 ---
 
+## DEPLOY-001 — Hostinger deployment-readiness audit (Phase 1 only)
+
+**Status:** `[ ]` In progress on `dashboard-redesign-handoff`
+**Effort:** ~2h (investigation + write-up)
+**Type:** Investigation — no code changes, single markdown deliverable
+**Priority:** High — blocks first external tester exposure
+**Discovered:** 2026-04-24 — need to provision Hostinger VPS for real-tester exposure of Surgical Shoppe tenant
+
+### Context (verbatim from prompt)
+
+ChatForge has been developed on `dashboard-redesign-handoff` branch for ~4 weeks. ~80+ commits, 34 shipped TODOs, 1175 server tests, 104 widget tests, 50 dashboard tests. First tenant Surgical Shoppe is in production-use-today configuration on dev environment.
+
+Next step is deploying to a Hostinger VPS for real tester exposure. Before we can deploy, we need to know what the app actually needs to run in production. This audit produces that knowledge.
+
+Current constraints:
+- Hostinger account exists, no VPS purchased yet. Plan selection depends on audit output (§Output §7).
+- `packages/server/prisma/migrations/` is gitignored — the migration strategy decision was deferred multiple times this sprint, with TODO-232's `form_shown` migration currently waiting in dev-only state.
+- One tenant-specific schema change (Conversation.formShown column) exists in dev DB that must exist in production DB on first deploy.
+- Single-region target: India (Surgical Shoppe is based in India, tenant's customers are primarily Indian).
+
+### Output — 8 audit sections in `docs/deployment/READINESS-AUDIT.md`
+
+1. **§1 — Environment variables.** Every `process.env.X` / `import.meta.env` / docker-compose / `.env*` reference, categorized REQUIRED / REQUIRED_FOR_FEATURE / OPTIONAL_DEFAULT / DEV_ONLY with file:line evidence.
+2. **§2 — External service dependencies.** Postgres (version + extensions), Redis, Brevo, Google Cloud Vision, OpenAI/Anthropic, S3 if wired, outbound webhooks — library+version, failure semantics, credentials env var.
+3. **§3 — Database + migration state.** Schema snapshot, model inventory, migrations-gitignored confirmation, local migration files, every `prisma migrate` / `db push` script reference, explicit check for `form_shown` dev-only state, recommend A/B/C migration strategy.
+4. **§4 — Hardcoded values that break on first deploy.** `localhost`, `127.0.0.1`, port literals, domain literals, OS-specific paths, timezone assumptions not honoring `BotSchedule.timezone`.
+5. **§5 — Build + runtime profile.** Per-package build command + output + artifact size, Node version, memory/CPU profile, expected concurrent connections, storage footprint — inputs for Hostinger plan sizing.
+6. **§6 — Operational surfaces.** Logging, health check, graceful shutdown (verify TODO-232 streamBroker.closeAll wiring landed), process manager state, in-process schedulers + cadence, file-system writes that must survive restart.
+7. **§7 — Hostinger plan recommendation.** Based on §5/§6, recommend a specific VPS plan (India region, Docker/Node 20+ support, room for colocated Postgres + Redis). Flag DECISION REQUIRED if no single plan clearly fits.
+8. **§8 — Remaining decisions + next-step TODOs.** Every decision the user must make before deploy can happen, plus DEPLOY-002 through DEPLOY-008 one-line follow-up descriptions, plus Appendix A listing any bugs discovered (logged, not fixed).
+
+### Commits
+
+| # | Commit | Hash |
+|---|---|---|
+| 0 | `docs(tracker): log DEPLOY-001 before investigation` | _this commit_ |
+| 1 | `docs(deployment): Hostinger deployment-readiness audit` | _pending_ |
+| 2 | `docs(tracker): stamp DEPLOY-001 complete with audit doc reference` | _pending_ |
+
+### Ground rules (applied to this session)
+
+- Investigation only — no `packages/*` source file edits, no schema changes, no test additions.
+- Every claim backed by file:line or command output — empirical, not hypothetical.
+- Every finding severity-tagged: BLOCKER / WARN / INFO.
+- Bugs discovered during audit get logged in Appendix A, not fixed.
+- No Phase 2 proposal — follow-up TODOs created separately.
+- Security-critical findings (exposed secrets, injection vectors) escalate to a separate TODO immediately, not folded into §8.
+
+---
+
 ## TODO-254 — AnalyticsPage: respect 7d/30d/90d toggle everywhere, drop Export
 
 **Status:** `[x]` Shipped 2026-04-24 on `dashboard-redesign-handoff`
