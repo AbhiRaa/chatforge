@@ -1,4 +1,5 @@
 import type { Product, Category, Order, PaginatedResult } from '@chatforge/core';
+import { decrypt, isEncrypted } from '../../lib/encryption.js';
 import { validateOutboundUrlSync } from '../../lib/url-guard.js';
 import type { PlatformAdapter } from './platform.adapter.js';
 
@@ -205,9 +206,15 @@ export class WooCommerceAdapter implements PlatformAdapter {
     this.siteBaseUrl = config.url.replace(/\/$/, '');
     this.baseUrl = `${this.siteBaseUrl}/wp-json/wc/v3`;
     this.wpBaseUrl = `${this.siteBaseUrl}/wp-json/wp/v2`;
+    // Decrypt consumerSecret if stored encrypted (tenant.config).
+    // Plaintext is still accepted during the rollout window so tenants whose
+    // credentials have not yet been migrated keep working.
+    const consumerSecret = isEncrypted(config.consumerSecret)
+      ? decrypt(config.consumerSecret)
+      : config.consumerSecret;
     this.authHeader =
       'Basic ' +
-      Buffer.from(`${config.consumerKey}:${config.consumerSecret}`).toString('base64');
+      Buffer.from(`${config.consumerKey}:${consumerSecret}`).toString('base64');
     this.minRequestInterval = 1000 / (config.rateLimit ?? 5);
   }
 

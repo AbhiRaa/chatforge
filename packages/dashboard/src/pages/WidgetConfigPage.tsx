@@ -1,29 +1,32 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useMemo, useState, useEffect } from 'react';
 import {
-  Save,
-  MessageSquare,
-  Tag,
-  Palette,
-  MessageCircle,
-  Zap,
-  Code,
   Copy,
   Check,
-  RotateCcw,
   GripVertical,
   X,
+  MessageSquare,
   ExternalLink,
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { api } from '../api/client.js';
 import { ErrorBanner } from '../components/ErrorBanner.js';
-import { PageHeader, Button, ConfirmModal, useToast } from '../components/ui/index.js';
+import {
+  ConfirmModal,
+  FlameMark,
+  useToast,
+  SectionHeader,
+  SegmentedControl,
+  ToggleSwitch,
+} from '../components/ui/index.js';
+import { useAuth } from '../hooks/use-auth.js';
+import { canWrite } from '../lib/role-helpers.js';
 
 type DarkMode = 'auto' | 'light' | 'dark';
 
 interface WidgetConfig {
   botName?: string;
+  headerTitle?: string;
   companyName?: string;
   darkMode?: DarkMode;
   theme?: {
@@ -39,6 +42,13 @@ interface WidgetConfig {
     message: string;
     delayMs: number;
   };
+  showPoweredBy?: boolean;
+  handoff?: {
+    enabled?: boolean;
+    whatsappNumber?: string;
+    message?: string;
+    buttonText?: string;
+  };
 }
 
 interface ApiKeyRecord {
@@ -51,37 +61,122 @@ interface ApiKeyRecord {
 
 const DEFAULTS = {
   botName: '',
+  headerTitle: '',
   companyName: '',
   darkMode: 'auto' as DarkMode,
   theme: {
-    primaryColor: '#4F46E5',
-    secondaryColor: '#F3F4F6',
+    // Match widget.service.ts defaults so an unsaved tenant's dashboard
+    // preview and embedded widget show the same palette.
+    primaryColor: '#009688',
+    secondaryColor: '#f5f7fa',
     fontFamily: 'inherit',
-    borderRadius: '12px',
+    borderRadius: '14px',
   },
   welcomeMessage: 'Hi! How can I help you today?',
   quickActions: [] as string[],
+  showPoweredBy: false,
 } satisfies WidgetConfig;
 
-const PRIMARY_PRESETS = ['#4F46E5', '#009688', '#0EA5E9', '#10B981', '#F59E0B', '#EF4444', '#EC4899', '#111827'];
-const SECONDARY_PRESETS = ['#F3F4F6', '#F5F7FA', '#FEF3C7', '#DBEAFE', '#DCFCE7', '#FCE7F3', '#E5E7EB', '#1F2937'];
+const PRIMARY_PRESETS = [
+  '#009688',
+  '#4F46E5',
+  '#0EA5E9',
+  '#10B981',
+  '#EC4899',
+  '#111827',
+];
+
+const SECONDARY_PRESETS = [
+  '#F3F4F6',
+  '#F5F7FA',
+  '#FEF3C7',
+  '#DBEAFE',
+  '#DCFCE7',
+  '#FCE7F3',
+];
 
 const FONT_OPTIONS: Array<{ label: string; value: string }> = [
   { label: 'System Default', value: 'inherit' },
+  { label: 'Geist', value: 'Geist, sans-serif' },
   { label: 'Inter', value: 'Inter, sans-serif' },
-  { label: 'Roboto', value: "'Roboto', sans-serif" },
-  { label: 'System UI', value: 'system-ui, sans-serif' },
   { label: 'SF Pro', value: "'SF Pro Display', -apple-system, sans-serif" },
-  { label: 'Georgia (serif)', value: 'Georgia, serif' },
 ];
 
-const WELCOME_SOFT_MAX = 140;
-const PROACTIVE_SOFT_MAX = 80;
-const QUICK_ACTION_SOFT_MAX = 30;
+const RADIUS_OPTIONS: Array<{ label: string; value: string }> = [
+  { label: 'Sharp (4px)', value: '4px' },
+  { label: 'Subtle (8px)', value: '8px' },
+  { label: 'Rounded (12px)', value: '12px' },
+  { label: 'Soft (14px)', value: '14px' },
+  { label: 'More Rounded (16px)', value: '16px' },
+  { label: 'Pill (24px)', value: '24px' },
+];
+
+const DELAY_OPTIONS: Array<{ label: string; value: number }> = [
+  { label: '5s', value: 5000 },
+  { label: '10s', value: 10000 },
+  { label: '30s', value: 30000 },
+  { label: '1 min', value: 60000 },
+];
+
+const WELCOME_MAX = 200;
+const HANDOFF_MESSAGE_MAX = 500;
+const HANDOFF_BUTTON_MAX = 30;
+const DEFAULT_HANDOFF_MESSAGE =
+  'Would you like to continue this conversation on WhatsApp? Our team is available to help.';
+const DEFAULT_HANDOFF_BUTTON_TEXT = 'Chat on WhatsApp';
+
+const MODE_OPTS = [
+  { id: 'light' as DarkMode, label: 'Light' },
+  { id: 'auto' as DarkMode, label: 'Auto' },
+  { id: 'dark' as DarkMode, label: 'Dark' },
+] as const;
+
+function mergeWithDefaults(config: WidgetConfig | undefined): WidgetConfig {
+  if (!config) return { ...DEFAULTS, theme: { ...DEFAULTS.theme } };
+  return {
+    ...DEFAULTS,
+    ...config,
+    theme: { ...DEFAULTS.theme, ...(config.theme ?? {}) },
+  };
+}
+
+// Collapse ephemeral/empty fields so the on-load baseline matches the
+// `handleSave` payload shape. Prevents false-positive "dirty" flags when
+// the only difference between form and config is e.g. an empty
+// `proactiveTrigger` stub or a blank `headerTitle: ''` vs server-side
+// `undefined`.
+function normalizeForCompare(
+  cfg: WidgetConfig,
+  proactiveOn: boolean,
+): WidgetConfig {
+  const out: WidgetConfig = { ...cfg };
+  if (!proactiveOn || !out.proactiveTrigger?.message?.trim()) {
+    delete out.proactiveTrigger;
+  }
+  // Empty-string fields round-trip as undefined through the server, so
+  // normalize both sides to the same "absent" representation.
+  if (!out.botName?.trim()) delete out.botName;
+  if (!out.headerTitle?.trim()) delete out.headerTitle;
+  if (!out.companyName?.trim()) delete out.companyName;
+  if (!out.avatar?.trim()) delete out.avatar;
+  if (!out.welcomeMessage?.trim()) delete out.welcomeMessage;
+  if (out.handoff) {
+    const h = { ...out.handoff };
+    if (!h.whatsappNumber?.trim()) delete h.whatsappNumber;
+    if (!h.message?.trim()) delete h.message;
+    if (!h.buttonText?.trim()) delete h.buttonText;
+    const hasAny = h.enabled !== undefined || h.whatsappNumber || h.message || h.buttonText;
+    if (hasAny) out.handoff = h;
+    else delete out.handoff;
+  }
+  return out;
+}
 
 export function WidgetConfigPage() {
   const queryClient = useQueryClient();
   const { toast } = useToast();
+  const { user } = useAuth();
+  const isReadOnly = !canWrite(user?.role);
 
   const { data: config, isLoading, isError, error, refetch } = useQuery<WidgetConfig>({
     queryKey: ['widget-config'],
@@ -102,7 +197,10 @@ export function WidgetConfigPage() {
 
   useEffect(() => {
     if (config) {
-      setForm(config);
+      // Merge server config over defaults so nested objects (theme,
+      // handoff) are fully populated and subsequent saves never drop
+      // unmodified sections from the payload.
+      setForm(mergeWithDefaults(config));
       setProactiveEnabled(Boolean(config.proactiveTrigger?.message));
     }
   }, [config]);
@@ -127,8 +225,13 @@ export function WidgetConfigPage() {
 
   const isDirty = useMemo(() => {
     if (!config) return false;
-    return JSON.stringify(form) !== JSON.stringify(config);
-  }, [form, config]);
+    const baseline = normalizeForCompare(
+      mergeWithDefaults(config),
+      Boolean(config.proactiveTrigger?.message?.trim()),
+    );
+    const current = normalizeForCompare(form, proactiveEnabled);
+    return JSON.stringify(current) !== JSON.stringify(baseline);
+  }, [form, config, proactiveEnabled]);
 
   const handleSave = () => {
     const payload: WidgetConfig = { ...form };
@@ -158,14 +261,23 @@ export function WidgetConfigPage() {
   };
 
   if (isLoading) {
-    return <div className="animate-pulse h-96 bg-gray-200 rounded-xl" />;
+    return (
+      <div className="cf-page px-8 py-6">
+        <div className="animate-pulse h-96 bg-bg-sunken rounded-lg" />
+      </div>
+    );
   }
 
   if (isError) {
     return (
-      <div>
-        <PageHeader title="Widget Configuration" />
-        <ErrorBanner message={(error as Error)?.message} onRetry={() => refetch()} />
+      <div className="cf-page">
+        <SectionHeader kicker="Appearance" title="Widget Configuration" />
+        <div className="px-8 py-6">
+          <ErrorBanner
+            message={(error as Error)?.message ?? 'Something went wrong'}
+            onRetry={() => refetch()}
+          />
+        </div>
       </div>
     );
   }
@@ -174,246 +286,276 @@ export function WidgetConfigPage() {
   const secondaryColor = form.theme?.secondaryColor ?? DEFAULTS.theme.secondaryColor;
   const fontFamily = form.theme?.fontFamily ?? DEFAULTS.theme.fontFamily;
   const borderRadius = form.theme?.borderRadius ?? DEFAULTS.theme.borderRadius;
-  const headerName = form.botName?.trim() || form.companyName?.trim() || 'Assistant';
-  const isDark = form.darkMode === 'dark';
+  const botDisplayName = form.botName?.trim() || form.companyName?.trim() || 'Assistant';
+  const headerName = form.headerTitle?.trim() || botDisplayName;
+  const welcome = form.welcomeMessage ?? DEFAULTS.welcomeMessage;
+  const showPoweredBy = form.showPoweredBy === true;
+  const handoffEnabled = form.handoff?.enabled === true;
+  const handoffMessageValue = form.handoff?.message ?? '';
+  const handoffButtonValue = form.handoff?.buttonText ?? '';
+  // wa.me URL with digits-only number; undefined when no number is set
+  // (button doesn't render). Preview and real widget use identical URL
+  // construction (see packages/widget/src/ui/message-list.ts buildWaUrl).
+  const handoffWaUrl = form.handoff?.whatsappNumber
+    ? `https://wa.me/${form.handoff.whatsappNumber.replace(/[^\d]/g, '')}`
+    : undefined;
   const publishableKey = apiKeys?.find((k) => k.type === 'publishable');
-
-  const headerActions = (
-    <div className="flex items-center gap-3">
-      {isDirty && (
-        <span className="hidden md:inline-flex items-center gap-1.5 text-xs text-amber-600">
-          <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
-          Unsaved changes
-        </span>
-      )}
-      <Button
-        variant="secondary"
-        onClick={() => setShowResetConfirm(true)}
-        icon={<RotateCcw size={14} />}
-      >
-        Reset
-      </Button>
-      <Button
-        onClick={handleSave}
-        loading={saveMutation.isPending}
-        disabled={!isDirty}
-        icon={<Save size={14} />}
-      >
-        Save Changes
-      </Button>
-    </div>
-  );
+  const mode: DarkMode = form.darkMode ?? 'auto';
+  // Preview light/dark rendering is driven purely by the `darkMode` form
+  // field (same as main). The preview subtree is wrapped in
+  // `.theme-light-scope` so a dark *dashboard* never forces the preview
+  // into its own dark palette — the tenant's choice is the source of truth.
+  const isDark = form.darkMode === 'dark';
 
   return (
-    <div>
-      <PageHeader title="Widget Configuration" actions={headerActions} />
+    <div className="cf-page">
+      <SectionHeader
+        kicker="Appearance"
+        title="Widget Configuration"
+        subtitle="Tune how your assistant looks and behaves on your site"
+        actions={
+          <>
+            {isDirty && (
+              <span className="hidden md:inline-flex items-center gap-1.5 text-[11.5px] mono text-accent-ink">
+                <span className="w-1.5 h-1.5 rounded-full bg-accent" />
+                Unsaved
+              </span>
+            )}
+            <button
+              type="button"
+              className="btn btn-ghost"
+              onClick={() => setShowResetConfirm(true)}
+              disabled={isReadOnly}
+            >
+              Revert
+            </button>
+            <button
+              type="button"
+              className="btn btn-accent"
+              onClick={handleSave}
+              disabled={isReadOnly || !isDirty || saveMutation.isPending}
+              title={isReadOnly ? 'Viewers have read-only access' : undefined}
+            >
+              {saveMutation.isPending ? 'Saving…' : 'Save changes'}
+            </button>
+          </>
+        }
+      />
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* Settings Form */}
-        <div className="space-y-4">
+      <div className="px-8 py-6 grid grid-cols-12 gap-6">
+        {/* Left column: forms */}
+        <div className="col-span-12 lg:col-span-7 space-y-4">
           {/* Branding */}
-          <SectionCard icon={<Tag size={16} />} title="Branding">
-            <Field label="Bot Name" hint="Shown in the chat header.">
-              <input
-                type="text"
-                value={form.botName ?? ''}
-                onChange={(e) => setForm({ ...form, botName: e.target.value })}
-                placeholder="Assistant"
-                className={inputCls}
-              />
-            </Field>
-            <Field
-              label="Brand Name"
-              hint="Customer-visible brand used in greetings and the chat header fallback."
-            >
-              <input
-                type="text"
-                value={form.companyName ?? ''}
-                onChange={(e) => setForm({ ...form, companyName: e.target.value })}
-                placeholder="Your Brand"
-                className={inputCls}
-              />
-            </Field>
-          </SectionCard>
-
-          {/* Appearance */}
-          <SectionCard icon={<Palette size={16} />} title="Appearance">
-            <Field label="Dark Mode">
-              <select
-                value={form.darkMode ?? 'auto'}
-                onChange={(e) => setForm({ ...form, darkMode: e.target.value as DarkMode })}
-                className={inputCls}
-              >
-                <option value="auto">Auto (follows user preference)</option>
-                <option value="light">Light</option>
-                <option value="dark">Dark</option>
-              </select>
-            </Field>
-
-            <Field label="Primary Color" hint="Buttons, header, and user messages.">
-              <ColorInput
-                value={primaryColor}
-                onChange={(v) => updateTheme({ primaryColor: v })}
-                presets={PRIMARY_PRESETS}
-              />
-            </Field>
-
-            <Field label="Secondary Color" hint="Assistant message bubble background.">
-              <ColorInput
-                value={secondaryColor}
-                onChange={(v) => updateTheme({ secondaryColor: v })}
-                presets={SECONDARY_PRESETS}
-              />
-            </Field>
-
-            <Field label="Font Family">
-              <select
-                value={fontFamily}
-                onChange={(e) => updateTheme({ fontFamily: e.target.value })}
-                className={inputCls}
-                style={{ fontFamily }}
-              >
-                {FONT_OPTIONS.map((opt) => (
-                  <option key={opt.value} value={opt.value} style={{ fontFamily: opt.value }}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
-            </Field>
-
-            <Field label="Border Radius">
-              <select
-                value={borderRadius}
-                onChange={(e) => updateTheme({ borderRadius: e.target.value })}
-                className={inputCls}
-              >
-                <option value="4px">Sharp (4px)</option>
-                <option value="8px">Subtle (8px)</option>
-                <option value="12px">Rounded (12px)</option>
-                <option value="14px">Soft (14px)</option>
-                <option value="16px">More Rounded (16px)</option>
-                <option value="24px">Pill (24px)</option>
-              </select>
-            </Field>
-
-            <Field label="Avatar URL" hint="Optional. Square image, ideally 64×64 or larger.">
-              <div className="flex items-center gap-3">
-                <AvatarThumb url={form.avatar} primaryColor={primaryColor} />
+          <section className="cf-card p-6">
+            <div className="lbl mb-4">Branding</div>
+            <div className="grid grid-cols-2 gap-4">
+              <div>
+                <label className="text-[12.5px] text-fg-muted">Bot Name</label>
                 <input
-                  type="text"
-                  value={form.avatar ?? ''}
-                  onChange={(e) => setForm({ ...form, avatar: e.target.value })}
-                  placeholder="https://..."
-                  className={inputCls}
+                  className="input mt-1"
+                  value={form.botName ?? ''}
+                  onChange={(e) => setForm({ ...form, botName: e.target.value })}
+                  placeholder="Assistant"
+                  maxLength={60}
                 />
-                {form.avatar && (
-                  <button
-                    type="button"
-                    onClick={() => setForm({ ...form, avatar: '' })}
-                    className="text-gray-400 hover:text-red-600 transition-colors flex-shrink-0"
-                    aria-label="Clear avatar"
-                    title="Clear avatar"
-                  >
-                    <X size={16} />
-                  </button>
-                )}
               </div>
-            </Field>
-          </SectionCard>
-
-          {/* Messages */}
-          <SectionCard icon={<MessageCircle size={16} />} title="Messages">
-            <Field
-              label="Welcome Message"
-              hint={`Recommended ≤ ${WELCOME_SOFT_MAX} characters.`}
-              counter={`${(form.welcomeMessage ?? '').length}/${WELCOME_SOFT_MAX}`}
-              counterOver={(form.welcomeMessage ?? '').length > WELCOME_SOFT_MAX}
-            >
-              <textarea
-                value={form.welcomeMessage ?? ''}
-                onChange={(e) => setForm({ ...form, welcomeMessage: e.target.value })}
-                rows={3}
-                placeholder={DEFAULTS.welcomeMessage}
-                className={`${inputCls} resize-none`}
-              />
-            </Field>
-
-            <div className="rounded-lg border border-gray-200 p-3 bg-gray-50/50">
-              <label className="flex items-center gap-2 text-sm font-medium text-gray-700 mb-3">
+              <div>
+                <label className="text-[12.5px] text-fg-muted">Brand Name</label>
                 <input
-                  type="checkbox"
-                  checked={proactiveEnabled}
-                  onChange={(e) => {
-                    const enabled = e.target.checked;
-                    setProactiveEnabled(enabled);
-                    if (enabled && !form.proactiveTrigger) {
-                      setForm({
-                        ...form,
-                        proactiveTrigger: { message: '', delayMs: 5000 },
-                      });
-                    }
-                  }}
-                  className="rounded border-gray-300 text-indigo-600 focus:ring-indigo-500"
+                  className="input mt-1"
+                  value={form.companyName ?? ''}
+                  onChange={(e) => setForm({ ...form, companyName: e.target.value })}
+                  placeholder="Your Brand"
                 />
-                Enable proactive trigger
-              </label>
-
-              <div className={proactiveEnabled ? '' : 'opacity-50 pointer-events-none'}>
-                <Field
-                  label="Trigger Message"
-                  hint={`Recommended ≤ ${PROACTIVE_SOFT_MAX} characters.`}
-                  counter={`${(form.proactiveTrigger?.message ?? '').length}/${PROACTIVE_SOFT_MAX}`}
-                  counterOver={(form.proactiveTrigger?.message ?? '').length > PROACTIVE_SOFT_MAX}
-                >
-                  <input
-                    type="text"
-                    value={form.proactiveTrigger?.message ?? ''}
-                    onChange={(e) =>
-                      setForm({
-                        ...form,
-                        proactiveTrigger: {
-                          message: e.target.value,
-                          delayMs: form.proactiveTrigger?.delayMs ?? 5000,
-                        },
-                      })
-                    }
-                    placeholder="Need help? Ask me anything!"
-                    className={inputCls}
-                    disabled={!proactiveEnabled}
-                  />
-                </Field>
-
-                <Field label="Delay (seconds)">
-                  <input
-                    type="number"
-                    value={Math.round((form.proactiveTrigger?.delayMs ?? 5000) / 1000)}
-                    onChange={(e) =>
-                      setForm({
-                        ...form,
-                        proactiveTrigger: {
-                          message: form.proactiveTrigger?.message ?? '',
-                          delayMs: Math.max(1, Number(e.target.value)) * 1000,
-                        },
-                      })
-                    }
-                    min={1}
-                    className={inputCls}
-                    disabled={!proactiveEnabled}
-                  />
-                </Field>
+              </div>
+              <div className="col-span-2">
+                <label className="text-[12.5px] text-fg-muted">Header Title</label>
+                <input
+                  className="input mt-1"
+                  value={form.headerTitle ?? ''}
+                  onChange={(e) => setForm({ ...form, headerTitle: e.target.value })}
+                  placeholder="Leave blank to use Bot Name"
+                  maxLength={60}
+                />
+                <div className="text-[11.5px] text-fg-subtle mt-1">
+                  Shown in the widget header. Override if you want a different title
+                  than the bot&rsquo;s name (e.g. &ldquo;Support&rdquo;).
+                </div>
+              </div>
+              <div className="col-span-2">
+                <div className="flex items-center justify-between">
+                  <label className="text-[12.5px] text-fg-muted">Welcome Message</label>
+                  <span
+                    className={`text-[11px] mono ${
+                      welcome.length > WELCOME_MAX
+                        ? 'text-[color:var(--warning)]'
+                        : 'text-fg-subtle'
+                    }`}
+                  >
+                    {welcome.length} / {WELCOME_MAX}
+                  </span>
+                </div>
+                <textarea
+                  rows={2}
+                  className="input mt-1"
+                  value={welcome}
+                  onChange={(e) =>
+                    setForm({ ...form, welcomeMessage: e.target.value })
+                  }
+                />
               </div>
             </div>
-          </SectionCard>
+          </section>
+
+          {/* Appearance */}
+          <section className="cf-card p-6">
+            <div className="lbl mb-4">Appearance</div>
+            <div className="grid grid-cols-2 gap-4">
+              <div>
+                <label className="text-[12.5px] text-fg-muted">Primary Color</label>
+                <div className="flex gap-1.5 mt-1 items-center">
+                  {PRIMARY_PRESETS.map((c) => (
+                    <button
+                      key={c}
+                      type="button"
+                      onClick={() => updateTheme({ primaryColor: c })}
+                      className={`w-8 h-8 rounded-md border border-line ${
+                        primaryColor.toLowerCase() === c.toLowerCase()
+                          ? 'ring-2 ring-offset-2 ring-offset-bg-elev'
+                          : ''
+                      }`}
+                      style={
+                        {
+                          background: c,
+                          ['--tw-ring-color' as string]: 'var(--accent)',
+                        } as React.CSSProperties
+                      }
+                      aria-label={`Use ${c}`}
+                    />
+                  ))}
+                  <input
+                    type="color"
+                    value={primaryColor}
+                    onChange={(e) => updateTheme({ primaryColor: e.target.value })}
+                    className="w-8 h-8 rounded-md border border-line cursor-pointer bg-transparent"
+                    aria-label="Custom primary color"
+                    title="Custom color"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="text-[12.5px] text-fg-muted">Dark Mode</label>
+                <div className="mt-1">
+                  <SegmentedControl
+                    options={MODE_OPTS}
+                    value={mode}
+                    onChange={(v) => setForm({ ...form, darkMode: v })}
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="text-[12.5px] text-fg-muted">Font Family</label>
+                <select
+                  className="input mt-1"
+                  value={fontFamily}
+                  onChange={(e) => updateTheme({ fontFamily: e.target.value })}
+                >
+                  {FONT_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="text-[12.5px] text-fg-muted">Border Radius</label>
+                <select
+                  className="input mt-1"
+                  value={borderRadius}
+                  onChange={(e) => updateTheme({ borderRadius: e.target.value })}
+                >
+                  {RADIUS_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="col-span-2">
+                <label className="text-[12.5px] text-fg-muted">Avatar URL</label>
+                <div className="mt-1 flex items-center gap-3">
+                  <AvatarThumb
+                    url={form.avatar}
+                    primaryColor={primaryColor}
+                    fallback={botDisplayName}
+                  />
+                  <input
+                    className="input flex-1"
+                    value={form.avatar ?? ''}
+                    onChange={(e) => setForm({ ...form, avatar: e.target.value })}
+                    placeholder="https://…"
+                  />
+                  {form.avatar && (
+                    <button
+                      type="button"
+                      onClick={() => setForm({ ...form, avatar: '' })}
+                      className="text-fg-subtle hover:text-[color:var(--danger)] shrink-0"
+                      aria-label="Clear avatar"
+                      title="Clear avatar"
+                    >
+                      <X size={16} />
+                    </button>
+                  )}
+                </div>
+              </div>
+              <div className="col-span-2">
+                <label className="text-[12.5px] text-fg-muted">Secondary Color</label>
+                <div className="mt-1 flex gap-1.5 items-center">
+                  {SECONDARY_PRESETS.map((c) => (
+                    <button
+                      key={c}
+                      type="button"
+                      onClick={() => updateTheme({ secondaryColor: c })}
+                      className={`w-8 h-8 rounded-md border border-line ${
+                        secondaryColor.toLowerCase() === c.toLowerCase()
+                          ? 'ring-2 ring-offset-2 ring-offset-bg-elev'
+                          : ''
+                      }`}
+                      style={
+                        {
+                          background: c,
+                          ['--tw-ring-color' as string]: 'var(--accent)',
+                        } as React.CSSProperties
+                      }
+                      aria-label={`Use ${c}`}
+                    />
+                  ))}
+                  <input
+                    type="color"
+                    value={secondaryColor}
+                    onChange={(e) => updateTheme({ secondaryColor: e.target.value })}
+                    className="w-8 h-8 rounded-md border border-line cursor-pointer bg-transparent"
+                    aria-label="Custom secondary color"
+                    title="Custom color"
+                  />
+                  <input
+                    className="input mono flex-1"
+                    value={secondaryColor}
+                    onChange={(e) => updateTheme({ secondaryColor: e.target.value })}
+                    placeholder="#f5f7fa"
+                    spellCheck={false}
+                  />
+                </div>
+              </div>
+            </div>
+          </section>
 
           {/* Quick Actions */}
-          <SectionCard
-            icon={<Zap size={16} />}
-            title="Quick Actions"
-            description="First 3 are shown in the widget. Drag to reorder. 4–6 max recommended."
-          >
-            <div className="space-y-2 mb-3">
+          <section className="cf-card p-6">
+            <div className="lbl mb-4">Quick Actions</div>
+            <ul className="space-y-2">
               {(form.quickActions ?? []).map((action, i) => (
-                <div
+                <li
                   key={`${action}-${i}`}
                   draggable
                   onDragStart={() => setDragIndex(i)}
@@ -423,38 +565,46 @@ export function WidgetConfigPage() {
                     setDragIndex(null);
                   }}
                   onDragEnd={() => setDragIndex(null)}
-                  className={`flex items-center gap-2 px-3 py-2 bg-white border rounded-lg text-sm cursor-grab active:cursor-grabbing transition-shadow ${
-                    dragIndex === i ? 'opacity-50 border-indigo-400' : 'border-gray-200 hover:shadow-sm'
+                  className={`flex items-center gap-2 border border-line rounded-md px-3 py-2 bg-bg-elev ${
+                    dragIndex === i ? 'opacity-50' : ''
                   }`}
                 >
-                  <GripVertical size={14} className="text-gray-400 flex-shrink-0" />
-                  <span className="flex-1 text-gray-700">{action}</span>
+                  <GripVertical size={14} className="text-fg-subtle cursor-grab" />
+                  <span className="text-fg-subtle mono text-[11px] shrink-0">{i + 1}.</span>
+                  <input
+                    className="flex-1 bg-transparent text-[13px] outline-none text-fg"
+                    value={action}
+                    onChange={(e) => {
+                      const list = [...(form.quickActions ?? [])];
+                      list[i] = e.target.value;
+                      setForm({ ...form, quickActions: list });
+                    }}
+                  />
                   {i < 3 && (
-                    <span className="text-xs text-indigo-600 bg-indigo-50 px-1.5 py-0.5 rounded">
-                      shown
-                    </span>
+                    <span className="chip chip-accent text-[10px]">shown</span>
                   )}
                   <button
+                    type="button"
                     onClick={() =>
                       setForm({
                         ...form,
                         quickActions: form.quickActions?.filter((_, j) => j !== i),
                       })
                     }
-                    className="text-gray-400 hover:text-red-600 transition-colors"
+                    className="text-fg-subtle hover:text-danger"
                     aria-label={`Remove ${action}`}
                   >
                     <X size={14} />
                   </button>
-                </div>
+                </li>
               ))}
               {(form.quickActions ?? []).length === 0 && (
-                <p className="text-xs text-gray-500 italic">No quick actions yet.</p>
+                <li className="text-[12.5px] text-fg-subtle italic">No quick actions yet.</li>
               )}
-            </div>
-            <div>
+            </ul>
+            <div className="mt-3 flex gap-2">
               <input
-                type="text"
+                className="input flex-1"
                 value={quickActionInput}
                 onChange={(e) => setQuickActionInput(e.target.value)}
                 onKeyDown={(e) => {
@@ -462,186 +612,287 @@ export function WidgetConfigPage() {
                     e.preventDefault();
                     setForm({
                       ...form,
-                      quickActions: [...(form.quickActions ?? []), quickActionInput.trim()],
+                      quickActions: [
+                        ...(form.quickActions ?? []),
+                        quickActionInput.trim(),
+                      ],
                     });
                     setQuickActionInput('');
                   }
                 }}
                 placeholder="Type and press Enter to add"
-                className={inputCls}
               />
-              <div className="flex justify-between mt-1">
-                <span className="text-xs text-gray-500">
-                  Recommended ≤ {QUICK_ACTION_SOFT_MAX} characters per action.
-                </span>
-                <span
-                  className={`text-xs ${
-                    quickActionInput.length > QUICK_ACTION_SOFT_MAX ? 'text-amber-600' : 'text-gray-400'
-                  }`}
+              <button
+                type="button"
+                className="btn btn-ghost"
+                disabled={!quickActionInput.trim()}
+                onClick={() => {
+                  if (!quickActionInput.trim()) return;
+                  setForm({
+                    ...form,
+                    quickActions: [...(form.quickActions ?? []), quickActionInput.trim()],
+                  });
+                  setQuickActionInput('');
+                }}
+              >
+                + Add
+              </button>
+            </div>
+          </section>
+
+          {/* Proactive Message */}
+          <section className="cf-card p-6">
+            <div className="flex items-center justify-between mb-3">
+              <div>
+                <div className="lbl">Proactive Message</div>
+                <div className="text-[13px] mt-1 text-fg-muted">
+                  Open the widget after a delay with a custom message
+                </div>
+              </div>
+              <ToggleSwitch
+                on={proactiveEnabled}
+                ariaLabel="Enable proactive message"
+                onChange={(enabled) => {
+                  setProactiveEnabled(enabled);
+                  if (enabled && !form.proactiveTrigger) {
+                    setForm({
+                      ...form,
+                      proactiveTrigger: { message: '', delayMs: 5000 },
+                    });
+                  }
+                }}
+              />
+            </div>
+            <div className={proactiveEnabled ? '' : 'opacity-50 pointer-events-none'}>
+              <input
+                className="input"
+                value={form.proactiveTrigger?.message ?? ''}
+                onChange={(e) =>
+                  setForm({
+                    ...form,
+                    proactiveTrigger: {
+                      message: e.target.value,
+                      delayMs: form.proactiveTrigger?.delayMs ?? 5000,
+                    },
+                  })
+                }
+                placeholder="Need help finding something? I'm right here."
+              />
+              <div className="mt-2 flex items-center gap-2">
+                <span className="text-[11.5px] text-fg-subtle">Delay</span>
+                <select
+                  className="input max-w-[120px]"
+                  value={form.proactiveTrigger?.delayMs ?? 5000}
+                  onChange={(e) =>
+                    setForm({
+                      ...form,
+                      proactiveTrigger: {
+                        message: form.proactiveTrigger?.message ?? '',
+                        delayMs: Number(e.target.value),
+                      },
+                    })
+                  }
                 >
-                  {quickActionInput.length}/{QUICK_ACTION_SOFT_MAX}
-                </span>
+                  {DELAY_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
               </div>
             </div>
-          </SectionCard>
+          </section>
 
-          {/* Install / Embed Code */}
-          <SectionCard icon={<Code size={16} />} title="Install" description="Embed snippet for your website.">
+          {/* WhatsApp Handoff */}
+          <section className="cf-card p-6">
+            <div className="flex items-center justify-between mb-3">
+              <div>
+                <div className="lbl">WhatsApp Handoff</div>
+                <div className="text-[13px] mt-1 text-fg-muted">
+                  Offer visitors to continue with your human team on WhatsApp
+                  when the bot hits its limits.
+                </div>
+              </div>
+              <ToggleSwitch
+                on={handoffEnabled}
+                ariaLabel="Enable WhatsApp handoff"
+                onChange={(enabled) =>
+                  setForm({
+                    ...form,
+                    handoff: { ...(form.handoff ?? {}), enabled },
+                  })
+                }
+              />
+            </div>
+            <div
+              className={`space-y-3 ${handoffEnabled ? '' : 'opacity-50 pointer-events-none'}`}
+            >
+              <div>
+                <label className="text-[12.5px] text-fg-muted">
+                  WhatsApp Business Number
+                </label>
+                <input
+                  className="input mono mt-1"
+                  value={form.handoff?.whatsappNumber ?? ''}
+                  onChange={(e) =>
+                    setForm({
+                      ...form,
+                      handoff: {
+                        ...(form.handoff ?? {}),
+                        whatsappNumber: e.target.value,
+                      },
+                    })
+                  }
+                  placeholder="+91xxxxxxxxxx"
+                />
+                <div className="text-[11.5px] text-fg-subtle mt-1">
+                  International format preferred (E.164): + followed by country
+                  code and number.
+                </div>
+              </div>
+              <div>
+                <div className="flex items-center justify-between">
+                  <label className="text-[12.5px] text-fg-muted">
+                    Handoff offer message
+                  </label>
+                  <span
+                    className={`text-[11px] mono ${
+                      handoffMessageValue.length > HANDOFF_MESSAGE_MAX
+                        ? 'text-[color:var(--warning)]'
+                        : 'text-fg-subtle'
+                    }`}
+                  >
+                    {handoffMessageValue.length} / {HANDOFF_MESSAGE_MAX}
+                  </span>
+                </div>
+                <textarea
+                  rows={3}
+                  className="input mt-1"
+                  maxLength={HANDOFF_MESSAGE_MAX}
+                  value={handoffMessageValue}
+                  onChange={(e) =>
+                    setForm({
+                      ...form,
+                      handoff: { ...(form.handoff ?? {}), message: e.target.value },
+                    })
+                  }
+                  placeholder={DEFAULT_HANDOFF_MESSAGE}
+                />
+              </div>
+              <div>
+                <div className="flex items-center justify-between">
+                  <label className="text-[12.5px] text-fg-muted">Button text</label>
+                  <span
+                    className={`text-[11px] mono ${
+                      handoffButtonValue.length > HANDOFF_BUTTON_MAX
+                        ? 'text-[color:var(--warning)]'
+                        : 'text-fg-subtle'
+                    }`}
+                  >
+                    {handoffButtonValue.length} / {HANDOFF_BUTTON_MAX}
+                  </span>
+                </div>
+                <input
+                  className="input mt-1"
+                  maxLength={HANDOFF_BUTTON_MAX}
+                  value={handoffButtonValue}
+                  onChange={(e) =>
+                    setForm({
+                      ...form,
+                      handoff: {
+                        ...(form.handoff ?? {}),
+                        buttonText: e.target.value,
+                      },
+                    })
+                  }
+                  placeholder={DEFAULT_HANDOFF_BUTTON_TEXT}
+                />
+              </div>
+            </div>
+          </section>
+
+          {/* Attribution */}
+          <section className="cf-card p-6">
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <div className="lbl">Attribution</div>
+                <div className="text-[13px] mt-1 text-fg-muted">
+                  Show &ldquo;Powered by ChatForge&rdquo; in the widget footer.
+                </div>
+                <div className="text-[11.5px] text-fg-subtle mt-1">
+                  Off by default for full white-label. Enable if you want to
+                  credit ChatForge in your widget.
+                </div>
+              </div>
+              <ToggleSwitch
+                on={showPoweredBy}
+                ariaLabel="Show Powered by ChatForge attribution"
+                onChange={(enabled) => setForm({ ...form, showPoweredBy: enabled })}
+              />
+            </div>
+          </section>
+
+          {/* Embed snippet */}
+          <section className="cf-card p-6">
+            <div className="lbl mb-3">Embed Snippet</div>
             {publishableKey ? (
-              <EmbedCodeBlock
+              <EmbedSnippet
                 publishableKeyPrefix={publishableKey.keyPrefix}
+                copied={embedCopied}
                 onCopy={async (snippet) => {
                   await navigator.clipboard.writeText(snippet);
                   setEmbedCopied(true);
                   toast.success('Embed code copied');
                   setTimeout(() => setEmbedCopied(false), 2000);
                 }}
-                copied={embedCopied}
               />
             ) : (
-              <div className="text-sm text-gray-600 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+              <div className="text-[13px] text-fg-muted rounded-lg border border-line bg-bg-sunken px-3 py-2.5">
                 No publishable key yet.{' '}
-                <Link to="/api-keys" className="text-indigo-600 hover:text-indigo-700 inline-flex items-center gap-1">
+                <Link
+                  to="/api-keys"
+                  className="text-accent-ink hover:underline inline-flex items-center gap-1"
+                >
                   Create one <ExternalLink size={12} />
                 </Link>{' '}
                 to generate the embed code.
               </div>
             )}
-          </SectionCard>
+          </section>
         </div>
 
-        {/* Live Preview — force-light scope so the widget renders its own brand
-            colors and configured dark/light mode regardless of dashboard theme. */}
-        <div className="lg:sticky lg:top-6 self-start theme-light-scope">
-          <div className={`rounded-xl border p-5 transition-colors ${isDark ? 'bg-gray-900 border-gray-700' : 'bg-white border-gray-200'}`}>
-            <div className="flex items-center justify-between mb-4">
-              <h3 className={`font-medium ${isDark ? 'text-gray-100' : 'text-gray-900'}`}>Live Preview</h3>
-              {form.darkMode === 'auto' && (
-                <span className={`text-xs px-2 py-0.5 rounded-full ${isDark ? 'bg-gray-700 text-gray-300' : 'bg-gray-100 text-gray-600'}`}>
-                  Auto
-                </span>
-              )}
-            </div>
-            <div
-              className={`rounded-xl p-4 flex justify-end items-end min-h-[520px] relative overflow-hidden ${
-                isDark ? 'bg-gray-800' : 'bg-gray-100'
-              }`}
-              style={{ fontFamily }}
-            >
-              {/* Proactive popup */}
-              {proactiveEnabled && form.proactiveTrigger?.message && (
-                <div
-                  className="absolute bottom-24 right-4 max-w-[240px] bg-white rounded-2xl shadow-lg px-4 py-3 text-sm text-gray-700 border border-gray-200 animate-in"
-                  style={{ borderRadius }}
-                >
-                  {form.proactiveTrigger.message}
-                  <div className="absolute -bottom-2 right-6 w-3 h-3 bg-white border-r border-b border-gray-200 transform rotate-45" />
-                </div>
-              )}
-
-              {/* Chat Window Preview */}
-              <div
-                className={`w-full max-w-sm shadow-xl overflow-hidden ${isDark ? 'bg-gray-900' : 'bg-white'}`}
-                style={{ borderRadius }}
-              >
-                <div
-                  className="px-4 py-3 flex items-center gap-3 text-white"
-                  style={{ backgroundColor: primaryColor }}
-                >
-                  <PreviewAvatar url={form.avatar} />
-
-                  <div className="flex-1 min-w-0">
-                    <p className="font-medium text-sm truncate">{headerName}</p>
-                    <p className="text-xs opacity-80 flex items-center gap-1">
-                      <span className="w-1.5 h-1.5 rounded-full bg-green-400" />
-                      Online
-                    </p>
-                  </div>
-                </div>
-
-                <div className="p-4 space-y-3 min-h-[220px]">
-                  {form.welcomeMessage && (
-                    <div className="text-center py-4 px-2">
-                      <div
-                        className={`text-base font-semibold mb-2 ${isDark ? 'text-gray-100' : 'text-gray-900'}`}
-                      >
-                        {form.companyName || form.botName || 'Assistant'}
-                      </div>
-                      <div className={`text-sm ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>
-                        {form.welcomeMessage}
-                      </div>
-                    </div>
-                  )}
-
-                  {(form.quickActions?.length ?? 0) > 0 && (
-                    <div className="flex flex-wrap gap-1.5 justify-center pt-1">
-                      {form.quickActions?.slice(0, 3).map((action, i) => (
-                        <span
-                          key={i}
-                          className="text-xs px-2.5 py-1 border"
-                          style={{
-                            borderColor: primaryColor,
-                            color: primaryColor,
-                            borderRadius,
-                          }}
-                        >
-                          {action}
-                        </span>
-                      ))}
-                    </div>
-                  )}
-
-                  <div
-                    className="px-3 py-2 text-sm text-white max-w-[80%] ml-auto"
-                    style={{ backgroundColor: primaryColor, borderRadius }}
-                  >
-                    Hi, I have a question
-                  </div>
-                  <div
-                    className={`px-3 py-2 text-sm max-w-[80%] ${isDark ? 'text-gray-100' : 'text-gray-700'}`}
-                    style={{
-                      backgroundColor: isDark ? '#374151' : secondaryColor,
-                      borderRadius,
-                    }}
-                  >
-                    Of course! What can I help with?
-                  </div>
-                </div>
-
-
-                <div className="px-4 pb-4">
-                  <div
-                    className={`flex items-center gap-2 px-3 py-2 border ${
-                      isDark ? 'border-gray-700' : 'border-gray-200'
-                    }`}
-                    style={{ borderRadius }}
-                  >
-                    <span className={`text-sm flex-1 ${isDark ? 'text-gray-500' : 'text-gray-400'}`}>
-                      Type a message...
-                    </span>
-                    <div
-                      className="w-7 h-7 rounded-full flex items-center justify-center text-white"
-                      style={{ backgroundColor: primaryColor }}
-                    >
-                      <MessageSquare size={14} />
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              {/* Floating bubble */}
-              <div
-                className="absolute bottom-4 right-4 w-14 h-14 rounded-full shadow-lg flex items-center justify-center text-white pointer-events-none opacity-0"
-                style={{ backgroundColor: primaryColor }}
-              >
-                <MessageSquare size={22} />
-              </div>
-            </div>
-
-            <p className={`text-xs mt-3 text-center ${isDark ? 'text-gray-500' : 'text-gray-500'}`}>
-              Preview is approximate. Test on a real page for final fidelity.
-            </p>
-          </div>
+        {/* Right column: live preview.
+            `lg:sticky lg:top-6 lg:self-start` must be on the SAME element —
+            sticky's containing block is the grid row (which IS tall because
+            of the left column); `self-start` prevents the grid from
+            stretching this column to match, so the sticky element can slide
+            with the scroll. `.theme-light-scope` forces the Tailwind gray
+            tokens to light-mode values inside the preview subtree so the
+            preview always renders on a neutral canvas regardless of the
+            dashboard's own theme — the preview's own light/dark switches
+            are driven by `form.darkMode` via the `isDark` flag. */}
+        <div className="col-span-12 lg:col-span-5 lg:sticky lg:top-6 lg:self-start theme-light-scope">
+          <div className="lbl mb-2">Live Preview</div>
+          <WidgetPreview
+            form={form}
+            primaryColor={primaryColor}
+            secondaryColor={secondaryColor}
+            fontFamily={fontFamily}
+            borderRadius={borderRadius}
+            headerName={headerName}
+            botDisplayName={botDisplayName}
+            welcome={welcome}
+            showPoweredBy={showPoweredBy}
+            handoffEnabled={handoffEnabled}
+            handoffButtonText={handoffButtonValue.trim()}
+            handoffWaUrl={handoffWaUrl}
+            proactiveEnabled={proactiveEnabled}
+            isDark={isDark}
+          />
+          <p className="text-[11.5px] text-fg-subtle mt-3 text-center flex items-center justify-center gap-1.5">
+            <FlameMark size={12} />
+            Preview is approximate. Test on a real page for final fidelity.
+          </p>
         </div>
       </div>
 
@@ -657,181 +908,60 @@ export function WidgetConfigPage() {
   );
 }
 
-const inputCls =
-  'w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500 outline-none transition-colors';
-
-function SectionCard({
-  icon,
-  title,
-  description,
-  children,
-}: {
-  icon: React.ReactNode;
-  title: string;
-  description?: string;
-  children: React.ReactNode;
-}) {
+/**
+ * WhatsApp brand glyph. Same path as the widget runtime's `ICON_WHATSAPP`
+ * (see `packages/widget/src/ui/message-list.ts`) so the preview matches
+ * the shipped widget pixel for pixel.
+ */
+function WhatsAppIcon({ size = 14 }: { size?: number }) {
   return (
-    <div className="bg-white rounded-xl border border-gray-200 p-5">
-      <div className="flex items-start gap-3 mb-4">
-        <div className="w-7 h-7 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center flex-shrink-0">
-          {icon}
-        </div>
-        <div className="flex-1 min-w-0">
-          <h3 className="font-medium text-gray-900 leading-tight">{title}</h3>
-          {description && <p className="text-xs text-gray-500 mt-0.5">{description}</p>}
-        </div>
-      </div>
-      <div className="space-y-3">{children}</div>
-    </div>
+    <svg
+      viewBox="0 0 24 24"
+      width={size}
+      height={size}
+      fill="currentColor"
+      aria-hidden="true"
+    >
+      <path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.966-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.297-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.626.712.226 1.36.194 1.872.118.571-.085 1.758-.719 2.006-1.413.247-.694.247-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 005.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 00-3.48-8.413z" />
+    </svg>
   );
 }
 
-function Field({
-  label,
-  hint,
-  counter,
-  counterOver,
-  children,
+function AvatarThumb({
+  url,
+  primaryColor,
+  fallback,
 }: {
-  label: string;
-  hint?: string;
-  counter?: string;
-  counterOver?: boolean;
-  children: React.ReactNode;
+  url?: string;
+  primaryColor: string;
+  fallback: string;
 }) {
-  return (
-    <div>
-      <div className="flex items-center justify-between mb-1">
-        <label className="block text-sm font-medium text-gray-700">{label}</label>
-        {counter && (
-          <span className={`text-xs ${counterOver ? 'text-amber-600' : 'text-gray-400'}`}>
-            {counter}
-          </span>
-        )}
-      </div>
-      {children}
-      {hint && <p className="mt-1 text-xs text-gray-500">{hint}</p>}
-    </div>
-  );
-}
-
-function ColorInput({
-  value,
-  onChange,
-  presets,
-}: {
-  value: string;
-  onChange: (v: string) => void;
-  presets: string[];
-}) {
-  return (
-    <div>
-      <div className="flex gap-2">
-        <input
-          type="color"
-          value={value}
-          onChange={(e) => onChange(e.target.value)}
-          className="w-10 h-10 rounded-lg border border-gray-300 cursor-pointer flex-shrink-0"
-        />
-        <input
-          type="text"
-          value={value}
-          onChange={(e) => onChange(e.target.value)}
-          className={inputCls}
-          spellCheck={false}
-        />
-      </div>
-      <div className="flex flex-wrap gap-1.5 mt-2">
-        {presets.map((preset) => (
-          <button
-            key={preset}
-            type="button"
-            onClick={() => onChange(preset)}
-            className={`w-6 h-6 rounded-md border transition-transform hover:scale-110 ${
-              value.toLowerCase() === preset.toLowerCase()
-                ? 'border-gray-900 ring-2 ring-offset-1 ring-gray-300'
-                : 'border-gray-200'
-            }`}
-            style={{ backgroundColor: preset }}
-            title={preset}
-            aria-label={`Use ${preset}`}
-          />
-        ))}
-      </div>
-    </div>
-  );
-}
-
-function EmbedCodeBlock({
-  publishableKeyPrefix,
-  onCopy,
-  copied,
-}: {
-  publishableKeyPrefix: string;
-  onCopy: (snippet: string) => void;
-  copied: boolean;
-}) {
-  const widgetSrc =
-    (import.meta.env.VITE_EMBED_WIDGET_SRC as string | undefined) ?? 'https://cdn.chatforge.io/widget.js';
-  const apiBase =
-    (import.meta.env.VITE_EMBED_API_URL as string | undefined) ?? 'https://api.chatforge.io';
-  const cleanApi = apiBase.replace(/\/api\/?$/, '').replace(/\/$/, '');
-  const placeholder = `${publishableKeyPrefix}_REPLACE_WITH_FULL_KEY`;
-  const snippet = `<script
-  src="${widgetSrc}"
-  data-tenant="${placeholder}"
-  data-api-url="${cleanApi}"
-  async
-></script>`;
-
-  return (
-    <div>
-      <div className="relative">
-        <pre className="bg-gray-900 text-gray-100 text-xs rounded-lg p-3 overflow-x-auto font-mono leading-relaxed">
-          {snippet}
-        </pre>
-        <button
-          onClick={() => onCopy(snippet)}
-          className="absolute top-2 right-2 p-1.5 rounded-md bg-gray-800 text-gray-300 hover:text-white hover:bg-gray-700 transition-colors"
-          aria-label="Copy embed code"
-        >
-          {copied ? <Check size={14} className="text-green-400" /> : <Copy size={14} />}
-        </button>
-      </div>
-      <p className="text-xs text-gray-500 mt-2">
-        Replace <code className="bg-gray-100 px-1 rounded">{placeholder}</code> with your full
-        publishable key from the{' '}
-        <Link to="/api-keys" className="text-indigo-600 hover:text-indigo-700">
-          API Keys
-        </Link>{' '}
-        page (only shown at creation time).
-      </p>
-    </div>
-  );
-}
-
-function AvatarThumb({ url, primaryColor }: { url?: string; primaryColor: string }) {
   const [errored, setErrored] = useState(false);
   useEffect(() => {
     setErrored(false);
   }, [url]);
 
   if (!url) {
+    const initial = (fallback.trim().charAt(0) || 'A').toUpperCase();
     return (
       <div
-        className="w-10 h-10 rounded-full flex items-center justify-center text-white flex-shrink-0"
-        style={{ backgroundColor: primaryColor }}
+        className="w-10 h-10 rounded-full flex items-center justify-center text-white font-semibold flex-shrink-0 border border-line"
+        style={{ background: primaryColor }}
         title="No avatar set"
       >
-        <MessageSquare size={16} />
+        {initial}
       </div>
     );
   }
   if (errored) {
     return (
       <div
-        className="w-10 h-10 rounded-full flex items-center justify-center bg-red-50 border border-red-200 text-red-500 flex-shrink-0"
+        className="w-10 h-10 rounded-full flex items-center justify-center flex-shrink-0 border"
+        style={{
+          background: 'var(--danger-weak)',
+          borderColor: 'var(--danger)',
+          color: 'var(--danger)',
+        }}
         title="Failed to load image"
       >
         <X size={16} />
@@ -842,22 +972,23 @@ function AvatarThumb({ url, primaryColor }: { url?: string; primaryColor: string
     <img
       src={url}
       alt="Avatar preview"
-      className="w-10 h-10 rounded-full object-cover border border-gray-200 flex-shrink-0 bg-gray-50"
+      className="w-10 h-10 rounded-full object-cover border border-line flex-shrink-0 bg-bg-sunken"
       onError={() => setErrored(true)}
     />
   );
 }
 
-function PreviewAvatar({ url }: { url?: string }) {
+function PreviewAvatar({ url, fallback }: { url?: string; fallback: string }) {
   const [errored, setErrored] = useState(false);
   useEffect(() => {
     setErrored(false);
   }, [url]);
 
+  const initial = (fallback.trim().charAt(0) || 'A').toUpperCase();
   if (!url || errored) {
     return (
-      <div className="w-8 h-8 rounded-full bg-white/20 flex items-center justify-center flex-shrink-0">
-        <MessageSquare size={16} />
+      <div className="w-8 h-8 rounded-full bg-white/20 grid place-items-center text-[14px] font-semibold flex-shrink-0">
+        {initial}
       </div>
     );
   }
@@ -868,5 +999,326 @@ function PreviewAvatar({ url }: { url?: string }) {
       className="w-8 h-8 rounded-full object-cover bg-white/20 flex-shrink-0"
       onError={() => setErrored(true)}
     />
+  );
+}
+
+function WidgetPreview({
+  form,
+  primaryColor,
+  secondaryColor,
+  fontFamily,
+  borderRadius,
+  headerName,
+  botDisplayName,
+  welcome,
+  showPoweredBy,
+  handoffEnabled,
+  handoffButtonText,
+  handoffWaUrl,
+  proactiveEnabled,
+  isDark,
+}: {
+  form: WidgetConfig;
+  primaryColor: string;
+  secondaryColor: string;
+  fontFamily: string;
+  borderRadius: string;
+  headerName: string;
+  botDisplayName: string;
+  welcome: string;
+  showPoweredBy: boolean;
+  handoffEnabled: boolean;
+  handoffButtonText: string;
+  handoffWaUrl: string | undefined;
+  proactiveEnabled: boolean;
+  isDark: boolean;
+}) {
+  // `isDark` reflects the tenant's `darkMode` form choice — NOT the
+  // dashboard's own theme. The enclosing `.theme-light-scope` wrapper
+  // forces the Tailwind gray-* tokens to their light-palette values, so
+  // `bg-gray-100` stays "light host surface" and `bg-gray-800` stays
+  // "dark host surface" no matter what the dashboard itself is doing.
+  // Hex literals (`#374151`, `#f9fafb`) match main's preview exactly so
+  // pixel parity with the pre-redesign branch holds.
+  //
+  // Welcome heading order mirrors the real widget: botName > companyName
+  // > generic fallback (see widget/src/ui/chat-window.ts:34 — `botLabel =
+  // botName ?? tenantName`, where tenantName already falls back to the
+  // brand/company name on the server side).
+  const welcomeHeading = form.botName || form.companyName || 'Assistant';
+
+  return (
+    <div
+      className="cf-card overflow-hidden relative"
+      style={{
+        background: 'linear-gradient(180deg, var(--bg-sunken), var(--bg))',
+        fontFamily,
+      }}
+    >
+      <div className="stripes absolute inset-0 opacity-30" aria-hidden />
+      <div className="absolute top-3 left-3 text-[11px] mono text-fg-subtle z-10">
+        {form.companyName
+          ? `${slugForUrl(form.companyName)}.com/cart`
+          : 'yourbrand.com/cart'}
+      </div>
+
+      {/* Scene that hosts the proactive popup + widget window. `min-h`
+          matches main's ~520px target so the stage has substantial
+          presence. Widget pushed to the bottom via `justify-end`;
+          proactive popup flows above it. */}
+      <div className="relative p-6 pt-12 flex flex-col items-end justify-end gap-3 min-h-[520px]">
+        {/* Proactive popup — rendered above the widget, right-aligned so
+            the visual relationship mirrors the real widget's bottom-right
+            stack. Flips on `isDark` so it reads on either stage. */}
+        {proactiveEnabled && form.proactiveTrigger?.message?.trim() && (
+          <div
+            className={`max-w-[240px] px-3 py-2 text-[12.5px] shadow-sm border ${
+              isDark
+                ? 'bg-gray-900 border-gray-700 text-gray-100'
+                : 'bg-white border-gray-200 text-gray-700'
+            }`}
+            style={{ borderRadius }}
+          >
+            {form.proactiveTrigger.message}
+          </div>
+        )}
+
+        {/* Widget window */}
+        <div
+          className={`w-[320px] overflow-hidden border ${
+            isDark ? 'bg-gray-900 border-gray-700' : 'bg-white border-gray-200'
+          }`}
+          style={{
+            boxShadow: '0 20px 60px rgba(0,0,0,.12)',
+            borderRadius,
+          }}
+        >
+          <div
+            className="flex items-center gap-2 p-3"
+            style={{ background: primaryColor, color: '#fff' }}
+          >
+            <PreviewAvatar url={form.avatar} fallback={botDisplayName} />
+            <div className="min-w-0">
+              <div className="text-[13px] font-semibold truncate">
+                {headerName}
+                {form.companyName ? ` · ${form.companyName}` : ''}
+              </div>
+              <div className="text-[10.5px] opacity-80 flex items-center gap-1">
+                <span className="w-1.5 h-1.5 rounded-full bg-green-400 inline-block" />
+                Online
+              </div>
+            </div>
+            <button
+              type="button"
+              className="ml-auto opacity-80"
+              aria-label="Close preview widget"
+              tabIndex={-1}
+            >
+              <X size={14} />
+            </button>
+          </div>
+          <div
+            className={`p-3 space-y-2.5 text-[13px] ${
+              isDark ? 'bg-gray-900' : 'bg-white'
+            }`}
+          >
+            {/* Welcome banner — main-style centered heading + muted body
+                paragraph. Bound to form fields so it updates live. */}
+            <div className="text-center py-4 px-2">
+              <div
+                className={`text-base font-semibold mb-2 ${
+                  isDark ? 'text-gray-100' : 'text-gray-900'
+                }`}
+              >
+                {welcomeHeading}
+              </div>
+              <div
+                className={`text-sm ${isDark ? 'text-gray-400' : 'text-gray-500'}`}
+              >
+                {welcome}
+              </div>
+            </div>
+
+            {/* Quick actions — centered to mirror main's layout. */}
+            {(form.quickActions?.length ?? 0) > 0 && (
+              <div className="flex flex-wrap gap-1.5 justify-center pt-1">
+                {form.quickActions?.slice(0, 3).map((action, i) => (
+                  <span
+                    key={i}
+                    className="text-[11.5px] px-2.5 py-1 border"
+                    style={{
+                      borderColor: primaryColor,
+                      color: primaryColor,
+                      borderRadius,
+                    }}
+                  >
+                    {action}
+                  </span>
+                ))}
+              </div>
+            )}
+
+            {/* Sample user turn. */}
+            <div
+              className="max-w-[80%] px-3 py-2 ml-auto text-sm text-white"
+              style={{
+                background: primaryColor,
+                borderRadius: `${borderRadius} ${borderRadius} 4px ${borderRadius}`,
+              }}
+            >
+              Hi, I have a question
+            </div>
+
+            {/* Sample bot reply — paints tenant's `secondaryColor` in
+                light mode so the picker actually has a visible effect;
+                hard-wired dark-surface hex in dark mode for contrast. */}
+            <div
+              className={`max-w-[80%] px-3 py-2 text-sm ${
+                isDark ? 'text-gray-100' : 'text-gray-700'
+              }`}
+              style={{
+                background: isDark ? '#374151' : secondaryColor,
+                borderRadius: `${borderRadius} ${borderRadius} ${borderRadius} 4px`,
+              }}
+            >
+              Of course! What can I help with?
+            </div>
+
+            {/* Handoff button — real <a> so it behaves in the preview the
+                same as in the shipped widget. Clicking opens wa.me in a
+                new tab. Colors + WhatsApp glyph kept in sync with
+                `.cf-handoff-button` in `packages/widget/src/styles.ts`.
+                When `handoffButtonText` is blank the button renders
+                icon-only, matching the widget's behavior. */}
+            {handoffEnabled && handoffWaUrl && (
+              <div className="flex">
+                <a
+                  href={handoffWaUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label={handoffButtonText || 'Chat on WhatsApp'}
+                  className={`text-[12.5px] rounded-full border inline-flex items-center font-medium transition-colors ${
+                    handoffButtonText
+                      ? 'px-3 py-1.5 gap-1.5'
+                      : 'h-8 w-8 justify-center'
+                  }`}
+                  style={{
+                    background: isDark ? 'rgba(27, 127, 74, 0.18)' : '#e7f5ec',
+                    color: isDark ? '#6bd598' : '#1b7f4a',
+                    borderColor: isDark ? '#6bd598' : '#1b7f4a',
+                    textDecoration: 'none',
+                  }}
+                >
+                  <WhatsAppIcon size={14} />
+                  {handoffButtonText && <span>{handoffButtonText}</span>}
+                </a>
+              </div>
+            )}
+          </div>
+          <div
+            className={`p-2 border-t flex items-center gap-2 ${
+              isDark ? 'border-gray-700' : 'border-gray-200'
+            }`}
+          >
+            <input
+              className={`flex-1 bg-transparent text-[13px] outline-none px-2 ${
+                isDark ? 'text-gray-500' : 'text-gray-400'
+              }`}
+              placeholder={`Message ${botDisplayName}…`}
+              disabled
+            />
+            <button
+              type="button"
+              className="h-7 w-7 grid place-items-center rounded-md text-white"
+              style={{ background: primaryColor }}
+              aria-label="Send"
+              tabIndex={-1}
+            >
+              <MessageSquare size={13} />
+            </button>
+          </div>
+          {showPoweredBy && (
+            <div
+              className={`px-3 py-1.5 border-t text-center text-[10.5px] flex items-center justify-center gap-1 ${
+                isDark
+                  ? 'border-gray-700 bg-gray-900 text-gray-500'
+                  : 'border-gray-200 bg-white text-gray-500'
+              }`}
+            >
+              <FlameMark size={11} />
+              <span>
+                Powered by{' '}
+                <span
+                  className={`font-medium ${
+                    isDark ? 'text-gray-300' : 'text-gray-700'
+                  }`}
+                >
+                  ChatForge
+                </span>
+              </span>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function slugForUrl(name: string): string {
+  return (
+    name
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '')
+      .slice(0, 24) || 'yourbrand'
+  );
+}
+
+function EmbedSnippet({
+  publishableKeyPrefix,
+  copied,
+  onCopy,
+}: {
+  publishableKeyPrefix: string;
+  copied: boolean;
+  onCopy: (snippet: string) => void;
+}) {
+  const widgetSrc =
+    (import.meta.env.VITE_EMBED_WIDGET_SRC as string | undefined) ??
+    'https://cdn.chatforge.io/widget.js';
+  const apiBase =
+    (import.meta.env.VITE_EMBED_API_URL as string | undefined) ??
+    'https://api.chatforge.io';
+  const cleanApi = apiBase.replace(/\/api\/?$/, '').replace(/\/$/, '');
+  const placeholder = `${publishableKeyPrefix}_REPLACE_WITH_FULL_KEY`;
+  const snippet = `<!-- Chat widget -->
+<script async
+  src="${widgetSrc}"
+  data-tenant="${placeholder}"
+  data-api-url="${cleanApi}"></script>`;
+
+  return (
+    <div>
+      <pre className="rounded-lg bg-bg-sunken border border-line p-4 text-[12px] mono overflow-x-auto leading-relaxed">
+        {snippet}
+      </pre>
+      <div className="mt-2 flex gap-2">
+        <button
+          type="button"
+          className="btn btn-ghost"
+          onClick={() => onCopy(snippet)}
+        >
+          {copied ? (
+            <>
+              <Check size={13} className="text-[color:var(--success)]" /> Copied
+            </>
+          ) : (
+            <>
+              <Copy size={13} /> Copy
+            </>
+          )}
+        </button>
+      </div>
+    </div>
   );
 }

@@ -326,6 +326,46 @@ export function getStyles(): string {
   text-align: right;
 }
 
+/* ===== Feedback thumbs ===== */
+.cf-feedback-row {
+  display: flex;
+  gap: 4px;
+  margin-top: 4px;
+  padding: 0 4px;
+}
+
+.cf-feedback-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--cf-text-secondary);
+  cursor: pointer;
+  transition: color var(--cf-transition), background var(--cf-transition),
+    border-color var(--cf-transition);
+}
+
+.cf-feedback-btn:hover {
+  color: var(--cf-primary);
+  background: var(--cf-primary-light);
+}
+
+.cf-feedback-btn:focus-visible {
+  outline: none;
+  border-color: var(--cf-primary);
+}
+
+.cf-feedback-btn.is-active {
+  color: var(--cf-primary);
+  background: var(--cf-primary-light);
+  border-color: var(--cf-primary);
+}
+
 /* markdown inside messages */
 .cf-message-bubble p {
   margin: 0;
@@ -639,7 +679,12 @@ export function getStyles(): string {
   resize: none;
   outline: none;
   transition: border-color var(--cf-transition);
-  overflow-y: auto;
+  /* Hide the scrollbar track until content actually exceeds max-height.
+     autoResize() in input-area.ts flips this to auto at runtime when
+     needed. Without this, macOS always-show-scrollbars and transient
+     reflow (e.g. when the handoff button renders) paint a stray track
+     in the empty composer. */
+  overflow-y: hidden;
 }
 
 .cf-input:focus {
@@ -749,6 +794,225 @@ export function getStyles(): string {
   font-weight: 600;
   color: var(--cf-text);
   margin-bottom: 8px;
+}
+
+/* ===== Handoff (WhatsApp) button ===== */
+.cf-handoff-row {
+  display: flex;
+  justify-content: flex-start;
+  align-self: flex-start;
+  margin-top: 4px;
+}
+.cf-handoff-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: #1b7f4a;
+  background: #e7f5ec;
+  border: 1px solid #1b7f4a;
+  border-radius: 999px;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background var(--cf-transition);
+}
+/* Icon-only variant — rendered when the tenant leaves handoff.buttonText
+   blank. Square pill so the glyph reads as a tappable affordance. */
+.cf-handoff-button.is-icon-only {
+  padding: 0;
+  width: 30px;
+  height: 30px;
+  justify-content: center;
+  gap: 0;
+}
+.cf-handoff-button:hover {
+  background: #d4ecdd;
+}
+:host(.cf-dark) .cf-handoff-button {
+  color: #6bd598;
+  background: rgba(27, 127, 74, 0.18);
+  border-color: #6bd598;
+}
+:host(.cf-dark) .cf-handoff-button:hover {
+  background: rgba(27, 127, 74, 0.3);
+}
+.cf-handoff-button svg {
+  flex-shrink: 0;
+}
+
+/* ===== Contact-form bubble (TODO-220) =====
+   Rendered inline inside an assistant bubble when a handoff site needs
+   structured lead info. Visual aligned with the existing message-bubble
+   + handoff-button palette so the form doesn't look grafted on. */
+.cf-contact-form-bubble {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.cf-contact-form-prompt {
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--cf-text-primary);
+}
+.cf-contact-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.cf-contact-form-row {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.cf-contact-form-label {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--cf-text-secondary);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.cf-contact-form-input {
+  padding: 7px 10px;
+  font-size: 13px;
+  font-family: inherit;
+  color: var(--cf-text-primary);
+  background: var(--cf-bg);
+  border: 1px solid var(--cf-border);
+  border-radius: 8px;
+  outline: none;
+  transition: border-color var(--cf-transition);
+}
+.cf-contact-form-input:focus {
+  border-color: var(--cf-primary);
+}
+.cf-contact-form-error {
+  font-size: 11.5px;
+  color: #b23a3a;
+  margin-top: 2px;
+}
+.cf-contact-form-global-error {
+  font-size: 12px;
+  color: #b23a3a;
+  margin-top: 6px;
+}
+.cf-contact-form-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 4px;
+}
+.cf-contact-form-submit {
+  align-self: flex-start;
+  padding: 6px 14px;
+  font-size: 12.5px;
+  font-weight: 500;
+  font-family: inherit;
+  color: #fff;
+  background: var(--cf-primary);
+  border: none;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background var(--cf-transition);
+}
+.cf-contact-form-submit:hover:not(:disabled) {
+  background: var(--cf-primary-hover);
+}
+.cf-contact-form-submit:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+.cf-contact-form-submitted {
+  font-size: 12.5px;
+  color: #1b7f4a;
+  background: #e7f5ec;
+  border: 1px solid #1b7f4a;
+  border-radius: 8px;
+  padding: 8px 12px;
+}
+:host(.cf-dark) .cf-contact-form-submitted {
+  color: #6bd598;
+  background: rgba(27, 127, 74, 0.18);
+  border-color: #6bd598;
+}
+:host(.cf-dark) .cf-contact-form-error,
+:host(.cf-dark) .cf-contact-form-global-error {
+  color: #ff8a8a;
+}
+
+/* ===== Human-reply byline (TODO-220 Commit 8) =====
+   Agent messages get a small "agent name" byline above the bubble so
+   visitors can tell a human took over. Visual cue is a neutral person
+   icon — no brand leak, no tenant-specific styling beyond the theme
+   color inherited via currentColor. */
+.cf-human-byline {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-bottom: 3px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--cf-primary);
+}
+.cf-human-byline .cf-human-name {
+  letter-spacing: 0.01em;
+}
+.cf-message-human-reply .cf-message-bubble {
+  /* Slightly different tint so the agent bubble reads as a distinct
+     sender even when the CSS token happens to match the bot bubble. */
+  border-left: 2px solid var(--cf-primary);
+}
+:host(.cf-dark) .cf-human-byline {
+  color: var(--cf-primary-light);
+}
+
+/* ===== Powered by footer (opt-in only) ===== */
+.cf-powered-by {
+  padding: 6px 12px;
+  text-align: center;
+  font-size: 10.5px;
+  color: var(--cf-text-secondary);
+  background: var(--cf-bg);
+  border-top: 1px solid var(--cf-border);
+  flex-shrink: 0;
+}
+
+.cf-powered-by a {
+  color: inherit;
+  text-decoration: none;
+  font-weight: 500;
+}
+
+.cf-powered-by a:hover {
+  text-decoration: underline;
+}
+
+/* Flame glyph — mirrors the dashboard's FlameMark. em-scaled so it
+   tracks the surrounding font size exactly (same visual weight as the
+   text). */
+.cf-flame {
+  display: inline-block;
+  width: 1em;
+  height: 1em;
+  border-radius: 0.2em;
+  background: linear-gradient(180deg, #2f2d29, #121210);
+  position: relative;
+  vertical-align: -0.15em;
+  margin-right: 0.4em;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.05);
+}
+.cf-flame::before {
+  content: "";
+  position: absolute;
+  width: 0.36em;
+  height: 0.36em;
+  border-radius: 0.08em;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%) rotate(45deg);
+  background: linear-gradient(135deg, #ffb066, #e56a1a 55%, #973d0f);
+  box-shadow: 0 0 0.6em rgba(229, 106, 26, 0.7);
 }
 
 /* ===== Error Banner ===== */

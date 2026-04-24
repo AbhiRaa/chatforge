@@ -13,6 +13,7 @@ const mockUpdate = vi.fn();
 const mockFindFirst = vi.fn();
 const mockFindMany = vi.fn();
 const mockDelete = vi.fn();
+const mockHitCreateMany = vi.fn();
 
 vi.mock('../../../config/env.js', () => ({
   parseEnv: () => ({
@@ -51,6 +52,9 @@ vi.mock('../../../lib/index.js', () => ({
   },
 }));
 
+const mockAggregate = vi.fn().mockResolvedValue({ _sum: { fileSize: 0 } });
+const mockTenantUsageUpsert = vi.fn().mockResolvedValue({});
+
 vi.mock('../../../config/database.js', () => ({
   getDatabase: () => ({
     knowledgeDocument: {
@@ -59,9 +63,32 @@ vi.mock('../../../config/database.js', () => ({
       findFirst: mockFindFirst,
       findMany: mockFindMany,
       delete: mockDelete,
+      aggregate: mockAggregate,
+    },
+    knowledgeHit: {
+      createMany: mockHitCreateMany,
+    },
+    tenantUsage: {
+      upsert: mockTenantUsageUpsert,
     },
   }),
 }));
+
+vi.mock('../../../config/redis.js', () => ({
+  getRedis: () => ({
+    hincrby: vi.fn().mockResolvedValue(1),
+    expire: vi.fn().mockResolvedValue(1),
+    hgetall: vi.fn().mockResolvedValue({}),
+  }),
+}));
+
+// Wait for fire-and-forget hit recording to drain after `buildContext`
+// returns. Two microtasks is enough because `recordHits` awaits exactly
+// one Prisma call.
+async function flushHitRecording(): Promise<void> {
+  await Promise.resolve();
+  await Promise.resolve();
+}
 
 vi.mock('@chatforge/core', () => ({
   generateId: () => 'test-uuid',
@@ -207,6 +234,120 @@ describe('KnowledgeService', () => {
     });
   });
 
+  describe('KnowledgeHit instrumentation', () => {
+    it('records one hit per source with tenantId, documentId, chunkId, and clamped score', async () => {
+      mockEmbed.mockResolvedValue([0.1, 0.2, 0.3]);
+      mockSearch.mockResolvedValue([
+        {
+          id: 'chunk-1',
+          documentId: 'doc-1',
+          score: 0.92,
+          content: 'first',
+          metadata: { title: 'One' },
+        },
+        {
+          id: 'chunk-2',
+          documentId: 'doc-2',
+          score: 0.71,
+          content: 'second',
+          metadata: { title: 'Two' },
+        },
+      ]);
+      mockHitCreateMany.mockResolvedValue({ count: 2 });
+
+      await service.buildContext('tenant-1', 'user question', 5, {
+        conversationId: 'conv-1',
+        messageId: 'msg-1',
+      });
+      await flushHitRecording();
+
+      expect(mockHitCreateMany).toHaveBeenCalledTimes(1);
+      const arg = mockHitCreateMany.mock.calls[0]![0];
+      expect(arg.data).toHaveLength(2);
+      expect(arg.data[0]).toMatchObject({
+        tenantId: 'tenant-1',
+        documentId: 'doc-1',
+        chunkId: 'chunk-1',
+        conversationId: 'conv-1',
+        messageId: 'msg-1',
+        similarityScore: 0.92,
+      });
+      expect(arg.data[1]).toMatchObject({
+        tenantId: 'tenant-1',
+        documentId: 'doc-2',
+        chunkId: 'chunk-2',
+        similarityScore: 0.71,
+      });
+    });
+
+    it('clamps out-of-range scores to [0, 1] (policy boost + floating-point drift)', async () => {
+      mockEmbed.mockResolvedValue([0.1, 0.2, 0.3]);
+      mockSearch.mockResolvedValue([
+        // Post-boost score > 1.0 (simulates POLICY_BOOST pushing past 1.0)
+        { id: 'c-hi', documentId: 'd-hi', score: 1.14, content: '', metadata: {} },
+        // Negative score (floating-point edge case)
+        { id: 'c-lo', documentId: 'd-lo', score: -0.02, content: '', metadata: {} },
+        // In-range score passes through unchanged.
+        { id: 'c-mid', documentId: 'd-mid', score: 0.55, content: '', metadata: {} },
+      ]);
+      mockHitCreateMany.mockResolvedValue({ count: 3 });
+
+      // Use a query the POLICY_INTENT_REGEX does NOT match so the single-
+      // search branch runs and preserves the mock's ordering. This test is
+      // about clamp behavior, not merge behavior.
+      await service.buildContext('tenant-1', 'tell me about widgets');
+      await flushHitRecording();
+
+      const rows = mockHitCreateMany.mock.calls[0]![0].data;
+      expect(rows).toHaveLength(3);
+      const byDoc = new Map(rows.map((r: { documentId: string; similarityScore: number }) => [r.documentId, r.similarityScore]));
+      expect(byDoc.get('d-hi')).toBe(1);
+      expect(byDoc.get('d-lo')).toBe(0);
+      expect(byDoc.get('d-mid')).toBe(0.55);
+    });
+
+    it('accepts null conversation/message context (bootstrap + back-office retrieval)', async () => {
+      mockEmbed.mockResolvedValue([0.1]);
+      mockSearch.mockResolvedValue([
+        { id: 'c1', documentId: 'd1', score: 0.9, content: '', metadata: {} },
+      ]);
+      mockHitCreateMany.mockResolvedValue({ count: 1 });
+
+      await service.buildContext('tenant-1', 'bootstrap retrieval');
+      await flushHitRecording();
+
+      const row = mockHitCreateMany.mock.calls[0]![0].data[0];
+      expect(row.conversationId).toBeNull();
+      expect(row.messageId).toBeNull();
+    });
+
+    it('does NOT record hits when retrieval returns zero sources', async () => {
+      mockEmbed.mockResolvedValue([0.1]);
+      mockSearch.mockResolvedValue([]);
+
+      await service.buildContext('tenant-1', 'nothing');
+      await flushHitRecording();
+
+      expect(mockHitCreateMany).not.toHaveBeenCalled();
+    });
+
+    it('buildContext still returns sources when hit recording throws (fire-and-forget)', async () => {
+      mockEmbed.mockResolvedValue([0.1]);
+      mockSearch.mockResolvedValue([
+        { id: 'c1', documentId: 'd1', score: 0.8, content: 'body', metadata: { title: 'T' } },
+      ]);
+      mockHitCreateMany.mockRejectedValueOnce(new Error('db down'));
+
+      // If fire-and-forget is ever broken, this will either reject or
+      // dangle an unhandled rejection — both surface as test failures.
+      const result = await service.buildContext('tenant-1', 'query');
+      await flushHitRecording();
+
+      expect(result.sources).toHaveLength(1);
+      expect(result.context).toContain('body');
+    });
+  });
+
   describe('deleteDocument', () => {
     it('verifies tenant ownership before deleting', async () => {
       mockFindFirst.mockResolvedValue({ id: 'doc-1', tenantId: 'tenant-1' });
@@ -228,6 +369,114 @@ describe('KnowledgeService', () => {
       await expect(service.deleteDocument('tenant-1', 'doc-1')).rejects.toThrow(
         'Document doc-1 not found for tenant tenant-1',
       );
+    });
+  });
+
+  describe('storage tracking', () => {
+    async function flushFireAndForget(): Promise<void> {
+      // bumpStorage runs detached; let two microtask ticks drain.
+      await Promise.resolve();
+      await Promise.resolve();
+    }
+
+    it('sets fileSize from Buffer.byteLength on ingest', async () => {
+      const content = 'Hello, world! 你好';
+      mockCreate.mockResolvedValue({ id: 'doc-1', tenantId: 'tenant-1', status: 'processing' });
+      mockEmbedBatch.mockResolvedValue([[0.1, 0.2]]);
+      mockBatchUpsert.mockResolvedValue(undefined);
+      mockUpdate.mockResolvedValue({ id: 'doc-1' });
+
+      await service.ingest('tenant-1', {
+        type: 'CUSTOM',
+        title: 'Greetings',
+        content,
+        metadata: {},
+      });
+
+      const createCall = mockCreate.mock.calls[0]![0];
+      expect(createCall.data.fileSize).toBe(Buffer.byteLength(content, 'utf8'));
+      // The byte count should exceed the JS string length for the Chinese chars.
+      expect(createCall.data.fileSize).toBeGreaterThan(content.length);
+    });
+
+    it('triggers storage recompute after a successful ingest', async () => {
+      mockAggregate.mockResolvedValueOnce({ _sum: { fileSize: 4096 } });
+      mockCreate.mockResolvedValue({ id: 'doc-1', tenantId: 'tenant-1', status: 'processing' });
+      mockEmbedBatch.mockResolvedValue([[0.1, 0.2]]);
+      mockBatchUpsert.mockResolvedValue(undefined);
+      mockUpdate.mockResolvedValue({ id: 'doc-1' });
+
+      await service.ingest('tenant-1', {
+        type: 'CUSTOM',
+        title: 'X',
+        content: 'small',
+        metadata: {},
+      });
+      await flushFireAndForget();
+
+      expect(mockAggregate).toHaveBeenCalledWith({
+        where: { tenantId: 'tenant-1' },
+        _sum: { fileSize: true },
+      });
+      const upsertCall = mockTenantUsageUpsert.mock.calls[0]![0];
+      expect(upsertCall.update.totalStorage).toBe(4096);
+      expect(upsertCall.create.totalStorage).toBe(4096);
+    });
+
+    it('triggers storage recompute after deleteDocument', async () => {
+      mockAggregate.mockResolvedValueOnce({ _sum: { fileSize: 0 } });
+      mockFindFirst.mockResolvedValue({ id: 'doc-1', tenantId: 'tenant-1' });
+      mockDeleteByDocument.mockResolvedValue(undefined);
+      mockDelete.mockResolvedValue(undefined);
+
+      await service.deleteDocument('tenant-1', 'doc-1');
+      await flushFireAndForget();
+
+      expect(mockAggregate).toHaveBeenCalled();
+      expect(mockTenantUsageUpsert).toHaveBeenCalled();
+      const upsertCall = mockTenantUsageUpsert.mock.calls[0]![0];
+      expect(upsertCall.update.totalStorage).toBe(0);
+    });
+
+    it('does not throw on ingest when recomputeStorage fails', async () => {
+      mockAggregate.mockRejectedValueOnce(new Error('db down'));
+      mockCreate.mockResolvedValue({ id: 'doc-1', tenantId: 'tenant-1', status: 'processing' });
+      mockEmbedBatch.mockResolvedValue([[0.1, 0.2]]);
+      mockBatchUpsert.mockResolvedValue(undefined);
+      mockUpdate.mockResolvedValue({ id: 'doc-1' });
+
+      await expect(
+        service.ingest('tenant-1', {
+          type: 'CUSTOM',
+          title: 'X',
+          content: 'oops',
+          metadata: {},
+        }),
+      ).resolves.toBeDefined();
+
+      await flushFireAndForget();
+      // bumpStorage swallowed the error; ingest still resolved successfully.
+    });
+
+    it('isolates storage recompute by tenant', async () => {
+      mockAggregate
+        .mockResolvedValueOnce({ _sum: { fileSize: 100 } })
+        .mockResolvedValueOnce({ _sum: { fileSize: 999 } });
+      mockCreate.mockResolvedValue({ id: 'doc-1', tenantId: 'tenant-1', status: 'processing' });
+      mockEmbedBatch.mockResolvedValue([[0.1]]);
+      mockBatchUpsert.mockResolvedValue(undefined);
+      mockUpdate.mockResolvedValue({});
+
+      await service.ingest('tenant-A', { type: 'CUSTOM', title: 't', content: 'a', metadata: {} });
+      await flushFireAndForget();
+      await service.ingest('tenant-B', { type: 'CUSTOM', title: 't', content: 'b', metadata: {} });
+      await flushFireAndForget();
+
+      const calls = mockTenantUsageUpsert.mock.calls;
+      const tenantA = calls.find((c) => c[0].create.tenantId === 'tenant-A');
+      const tenantB = calls.find((c) => c[0].create.tenantId === 'tenant-B');
+      expect(tenantA![0].create.totalStorage).toBe(100);
+      expect(tenantB![0].create.totalStorage).toBe(999);
     });
   });
 

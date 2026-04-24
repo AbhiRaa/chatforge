@@ -1,4 +1,4 @@
-const PREFIX = 'chatforge_';
+const PREFIX = 'cf_';
 
 export const storage = {
   get(key: string): string | null {
@@ -22,6 +22,31 @@ export const storage = {
       localStorage.removeItem(`${PREFIX}${key}`);
     } catch {
       // noop
+    }
+  },
+};
+
+/**
+ * Session-scoped twin of `storage` backed by `sessionStorage`. Used for
+ * per-tab idempotency where the value should reset naturally on tab close —
+ * e.g., "has this browser session already been reported to the visit
+ * beacon?". Same `cf_` prefix as `storage`, same try/catch safety so a
+ * disabled or full sessionStorage never throws.
+ */
+export const sessionStore = {
+  get(key: string): string | null {
+    try {
+      return sessionStorage.getItem(`${PREFIX}${key}`);
+    } catch {
+      return null;
+    }
+  },
+
+  set(key: string, value: string): void {
+    try {
+      sessionStorage.setItem(`${PREFIX}${key}`, value);
+    } catch {
+      // sessionStorage unavailable or full — silently fail
     }
   },
 };

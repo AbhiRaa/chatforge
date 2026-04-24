@@ -1,8 +1,14 @@
-import { useState, type FormEvent } from 'react';
+import { useState, type FormEvent, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
+import { Check } from 'lucide-react';
 import { useAuth } from '../hooks/use-auth.js';
 import { AuthLayout } from '../components/AuthLayout.js';
-import { Alert, Button, Input } from '../components/ui/index.js';
+import { Alert } from '../components/ui/index.js';
+import {
+  allRulesPass,
+  checkPasswordRules,
+  PASSWORD_RULE_LABELS,
+} from '../lib/password-rules.js';
 
 export function LoginPage() {
   const { login, register, isAuthenticated } = useAuth();
@@ -21,11 +27,21 @@ export function LoginPage() {
     return null;
   }
 
+  const rules = checkPasswordRules(password);
+  const canSubmit = isRegister
+    ? allRulesPass(rules) &&
+      email.trim().length > 0 &&
+      name.trim().length > 0 &&
+      tenantSlug.trim().length > 0
+    : email.trim().length > 0 &&
+      password.length > 0 &&
+      tenantSlug.trim().length > 0;
+
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    if (!canSubmit || loading) return;
     setError('');
     setLoading(true);
-
     try {
       if (isRegister) {
         await register(email, password, name, tenantSlug);
@@ -42,7 +58,7 @@ export function LoginPage() {
 
   return (
     <AuthLayout
-      title={isRegister ? 'Create your account' : 'Sign in to ChatForge'}
+      title={isRegister ? 'Create your account' : 'Welcome back — sign in to ChatForge'}
       subtitle={
         isRegister
           ? 'Set up your admin account for an existing tenant.'
@@ -57,7 +73,7 @@ export function LoginPage() {
               setIsRegister(!isRegister);
               setError('');
             }}
-            className="font-medium text-indigo-600 hover:text-indigo-500"
+            className="text-fg hover:underline font-medium"
           >
             {isRegister ? 'Sign in' : 'Create account'}
           </button>
@@ -70,65 +86,116 @@ export function LoginPage() {
         </div>
       )}
 
-      <form onSubmit={handleSubmit} className="space-y-4">
-        <Input
-          label="Tenant"
-          type="text"
-          value={tenantSlug}
-          onChange={(e) => setTenantSlug(e.target.value)}
-          placeholder="e.g. surgical-shoppe"
-          autoComplete="organization"
-          required
-        />
-
-        {isRegister && (
-          <Input
-            label="Name"
+      <form onSubmit={handleSubmit} className="space-y-3">
+        <div>
+          <label className="text-[12.5px] text-fg-muted">Workspace</label>
+          <input
+            className="input mt-1"
             type="text"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            placeholder="Your name"
-            autoComplete="name"
+            value={tenantSlug}
+            onChange={(e) => setTenantSlug(e.target.value)}
+            placeholder="e.g. surgical-shoppe"
+            autoComplete="organization"
             required
           />
-        )}
+        </div>
 
-        <Input
-          label="Email"
-          type="email"
-          value={email}
-          onChange={(e) => setEmail(e.target.value)}
-          placeholder="you@example.com"
-          autoComplete="email"
-          required
-        />
-
-        <Input
-          label="Password"
-          type="password"
-          value={password}
-          onChange={(e) => setPassword(e.target.value)}
-          placeholder="Min. 8 characters"
-          autoComplete={isRegister ? 'new-password' : 'current-password'}
-          required
-          minLength={8}
-        />
-
-        {!isRegister && (
-          <div className="flex justify-end">
-            <Link
-              to="/forgot-password"
-              className="text-sm text-indigo-600 hover:text-indigo-500"
-            >
-              Forgot password?
-            </Link>
+        {isRegister && (
+          <div>
+            <label className="text-[12.5px] text-fg-muted">Name</label>
+            <input
+              className="input mt-1"
+              type="text"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="Your name"
+              autoComplete="name"
+              required
+            />
           </div>
         )}
 
-        <Button type="submit" variant="primary" loading={loading} className="w-full" size="lg">
-          {isRegister ? 'Create account' : 'Sign in'}
-        </Button>
+        <div>
+          <label className="text-[12.5px] text-fg-muted">Email</label>
+          <input
+            className="input mt-1"
+            type="email"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            placeholder="you@example.com"
+            autoComplete="email"
+            required
+          />
+        </div>
+
+        <div>
+          <label className="text-[12.5px] text-fg-muted flex items-center justify-between gap-2">
+            <span>Password</span>
+            {!isRegister && (
+              <Link
+                to="/forgot-password"
+                className="text-[12.5px] text-fg-muted hover:text-fg hover:underline"
+              >
+                Forgot password?
+              </Link>
+            )}
+          </label>
+          <input
+            className="input mt-1"
+            type="password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            placeholder={isRegister ? 'Min. 12 characters' : 'Your password'}
+            autoComplete={isRegister ? 'new-password' : 'current-password'}
+            required
+          />
+          {isRegister && (
+            <ul className="text-[11.5px] mono text-fg-subtle space-y-1 mt-2">
+              <Rule ok={rules.length}>{PASSWORD_RULE_LABELS.length}</Rule>
+              <Rule ok={rules.lower}>{PASSWORD_RULE_LABELS.lower}</Rule>
+              <Rule ok={rules.upper}>{PASSWORD_RULE_LABELS.upper}</Rule>
+              <Rule ok={rules.number}>{PASSWORD_RULE_LABELS.number}</Rule>
+              <Rule ok={rules.symbol}>{PASSWORD_RULE_LABELS.symbol}</Rule>
+            </ul>
+          )}
+        </div>
+
+        <button
+          type="submit"
+          className="btn btn-primary w-full justify-center h-10"
+          disabled={loading || !canSubmit}
+        >
+          {loading ? 'Signing in…' : isRegister ? 'Create account' : 'Sign in →'}
+        </button>
+
+        <div className="flex items-center gap-2 my-3">
+          <div className="flex-1 h-px bg-line" />
+          <span className="text-[11px] mono text-fg-subtle">or</span>
+          <div className="flex-1 h-px bg-line" />
+        </div>
+
+        <button
+          type="button"
+          className="btn btn-ghost w-full justify-center h-10"
+          disabled
+          title="SSO coming soon"
+        >
+          Continue with SSO
+        </button>
       </form>
     </AuthLayout>
+  );
+}
+
+function Rule({ ok, children }: { ok: boolean; children: ReactNode }) {
+  return (
+    <li className="flex items-center gap-1.5">
+      {ok ? (
+        <Check size={12} className="text-[color:var(--success)]" />
+      ) : (
+        <span className="text-fg-subtle">•</span>
+      )}
+      <span className={ok ? 'text-fg' : 'text-fg-subtle'}>{children}</span>
+    </li>
   );
 }

@@ -19,7 +19,7 @@ const mockConversations = [
     endedAt: new Date('2026-04-09T15:30:00Z'),
     metadata: { needsHuman: true },
     messages: [{ content: 'Thank you for your help' }],
-    leads: [{ id: 'lead-42', score: 70 }],
+    leads: [{ id: 'lead-42', score: 70, email: 'jane@example.com' }],
     _count: { messages: 12 },
   },
 ];
@@ -52,9 +52,16 @@ const mockDb = {
     findMany: vi.fn(),
     findFirst: vi.fn(),
     count: vi.fn(),
+    groupBy: vi.fn(),
+    aggregate: vi.fn(),
   },
   knowledgeChunk: {
     findMany: vi.fn(),
+    deleteMany: vi.fn(),
+  },
+  knowledgeHit: {
+    groupBy: vi.fn().mockResolvedValue([]),
+    createMany: vi.fn(),
     deleteMany: vi.fn(),
   },
   tenant: {
@@ -158,7 +165,10 @@ describe('AdminService', () => {
       expect(second!.needsHuman).toBe(true);
       expect(second!.hasLead).toBe(true);
       expect(second!.leadId).toBe('lead-42');
+      expect(second!.email).toBe('jane@example.com');
       expect(second!.durationMs).toBe(30 * 60 * 1000);
+      // No lead ⇒ email falls back to null on the first row.
+      expect(first!.email).toBeNull();
 
       expect(result.counts).toEqual({
         total: 2,
@@ -299,8 +309,10 @@ describe('AdminService', () => {
             phone: null,
             organization: null,
             score: 72,
+            scoreBreakdown: { email: 15, bulkInquiry: 15, productInterest: 10, handoff: 20 },
             priority: 'high',
             type: 'contact',
+            tags: ['bulk_inquiry', 'exit_intent'],
             productInterests: ['stethoscope'],
             reviewed: false,
             createdAt: new Date(),
@@ -318,6 +330,14 @@ describe('AdminService', () => {
       expect(result.lead).not.toBeNull();
       expect(result.lead!.id).toBe('lead-42');
       expect(result.lead!.score).toBe(72);
+      expect(result.lead!.scoreBreakdown).toEqual({
+        email: 15,
+        bulkInquiry: 15,
+        productInterest: 10,
+        handoff: 20,
+      });
+      expect(result.lead!.tags).toEqual(['bulk_inquiry', 'exit_intent']);
+      expect(result.lead!.productInterests).toEqual(['stethoscope']);
     });
 
     it('returns null lead and 0 uncertainCount when none', async () => {
@@ -340,6 +360,239 @@ describe('AdminService', () => {
     });
   });
 
+  describe('exportConversations', () => {
+    const baseRow = {
+      id: 'conv-1',
+      visitorId: 'visitor-abc',
+      startedAt: new Date('2026-04-10T10:00:00Z'),
+      endedAt: new Date('2026-04-10T10:30:00Z'),
+      metadata: { needsHuman: false },
+      messages: [
+        { id: 'm1', role: 'user', content: 'hello', createdAt: new Date('2026-04-10T10:00:01Z'), feedback: null },
+        { id: 'm2', role: 'assistant', content: 'hi!', createdAt: new Date('2026-04-10T10:00:02Z'), feedback: null },
+      ],
+      leads: [{ id: 'lead-1', email: 'a@b.com', score: 72, type: 'contact', priority: 'high' }],
+      _count: { messages: 2 },
+    };
+    const basePayload = {
+      format: 'csv' as const,
+      range: 'all' as const,
+      include: { messages: true, visitor: true, leadScores: true, feedback: false },
+    };
+
+    it('produces a CSV with header + scalar columns per conversation', async () => {
+      mockDb.conversation.findMany.mockResolvedValue([baseRow]);
+
+      const result = await service.exportConversations('tenant-1', basePayload);
+
+      expect(result.contentType).toBe('text/csv; charset=utf-8');
+      expect(result.filename).toMatch(/^conversations-\d{4}-\d{2}-\d{2}\.csv$/);
+      expect(result.rowCount).toBe(1);
+      const lines = result.body.split('\n');
+      expect(lines[0]).toContain('id,visitorId,startedAt');
+      expect(lines[0]).toContain('leadEmail');
+      expect(lines[1]).toContain('conv-1');
+      expect(lines[1]).toContain('a@b.com');
+    });
+
+    it('produces JSON with nested messages when messages include is on', async () => {
+      mockDb.conversation.findMany.mockResolvedValue([baseRow]);
+
+      const result = await service.exportConversations('tenant-1', {
+        ...basePayload,
+        format: 'json',
+      });
+
+      expect(result.contentType).toContain('application/json');
+      const parsed = JSON.parse(result.body);
+      expect(parsed).toHaveLength(1);
+      expect(parsed[0].messages).toHaveLength(2);
+      expect(parsed[0].messages[0].role).toBe('user');
+      expect(parsed[0].leadEmail).toBe('a@b.com');
+    });
+
+    it('produces JSONL with one row per line', async () => {
+      mockDb.conversation.findMany.mockResolvedValue([baseRow, { ...baseRow, id: 'conv-2' }]);
+
+      const result = await service.exportConversations('tenant-1', {
+        ...basePayload,
+        format: 'jsonl',
+      });
+
+      const lines = result.body.split('\n');
+      expect(lines).toHaveLength(2);
+      expect(JSON.parse(lines[0]!).id).toBe('conv-1');
+      expect(JSON.parse(lines[1]!).id).toBe('conv-2');
+    });
+
+    it('scopes every export by tenantId', async () => {
+      mockDb.conversation.findMany.mockResolvedValue([]);
+
+      await service.exportConversations('tenant-42', basePayload);
+
+      const call = mockDb.conversation.findMany.mock.calls[0]![0] as {
+        where: { tenantId: string };
+      };
+      expect(call.where.tenantId).toBe('tenant-42');
+    });
+
+    it('ids override filters + range when provided', async () => {
+      mockDb.conversation.findMany.mockResolvedValue([]);
+
+      await service.exportConversations('tenant-1', {
+        ...basePayload,
+        range: '7d',
+        ids: ['id-1', 'id-2'],
+        filters: { status: 'active', handoff: true },
+      });
+
+      const call = mockDb.conversation.findMany.mock.calls[0]![0] as {
+        where: Record<string, unknown>;
+      };
+      expect(call.where['id']).toEqual({ in: ['id-1', 'id-2'] });
+      // filters + range ignored when ids present
+      expect(call.where['endedAt']).toBeUndefined();
+      expect(call.where['metadata']).toBeUndefined();
+      expect(call.where['startedAt']).toBeUndefined();
+    });
+
+    it('applies date-range filter when range = 7d', async () => {
+      mockDb.conversation.findMany.mockResolvedValue([]);
+      const before = Date.now();
+
+      await service.exportConversations('tenant-1', { ...basePayload, range: '7d' });
+
+      const call = mockDb.conversation.findMany.mock.calls[0]![0] as {
+        where: { startedAt?: { gte?: Date } };
+      };
+      expect(call.where.startedAt?.gte).toBeInstanceOf(Date);
+      // gte should be ~7 days before `before`, within a second tolerance.
+      const gteMs = call.where.startedAt!.gte!.getTime();
+      const expected = before - 7 * 86_400_000;
+      expect(Math.abs(gteMs - expected)).toBeLessThan(2_000);
+    });
+
+    it('omits lead columns when leadScores include is off', async () => {
+      mockDb.conversation.findMany.mockResolvedValue([baseRow]);
+
+      const result = await service.exportConversations('tenant-1', {
+        ...basePayload,
+        include: { messages: false, visitor: true, leadScores: false, feedback: false },
+      });
+
+      expect(result.body.split('\n')[0]).not.toContain('leadEmail');
+    });
+  });
+
+  describe('exportLeads', () => {
+    const baseLead = {
+      id: 'lead-1',
+      conversationId: 'conv-1',
+      type: 'b2b',
+      priority: 'high',
+      score: 85,
+      webhookStatus: 'delivered',
+      webhookRetryCount: 0,
+      reviewed: false,
+      createdAt: new Date('2026-04-20T10:00:00Z'),
+      name: 'Rohan Gupta',
+      email: 'rohan@blk.com',
+      phone: null,
+      organization: 'BLK Hospital',
+      interestedProduct: null,
+      productInterests: ['wheelchair'],
+      tags: ['bulk_inquiry', 'exit_intent'],
+      scoreBreakdown: { email: 15, phone: 20, organization: 20, bulkInquiry: 15 },
+    };
+    const basePayload = {
+      format: 'csv' as const,
+      range: 'all' as const,
+      include: { contact: true, interests: true, signals: true, scoreBreakdown: false },
+    };
+
+    it('produces a CSV with contact + interests + signals columns', async () => {
+      mockDb.lead.findMany.mockResolvedValue([baseLead]);
+
+      const result = await service.exportLeads('tenant-1', basePayload);
+
+      expect(result.contentType).toBe('text/csv; charset=utf-8');
+      expect(result.filename).toMatch(/^leads-\d{4}-\d{2}-\d{2}\.csv$/);
+      expect(result.rowCount).toBe(1);
+      const lines = result.body.split('\n');
+      expect(lines[0]).toContain('email');
+      expect(lines[0]).toContain('productInterests');
+      expect(lines[0]).toContain('tags');
+      expect(lines[1]).toContain('Rohan Gupta');
+    });
+
+    it('produces JSON with nested arrays preserved', async () => {
+      mockDb.lead.findMany.mockResolvedValue([baseLead]);
+
+      const result = await service.exportLeads('tenant-1', {
+        ...basePayload,
+        format: 'json',
+      });
+
+      const parsed = JSON.parse(result.body);
+      expect(parsed[0].productInterests).toEqual(['wheelchair']);
+      expect(parsed[0].tags).toEqual(['bulk_inquiry', 'exit_intent']);
+    });
+
+    it('scopes every export by tenantId', async () => {
+      mockDb.lead.findMany.mockResolvedValue([]);
+
+      await service.exportLeads('tenant-42', basePayload);
+
+      const call = mockDb.lead.findMany.mock.calls[0]![0] as {
+        where: { tenantId: string };
+      };
+      expect(call.where.tenantId).toBe('tenant-42');
+    });
+
+    it('ids override filters + range when provided', async () => {
+      mockDb.lead.findMany.mockResolvedValue([]);
+
+      await service.exportLeads('tenant-1', {
+        ...basePayload,
+        range: '7d',
+        ids: ['id-1'],
+        filters: { type: 'warm', reviewed: true },
+      });
+
+      const call = mockDb.lead.findMany.mock.calls[0]![0] as {
+        where: Record<string, unknown>;
+      };
+      expect(call.where['id']).toEqual({ in: ['id-1'] });
+      expect(call.where['type']).toBeUndefined();
+      expect(call.where['reviewed']).toBeUndefined();
+      expect(call.where['createdAt']).toBeUndefined();
+    });
+
+    it('filters reviewed + priority + minScore when passed', async () => {
+      mockDb.lead.findMany.mockResolvedValue([]);
+
+      await service.exportLeads('tenant-1', {
+        ...basePayload,
+        filters: { priority: 'urgent', minScore: 80, reviewed: false },
+      });
+
+      const call = mockDb.lead.findMany.mock.calls[0]![0] as {
+        where: Record<string, unknown>;
+      };
+      expect(call.where['priority']).toBe('urgent');
+      expect(call.where['score']).toEqual({ gte: 80 });
+      expect(call.where['reviewed']).toBe(false);
+    });
+
+    it('omits scoreBreakdown column when include.scoreBreakdown is false', async () => {
+      mockDb.lead.findMany.mockResolvedValue([baseLead]);
+
+      const result = await service.exportLeads('tenant-1', basePayload);
+
+      expect(result.body.split('\n')[0]).not.toContain('scoreBreakdown');
+    });
+  });
+
   describe('getKnowledgeDocuments', () => {
     it('should return documents for tenant', async () => {
       const mockDocs = [
@@ -355,11 +608,215 @@ describe('AdminService', () => {
         },
       ];
       mockDb.knowledgeDocument.findMany.mockResolvedValue(mockDocs);
+      mockDb.knowledgeHit.groupBy.mockResolvedValue([]);
 
       const result = await service.getKnowledgeDocuments('tenant-1');
 
       expect(result).toHaveLength(1);
       expect(result[0]!.title).toBe('Test Product');
+      expect(result[0]!.hits7d).toBe(0);
+      expect(result[0]!.avgConfidence7d).toBeNull();
+    });
+
+    it('merges per-doc 7-day hit aggregates into list response', async () => {
+      const mockDocs = [
+        {
+          id: 'doc-1',
+          type: 'FAQ',
+          title: 'Shipping FAQ',
+          status: 'indexed',
+          chunkCount: 2,
+          sourceUrl: null,
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        },
+        {
+          id: 'doc-2',
+          type: 'POLICY',
+          title: 'Returns Policy',
+          status: 'indexed',
+          chunkCount: 4,
+          sourceUrl: null,
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        },
+        {
+          id: 'doc-3',
+          type: 'PRODUCT',
+          title: 'Unused Product',
+          status: 'indexed',
+          chunkCount: 1,
+          sourceUrl: null,
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        },
+      ];
+      mockDb.knowledgeDocument.findMany.mockResolvedValue(mockDocs);
+      mockDb.knowledgeHit.groupBy.mockResolvedValue([
+        { documentId: 'doc-1', _count: { _all: 12 }, _avg: { similarityScore: 0.82 } },
+        { documentId: 'doc-2', _count: { _all: 4 }, _avg: { similarityScore: 0.61 } },
+      ]);
+
+      const result = await service.getKnowledgeDocuments('tenant-1');
+
+      expect(result).toHaveLength(3);
+      expect(result[0]).toMatchObject({ id: 'doc-1', hits7d: 12, avgConfidence7d: 0.82 });
+      expect(result[1]).toMatchObject({ id: 'doc-2', hits7d: 4, avgConfidence7d: 0.61 });
+      // Doc with no hits gets 0 / null, never missing from the list.
+      expect(result[2]).toMatchObject({ id: 'doc-3', hits7d: 0, avgConfidence7d: null });
+    });
+
+    it('scopes hit aggregation to the 7-day window and the requested tenant', async () => {
+      mockDb.knowledgeDocument.findMany.mockResolvedValue([]);
+      mockDb.knowledgeHit.groupBy.mockResolvedValue([]);
+
+      await service.getKnowledgeDocuments('tenant-42');
+
+      expect(mockDb.knowledgeHit.groupBy).toHaveBeenCalledTimes(1);
+      const call = mockDb.knowledgeHit.groupBy.mock.calls[0]![0];
+      expect(call.where.tenantId).toBe('tenant-42');
+      expect(call.where.retrievedAt.gte).toBeInstanceOf(Date);
+      const windowMs = Date.now() - (call.where.retrievedAt.gte as Date).getTime();
+      // 7 days ± a few seconds of jitter
+      expect(windowMs).toBeGreaterThan(7 * 24 * 60 * 60 * 1000 - 10_000);
+      expect(windowMs).toBeLessThan(7 * 24 * 60 * 60 * 1000 + 10_000);
+    });
+
+    it('scopes document list and hit aggregation by the same tenantId (isolation)', async () => {
+      mockDb.knowledgeDocument.findMany.mockResolvedValue([]);
+      mockDb.knowledgeHit.groupBy.mockResolvedValue([]);
+
+      await service.getKnowledgeDocuments('tenant-alpha');
+
+      // Both queries filter by tenant-alpha; neither leaks across tenants.
+      expect(mockDb.knowledgeDocument.findMany.mock.calls[0]![0].where.tenantId).toBe(
+        'tenant-alpha',
+      );
+      expect(mockDb.knowledgeHit.groupBy.mock.calls[0]![0].where.tenantId).toBe(
+        'tenant-alpha',
+      );
+    });
+  });
+
+  describe('getKnowledgeSummary', () => {
+    it('aggregates byStatus counts, total chunks, recentlyIndexed, and lastIndexedAt', async () => {
+      const lastIndexedDate = new Date('2026-04-22T09:00:00Z');
+      mockDb.knowledgeDocument.groupBy.mockResolvedValue([
+        { status: 'indexed', _count: { _all: 14 } },
+        { status: 'pending', _count: { _all: 3 } },
+        { status: 'processing', _count: { _all: 1 } },
+        { status: 'failed', _count: { _all: 2 } },
+      ]);
+      mockDb.knowledgeDocument.aggregate.mockResolvedValue({ _sum: { chunkCount: 231 } });
+      mockDb.knowledgeDocument.count.mockResolvedValue(5);
+      mockDb.knowledgeDocument.findFirst.mockResolvedValue({ updatedAt: lastIndexedDate });
+
+      const result = await service.getKnowledgeSummary('tenant-1');
+
+      expect(result).toEqual({
+        totalDocuments: 20,
+        byStatus: { pending: 3, processing: 1, indexed: 14, failed: 2 },
+        totalChunks: 231,
+        recentlyIndexed: 5,
+        lastIndexedAt: lastIndexedDate.toISOString(),
+      });
+    });
+
+    it('returns zeros and null for an empty tenant', async () => {
+      mockDb.knowledgeDocument.groupBy.mockResolvedValue([]);
+      mockDb.knowledgeDocument.aggregate.mockResolvedValue({ _sum: { chunkCount: null } });
+      mockDb.knowledgeDocument.count.mockResolvedValue(0);
+      mockDb.knowledgeDocument.findFirst.mockResolvedValue(null);
+
+      const result = await service.getKnowledgeSummary('tenant-empty');
+
+      expect(result).toEqual({
+        totalDocuments: 0,
+        byStatus: { pending: 0, processing: 0, indexed: 0, failed: 0 },
+        totalChunks: 0,
+        recentlyIndexed: 0,
+        lastIndexedAt: null,
+      });
+    });
+
+    it('scopes every underlying query by tenantId', async () => {
+      mockDb.knowledgeDocument.groupBy.mockResolvedValue([]);
+      mockDb.knowledgeDocument.aggregate.mockResolvedValue({ _sum: { chunkCount: 0 } });
+      mockDb.knowledgeDocument.count.mockResolvedValue(0);
+      mockDb.knowledgeDocument.findFirst.mockResolvedValue(null);
+
+      await service.getKnowledgeSummary('tenant-a');
+
+      expect(mockDb.knowledgeDocument.groupBy).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { tenantId: 'tenant-a' } }),
+      );
+      expect(mockDb.knowledgeDocument.aggregate).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { tenantId: 'tenant-a' } }),
+      );
+      const countArg = mockDb.knowledgeDocument.count.mock.calls[0]![0] as {
+        where: { tenantId: string };
+      };
+      expect(countArg.where.tenantId).toBe('tenant-a');
+      const firstArg = mockDb.knowledgeDocument.findFirst.mock.calls[0]![0] as {
+        where: { tenantId: string };
+      };
+      expect(firstArg.where.tenantId).toBe('tenant-a');
+    });
+
+    it('uses a 24h window (status=indexed, updatedAt >= now-24h) for recentlyIndexed', async () => {
+      mockDb.knowledgeDocument.groupBy.mockResolvedValue([]);
+      mockDb.knowledgeDocument.aggregate.mockResolvedValue({ _sum: { chunkCount: 0 } });
+      mockDb.knowledgeDocument.count.mockResolvedValue(0);
+      mockDb.knowledgeDocument.findFirst.mockResolvedValue(null);
+
+      const before = Date.now();
+      await service.getKnowledgeSummary('tenant-1');
+      const after = Date.now();
+
+      const countCall = mockDb.knowledgeDocument.count.mock.calls[0]![0] as {
+        where: {
+          tenantId: string;
+          status: string;
+          updatedAt: { gte: Date };
+        };
+      };
+      expect(countCall.where.status).toBe('indexed');
+      const gte = countCall.where.updatedAt.gte.getTime();
+      // The cutoff must lie between (before - 24h) and (after - 24h).
+      expect(gte).toBeGreaterThanOrEqual(before - 24 * 60 * 60 * 1000);
+      expect(gte).toBeLessThanOrEqual(after - 24 * 60 * 60 * 1000);
+    });
+
+    it('totalDocuments is the sum of all status counts (not just known statuses)', async () => {
+      // groupBy may include an unexpected status string; totalDocuments must
+      // still reflect all rows, even if byStatus only tracks the four we know.
+      mockDb.knowledgeDocument.groupBy.mockResolvedValue([
+        { status: 'indexed', _count: { _all: 5 } },
+        { status: 'mystery_state', _count: { _all: 2 } },
+      ]);
+      mockDb.knowledgeDocument.aggregate.mockResolvedValue({ _sum: { chunkCount: 42 } });
+      mockDb.knowledgeDocument.count.mockResolvedValue(0);
+      mockDb.knowledgeDocument.findFirst.mockResolvedValue(null);
+
+      const result = await service.getKnowledgeSummary('tenant-1');
+
+      expect(result.totalDocuments).toBe(7);
+      expect(result.byStatus).toEqual({ pending: 0, processing: 0, indexed: 5, failed: 0 });
+    });
+
+    it('lastIndexedAt is null when no indexed docs exist', async () => {
+      mockDb.knowledgeDocument.groupBy.mockResolvedValue([
+        { status: 'pending', _count: { _all: 3 } },
+      ]);
+      mockDb.knowledgeDocument.aggregate.mockResolvedValue({ _sum: { chunkCount: 0 } });
+      mockDb.knowledgeDocument.count.mockResolvedValue(0);
+      mockDb.knowledgeDocument.findFirst.mockResolvedValue(null);
+
+      const result = await service.getKnowledgeSummary('tenant-1');
+
+      expect(result.lastIndexedAt).toBeNull();
+      // Even with pending docs, no indexed-at to surface.
+      expect(result.byStatus.pending).toBe(3);
     });
   });
 
@@ -823,6 +1280,58 @@ describe('AdminService', () => {
       expect(call.skip).toBe(20);
       expect(call.take).toBe(10);
     });
+
+    it('defaults orderBy to [score desc, createdAt desc] (score-ranked triage)', async () => {
+      mockDb.lead.findMany.mockResolvedValue([]);
+      mockDb.lead.count.mockResolvedValue(0);
+
+      await service.getLeads('tenant-1', {});
+
+      const call = mockDb.lead.findMany.mock.calls[0]![0] as {
+        orderBy: Array<Record<string, string>>;
+      };
+      expect(call.orderBy).toEqual([{ score: 'desc' }, { createdAt: 'desc' }]);
+    });
+
+    it('switches orderBy to createdAt desc only when sort=recent', async () => {
+      mockDb.lead.findMany.mockResolvedValue([]);
+      mockDb.lead.count.mockResolvedValue(0);
+
+      await service.getLeads('tenant-1', { sort: 'recent' });
+
+      const call = mockDb.lead.findMany.mock.calls[0]![0] as {
+        orderBy: Array<Record<string, string>>;
+      };
+      expect(call.orderBy).toEqual([{ createdAt: 'desc' }]);
+    });
+
+    it('sortBy + sortOrder win over legacy sort when both present', async () => {
+      mockDb.lead.findMany.mockResolvedValue([]);
+      mockDb.lead.count.mockResolvedValue(0);
+
+      await service.getLeads('tenant-1', {
+        sort: 'recent',
+        sortBy: 'name',
+        sortOrder: 'asc',
+      });
+
+      const call = mockDb.lead.findMany.mock.calls[0]![0] as {
+        orderBy: Array<Record<string, string>>;
+      };
+      expect(call.orderBy).toEqual([{ name: 'asc' }]);
+    });
+
+    it('sortBy without sortOrder defaults to desc', async () => {
+      mockDb.lead.findMany.mockResolvedValue([]);
+      mockDb.lead.count.mockResolvedValue(0);
+
+      await service.getLeads('tenant-1', { sortBy: 'createdAt' });
+
+      const call = mockDb.lead.findMany.mock.calls[0]![0] as {
+        orderBy: Array<Record<string, string>>;
+      };
+      expect(call.orderBy).toEqual([{ createdAt: 'desc' }]);
+    });
   });
 
   describe('retryLeadWebhook', () => {
@@ -1011,6 +1520,169 @@ describe('AdminService', () => {
       ).rejects.toMatchObject({ statusCode: 404, code: 'DOCUMENT_NOT_FOUND' });
       expect(mockReingest).not.toHaveBeenCalled();
       expect(mockUpdateDocumentMetadata).not.toHaveBeenCalled();
+    });
+  });
+
+  // The reference "now" is pinned so the hour bucket boundaries are
+  // deterministic across test runs. 2026-04-22T15:42:31Z → anchor hour is
+  // 15:00:00Z. Window of 24h spans [14:00 yesterday, 15:00 today] (exclusive
+  // of "current" incomplete hour is a product choice — we include it so
+  // fresh events show up immediately).
+  describe('getWebhookDeliveries', () => {
+    const NOW = new Date('2026-04-22T15:42:31Z');
+
+    beforeEach(() => {
+      mockDb.lead.findMany.mockReset();
+    });
+
+    it('returns 24 contiguous hourly buckets with totals for a quiet tenant', async () => {
+      mockDb.lead.findMany.mockResolvedValue([]);
+
+      const result = await service.getWebhookDeliveries('tenant-1', 24, NOW);
+
+      expect(result.bucketSize).toBe('hour');
+      expect(result.windowHours).toBe(24);
+      expect(result.buckets).toHaveLength(24);
+      expect(result.totals).toEqual({ delivered: 0, failed: 0, dead: 0, queued: 0 });
+
+      // Every bucket pre-seeded with zeros.
+      for (const bucket of result.buckets) {
+        expect(bucket).toEqual({
+          hourStart: bucket.hourStart,
+          delivered: 0,
+          failed: 0,
+          dead: 0,
+          queued: 0,
+        });
+      }
+
+      // Hour starts march by one hour increments.
+      const firstHour = new Date(result.buckets[0]!.hourStart).getTime();
+      const lastHour = new Date(result.buckets[23]!.hourStart).getTime();
+      expect(lastHour - firstHour).toBe(23 * 60 * 60 * 1000);
+      expect(new Date(result.buckets[23]!.hourStart).toISOString()).toBe(
+        '2026-04-22T15:00:00.000Z',
+      );
+    });
+
+    it('groups rows into the correct hour bucket and splits by status', async () => {
+      mockDb.lead.findMany.mockResolvedValue([
+        // 15:30Z — current hour (bucket index 23).
+        { webhookStatus: 'delivered', webhookLastAttemptAt: new Date('2026-04-22T15:30:00Z') },
+        { webhookStatus: 'delivered', webhookLastAttemptAt: new Date('2026-04-22T15:32:00Z') },
+        { webhookStatus: 'failed_retrying', webhookLastAttemptAt: new Date('2026-04-22T15:33:00Z') },
+        // 12:00Z — bucket index 20.
+        { webhookStatus: 'dead', webhookLastAttemptAt: new Date('2026-04-22T12:10:00Z') },
+        { webhookStatus: 'queued', webhookLastAttemptAt: new Date('2026-04-22T12:45:00Z') },
+        // 14:00Z yesterday — bucket index 0 (oldest in the window).
+        { webhookStatus: 'delivered', webhookLastAttemptAt: new Date('2026-04-21T16:05:00Z') },
+      ]);
+
+      const result = await service.getWebhookDeliveries('tenant-1', 24, NOW);
+
+      // 15:00Z bucket (today, current hour).
+      expect(result.buckets[23]).toMatchObject({
+        hourStart: '2026-04-22T15:00:00.000Z',
+        delivered: 2,
+        failed: 1,
+        dead: 0,
+        queued: 0,
+      });
+      // 12:00Z bucket.
+      expect(result.buckets[20]).toMatchObject({
+        hourStart: '2026-04-22T12:00:00.000Z',
+        dead: 1,
+        queued: 1,
+      });
+      // 16:00Z yesterday — oldest bucket in the window.
+      expect(result.buckets[0]).toMatchObject({
+        hourStart: '2026-04-21T16:00:00.000Z',
+        delivered: 1,
+      });
+
+      expect(result.totals).toEqual({
+        delivered: 3,
+        failed: 1,
+        dead: 1,
+        queued: 1,
+      });
+    });
+
+    it('excludes rows outside the window and rows without webhookLastAttemptAt', async () => {
+      // Two rows would be excluded at the DB layer in production (the `gte`
+      // filter on webhookLastAttemptAt) but we also defend against a row
+      // returning null from a race with a delete.
+      mockDb.lead.findMany.mockResolvedValue([
+        { webhookStatus: 'delivered', webhookLastAttemptAt: null },
+        { webhookStatus: 'delivered', webhookLastAttemptAt: new Date('2026-04-22T14:15:00Z') },
+      ]);
+
+      const result = await service.getWebhookDeliveries('tenant-1', 24, NOW);
+
+      expect(result.totals.delivered).toBe(1);
+    });
+
+    it('ignores "none" and unknown statuses (they do not contribute to any bucket)', async () => {
+      mockDb.lead.findMany.mockResolvedValue([
+        { webhookStatus: 'none', webhookLastAttemptAt: new Date('2026-04-22T10:00:00Z') },
+        { webhookStatus: 'wat', webhookLastAttemptAt: new Date('2026-04-22T10:00:00Z') },
+      ]);
+
+      const result = await service.getWebhookDeliveries('tenant-1', 24, NOW);
+
+      expect(result.totals).toEqual({ delivered: 0, failed: 0, dead: 0, queued: 0 });
+    });
+
+    it('scopes the lead query by tenantId and by a cutoff aligned to the oldest bucket boundary', async () => {
+      mockDb.lead.findMany.mockResolvedValue([]);
+
+      await service.getWebhookDeliveries('tenant-z', 24, NOW);
+
+      const call = mockDb.lead.findMany.mock.calls[0]![0] as {
+        where: { tenantId: string; webhookLastAttemptAt: { gte: Date } };
+      };
+      expect(call.where.tenantId).toBe('tenant-z');
+      // NOW = 15:42:31Z → anchor hour = 15:00Z → oldest bucket (24h window)
+      // is 2026-04-21T16:00:00Z. DB cutoff aligns with that boundary so no
+      // row survives the filter without a matching bucket.
+      expect(call.where.webhookLastAttemptAt.gte.toISOString()).toBe(
+        '2026-04-21T16:00:00.000Z',
+      );
+    });
+
+    it('clamps the hours parameter to [1, 168]', async () => {
+      mockDb.lead.findMany.mockResolvedValue([]);
+
+      const tiny = await service.getWebhookDeliveries('tenant-1', 0, NOW);
+      expect(tiny.windowHours).toBe(1);
+      expect(tiny.buckets).toHaveLength(1);
+
+      const huge = await service.getWebhookDeliveries('tenant-1', 999, NOW);
+      expect(huge.windowHours).toBe(168);
+      expect(huge.buckets).toHaveLength(168);
+    });
+
+    it('includes a row at the oldest bucket boundary but excludes a row 1 minute earlier', async () => {
+      // The DB cutoff aligns with the oldest bucket's hourStart. The service
+      // defends against future DB drift by also dropping rows that don't map
+      // to any bucket — the out-of-range row here exercises that path.
+      mockDb.lead.findMany.mockResolvedValue([
+        {
+          webhookStatus: 'delivered',
+          // Oldest bucket hourStart = anchor(15:00Z) - 23h = 2026-04-21T16:00:00Z.
+          webhookLastAttemptAt: new Date('2026-04-21T16:00:00Z'),
+        },
+        {
+          webhookStatus: 'delivered',
+          webhookLastAttemptAt: new Date('2026-04-21T15:59:00Z'),
+        },
+      ]);
+
+      const result = await service.getWebhookDeliveries('tenant-1', 24, NOW);
+
+      // Only the on-boundary row lands in a bucket; the 15:59Z row has no
+      // matching hour and is silently dropped.
+      expect(result.totals.delivered).toBe(1);
     });
   });
 });

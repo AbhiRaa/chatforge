@@ -1,40 +1,31 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
-  AlertTriangle,
-  CheckCircle2,
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
   Download,
   ExternalLink,
-  Filter,
-  Flame,
-  HelpCircle,
   RefreshCw,
-  ShieldAlert,
-  Target,
-  Users,
-  X,
+  Search,
 } from 'lucide-react';
 import { api } from '../api/client.js';
 import { ErrorBanner } from '../components/ErrorBanner.js';
-import { exportToCsv } from '../lib/export.js';
+import { TagPill } from '../lib/lead-tags.js';
 import {
-  Button,
-  Card,
-  EmptyState,
+  ExportLeadsModal,
+  type ExportLeadsPayload,
+} from '../components/modals/ExportLeadsModal.js';
+import {
   LoadingSkeleton,
-  Modal,
-  PageHeader,
-  Pagination,
-  SearchInput,
-  Select,
-  StatTile,
-  StatTileGrid,
-  Table,
+  ProgressBar,
+  SectionHeader,
   useToast,
 } from '../components/ui/index.js';
 import { formatNumber } from '../lib/format.js';
-import { TagPill } from '../lib/lead-tags.js';
+import { useAuth } from '../hooks/use-auth.js';
+import { canWrite } from '../lib/role-helpers.js';
 
 interface Lead {
   id: string;
@@ -81,135 +72,208 @@ interface LeadsResponse {
   counts: LeadsCounts;
 }
 
-const WEBHOOK_STATUS_BADGE: Record<Lead['webhookStatus'], string> = {
-  none: 'bg-gray-100 text-gray-600',
-  queued: 'bg-blue-100 text-blue-700',
-  delivered: 'bg-green-100 text-green-700',
-  failed_retrying: 'bg-yellow-100 text-yellow-700',
-  dead: 'bg-red-100 text-red-700',
-};
+type TabId = 'all' | 'warm' | 'contact' | 'customer' | 'b2b' | 'rejected';
+type PriorityFilter = 'any' | 'low' | 'normal' | 'high' | 'urgent';
+type WebhookFilter = 'any' | 'none' | 'queued' | 'delivered' | 'failed_retrying' | 'dead';
 
-const TYPE_BADGE_COLORS: Record<string, string> = {
-  warm: 'bg-gray-100 text-gray-700',
-  contact: 'bg-blue-100 text-blue-700',
-  customer: 'bg-green-100 text-green-700',
-  b2b: 'bg-amber-100 text-amber-700',
-  rejected: 'bg-red-100 text-red-700',
-};
+const TABS: Array<{ id: TabId; label: string }> = [
+  { id: 'all', label: 'All' },
+  { id: 'warm', label: 'Warm' },
+  { id: 'contact', label: 'Contact' },
+  { id: 'customer', label: 'Customer' },
+  { id: 'b2b', label: 'B2B' },
+  { id: 'rejected', label: 'Rejected' },
+];
 
-const PRIORITY_BADGE_COLORS: Record<string, string> = {
-  low: 'bg-gray-100 text-gray-500',
-  normal: 'bg-gray-100 text-gray-700',
-  high: 'bg-yellow-100 text-yellow-700',
-  urgent: 'bg-red-100 text-red-700',
-};
+const PRIORITY_CHIPS: Array<{ id: Exclude<PriorityFilter, 'any'>; label: string }> = [
+  { id: 'low', label: 'Low' },
+  { id: 'normal', label: 'Normal' },
+  { id: 'high', label: 'High' },
+  { id: 'urgent', label: 'Urgent' },
+];
+
+const WEBHOOK_CHIPS: Array<{ id: Exclude<WebhookFilter, 'any'>; label: string }> = [
+  { id: 'delivered', label: 'Delivered' },
+  { id: 'failed_retrying', label: 'Retrying' },
+  { id: 'dead', label: 'Dead' },
+];
 
 const PAGE_SIZE = 20;
 
-function formatRelativeTime(dateStr: string): string {
-  const d = new Date(dateStr);
-  const now = new Date();
-  const diff = now.getTime() - d.getTime();
-  if (diff < 60000) return 'Just now';
-  if (diff < 3600000) return `${Math.floor(diff / 60000)}m ago`;
-  if (diff < 86400000) return `${Math.floor(diff / 3600000)}h ago`;
-  if (diff < 604800000) return `${Math.floor(diff / 86400000)}d ago`;
-  return d.toLocaleDateString();
+function typeChipClass(type: string): string {
+  switch (type) {
+    case 'warm':
+      return 'chip';
+    case 'contact':
+      return 'chip';
+    case 'customer':
+      return 'chip chip-success';
+    case 'b2b':
+      return 'chip chip-accent';
+    case 'rejected':
+      return 'chip chip-danger';
+    default:
+      return 'chip';
+  }
 }
 
-function scoreBadgeColor(score: number): string {
-  if (score >= 60) return 'bg-green-100 text-green-700';
-  if (score >= 40) return 'bg-yellow-100 text-yellow-700';
-  return 'bg-gray-100 text-gray-600';
+function priorityChipClass(priority: string): string {
+  switch (priority) {
+    case 'urgent':
+      return 'chip chip-danger';
+    case 'high':
+      return 'chip chip-warn';
+    case 'normal':
+      return 'chip';
+    case 'low':
+    default:
+      return 'chip';
+  }
 }
 
-function renderBreakdown(breakdown: Lead['scoreBreakdown']): string {
-  if (!breakdown) return '';
-  return Object.entries(breakdown)
-    .filter(([, v]) => typeof v === 'number')
-    .map(([k, v]) => `${k}: ${v}`)
-    .join(' | ');
+function webhookChipClass(status: Lead['webhookStatus']): string {
+  switch (status) {
+    case 'delivered':
+      return 'chip chip-success';
+    case 'failed_retrying':
+      return 'chip chip-warn';
+    case 'queued':
+      return 'chip chip-accent';
+    case 'dead':
+      return 'chip chip-danger';
+    case 'none':
+    default:
+      return 'chip';
+  }
 }
 
-function CardHeader({
-  icon,
-  iconBg,
-  title,
-  subtitle,
-}: {
-  icon: ReactNode;
-  iconBg: string;
-  title: string;
-  subtitle: string;
-}) {
-  return (
-    <div className="flex items-center gap-3">
-      <div
-        className={`w-10 h-10 rounded-lg ${iconBg} flex items-center justify-center shrink-0`}
-      >
-        {icon}
-      </div>
-      <div className="min-w-0">
-        <h3 className="font-medium text-gray-900">{title}</h3>
-        <p className="text-sm text-gray-500">{subtitle}</p>
-      </div>
-    </div>
-  );
+function relativeTime(iso: string): string {
+  const diff = Date.now() - new Date(iso).getTime();
+  const m = Math.floor(diff / 60000);
+  if (m < 1) return 'just now';
+  if (m < 60) return `${m}m ago`;
+  const h = Math.floor(m / 60);
+  if (h < 24) return `${h}h ago`;
+  const d = Math.floor(h / 24);
+  return `${d}d ago`;
+}
+
+function initials(lead: Lead): string {
+  const name = lead.name ?? lead.email ?? 'VI';
+  return name
+    .split(/\s+|@/)
+    .slice(0, 2)
+    .map((part) => part[0]?.toUpperCase() ?? '')
+    .join('') || 'VI';
 }
 
 export function LeadsPage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { toast } = useToast();
-  const [showHelp, setShowHelp] = useState(false);
-  const [search, setSearch] = useState('');
-  const [type, setType] = useState<string>('');
-  const [priority, setPriority] = useState<string>('');
-  const [webhookStatus, setWebhookStatus] = useState<string>('');
-  const [reviewed, setReviewed] = useState<string>(''); // '', 'true', 'false'
-  const [actionableOnly, setActionableOnly] = useState(false);
+  const { user } = useAuth();
+  const [searchParams] = useSearchParams();
+  const [tab, setTab] = useState<TabId>('all');
+  // Seed from ?search= so deep-links from Overview (Top Questions) and
+  // other pages pre-fill the filter.
+  const [search, setSearch] = useState(() => searchParams.get('search') ?? '');
   const [page, setPage] = useState(1);
+  // In-header filter chips. Each dimension is mutex per group (priority,
+  // webhook); actionable + unreviewed are independent boolean toggles.
+  const [priorityFilter, setPriorityFilter] = useState<PriorityFilter>('any');
+  const [webhookFilter, setWebhookFilter] = useState<WebhookFilter>('any');
+  // Hidden score-threshold filter driven by the Actionable / Hot KPI tiles.
+  // No chip in the filter row — surfaced via a small dismissible pill above
+  // the table when active. null = no minScore filter applied.
+  const [minScoreFilter, setMinScoreFilter] = useState<number | null>(null);
+  // Sortable columns. Default = most-recent captured first. Clicking a
+  // column header flips between desc / asc; no "unset" state — always have
+  // a sort active so the list is deterministic.
+  const [sortBy, setSortBy] = useState<'name' | 'score' | 'createdAt'>('createdAt');
+  const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('desc');
   const [retryingId, setRetryingId] = useState<string | null>(null);
+  // Bulk-selection state. Persists across pages by id; select-all toggles only
+  // the current page's rows — same pattern as ConversationsPage (TODO-246).
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const [exportOpen, setExportOpen] = useState(false);
+  const [exportLoading, setExportLoading] = useState(false);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const selectAllRef = useRef<HTMLInputElement>(null);
 
-  const params: Record<string, string | number> = {
-    page,
-    limit: PAGE_SIZE,
-  };
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      if (e.key !== '/') return;
+      const t = e.target as HTMLElement | null;
+      if (
+        t &&
+        (t.tagName === 'INPUT' ||
+          t.tagName === 'TEXTAREA' ||
+          t.isContentEditable)
+      )
+        return;
+      e.preventDefault();
+      searchRef.current?.focus();
+    }
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  const params: Record<string, string | number | boolean> = { page, limit: PAGE_SIZE };
   if (search.trim()) params['search'] = search.trim();
-  if (type) params['type'] = type;
-  if (priority) params['priority'] = priority;
-  if (webhookStatus) params['webhookStatus'] = webhookStatus;
-  if (reviewed) params['reviewed'] = reviewed;
-  if (actionableOnly) params['minScore'] = 60;
+  if (tab !== 'all') params['type'] = tab;
+  if (priorityFilter !== 'any') params['priority'] = priorityFilter;
+  if (webhookFilter !== 'any') params['webhookStatus'] = webhookFilter;
+  if (minScoreFilter != null) params['minScore'] = minScoreFilter;
+  params['sortBy'] = sortBy;
+  params['sortOrder'] = sortOrder;
 
   const { data, isLoading, isError, error, refetch } = useQuery<LeadsResponse>({
     queryKey: [
       'leads',
       page,
       search,
-      type,
-      priority,
-      webhookStatus,
-      reviewed,
-      actionableOnly,
+      tab,
+      priorityFilter,
+      webhookFilter,
+      minScoreFilter,
+      sortBy,
+      sortOrder,
     ],
     queryFn: () => api.get('/admin/leads', { params }).then((r) => r.data),
   });
 
+  // Column header click: if same column, flip asc/desc; if different column,
+  // set it to desc. No "unset" state — list is always deterministically sorted.
+  const toggleSort = (col: 'name' | 'score' | 'createdAt') => {
+    if (sortBy === col) {
+      setSortOrder((prev) => (prev === 'desc' ? 'asc' : 'desc'));
+    } else {
+      setSortBy(col);
+      setSortOrder('desc');
+    }
+    setPage(1);
+  };
+
+  // Click-to-toggle — clicking the current selection deselects it.
+  const togglePriority = (next: Exclude<PriorityFilter, 'any'>) => {
+    setPriorityFilter((prev) => (prev === next ? 'any' : next));
+    setPage(1);
+  };
+  const toggleWebhook = (next: Exclude<WebhookFilter, 'any'>) => {
+    setWebhookFilter((prev) => (prev === next ? 'any' : next));
+    setPage(1);
+  };
+
   const retryMutation = useMutation({
-    mutationFn: async (leadId: string) => {
-      const res = await api.post(`/admin/leads/${leadId}/webhook/retry`);
-      return res.data;
-    },
+    mutationFn: async (leadId: string) =>
+      api.post(`/admin/leads/${leadId}/webhook/retry`).then((r) => r.data),
     onMutate: (leadId) => setRetryingId(leadId),
     onSuccess: () => {
       toast.success('Webhook re-queued for delivery');
       queryClient.invalidateQueries({ queryKey: ['leads'] });
     },
     onError: (err: { response?: { data?: { message?: string } } }) => {
-      const message =
-        err?.response?.data?.message ?? 'Failed to retry webhook. Please check the URL and try again.';
-      toast.error(message);
+      toast.error(err?.response?.data?.message ?? 'Failed to retry webhook.');
     },
     onSettled: () => setRetryingId(null),
   });
@@ -222,457 +286,633 @@ export function LeadsPage() {
     byType: { warm: 0, contact: 0, customer: 0, b2b: 0, rejected: 0 },
   };
 
-  const hasFilters =
-    search.trim() !== '' ||
-    type !== '' ||
-    priority !== '' ||
-    webhookStatus !== '' ||
-    reviewed !== '' ||
-    actionableOnly;
-
+  const hotCount = data?.leads.filter((l) => (l.score ?? 0) >= 80).length ?? 0;
   const totalPages = Math.max(1, Math.ceil((data?.total ?? 0) / PAGE_SIZE));
 
-  function clearFilters() {
-    setSearch('');
-    setType('');
-    setPriority('');
-    setWebhookStatus('');
-    setReviewed('');
-    setActionableOnly(false);
-    setPage(1);
-  }
+  // Tri-state select-all for the current page.
+  const currentPageIds = data?.leads.map((l) => l.id) ?? [];
+  const pageSelectedCount = currentPageIds.filter((id) => selectedIds.has(id)).length;
+  const allPageSelected = currentPageIds.length > 0 && pageSelectedCount === currentPageIds.length;
+  const somePageSelected = pageSelectedCount > 0 && !allPageSelected;
 
-  function handleExportCsv() {
-    if (!data?.leads.length) return;
-    const rows = data.leads.map((lead) => ({
-      name: lead.name ?? '',
-      organization: lead.organization ?? '',
-      email: lead.email ?? '',
-      phone: lead.phone ?? '',
-      type: lead.type,
-      priority: lead.priority,
-      score: lead.score ?? 0,
-      source: lead.source,
-      interestedProduct: lead.interestedProduct ?? '',
-      productInterests: lead.productInterests.join(', '),
-      tags: lead.tags.join(', '),
-      webhookStatus: lead.webhookStatus,
-      webhookRetryCount: lead.webhookRetryCount,
-      createdAt: lead.createdAt,
-    }));
-    exportToCsv(rows, 'leads.csv');
-  }
+  useEffect(() => {
+    if (selectAllRef.current) {
+      selectAllRef.current.indeterminate = somePageSelected;
+    }
+  }, [somePageSelected]);
 
-  const helpIcon = (
-    <button
-      type="button"
-      onClick={() => setShowHelp(true)}
-      className="text-gray-400 hover:text-gray-600 transition-colors"
-      aria-label="About leads, scoring, and webhook flow"
-    >
-      <HelpCircle size={18} />
-    </button>
-  );
+  const toggleOne = (id: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
 
-  const subtitle = hasFilters
-    ? `${formatNumber(data?.total ?? 0)} matching`
-    : `${formatNumber(counts.total)} captured`;
+  const toggleAllCurrentPage = () => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (allPageSelected) {
+        for (const id of currentPageIds) next.delete(id);
+      } else {
+        for (const id of currentPageIds) next.add(id);
+      }
+      return next;
+    });
+  };
+
+  const clearSelection = () => setSelectedIds(new Set());
+
+  const handleExport = async (payload: ExportLeadsPayload) => {
+    setExportLoading(true);
+    try {
+      const hasSelection = selectedIds.size > 0;
+      const body = {
+        format: payload.format,
+        range: payload.range,
+        ...(payload.customFrom ? { customFrom: payload.customFrom } : {}),
+        ...(payload.customTo ? { customTo: payload.customTo } : {}),
+        include: payload.include,
+        ...(hasSelection
+          ? { ids: Array.from(selectedIds) }
+          : {
+              filters: {
+                ...(search.trim() ? { search: search.trim() } : {}),
+                ...(tab !== 'all' ? { type: tab } : {}),
+              },
+            }),
+      };
+
+      const response = await api.post('/admin/leads/export', body, {
+        responseType: 'blob',
+      });
+
+      const contentDisposition = response.headers['content-disposition'] as string | undefined;
+      const match = contentDisposition?.match(/filename="([^"]+)"/);
+      const filename =
+        match?.[1] ?? `leads-${new Date().toISOString().split('T')[0]}.${payload.format}`;
+
+      const url = URL.createObjectURL(response.data as Blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+
+      const rowCount = response.headers['x-row-count'];
+      toast.success(
+        `Exported ${rowCount ?? '?'} lead${rowCount === '1' ? '' : 's'} as ${payload.format.toUpperCase()}.`,
+      );
+      setExportOpen(false);
+    } catch (err) {
+      const message =
+        (err as { response?: { data?: { message?: string } } })?.response?.data?.message ??
+        'Export failed. Please try again.';
+      toast.error(message);
+    } finally {
+      setExportLoading(false);
+    }
+  };
 
   return (
-    <div>
-      <PageHeader
+    <div className="cf-page">
+      <SectionHeader
+        kicker="Pipeline"
         title="Leads"
-        subtitle={subtitle}
-        titleAddon={helpIcon}
+        subtitle={`${formatNumber(counts.total)} total · ${formatNumber(counts.reviewPending)} pending review`}
         actions={
-          <Button
-            variant="secondary"
-            icon={<Download size={16} />}
-            onClick={handleExportCsv}
-            disabled={!data?.leads.length}
-          >
-            Export CSV
-          </Button>
+          <>
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => setExportOpen(true)}
+              disabled={!data?.leads.length && selectedIds.size === 0}
+            >
+              <Download size={14} />
+              {selectedIds.size > 0 ? 'Export selected' : 'Export CSV'}
+            </button>
+          </>
         }
       />
 
-      <StatTileGrid count={5}>
-        <StatTile
-          icon={<Users size={18} className="text-gray-600" />}
-          iconBg="bg-gray-100"
-          label="Total"
-          value={formatNumber(counts.total)}
-        />
-        <StatTile
-          icon={<Target size={18} className="text-green-600" />}
-          iconBg="bg-green-100"
-          label="Actionable"
-          value={formatNumber(counts.actionable)}
-        />
-        <StatTile
-          icon={<ShieldAlert size={18} className="text-amber-600" />}
-          iconBg="bg-amber-100"
-          label="Review pending"
-          value={formatNumber(counts.reviewPending)}
-          emphasis="amber"
-          onClick={() => navigate('/leads/review')}
-        />
-        <StatTile
-          icon={<AlertTriangle size={18} className="text-red-600" />}
-          iconBg="bg-red-100"
-          label="Dead webhooks"
-          value={formatNumber(counts.deadWebhooks)}
-          emphasis="red"
-        />
-        <StatTile
-          icon={<Flame size={18} className="text-indigo-600" />}
-          iconBg="bg-indigo-100"
-          label="B2B"
-          value={formatNumber(counts.byType.b2b)}
-        />
-      </StatTileGrid>
-
-      <Card className="mb-4">
-        <div className="flex items-center gap-2 flex-wrap">
-          <Filter size={16} className="text-gray-400" />
-          <SearchInput
-            value={search}
-            onChange={(v) => {
-              setSearch(v);
-              setPage(1);
-            }}
-            placeholder="Search email, name, organization, phone…"
-            className="flex-1 min-w-[16rem]"
-          />
-          <Select
-            value={type}
-            onChange={(e) => {
-              setType(e.target.value);
-              setPage(1);
-            }}
-            className="w-28"
-            aria-label="Filter by type"
-          >
-            <option value="">Type</option>
-            <option value="warm">Warm</option>
-            <option value="contact">Contact</option>
-            <option value="customer">Customer</option>
-            <option value="b2b">B2B</option>
-            <option value="rejected">Rejected</option>
-          </Select>
-          <Select
-            value={priority}
-            onChange={(e) => {
-              setPriority(e.target.value);
-              setPage(1);
-            }}
-            className="w-28"
-            aria-label="Filter by priority"
-          >
-            <option value="">Priority</option>
-            <option value="low">Low</option>
-            <option value="normal">Normal</option>
-            <option value="high">High</option>
-            <option value="urgent">Urgent</option>
-          </Select>
-          <Select
-            value={webhookStatus}
-            onChange={(e) => {
-              setWebhookStatus(e.target.value);
-              setPage(1);
-            }}
-            className="w-32"
-            aria-label="Filter by webhook state"
-          >
-            <option value="">Webhook</option>
-            <option value="delivered">Delivered</option>
-            <option value="queued">Queued</option>
-            <option value="failed_retrying">Retrying</option>
-            <option value="dead">Dead</option>
-            <option value="none">None</option>
-          </Select>
-          <Select
-            value={reviewed}
-            onChange={(e) => {
-              setReviewed(e.target.value);
-              setPage(1);
-            }}
-            className="w-32"
-            aria-label="Filter by review status"
-          >
-            <option value="">Reviewed?</option>
-            <option value="true">Reviewed</option>
-            <option value="false">Unreviewed</option>
-          </Select>
-          <Button
-            variant={actionableOnly ? 'primary' : 'secondary'}
-            size="sm"
+      <div className="px-8 py-6 space-y-6">
+        {/* KPI strip — each tile clickable to jump to the matching filter
+            preset. "Review pending" stays a page navigation (/leads/review
+            is a dedicated workflow). Others set the in-page filter state. */}
+        <section className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3">
+          <Kpi
+            k="Total"
+            v={formatNumber(counts.total)}
+            s="captured"
             onClick={() => {
-              setActionableOnly((v) => !v);
+              // Reset everything back to defaults: no filters, newest-first sort.
+              setTab('all');
+              setPriorityFilter('any');
+              setWebhookFilter('any');
+              setMinScoreFilter(null);
+              setSortBy('createdAt');
+              setSortOrder('desc');
+              setSearch('');
               setPage(1);
             }}
-          >
-            {actionableOnly ? 'Actionable ≥60 ✓' : 'Actionable ≥60'}
-          </Button>
-          {hasFilters && (
-            <Button variant="ghost" size="sm" onClick={clearFilters}>
-              <X size={14} /> Clear
-            </Button>
-          )}
-        </div>
-      </Card>
+          />
+          <Kpi
+            k="Actionable"
+            v={formatNumber(counts.actionable)}
+            s="ready to contact"
+            accent
+            onClick={() => {
+              // Filter to score ≥ 60 (the "actionable" threshold the count
+              // shows). Surfaced via a dismissible pill above the table so
+              // operators see the active filter.
+              setMinScoreFilter(60);
+              setPage(1);
+            }}
+          />
+          <Kpi
+            k="Hot (80+)"
+            v={formatNumber(hotCount)}
+            s="≥ 80 score"
+            onClick={() => {
+              // Filter to score ≥ 80 and sort by score desc so the hottest
+              // leads surface first.
+              setMinScoreFilter(80);
+              setSortBy('score');
+              setSortOrder('desc');
+              setPage(1);
+            }}
+          />
+          <Kpi
+            k="Review pending"
+            v={formatNumber(counts.reviewPending)}
+            s="needs triage"
+            onClick={() => navigate('/leads/review')}
+          />
+          <Kpi
+            k="Dead webhooks"
+            v={formatNumber(counts.deadWebhooks)}
+            s="retry exhausted"
+            danger
+            onClick={() => {
+              setWebhookFilter('dead');
+              setPage(1);
+            }}
+          />
+        </section>
 
-      {isError && (
-        <div className="mb-4">
-          <ErrorBanner message={(error as Error)?.message} onRetry={() => refetch()} />
-        </div>
-      )}
+        {/* Filter row. Type tabs (mutex), then in-header chip groups for the
+            common triage dimensions: Priority (mutex), single toggles for
+            Actionable (score ≥60) and Unreviewed (reviewed=false), and the
+            Webhook-status chips. Popover was dropped in favor of flat chips
+            per TODO-247's discipline. */}
+        <div className="flex items-center gap-2 flex-wrap">
+          <div className="seg flex h-8 p-0.5 text-[12px]">
+            {TABS.map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => {
+                  setTab(t.id);
+                  setPage(1);
+                }}
+                className={`${tab === t.id ? 'is-active' : ''} px-3 rounded-[5px]`.trim()}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
 
-      <Card>
-        <CardHeader
-          icon={<Users size={20} className="text-indigo-600" />}
-          iconBg="bg-indigo-100"
-          title="Leads"
-          subtitle={
-            isLoading
-              ? 'Loading…'
-              : `${formatNumber(data?.leads.length ?? 0)} shown · ${formatNumber(
-                  data?.total ?? 0,
-                )} ${hasFilters ? 'matching' : 'total'}`
-          }
-        />
-        <div className="mt-4">
-          {isLoading ? (
-            <LoadingSkeleton variant="table" />
-          ) : !data || data.leads.length === 0 ? (
-            <EmptyState
-              icon={Users}
-              title={hasFilters ? 'No leads match' : 'No leads captured yet'}
-              description={
-                hasFilters
-                  ? 'Try clearing filters or widening the search.'
-                  : 'Leads are captured automatically when visitors share contact info or show product interest.'
-              }
+          <div className="seg flex h-8 p-0.5 text-[12px]">
+            {PRIORITY_CHIPS.map((c) => (
+              <button
+                key={c.id}
+                type="button"
+                onClick={() => togglePriority(c.id)}
+                className={`${priorityFilter === c.id ? 'is-active' : ''} px-3 rounded-[5px]`.trim()}
+                aria-pressed={priorityFilter === c.id}
+              >
+                {c.label}
+              </button>
+            ))}
+          </div>
+
+          {/* Webhook chips sit flush against Priority on the left; only the
+              search input is pushed to the right edge via `ml-auto`.
+              Actionable + Unreviewed toggles removed per user — the same
+              leads are reachable via the Actionable/Hot KPI tiles which
+              set a minScore filter. */}
+          <div className="seg flex h-8 p-0.5 text-[12px]">
+            {WEBHOOK_CHIPS.map((c) => (
+              <button
+                key={c.id}
+                type="button"
+                onClick={() => toggleWebhook(c.id)}
+                className={`${webhookFilter === c.id ? 'is-active' : ''} px-3 rounded-[5px]`.trim()}
+                aria-pressed={webhookFilter === c.id}
+              >
+                {c.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="ml-auto flex items-center gap-2 h-9 px-3 rounded-md border border-line bg-bg-elev w-[300px] max-w-full">
+            <Search size={14} className="text-fg-subtle" />
+            <input
+              ref={searchRef}
+              value={search}
+              onChange={(e) => {
+                setSearch(e.target.value);
+                setPage(1);
+              }}
+              placeholder="Search leads…"
+              className="flex-1 bg-transparent text-[13px] outline-none placeholder:text-fg-subtle text-fg"
             />
-          ) : (
-            <div className="-mx-6 overflow-x-auto">
-              <Table>
-                <Table.Head>
-                  <Table.Row>
-                    <Table.HeaderCell>Score</Table.HeaderCell>
-                    <Table.HeaderCell>Name</Table.HeaderCell>
-                    <Table.HeaderCell>Contact</Table.HeaderCell>
-                    <Table.HeaderCell>Type</Table.HeaderCell>
-                    <Table.HeaderCell>Priority</Table.HeaderCell>
-                    <Table.HeaderCell>Interests</Table.HeaderCell>
-                    <Table.HeaderCell>Source</Table.HeaderCell>
-                    <Table.HeaderCell>Captured</Table.HeaderCell>
-                    <Table.HeaderCell>Webhook</Table.HeaderCell>
-                    <Table.HeaderCell>Actions</Table.HeaderCell>
-                  </Table.Row>
-                </Table.Head>
-                <Table.Body>
-                  {data.leads.map((lead) => {
-                    const canRetry =
-                      lead.webhookStatus === 'dead' ||
-                      lead.webhookStatus === 'failed_retrying';
-                    return (
-                      <Table.Row key={lead.id}>
-                        <Table.Cell>
-                          <span
-                            title={renderBreakdown(lead.scoreBreakdown)}
-                            className={`inline-block px-2 py-0.5 rounded-full text-xs font-semibold tabular-nums ${scoreBadgeColor(
-                              lead.score ?? 0,
-                            )}`}
-                          >
-                            {lead.score ?? 0}
+            <span className="kbd">/</span>
+          </div>
+        </div>
+
+        {isError && (
+          <div>
+            <ErrorBanner message={(error as Error)?.message} onRetry={() => refetch()} />
+          </div>
+        )}
+
+        {minScoreFilter != null && (
+          <div className="flex items-center gap-2">
+            <span
+              className="inline-flex items-center gap-1.5 text-[12px] text-accent-ink bg-accent-weak border border-transparent rounded-full px-2.5 py-1"
+              aria-label="Active score filter"
+            >
+              {minScoreFilter >= 80 ? 'Hot' : 'Actionable'} · ≥{minScoreFilter}
+              <button
+                type="button"
+                onClick={() => {
+                  setMinScoreFilter(null);
+                  setPage(1);
+                }}
+                className="text-accent-ink hover:text-fg"
+                aria-label="Clear score filter"
+              >
+                ×
+              </button>
+            </span>
+          </div>
+        )}
+
+        {selectedIds.size > 0 && (
+          <div className="flex items-center gap-3 px-4 h-10 rounded-md border border-line bg-bg-elev">
+            <span className="text-[13px] text-fg">
+              <span className="mono tnum">{selectedIds.size}</span> selected
+            </span>
+            <div className="flex-1" />
+            <button
+              type="button"
+              className="text-[11.5px] text-fg-muted hover:text-fg underline underline-offset-2 decoration-line hover:decoration-fg"
+              onClick={clearSelection}
+            >
+              Clear
+            </button>
+          </div>
+        )}
+
+        {/* Table */}
+        <div className="cf-card overflow-hidden">
+          <table className="w-full text-[13px]">
+            <thead className="bg-bg-sunken">
+              <tr className="text-[10.5px] mono uppercase tracking-wider text-fg-subtle">
+                <th className="text-left font-normal px-5 py-2.5 w-8">
+                  <input
+                    ref={selectAllRef}
+                    type="checkbox"
+                    aria-label="Select all leads on this page"
+                    checked={allPageSelected}
+                    onChange={toggleAllCurrentPage}
+                    disabled={currentPageIds.length === 0}
+                  />
+                </th>
+                <th className="text-left font-normal py-2.5">
+                  <SortHeader
+                    label="Lead"
+                    col="name"
+                    activeCol={sortBy}
+                    order={sortOrder}
+                    onToggle={toggleSort}
+                  />
+                </th>
+                <th className="text-left font-normal py-2.5">Interests</th>
+                <th className="text-left font-normal py-2.5 w-[120px]">Type</th>
+                <th className="text-left font-normal py-2.5 w-[120px]">Priority</th>
+                <th className="text-left font-normal py-2.5 w-[120px]">
+                  <SortHeader
+                    label="Score"
+                    col="score"
+                    activeCol={sortBy}
+                    order={sortOrder}
+                    onToggle={toggleSort}
+                  />
+                </th>
+                <th className="text-left font-normal py-2.5 w-[140px]">Webhook</th>
+                <th className="text-right font-normal px-5 py-2.5">
+                  <SortHeader
+                    label="Captured"
+                    col="createdAt"
+                    activeCol={sortBy}
+                    order={sortOrder}
+                    onToggle={toggleSort}
+                    align="right"
+                  />
+                </th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-line">
+              {isLoading ? (
+                <tr>
+                  <td colSpan={8} className="p-6">
+                    <LoadingSkeleton variant="table" />
+                  </td>
+                </tr>
+              ) : !data || data.leads.length === 0 ? (
+                <tr>
+                  <td colSpan={8} className="px-5 py-12 text-center text-[13px] text-fg-subtle">
+                    No leads match this view.
+                  </td>
+                </tr>
+              ) : (
+                data.leads.map((lead) => {
+                  const interestChips = lead.productInterests.length > 0
+                    ? lead.productInterests
+                    : lead.interestedProduct
+                      ? [lead.interestedProduct]
+                      : [];
+                  const visibleInterests = interestChips.slice(0, 3);
+                  const hiddenInterestCount = interestChips.length - visibleInterests.length;
+                  const visibleTags = lead.tags.slice(0, 3);
+                  const hiddenTagCount = lead.tags.length - visibleTags.length;
+                  const hasAnyChip = visibleInterests.length > 0 || visibleTags.length > 0;
+                  const score = lead.score ?? 0;
+                  const canRetry =
+                    canWrite(user?.role) &&
+                    (lead.webhookStatus === 'dead' ||
+                      lead.webhookStatus === 'failed_retrying');
+                  return (
+                    <tr
+                      key={lead.id}
+                      className="hover:bg-bg-sunken cursor-pointer"
+                      onClick={() => {
+                        if (lead.conversationId) {
+                          navigate(`/conversations/${lead.conversationId}`);
+                        }
+                      }}
+                    >
+                      <td className="px-5 py-3" onClick={(e) => e.stopPropagation()}>
+                        <input
+                          type="checkbox"
+                          aria-label={`Select lead ${lead.name ?? lead.email ?? lead.id}`}
+                          checked={selectedIds.has(lead.id)}
+                          onChange={() => toggleOne(lead.id)}
+                        />
+                      </td>
+                      <td className="py-3">
+                        <div className="flex items-center gap-2.5">
+                          <span className="w-7 h-7 rounded-full bg-bg-sunken border border-line grid place-items-center text-[11px] mono text-fg-muted shrink-0">
+                            {initials(lead)}
                           </span>
-                        </Table.Cell>
-                        <Table.Cell>
-                          <div className="space-y-0.5">
-                            <div className="flex items-center gap-1.5">
-                              <span>{lead.name ?? '—'}</span>
-                              {lead.reviewed && (
-                                <CheckCircle2
-                                  size={12}
-                                  className="text-emerald-500 shrink-0"
-                                  aria-label="Reviewed"
-                                />
-                              )}
+                          <div className="leading-tight min-w-0">
+                            <div className="text-[13px] text-fg truncate">
+                              {lead.name ?? <span className="text-fg-subtle">Unnamed</span>}
                             </div>
-                            {lead.organization ? (
-                              <div className="text-xs text-gray-500">{lead.organization}</div>
-                            ) : null}
-                          </div>
-                        </Table.Cell>
-                        <Table.Cell>
-                          <div className="space-y-0.5">
-                            {lead.email ? <div className="text-sm">{lead.email}</div> : null}
-                            {lead.phone ? (
-                              <div className="text-xs text-gray-500">{lead.phone}</div>
-                            ) : null}
-                            {!lead.email && !lead.phone ? (
-                              <span className="text-gray-400">—</span>
-                            ) : null}
-                          </div>
-                        </Table.Cell>
-                        <Table.Cell>
-                          <span
-                            className={`inline-block px-2 py-0.5 rounded-full text-xs font-medium ${
-                              TYPE_BADGE_COLORS[lead.type] ?? 'bg-gray-100 text-gray-700'
-                            }`}
-                          >
-                            {lead.type}
-                          </span>
-                        </Table.Cell>
-                        <Table.Cell>
-                          <span
-                            className={`inline-block px-2 py-0.5 rounded-full text-xs font-medium ${
-                              PRIORITY_BADGE_COLORS[lead.priority] ?? 'bg-gray-100 text-gray-700'
-                            }`}
-                          >
-                            {lead.priority}
-                          </span>
-                        </Table.Cell>
-                        <Table.Cell>
-                          <div>
-                            {lead.productInterests.length > 0
-                              ? lead.productInterests.join(', ')
-                              : (lead.interestedProduct ?? '—')}
-                          </div>
-                          {lead.tags.length > 0 && (
-                            <div className="flex flex-wrap gap-1 mt-1.5">
-                              {lead.tags.slice(0, 3).map((tag) => (
-                                <TagPill key={tag} tag={tag} size="xs" />
-                              ))}
-                              {lead.tags.length > 3 && (
-                                <span className="text-[10px] text-gray-400 self-center">
-                                  +{lead.tags.length - 3}
-                                </span>
-                              )}
+                            <div className="text-[11.5px] mono text-fg-subtle truncate max-w-[180px]">
+                              {lead.email ?? lead.phone ?? '—'}
                             </div>
-                          )}
-                        </Table.Cell>
-                        <Table.Cell>
-                          <span className="inline-block px-2 py-0.5 rounded-full bg-gray-100 text-gray-700 text-xs font-medium">
-                            {lead.source}
-                          </span>
-                        </Table.Cell>
-                        <Table.Cell className="whitespace-nowrap text-xs text-gray-500">
-                          {formatRelativeTime(lead.createdAt)}
-                        </Table.Cell>
-                        <Table.Cell>
-                          <div className="flex items-center gap-1">
-                            <span
-                              title={lead.webhookLastError ?? undefined}
-                              className={`inline-block px-2 py-0.5 rounded-full text-xs font-medium ${
-                                WEBHOOK_STATUS_BADGE[lead.webhookStatus] ??
-                                'bg-gray-100 text-gray-600'
-                              }`}
-                            >
-                              {lead.webhookStatus}
-                              {lead.webhookRetryCount > 0
-                                ? ` (${lead.webhookRetryCount})`
-                                : ''}
-                            </span>
-                            {canRetry && (
-                              <button
-                                type="button"
-                                onClick={() => retryMutation.mutate(lead.id)}
-                                disabled={retryingId === lead.id}
-                                className="p-1 rounded text-gray-400 hover:text-indigo-600 hover:bg-indigo-50 transition-colors disabled:opacity-50"
-                                title="Retry webhook delivery"
-                                aria-label="Retry webhook delivery"
+                          </div>
+                        </div>
+                      </td>
+                      <td className="py-3 pr-4 align-top max-w-[260px]">
+                        {hasAnyChip ? (
+                          <div className="flex flex-wrap gap-1">
+                            {visibleInterests.map((p) => (
+                              <span
+                                key={`interest-${p}`}
+                                className="chip chip-accent"
+                                title={p}
                               >
-                                <RefreshCw
-                                  size={14}
-                                  className={retryingId === lead.id ? 'animate-spin' : ''}
-                                />
-                              </button>
+                                {p}
+                              </span>
+                            ))}
+                            {hiddenInterestCount > 0 && (
+                              <span
+                                className="chip"
+                                title={interestChips.slice(visibleInterests.length).join(', ')}
+                              >
+                                +{hiddenInterestCount}
+                              </span>
+                            )}
+                            {visibleTags.map((tag) => (
+                              <TagPill key={`tag-${tag}`} tag={tag} size="xs" />
+                            ))}
+                            {hiddenTagCount > 0 && (
+                              <span
+                                className="chip"
+                                title={lead.tags.slice(visibleTags.length).join(', ')}
+                              >
+                                +{hiddenTagCount}
+                              </span>
                             )}
                           </div>
-                        </Table.Cell>
-                        <Table.Cell>
-                          {lead.conversationId ? (
+                        ) : (
+                          <span className="text-fg-subtle text-[12.5px]">—</span>
+                        )}
+                      </td>
+                      <td className="py-3">
+                        <span className={typeChipClass(lead.type)}>{lead.type}</span>
+                      </td>
+                      <td className="py-3">
+                        <span className={priorityChipClass(lead.priority)}>{lead.priority}</span>
+                      </td>
+                      <td className="py-3">
+                        <div className="flex flex-col gap-1">
+                          <span className="mono tnum text-[13px] text-fg">{score}</span>
+                          <ProgressBar value={score} height={4} width={40} />
+                        </div>
+                      </td>
+                      <td className="py-3">
+                        <div className="flex items-center gap-1.5">
+                          <span
+                            className={webhookChipClass(lead.webhookStatus)}
+                            title={lead.webhookLastError ?? undefined}
+                          >
+                            {lead.webhookStatus}
+                            {lead.webhookRetryCount > 0
+                              ? ` (${lead.webhookRetryCount})`
+                              : ''}
+                          </span>
+                          {canRetry && (
                             <button
-                              onClick={() => navigate(`/conversations/${lead.conversationId}`)}
-                              className="text-indigo-600 hover:text-indigo-800 transition-colors"
-                              title="View conversation"
-                              aria-label="View conversation"
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                retryMutation.mutate(lead.id);
+                              }}
+                              disabled={retryingId === lead.id}
+                              className="p-1 rounded text-fg-subtle hover:text-fg hover:bg-bg-sunken disabled:opacity-50"
+                              title="Retry webhook"
+                              aria-label="Retry webhook"
                             >
-                              <ExternalLink size={16} />
+                              <RefreshCw
+                                size={12}
+                                className={retryingId === lead.id ? 'animate-spin' : ''}
+                              />
                             </button>
-                          ) : (
-                            <span className="text-gray-300">—</span>
                           )}
-                        </Table.Cell>
-                      </Table.Row>
-                    );
-                  })}
-                </Table.Body>
-              </Table>
+                        </div>
+                      </td>
+                      <td className="px-5 py-3 text-right">
+                        <div className="flex items-center justify-end gap-2">
+                          <span className="mono tnum text-[11.5px] text-fg-subtle">
+                            {relativeTime(lead.createdAt)}
+                          </span>
+                          {lead.conversationId && (
+                            <ExternalLink size={12} className="text-fg-subtle" />
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+
+          {data && data.leads.length > 0 && (
+            <div className="px-5 py-3 border-t border-line flex items-center justify-between text-[11.5px] text-fg-subtle">
+              <span>
+                Showing{' '}
+                <span className="mono tnum text-fg">
+                  {(page - 1) * PAGE_SIZE + 1}–{(page - 1) * PAGE_SIZE + data.leads.length}
+                </span>{' '}
+                of <span className="mono tnum text-fg">{formatNumber(data.total)}</span>
+              </span>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => setPage(Math.max(1, page - 1))}
+                  disabled={page === 1}
+                  className="h-7 w-7 grid place-items-center rounded-md border border-line text-fg-muted hover:text-fg disabled:opacity-40"
+                  aria-label="Previous page"
+                >
+                  ‹
+                </button>
+                <span className="mono tnum text-[12px] text-fg px-2">
+                  {page} / {totalPages}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setPage(Math.min(totalPages, page + 1))}
+                  disabled={page === totalPages}
+                  className="h-7 w-7 grid place-items-center rounded-md border border-line text-fg-muted hover:text-fg disabled:opacity-40"
+                  aria-label="Next page"
+                >
+                  ›
+                </button>
+              </div>
             </div>
           )}
         </div>
-      </Card>
+      </div>
 
-      {totalPages > 1 && (
-        <div className="mt-4">
-          <Pagination page={page} totalPages={totalPages} onPageChange={setPage} />
-        </div>
-      )}
-
-      <Modal
-        open={showHelp}
-        onClose={() => setShowHelp(false)}
-        title="Leads, scoring, and webhooks"
-        size="lg"
-      >
-        <dl className="space-y-4 text-sm">
-          <div>
-            <dt className="font-medium text-gray-900">Score (0–100)</dt>
-            <dd className="text-gray-600">
-              A weighted sum of signals (email, phone, name, organization, product interest,
-              WooCommerce customer match, bulk inquiry, handoff requested…). Hover the score
-              badge to see the full breakdown. ≥60 = actionable, 40–59 = normal, &lt;40 lands in
-              the review queue.
-            </dd>
-          </div>
-          <div>
-            <dt className="font-medium text-gray-900">Type</dt>
-            <dd className="text-gray-600">
-              <code>warm</code> → early interest · <code>contact</code> → shared email/phone ·{' '}
-              <code>customer</code> → matched an existing WooCommerce customer ·{' '}
-              <code>b2b</code> → bulk inquiry signals · <code>rejected</code> → manually rejected
-              in the review queue.
-            </dd>
-          </div>
-          <div>
-            <dt className="font-medium text-gray-900">Priority</dt>
-            <dd className="text-gray-600">
-              Derived from the score: <code>low</code> &lt; 20, <code>normal</code> 20–39,{' '}
-              <code>high</code> 40–79, <code>urgent</code> 80+ or flagged by explicit signals.
-            </dd>
-          </div>
-          <div>
-            <dt className="font-medium text-gray-900">Webhook lifecycle</dt>
-            <dd className="text-gray-600">
-              <code>none</code> → no webhook configured · <code>queued</code> → pushed to BullMQ ·{' '}
-              <code>delivered</code> → 2xx response · <code>failed_retrying</code> → 3 automatic
-              retries with exponential backoff · <code>dead</code> → retries exhausted. Use the{' '}
-              <RefreshCw size={12} className="inline -translate-y-0.5" /> button to re-queue a
-              dead or retrying lead once you've fixed the destination.
-            </dd>
-          </div>
-          <div>
-            <dt className="font-medium text-gray-900">Export CSV</dt>
-            <dd className="text-gray-600">
-              Exports the currently-loaded page with applied filters. Adjust filters and re-export
-              for larger or different slices.
-            </dd>
-          </div>
-        </dl>
-      </Modal>
+      <ExportLeadsModal
+        open={exportOpen}
+        onClose={() => setExportOpen(false)}
+        estimatedCount={selectedIds.size > 0 ? selectedIds.size : data?.total ?? 0}
+        selectionCount={selectedIds.size}
+        loading={exportLoading}
+        onSubmit={handleExport}
+      />
     </div>
+  );
+}
+
+interface KpiProps {
+  k: string;
+  v: string;
+  s: string;
+  accent?: boolean;
+  danger?: boolean;
+  onClick?: () => void;
+}
+
+function Kpi({ k, v, s, accent, danger, onClick }: KpiProps) {
+  const clickable = typeof onClick === 'function';
+  const baseClasses = `cf-card p-4 ${accent ? 'relative' : ''} ${
+    clickable ? 'cursor-pointer hover:border-line-strong' : ''
+  }`;
+
+  return (
+    <div
+      className={baseClasses}
+      onClick={onClick}
+      role={clickable ? 'button' : undefined}
+      tabIndex={clickable ? 0 : undefined}
+      onKeyDown={
+        clickable
+          ? (e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                onClick?.();
+              }
+            }
+          : undefined
+      }
+    >
+      <div className={`text-[10.5px] mono uppercase tracking-wider ${accent ? 'text-accent-ink' : 'text-fg-subtle'}`}>
+        {k}
+      </div>
+      <div
+        className={`mono tnum text-[24px] font-medium mt-1 ${
+          danger ? 'text-danger' : accent ? 'text-accent-ink' : 'text-fg'
+        }`}
+      >
+        {v}
+      </div>
+      <div className="text-[11.5px] text-fg-subtle">{s}</div>
+      {accent && (
+        <div
+          className="absolute inset-y-0 right-0 w-[3px] bg-accent rounded-r-[10px]"
+          aria-hidden
+        />
+      )}
+    </div>
+  );
+}
+
+type SortCol = 'name' | 'score' | 'createdAt';
+
+interface SortHeaderProps {
+  label: string;
+  col: SortCol;
+  activeCol: SortCol | null;
+  order: 'asc' | 'desc';
+  onToggle: (col: SortCol) => void;
+  align?: 'left' | 'right';
+}
+
+function SortHeader({ label, col, activeCol, order, onToggle, align = 'left' }: SortHeaderProps) {
+  const active = activeCol === col;
+  const Icon = active ? (order === 'desc' ? ArrowDown : ArrowUp) : ArrowUpDown;
+  return (
+    <button
+      type="button"
+      onClick={() => onToggle(col)}
+      className={`inline-flex items-center gap-1 ${
+        align === 'right' ? 'justify-end w-full' : ''
+      } ${active ? 'text-fg' : 'text-fg-subtle hover:text-fg'}`}
+      aria-sort={active ? (order === 'desc' ? 'descending' : 'ascending') : 'none'}
+    >
+      <span className="uppercase tracking-wider">{label}</span>
+      <Icon size={11} className={active ? 'opacity-100' : 'opacity-50'} />
+    </button>
   );
 }

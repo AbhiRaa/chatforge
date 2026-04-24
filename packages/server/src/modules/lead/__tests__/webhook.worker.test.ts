@@ -69,7 +69,12 @@ describe('webhook.worker', () => {
     vi.clearAllMocks();
     register.resetMetrics();
     for (const key of Object.keys(workerListeners)) delete workerListeners[key];
-    mockLeadFindUnique.mockResolvedValue({ tenantId: 'tenant-1' });
+    // Default: tenant exists, no webhook source configured. Individual tests
+    // override this to exercise the source-resolution path.
+    mockLeadFindUnique.mockResolvedValue({
+      tenantId: 'tenant-1',
+      tenant: { config: {} },
+    });
   });
 
   describe('processWebhookDelivery', () => {
@@ -163,6 +168,63 @@ describe('webhook.worker', () => {
       const job = createMockJob(sampleData);
       await expect(processWebhookDelivery(job)).rejects.toThrow('SSRF blocked');
       expect(global.fetch).not.toHaveBeenCalled();
+    });
+
+    it('payload omits `source` when tenant has no webhookSourceName configured', async () => {
+      global.fetch = vi.fn().mockResolvedValue({ ok: true, status: 200 });
+      mockLeadUpdate.mockResolvedValue({});
+
+      await processWebhookDelivery(createMockJob(sampleData));
+
+      const init = (global.fetch as ReturnType<typeof vi.fn>).mock.calls[0]![1] as RequestInit;
+      const body = JSON.parse(init.body as string);
+      expect(body.source).toBeUndefined();
+      expect(Object.prototype.hasOwnProperty.call(body, 'source')).toBe(false);
+    });
+
+    it('payload includes `source` when tenant.config.integrations.webhookSourceName is set', async () => {
+      mockLeadFindUnique.mockResolvedValueOnce({
+        tenantId: 'tenant-1',
+        tenant: { config: { integrations: { webhookSourceName: 'acme' } } },
+      });
+      global.fetch = vi.fn().mockResolvedValue({ ok: true, status: 200 });
+      mockLeadUpdate.mockResolvedValue({});
+
+      await processWebhookDelivery(createMockJob(sampleData));
+
+      const init = (global.fetch as ReturnType<typeof vi.fn>).mock.calls[0]![1] as RequestInit;
+      const body = JSON.parse(init.body as string);
+      expect(body.source).toBe('acme');
+      expect(body.event).toBe('lead_captured');
+      expect(body.lead.id).toBe('lead-1');
+    });
+
+    it('payload omits `source` when webhookSourceName is an empty string', async () => {
+      mockLeadFindUnique.mockResolvedValueOnce({
+        tenantId: 'tenant-1',
+        tenant: { config: { integrations: { webhookSourceName: '   ' } } },
+      });
+      global.fetch = vi.fn().mockResolvedValue({ ok: true, status: 200 });
+      mockLeadUpdate.mockResolvedValue({});
+
+      await processWebhookDelivery(createMockJob(sampleData));
+
+      const init = (global.fetch as ReturnType<typeof vi.fn>).mock.calls[0]![1] as RequestInit;
+      const body = JSON.parse(init.body as string);
+      expect(Object.prototype.hasOwnProperty.call(body, 'source')).toBe(false);
+    });
+
+    it('payload omits `source` when tenant lookup fails (best-effort resolution)', async () => {
+      mockLeadFindUnique.mockRejectedValueOnce(new Error('DB unreachable'));
+      global.fetch = vi.fn().mockResolvedValue({ ok: true, status: 200 });
+      mockLeadUpdate.mockResolvedValue({});
+
+      await processWebhookDelivery(createMockJob(sampleData));
+
+      // Dispatch still succeeds — worker swallows the tenant lookup failure.
+      const init = (global.fetch as ReturnType<typeof vi.fn>).mock.calls[0]![1] as RequestInit;
+      const body = JSON.parse(init.body as string);
+      expect(Object.prototype.hasOwnProperty.call(body, 'source')).toBe(false);
     });
 
     it('retry path: queued → failed_retrying → queued → delivered', async () => {

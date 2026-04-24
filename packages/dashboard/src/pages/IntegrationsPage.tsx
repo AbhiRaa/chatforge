@@ -1,33 +1,23 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import {
-  ShoppingCart,
-  Mail,
-  Phone,
   RefreshCw,
-  ExternalLink,
   KeyRound,
   AlertCircle,
-  AlertTriangle,
   CheckCircle2,
-  PauseCircle,
-  Database,
 } from 'lucide-react';
 import { api } from '../api/client.js';
 import { useAuth } from '../hooks/use-auth.js';
+import { canWrite, canManageTeam } from '../lib/role-helpers.js';
 import { formatRelative } from '../lib/format.js';
 import { ErrorBanner } from '../components/ErrorBanner.js';
 import {
-  PageHeader,
-  Card,
-  Input,
-  Button,
-  Badge,
   LoadingSkeleton,
   useToast,
-  Modal,
-  ImpactRow,
+  SectionHeader,
 } from '../components/ui/index.js';
+import { ConnectIntegrationModal } from '../components/modals/ConnectIntegrationModal.js';
+import { DisconnectIntegrationModal } from '../components/modals/DisconnectIntegrationModal.js';
 
 interface IntegrationStatus {
   platform: string;
@@ -37,6 +27,51 @@ interface IntegrationStatus {
     connected: boolean;
     siteUrl: string | null;
   };
+}
+
+// Mirrors server's `IntegrationsConfigSchema.webhookSourceName` regex. Keep in
+// sync with `packages/server/src/modules/tenant/tenant.schema.ts`.
+const WEBHOOK_SOURCE_RE = /^[a-z0-9][a-z0-9_-]*$/;
+const WEBHOOK_SOURCE_MAX = 64;
+
+function webhookSourceError(value: string): string | undefined {
+  const trimmed = value.trim();
+  if (trimmed.length === 0) return undefined; // empty is valid (clears the override)
+  if (trimmed.length > WEBHOOK_SOURCE_MAX) {
+    return `Must be ${WEBHOOK_SOURCE_MAX} characters or fewer`;
+  }
+  if (!WEBHOOK_SOURCE_RE.test(trimmed)) {
+    return 'Lowercase letters, digits, underscore, dash only; must start with a letter or digit';
+  }
+  return undefined;
+}
+
+// Lead payloads carry PII; require HTTPS so they never transit in the clear.
+// 2048 is a pragmatic max URL length across servers and browsers; the server's
+// validateOutboundUrl SSRF guard will re-check at dispatch regardless.
+const WEBHOOK_URL_MAX = 2048;
+
+function webhookUrlError(value: string): string | undefined {
+  const trimmed = value.trim();
+  if (trimmed.length === 0) return undefined; // empty clears the URL
+  if (trimmed.length > WEBHOOK_URL_MAX) {
+    return `Must be ${WEBHOOK_URL_MAX} characters or fewer`;
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return 'Enter a valid URL like https://hooks.example.com/chatforge';
+  }
+  if (parsed.protocol !== 'https:') {
+    return 'Webhook URL must start with https:// — lead payloads carry PII';
+  }
+  return undefined;
+}
+
+interface TenantConfigData {
+  id: string;
+  config: Record<string, unknown>;
 }
 
 type TestResult =
@@ -54,6 +89,64 @@ interface WooForm {
 }
 
 const EMPTY_FORM: WooForm = { siteUrl: '', consumerKey: '', consumerSecret: '' };
+
+// Backend tenant.schema WooCommerceConfigSchema enforces min(10) on both
+// consumerKey and consumerSecret, and url() on the site URL. Gate the
+// primary button locally so Test & Save only fires with plausibly-valid
+// credentials — avoids a noisy 400 round-trip.
+const WC_SECRET_MIN = 10;
+
+function isValidUrl(value: string): boolean {
+  try {
+    new URL(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function wooFormError(form: WooForm): {
+  urlError?: string;
+  keyError?: string;
+  secretError?: string;
+  canSubmit: boolean;
+} {
+  const siteUrl = form.siteUrl.trim();
+  const consumerKey = form.consumerKey.trim();
+  const consumerSecret = form.consumerSecret.trim();
+
+  const urlError =
+    siteUrl.length === 0
+      ? undefined
+      : isValidUrl(siteUrl)
+        ? undefined
+        : 'Enter a full URL like https://yourstore.com';
+  const keyError =
+    consumerKey.length === 0
+      ? undefined
+      : consumerKey.length < WC_SECRET_MIN
+        ? `Consumer key must be at least ${WC_SECRET_MIN} characters`
+        : undefined;
+  const secretError =
+    consumerSecret.length === 0
+      ? undefined
+      : consumerSecret.length < WC_SECRET_MIN
+        ? `Consumer secret must be at least ${WC_SECRET_MIN} characters`
+        : undefined;
+
+  const canSubmit =
+    siteUrl.length > 0 &&
+    consumerKey.length >= WC_SECRET_MIN &&
+    consumerSecret.length >= WC_SECRET_MIN &&
+    isValidUrl(siteUrl);
+
+  return {
+    ...(urlError !== undefined ? { urlError } : {}),
+    ...(keyError !== undefined ? { keyError } : {}),
+    ...(secretError !== undefined ? { secretError } : {}),
+    canSubmit,
+  };
+}
 
 interface JobSummary {
   id?: string | null;
@@ -141,9 +234,101 @@ function forTenant(jobs: JobSummary[] | undefined, tenantId: string): JobSummary
     .sort((a, b) => (b.finishedOn ?? b.timestamp) - (a.finishedOn ?? a.timestamp));
 }
 
+interface AvailableIntegration {
+  name: string;
+  description: string;
+  iconBg: string;
+  icon: string;
+  comingSoon?: boolean;
+}
+
+const AVAILABLE_INTEGRATIONS: AvailableIntegration[] = [
+  {
+    name: 'Shopify',
+    description: 'Sync products, orders, customers from Shopify storefronts.',
+    iconBg: '#95BF47',
+    icon: '🛒',
+    comingSoon: true,
+  },
+  {
+    name: 'HubSpot',
+    description: 'Push leads as contacts and deals into your CRM.',
+    iconBg: '#FF7A59',
+    icon: '🧲',
+    comingSoon: true,
+  },
+  {
+    name: 'Salesforce',
+    description: 'CRM leads + opportunities via Connected App.',
+    iconBg: '#00A1E0',
+    icon: '☁',
+    comingSoon: true,
+  },
+  {
+    name: 'Slack',
+    description: 'Handoff notifications into a channel, reply from Slack.',
+    iconBg: '#4A154B',
+    icon: '#',
+    comingSoon: true,
+  },
+  {
+    name: 'Zendesk',
+    description: 'Escalate handoffs into support tickets.',
+    iconBg: '#03363D',
+    icon: '🎫',
+    comingSoon: true,
+  },
+  {
+    name: 'Webhook',
+    description: 'Custom POST on lead and conversation events.',
+    iconBg: 'var(--fg)',
+    icon: '⚡',
+    comingSoon: true,
+  },
+];
+
+interface WebhookHeatmapBucket {
+  hourStart: string;
+  delivered: number;
+  failed: number;
+  dead: number;
+  queued: number;
+}
+
+interface WebhookHeatmapData {
+  bucketSize: 'hour';
+  windowHours: number;
+  generatedAt: string;
+  buckets: WebhookHeatmapBucket[];
+  totals: { delivered: number; failed: number; dead: number; queued: number };
+}
+
+type HeatmapCellKind = 'success' | 'partial' | 'fail' | 'none';
+
+function classifyBucket(bucket: WebhookHeatmapBucket): HeatmapCellKind {
+  const total =
+    bucket.delivered + bucket.failed + bucket.dead + bucket.queued;
+  if (total === 0) return 'none';
+  const hasHardFailure = bucket.dead > 0;
+  const hasRetrying = bucket.failed > 0 || bucket.queued > 0;
+  if (hasHardFailure && bucket.delivered === 0) return 'fail';
+  if (hasHardFailure || hasRetrying) return 'partial';
+  return 'success';
+}
+
+function formatHourLabel(iso: string): string {
+  const d = new Date(iso);
+  const hh = d.getHours().toString().padStart(2, '0');
+  return `${hh}:00`;
+}
+
 export function IntegrationsPage() {
   const queryClient = useQueryClient();
   const { user } = useAuth();
+  // Integrations page: webhook URL + source name are member+; WooCommerce
+  // credentials are admin+ (sensitive). Viewer is always read-only.
+  const canEditCredentials = canManageTeam(user?.role); // admin+
+  const canEditWebhookFields = canWrite(user?.role); // member+
   const { toast } = useToast();
 
   const { data: status, isLoading, isError, error, refetch } = useQuery<IntegrationStatus>({
@@ -151,7 +336,25 @@ export function IntegrationsPage() {
     queryFn: () => api.get('/admin/integrations').then((r) => r.data),
   });
 
+  // Tenant config is fetched separately so the webhook-source card can
+  // populate the current value and save without racing the WooCommerce card.
+  const { data: tenant } = useQuery<TenantConfigData>({
+    queryKey: ['tenant', user?.tenantId],
+    queryFn: () => api.get(`/tenants/${user?.tenantId}`).then((r) => r.data),
+    enabled: !!user?.tenantId,
+  });
+
   const jobStatus = useTenantJobStatus(user?.tenantId);
+
+  const { data: webhookHeatmap } = useQuery<WebhookHeatmapData>({
+    queryKey: ['webhook-deliveries', 24],
+    queryFn: () =>
+      api
+        .get('/admin/integrations/webhook-deliveries', { params: { hours: 24 } })
+        .then((r) => r.data),
+    refetchInterval: 60_000,
+    refetchOnWindowFocus: true,
+  });
 
   const [wooForm, setWooForm] = useState<WooForm>(EMPTY_FORM);
   const [showDisconnect, setShowDisconnect] = useState(false);
@@ -161,6 +364,41 @@ export function IntegrationsPage() {
   const [rotateTestResult, setRotateTestResult] = useState<TestResult | null>(null);
   const [testing, setTesting] = useState(false);
   const [rotateTesting, setRotateTesting] = useState(false);
+  const [connectContext, setConnectContext] = useState<string | null>(null);
+
+  // Webhook source name: controlled input hydrated from tenant.config.
+  const currentWebhookSource = useMemo(() => {
+    const integrations = tenant?.config?.['integrations'];
+    if (
+      integrations &&
+      typeof integrations === 'object' &&
+      !Array.isArray(integrations) &&
+      'webhookSourceName' in integrations
+    ) {
+      const v = (integrations as Record<string, unknown>)['webhookSourceName'];
+      return typeof v === 'string' ? v : '';
+    }
+    return '';
+  }, [tenant]);
+  const [webhookSource, setWebhookSource] = useState<string>('');
+  const [webhookSourceDirty, setWebhookSourceDirty] = useState(false);
+  useEffect(() => {
+    if (!webhookSourceDirty) setWebhookSource(currentWebhookSource);
+  }, [currentWebhookSource, webhookSourceDirty]);
+  const webhookSourceValidation = webhookSourceError(webhookSource);
+
+  // Webhook URL: controlled input hydrated from tenant.config.webhookUrl.
+  // Empty string disables dispatch (webhook worker short-circuits on !url).
+  const currentWebhookUrl = useMemo(() => {
+    const v = tenant?.config?.['webhookUrl'];
+    return typeof v === 'string' ? v : '';
+  }, [tenant]);
+  const [webhookUrl, setWebhookUrl] = useState<string>('');
+  const [webhookUrlDirty, setWebhookUrlDirty] = useState(false);
+  useEffect(() => {
+    if (!webhookUrlDirty) setWebhookUrl(currentWebhookUrl);
+  }, [currentWebhookUrl, webhookUrlDirty]);
+  const webhookUrlValidation = webhookUrlError(webhookUrl);
 
   const saveMutation = useMutation({
     mutationFn: (data: WooForm) =>
@@ -214,6 +452,46 @@ export function IntegrationsPage() {
     },
   });
 
+  const saveWebhookSourceMutation = useMutation({
+    mutationFn: (value: string) =>
+      api.patch(`/tenants/${user?.tenantId}`, {
+        // Empty string clears the override — deep-merge on the server keeps
+        // sibling integrations keys untouched.
+        config: { integrations: { webhookSourceName: value.trim() || undefined } },
+      }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['tenant', user?.tenantId] });
+      setWebhookSourceDirty(false);
+      toast.success('Webhook payload source saved');
+    },
+    onError: (err: unknown) => {
+      const msg =
+        (err as { response?: { data?: { error?: string } } })?.response?.data?.error ??
+        'Failed to save webhook source';
+      toast.error(msg);
+    },
+  });
+
+  const saveWebhookUrlMutation = useMutation({
+    mutationFn: (value: string) =>
+      api.patch(`/tenants/${user?.tenantId}`, {
+        // Empty string disables dispatch; webhook.worker short-circuits when
+        // the URL is falsy. Deep-merge preserves sibling config keys.
+        config: { webhookUrl: value.trim() },
+      }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['tenant', user?.tenantId] });
+      setWebhookUrlDirty(false);
+      toast.success('Webhook URL saved');
+    },
+    onError: (err: unknown) => {
+      const msg =
+        (err as { response?: { data?: { error?: string } } })?.response?.data?.error ??
+        'Failed to save webhook URL';
+      toast.error(msg);
+    },
+  });
+
   async function runTest(form: WooForm, target: 'connect' | 'rotate'): Promise<TestResult | null> {
     const setter = target === 'connect' ? setTestResult : setRotateTestResult;
     const loader = target === 'connect' ? setTesting : setRotateTesting;
@@ -241,427 +519,673 @@ export function IntegrationsPage() {
 
   async function handleTestAndConnect() {
     const result = await runTest(wooForm, 'connect');
-    if (result?.ok) {
-      saveMutation.mutate(wooForm);
-    }
+    if (result?.ok) saveMutation.mutate(wooForm);
   }
 
   async function handleTestAndRotate() {
     const result = await runTest(rotateForm, 'rotate');
-    if (result?.ok) {
-      saveMutation.mutate(rotateForm);
-    }
+    if (result?.ok) saveMutation.mutate(rotateForm);
   }
 
   if (isLoading) {
-    return <LoadingSkeleton variant="page" />;
+    return (
+      <div className="cf-page">
+        <SectionHeader kicker="Connect" title="Integrations" />
+        <div className="px-8 py-6">
+          <LoadingSkeleton variant="page" />
+        </div>
+      </div>
+    );
   }
 
   if (isError) {
     return (
-      <div>
-        <PageHeader title="Integrations" />
-        <ErrorBanner message={(error as Error)?.message} onRetry={() => refetch()} />
+      <div className="cf-page">
+        <SectionHeader kicker="Connect" title="Integrations" />
+        <div className="px-8 py-6">
+          <ErrorBanner message={(error as Error)?.message} onRetry={() => refetch()} />
+        </div>
       </div>
     );
   }
 
   const connected = !!status?.woocommerce.connected;
   const canSync = connected && jobStatus.status !== 'running';
+  const connectValidation = wooFormError(wooForm);
+  const rotateValidation = wooFormError(rotateForm);
 
   return (
-    <div>
-      <PageHeader title="Integrations" />
+    <div className="cf-page">
+      <SectionHeader
+        kicker="Connect"
+        title="Integrations"
+        subtitle="Wire ChatForge into the tools your team already uses"
+      />
 
-      <div className="space-y-4 max-w-2xl">
-        {/* WooCommerce */}
-        <Card>
-          <div className="flex items-center justify-between mb-4">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-lg bg-purple-100 flex items-center justify-center">
-                <ShoppingCart size={20} className="text-purple-600" />
+      <div className="px-8 py-6 space-y-6">
+        {/* WooCommerce card — connected state */}
+        {connected ? (
+          <section className="cf-card p-5">
+            <div className="flex items-start gap-5">
+              <div
+                className="w-10 h-10 rounded-lg grid place-items-center text-[18px] shrink-0"
+                style={{ background: '#96588a', color: '#fff' }}
+              >
+                🛍️
               </div>
-              <div>
-                <h3 className="font-medium text-gray-900">WooCommerce</h3>
-                <p className="text-sm text-gray-500">Sync products, orders, and tracking</p>
+              <div className="flex-1 min-w-0">
+                <div className="flex items-center gap-3 flex-wrap">
+                  <h2 className="text-[16px] font-semibold text-fg">WooCommerce</h2>
+                  <span className="chip chip-success">connected</span>
+                </div>
+                <p className="text-[12.5px] text-fg-muted mt-1">
+                  Connected to{' '}
+                  {status?.siteUrl ? (
+                    <a
+                      href={status.siteUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="mono text-accent-ink hover:underline"
+                    >
+                      {cleanHostname(status.siteUrl)}
+                    </a>
+                  ) : (
+                    <span className="mono">(configured)</span>
+                  )}
+                  {jobStatus.lastFinishedAt && (
+                    <>
+                      {' · synced '}
+                      {formatRelative(jobStatus.lastFinishedAt)}
+                    </>
+                  )}
+                </p>
+                <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mt-4">
+                  <Stat label="Products synced" value={(status?.productCount ?? 0).toLocaleString()} />
+                  <Stat label="Last sync" value={<LastSyncValue jobStatus={jobStatus} />} />
+                  <Stat label="Platform" value={<span className="uppercase">{status?.platform ?? '—'}</span>} />
+                  <Stat
+                    label="Status"
+                    value={
+                      jobStatus.status === 'failed' ? (
+                        <span className="text-[color:var(--danger)]">Needs attention</span>
+                      ) : (
+                        <span className="text-[color:var(--success)]">Healthy</span>
+                      )
+                    }
+                  />
+                </div>
+              </div>
+              {/* Action column — Resync is the main action (primary), Configure
+                  toggles the rotate form (ghost), Disconnect is destructive (danger).
+                  All three use tokens.css btn-* variants; no inline color overrides. */}
+              <div className="flex flex-col gap-2">
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => syncMutation.mutate()}
+                  disabled={!canEditCredentials || !canSync || syncMutation.isPending}
+                  title={
+                    !canEditCredentials
+                      ? 'Only admins can trigger integration sync'
+                      : undefined
+                  }
+                >
+                  <RefreshCw
+                    size={14}
+                    className={
+                      syncMutation.isPending || jobStatus.status === 'running'
+                        ? 'animate-spin'
+                        : ''
+                    }
+                  />
+                  {jobStatus.status === 'running' ? 'Syncing…' : 'Resync'}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-ghost"
+                  onClick={() => {
+                    setRotating((v) => !v);
+                    setRotateForm(EMPTY_FORM);
+                    setRotateTestResult(null);
+                  }}
+                  disabled={!canEditCredentials}
+                  title={
+                    !canEditCredentials
+                      ? 'Only admins can rotate WooCommerce credentials'
+                      : undefined
+                  }
+                >
+                  <KeyRound size={14} />
+                  {rotating ? 'Close' : 'Configure'}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-danger"
+                  onClick={() => setShowDisconnect(true)}
+                  disabled={!canEditCredentials}
+                  title={
+                    !canEditCredentials
+                      ? 'Only admins can disconnect integrations'
+                      : undefined
+                  }
+                >
+                  Disconnect
+                </button>
               </div>
             </div>
-            {connected ? (
-              <Badge variant="success">Connected</Badge>
-            ) : (
-              <Badge variant="neutral">Not connected</Badge>
+
+            {rotating && (
+              <div className="mt-5 rounded-lg border border-line bg-bg-sunken p-4">
+                <p className="text-[11.5px] text-fg-muted mb-3">
+                  Save only fires after the new keys pass a live Test & Save.
+                </p>
+                <div className="space-y-3">
+                  <div className="field">
+                    <label htmlFor="rotate-site-url">New Site URL</label>
+                    <input
+                      id="rotate-site-url"
+                      type="url"
+                      className="input"
+                      value={rotateForm.siteUrl}
+                      onChange={(e) => setRotateForm({ ...rotateForm, siteUrl: e.target.value })}
+                      placeholder={status?.siteUrl ?? 'https://yourstore.com'}
+                    />
+                    {rotateValidation.urlError && (
+                      <p className="text-[11.5px] mt-1" style={{ color: 'var(--danger)' }}>
+                        {rotateValidation.urlError}
+                      </p>
+                    )}
+                  </div>
+                  <div className="field">
+                    <label htmlFor="rotate-consumer-key">New Consumer Key</label>
+                    <input
+                      id="rotate-consumer-key"
+                      type="text"
+                      className="input mono"
+                      value={rotateForm.consumerKey}
+                      onChange={(e) => setRotateForm({ ...rotateForm, consumerKey: e.target.value })}
+                      placeholder="ck_..."
+                    />
+                    {rotateValidation.keyError && (
+                      <p className="text-[11.5px] mt-1" style={{ color: 'var(--danger)' }}>
+                        {rotateValidation.keyError}
+                      </p>
+                    )}
+                  </div>
+                  <div className="field">
+                    <label htmlFor="rotate-consumer-secret">New Consumer Secret</label>
+                    <input
+                      id="rotate-consumer-secret"
+                      type="password"
+                      className="input mono"
+                      value={rotateForm.consumerSecret}
+                      onChange={(e) =>
+                        setRotateForm({ ...rotateForm, consumerSecret: e.target.value })
+                      }
+                      placeholder="cs_..."
+                    />
+                    {rotateValidation.secretError && (
+                      <p className="text-[11.5px] mt-1" style={{ color: 'var(--danger)' }}>
+                        {rotateValidation.secretError}
+                      </p>
+                    )}
+                  </div>
+                  <TestResultBanner result={rotateTestResult} />
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      onClick={handleTestAndRotate}
+                      disabled={
+                        !rotateValidation.canSubmit ||
+                        rotateTesting ||
+                        saveMutation.isPending
+                      }
+                    >
+                      {rotateTesting
+                        ? 'Testing…'
+                        : saveMutation.isPending
+                          ? 'Saving…'
+                          : 'Test & Save'}
+                    </button>
+                  </div>
+                </div>
+              </div>
             )}
+          </section>
+        ) : (
+          <section className="cf-card p-5">
+            <div className="flex items-start gap-5">
+              <div
+                className="w-10 h-10 rounded-lg grid place-items-center text-[18px] shrink-0"
+                style={{ background: '#96588a', color: '#fff' }}
+              >
+                🛍️
+              </div>
+              <div className="flex-1 min-w-0">
+                <div className="flex items-center gap-3 flex-wrap">
+                  <h2 className="text-[16px] font-semibold text-fg">WooCommerce</h2>
+                  <span className="chip">not connected</span>
+                </div>
+                <p className="text-[12.5px] text-fg-muted mt-1">
+                  Sync products, orders, and shipment tracking from your WooCommerce store.
+                </p>
+
+                <div className="mt-4 space-y-3 max-w-xl">
+                  <div className="field">
+                    <label htmlFor="connect-site-url">Site URL</label>
+                    <input
+                      id="connect-site-url"
+                      type="url"
+                      className="input"
+                      value={wooForm.siteUrl}
+                      onChange={(e) => setWooForm({ ...wooForm, siteUrl: e.target.value })}
+                      placeholder="https://yourstore.com"
+                    />
+                    {connectValidation.urlError && (
+                      <p className="text-[11.5px] mt-1" style={{ color: 'var(--danger)' }}>
+                        {connectValidation.urlError}
+                      </p>
+                    )}
+                  </div>
+                  <div className="field">
+                    <label htmlFor="connect-consumer-key">Consumer Key</label>
+                    <input
+                      id="connect-consumer-key"
+                      type="text"
+                      className="input mono"
+                      value={wooForm.consumerKey}
+                      onChange={(e) => setWooForm({ ...wooForm, consumerKey: e.target.value })}
+                      placeholder="ck_..."
+                    />
+                    {connectValidation.keyError && (
+                      <p className="text-[11.5px] mt-1" style={{ color: 'var(--danger)' }}>
+                        {connectValidation.keyError}
+                      </p>
+                    )}
+                  </div>
+                  <div className="field">
+                    <label htmlFor="connect-consumer-secret">Consumer Secret</label>
+                    <input
+                      id="connect-consumer-secret"
+                      type="password"
+                      className="input mono"
+                      value={wooForm.consumerSecret}
+                      onChange={(e) => setWooForm({ ...wooForm, consumerSecret: e.target.value })}
+                      placeholder="cs_..."
+                    />
+                    {connectValidation.secretError && (
+                      <p className="text-[11.5px] mt-1" style={{ color: 'var(--danger)' }}>
+                        {connectValidation.secretError}
+                      </p>
+                    )}
+                  </div>
+                  <TestResultBanner result={testResult} />
+                  <div className="flex items-center justify-between gap-3">
+                    <a
+                      href="https://woocommerce.com/document/woocommerce-rest-api/"
+                      target="_blank"
+                      rel="noreferrer"
+                      className="text-[12px] text-accent-ink hover:underline inline-flex items-center gap-1"
+                    >
+                      <KeyRound size={12} />
+                      Where do I get these keys?
+                    </a>
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      onClick={handleTestAndConnect}
+                      disabled={
+                        !connectValidation.canSubmit ||
+                        testing ||
+                        saveMutation.isPending
+                      }
+                    >
+                      {testing
+                        ? 'Testing…'
+                        : saveMutation.isPending
+                          ? 'Saving…'
+                          : 'Test & Connect'}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </section>
+        )}
+
+        {/* Available integrations */}
+        <section>
+          <div className="lbl mb-3">Available integrations</div>
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            {AVAILABLE_INTEGRATIONS.map((it) => (
+              <div key={it.name} className="cf-card p-5 flex flex-col gap-3">
+                <div className="flex items-start justify-between">
+                  <div
+                    className="w-10 h-10 rounded-md grid place-items-center text-[16px] text-white"
+                    style={{ background: it.iconBg }}
+                  >
+                    {it.icon}
+                  </div>
+                  <span className="chip">{it.comingSoon ? 'planned' : 'available'}</span>
+                </div>
+                <div>
+                  <div className="text-[13.5px] font-medium text-fg">{it.name}</div>
+                  <div className="text-[12.5px] text-fg-muted mt-0.5 line-clamp-2">
+                    {it.description}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-ghost mt-auto self-start"
+                  onClick={() => setConnectContext(it.name)}
+                >
+                  Connect →
+                </button>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        {/* Webhook URL — outbound lead webhook endpoint. Backend dispatch already
+            works (BullMQ worker + SSRF guard + retries + dead-letter); this card
+            is the tenant-facing surface for it. Full integration adapter with
+            events-to-sync and signing secrets ships later in v1.1 via the
+            ConnectIntegrationModal — this stays as the lightweight "paste a URL"
+            affordance. */}
+        <section className="cf-card p-5">
+          <div className="grid grid-cols-1 md:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)] gap-6 md:gap-10">
+            <div>
+              <div className="lbl mb-1">Webhook URL</div>
+              <div className="text-[13px] text-fg-muted">
+                Captured leads (<span className="mono">lead_captured</span> event) are
+                POSTed to this endpoint. Leave blank to disable webhook dispatch.
+              </div>
+            </div>
+            <div>
+              <label className="text-[12.5px] text-fg-muted">Endpoint</label>
+              <input
+                className="input mt-1 mono"
+                type="url"
+                value={webhookUrl}
+                maxLength={WEBHOOK_URL_MAX}
+                placeholder="https://hooks.example.com/chatforge"
+                onChange={(e) => {
+                  setWebhookUrl(e.target.value);
+                  setWebhookUrlDirty(true);
+                }}
+              />
+              {webhookUrlValidation ? (
+                <p className="text-[11.5px] mt-1" style={{ color: 'var(--danger)' }}>
+                  {webhookUrlValidation}
+                </p>
+              ) : (
+                <p className="text-[11.5px] text-fg-subtle mt-1">
+                  Must start with <span className="mono">https://</span>. Max{' '}
+                  {WEBHOOK_URL_MAX.toLocaleString()} chars.
+                </p>
+              )}
+            </div>
+          </div>
+          <div className="mt-5 pt-4 border-t border-line flex justify-end gap-2">
+            <button
+              type="button"
+              className="btn btn-ghost"
+              disabled={!webhookUrlDirty || saveWebhookUrlMutation.isPending}
+              onClick={() => {
+                setWebhookUrl(currentWebhookUrl);
+                setWebhookUrlDirty(false);
+              }}
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={
+                !canEditWebhookFields ||
+                !webhookUrlDirty ||
+                !!webhookUrlValidation ||
+                saveWebhookUrlMutation.isPending
+              }
+              title={
+                !canEditWebhookFields ? 'Viewers have read-only access' : undefined
+              }
+              onClick={() => saveWebhookUrlMutation.mutate(webhookUrl)}
+            >
+              {saveWebhookUrlMutation.isPending ? 'Saving…' : 'Save changes'}
+            </button>
+          </div>
+        </section>
+
+        {/* Webhook payload source name — tenant branding for outbound webhook `source` field. */}
+        <section className="cf-card p-5">
+          <div className="grid grid-cols-1 md:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)] gap-6 md:gap-10">
+            {/* Left column — title + description */}
+            <div>
+              <div className="lbl mb-1">Webhook payload source</div>
+              <div className="text-[13px] text-fg-muted">
+                Stamps a <span className="mono">source</span> field onto every outbound
+                lead webhook (<span className="mono">lead_captured</span> event). Pick a short
+                identifier your receiver can switch on — e.g. your brand slug.
+                Leave blank to send payloads without a <span className="mono">source</span> field
+                (current behaviour for new tenants).
+              </div>
+            </div>
+
+            {/* Right column — input + example payload preview */}
+            <div>
+              <label className="text-[12.5px] text-fg-muted">Source name</label>
+              <input
+                className="input mt-1"
+                value={webhookSource}
+                maxLength={WEBHOOK_SOURCE_MAX + 10}
+                placeholder="acme"
+                onChange={(e) => {
+                  setWebhookSource(e.target.value);
+                  setWebhookSourceDirty(true);
+                }}
+              />
+              {webhookSourceValidation ? (
+                <p className="text-[11.5px] mt-1" style={{ color: 'var(--danger)' }}>
+                  {webhookSourceValidation}
+                </p>
+              ) : (
+                <p className="text-[11.5px] text-fg-subtle mt-1">
+                  Lowercase letters, digits, underscore, dash. Max {WEBHOOK_SOURCE_MAX} chars.
+                </p>
+              )}
+
+              {/* Live preview of the resulting POST body so the tenant sees exactly what
+                  their receiver will get. Keeps the right column visually weighted. */}
+              <div className="mt-4">
+                <div className="text-[11px] mono uppercase tracking-wider text-fg-subtle mb-1">
+                  Example payload
+                </div>
+                <pre
+                  className="mono text-[11.5px] leading-snug rounded-md border border-line p-3 overflow-x-auto"
+                  style={{ background: 'var(--bg-sunken)' }}
+                >
+{`{
+  "event": "lead_captured",${webhookSource.trim() && !webhookSourceValidation ? `\n  "source": "${webhookSource.trim()}",` : ''}
+  "lead": { "id": "...", "email": "...", ... }
+}`}
+                </pre>
+              </div>
+            </div>
           </div>
 
-          {!connected && (
-            <ConnectForm
-              form={wooForm}
-              setForm={setWooForm}
-              testResult={testResult}
-              testing={testing}
-              saving={saveMutation.isPending}
-              onTestAndConnect={handleTestAndConnect}
-            />
-          )}
-
-          {connected && (
-            <ConnectedPanel
-              siteUrl={status?.siteUrl ?? null}
-              platform={status?.platform ?? '—'}
-              productCount={status?.productCount ?? 0}
-              jobStatus={jobStatus}
-              syncing={syncMutation.isPending}
-              canSync={canSync}
-              onSync={() => syncMutation.mutate()}
-              rotating={rotating}
-              onToggleRotate={() => {
-                setRotating((v) => !v);
-                setRotateForm(EMPTY_FORM);
-                setRotateTestResult(null);
+          {/* Footer action row — spans the full card width, right-aligned. */}
+          <div className="mt-5 pt-4 border-t border-line flex justify-end gap-2">
+            <button
+              type="button"
+              className="btn btn-ghost"
+              disabled={!webhookSourceDirty || saveWebhookSourceMutation.isPending}
+              onClick={() => {
+                setWebhookSource(currentWebhookSource);
+                setWebhookSourceDirty(false);
               }}
-              rotateForm={rotateForm}
-              setRotateForm={setRotateForm}
-              rotateTestResult={rotateTestResult}
-              rotateTesting={rotateTesting}
-              rotateSaving={saveMutation.isPending}
-              onTestAndRotate={handleTestAndRotate}
-              onDisconnect={() => setShowDisconnect(true)}
-              disconnecting={disconnectMutation.isPending}
-            />
-          )}
-        </Card>
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={
+                !canEditWebhookFields ||
+                !webhookSourceDirty ||
+                !!webhookSourceValidation ||
+                saveWebhookSourceMutation.isPending
+              }
+              title={
+                !canEditWebhookFields ? 'Viewers have read-only access' : undefined
+              }
+              onClick={() => saveWebhookSourceMutation.mutate(webhookSource)}
+            >
+              {saveWebhookSourceMutation.isPending ? 'Saving…' : 'Save changes'}
+            </button>
+          </div>
+        </section>
 
-        {/* WhatsApp */}
-        <PlannedCard
-          icon={<Phone size={20} className="text-green-600" />}
-          iconBg="bg-green-100"
-          title="WhatsApp"
-          description="Route incoming WhatsApp messages through the same assistant using WhatsApp Business Cloud API."
-        />
-
-        {/* Email */}
-        <PlannedCard
-          icon={<Mail size={20} className="text-blue-600" />}
-          iconBg="bg-blue-100"
-          title="Email"
-          description="Ingest support emails, reply from the assistant, keep threads in sync."
-        />
+        {/* Webhook deliveries heatmap */}
+        <WebhookHeatmapCard data={webhookHeatmap} />
       </div>
 
-      <DisconnectWooModal
+      <ConnectIntegrationModal
+        open={!!connectContext}
+        onClose={() => setConnectContext(null)}
+        integration={connectContext}
+        onSubmit={(_payload) => {
+          toast.warning(
+            `${connectContext} integration is planned — credentials captured but not yet persisted.`,
+          );
+          setConnectContext(null);
+        }}
+        onTest={() => {
+          toast.info(`Test mode for ${connectContext} is not implemented yet.`);
+        }}
+      />
+
+      <DisconnectIntegrationModal
         open={showDisconnect}
         onClose={() => setShowDisconnect(false)}
         onConfirm={() => disconnectMutation.mutate()}
-        siteUrl={status?.siteUrl ?? null}
-        productCount={status?.productCount ?? 0}
+        integration="WooCommerce"
         loading={disconnectMutation.isPending}
+        impact={[
+          `Scheduled 6-hour product sync will stop`,
+          `${(status?.productCount ?? 0).toLocaleString()} products stay in place`,
+          'Re-indexing will fail until you reconnect',
+        ]}
       />
     </div>
   );
 }
 
-interface DisconnectWooModalProps {
-  open: boolean;
-  onClose: () => void;
-  onConfirm: () => void;
-  siteUrl: string | null;
-  productCount: number;
-  loading: boolean;
+function heatmapColor(kind: 'success' | 'partial' | 'fail' | 'none'): string {
+  switch (kind) {
+    case 'success':
+      return 'var(--success)';
+    case 'partial':
+      return 'var(--warning)';
+    case 'fail':
+      return 'var(--danger)';
+    case 'none':
+    default:
+      return 'var(--bg-sunken)';
+  }
 }
 
-function DisconnectWooModal({
-  open,
-  onClose,
-  onConfirm,
-  siteUrl,
-  productCount,
-  loading,
-}: DisconnectWooModalProps) {
-  return (
-    <Modal
-      open={open}
-      onClose={onClose}
-      title="Disconnect WooCommerce"
-      footer={
-        <div className="flex items-center justify-end gap-3">
-          <Button variant="secondary" onClick={onClose} disabled={loading}>
-            Cancel
-          </Button>
-          <Button variant="danger" onClick={onConfirm} loading={loading}>
-            Disconnect
-          </Button>
-        </div>
-      }
-    >
-      <div className="space-y-4">
-        <div className="flex items-start gap-3">
-          <div className="w-10 h-10 rounded-full bg-red-100 flex items-center justify-center shrink-0">
-            <AlertTriangle size={20} className="text-red-600" />
-          </div>
-          <div className="min-w-0">
-            <p className="text-sm text-gray-700">
-              You're about to clear the stored API credentials for this store.
-            </p>
-            {siteUrl && (
-              <a
-                href={siteUrl}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex items-center gap-1.5 text-sm text-indigo-600 hover:text-indigo-700 mt-1 break-all"
-              >
-                {siteUrl}
-                <ExternalLink size={12} />
-              </a>
-            )}
-          </div>
-        </div>
+function WebhookHeatmapCard({ data }: { data: WebhookHeatmapData | undefined }) {
+  const totals = data?.totals ?? { delivered: 0, failed: 0, dead: 0, queued: 0 };
+  const attempts =
+    totals.delivered + totals.failed + totals.dead + totals.queued;
+  const successPct = attempts > 0
+    ? Math.round((totals.delivered / attempts) * 1000) / 10
+    : null;
 
-        <div className="rounded-lg border border-gray-200 divide-y divide-gray-100">
-          <ImpactRow
-            icon={<PauseCircle size={16} className="text-amber-600" />}
-            iconBg="bg-amber-50"
-            title="Scheduled syncs will stop"
-            detail="The 6-hour product sync job will be cancelled."
-          />
-          <ImpactRow
-            icon={<AlertCircle size={16} className="text-red-600" />}
-            iconBg="bg-red-50"
-            title="Re-index will fail until you reconnect"
-            detail="The chatbot won't pick up new products, stock changes, or price updates."
-          />
-          <ImpactRow
-            icon={<Database size={16} className="text-green-600" />}
-            iconBg="bg-green-50"
-            title={`${productCount.toLocaleString()} products stay in place`}
-            detail="Existing knowledge documents and indexed products are kept — the chatbot will keep answering from them."
-          />
+  const columnCount = data?.buckets.length ?? 24;
+
+  return (
+    <section className="cf-card p-5">
+      <div className="flex items-center justify-between mb-3">
+        <div>
+          <div className="lbl">Webhook deliveries · last 24h</div>
+          <div className="text-[14px] font-medium mt-0.5">
+            {attempts === 0
+              ? 'no deliveries yet'
+              : successPct !== null
+                ? `${successPct.toFixed(1)}% delivered · ${attempts.toLocaleString()} attempt${attempts === 1 ? '' : 's'}`
+                : 'no deliveries yet'}
+          </div>
         </div>
+        <span className="text-[11.5px] mono text-fg-subtle">
+          {columnCount} windows · 1h each
+        </span>
       </div>
-    </Modal>
+      <div
+        className="gap-1"
+        style={{
+          display: 'grid',
+          gridTemplateColumns: `repeat(${columnCount}, minmax(0, 1fr))`,
+        }}
+      >
+        {(data?.buckets ?? Array.from({ length: 24 }, () => null)).map(
+          (bucket, i) => {
+            if (!bucket) {
+              return (
+                <span
+                  key={i}
+                  className="h-5 rounded-sm w-full"
+                  style={{ background: heatmapColor('none') }}
+                />
+              );
+            }
+            const kind = classifyBucket(bucket);
+            const total =
+              bucket.delivered + bucket.failed + bucket.dead + bucket.queued;
+            const tooltipParts = [
+              `${formatHourLabel(bucket.hourStart)} · ${total} attempt${total === 1 ? '' : 's'}`,
+            ];
+            if (bucket.delivered > 0) tooltipParts.push(`${bucket.delivered} delivered`);
+            if (bucket.failed > 0) tooltipParts.push(`${bucket.failed} retrying`);
+            if (bucket.dead > 0) tooltipParts.push(`${bucket.dead} dead`);
+            if (bucket.queued > 0) tooltipParts.push(`${bucket.queued} queued`);
+            return (
+              <span
+                key={bucket.hourStart}
+                className="h-5 rounded-sm w-full"
+                title={tooltipParts.join(' · ')}
+                style={{ background: heatmapColor(kind) }}
+              />
+            );
+          },
+        )}
+      </div>
+      <div className="mt-3 flex items-center gap-4 text-[11.5px] text-fg-subtle">
+        <LegendSwatch color={heatmapColor('success')} label="all delivered" />
+        <LegendSwatch color={heatmapColor('partial')} label="retrying or mixed" />
+        <LegendSwatch color={heatmapColor('fail')} label="dead" />
+        <LegendSwatch color={heatmapColor('none')} label="no activity" />
+      </div>
+    </section>
   );
 }
 
-interface ConnectFormProps {
-  form: WooForm;
-  setForm: (v: WooForm) => void;
-  testResult: TestResult | null;
-  testing: boolean;
-  saving: boolean;
-  onTestAndConnect: () => void;
-}
-
-function ConnectForm({
-  form,
-  setForm,
-  testResult,
-  testing,
-  saving,
-  onTestAndConnect,
-}: ConnectFormProps) {
-  const urlWarn =
-    form.siteUrl.length > 0 && !form.siteUrl.startsWith('https://')
-      ? 'URL should start with https://'
-      : null;
-  const keyWarn =
-    form.consumerKey.length > 0 && !form.consumerKey.startsWith('ck_')
-      ? 'WooCommerce consumer keys usually start with ck_'
-      : null;
-  const secretWarn =
-    form.consumerSecret.length > 0 && !form.consumerSecret.startsWith('cs_')
-      ? 'WooCommerce consumer secrets usually start with cs_'
-      : null;
-
-  const disabled =
-    !form.siteUrl || !form.consumerKey || !form.consumerSecret || testing || saving;
-
+function LegendSwatch({ color, label }: { color: string; label: string }) {
   return (
-    <div className="space-y-3 pt-3 border-t border-gray-100">
-      <Input
-        label="Site URL"
-        type="url"
-        value={form.siteUrl}
-        onChange={(e) => setForm({ ...form, siteUrl: e.target.value })}
-        placeholder="https://yourstore.com"
-        hint={urlWarn ?? undefined}
-      />
-      <Input
-        label="Consumer Key"
-        type="text"
-        value={form.consumerKey}
-        onChange={(e) => setForm({ ...form, consumerKey: e.target.value })}
-        placeholder="ck_..."
-        hint={keyWarn ?? undefined}
-      />
-      <Input
-        label="Consumer Secret"
-        type="password"
-        value={form.consumerSecret}
-        onChange={(e) => setForm({ ...form, consumerSecret: e.target.value })}
-        placeholder="cs_..."
-        hint={secretWarn ?? undefined}
-      />
-
-      <TestResultBanner result={testResult} />
-
-      <div className="flex items-center justify-between gap-3 pt-1">
-        <a
-          href="https://woocommerce.com/document/woocommerce-rest-api/"
-          target="_blank"
-          rel="noreferrer"
-          className="text-xs text-indigo-600 hover:text-indigo-700 inline-flex items-center gap-1"
-        >
-          <KeyRound size={12} />
-          Where do I get these keys?
-        </a>
-        <Button
-          onClick={onTestAndConnect}
-          disabled={disabled}
-          loading={testing || saving}
-        >
-          {testing ? 'Testing…' : saving ? 'Saving…' : 'Test & Connect'}
-        </Button>
-      </div>
-    </div>
+    <span className="inline-flex items-center gap-1.5">
+      <span className="w-2.5 h-2.5 rounded-sm" style={{ background: color }} />
+      <span>{label}</span>
+    </span>
   );
 }
 
-interface ConnectedPanelProps {
-  siteUrl: string | null;
-  platform: string;
-  productCount: number;
-  jobStatus: TenantJobStatus;
-  syncing: boolean;
-  canSync: boolean;
-  onSync: () => void;
-  rotating: boolean;
-  onToggleRotate: () => void;
-  rotateForm: WooForm;
-  setRotateForm: (v: WooForm) => void;
-  rotateTestResult: TestResult | null;
-  rotateTesting: boolean;
-  rotateSaving: boolean;
-  onTestAndRotate: () => void;
-  onDisconnect: () => void;
-  disconnecting: boolean;
-}
-
-function ConnectedPanel({
-  siteUrl,
-  platform,
-  productCount,
-  jobStatus,
-  syncing,
-  canSync,
-  onSync,
-  rotating,
-  onToggleRotate,
-  rotateForm,
-  setRotateForm,
-  rotateTestResult,
-  rotateTesting,
-  rotateSaving,
-  onTestAndRotate,
-  onDisconnect,
-  disconnecting,
-}: ConnectedPanelProps) {
+function Stat({ label, value }: { label: string; value: ReactNode }) {
   return (
-    <div className="space-y-4 pt-3 border-t border-gray-100">
-      {siteUrl && (
-        <a
-          href={siteUrl}
-          target="_blank"
-          rel="noreferrer"
-          className="inline-flex items-center gap-1.5 text-sm text-indigo-600 hover:text-indigo-700"
-        >
-          {siteUrl}
-          <ExternalLink size={14} />
-        </a>
-      )}
-
-      <div className="grid grid-cols-3 gap-3">
-        <Stat label="Last sync" value={<LastSyncValue jobStatus={jobStatus} />} />
-        <Stat label="Products synced" value={<span>{productCount.toLocaleString()}</span>} />
-        <Stat label="Platform" value={<span className="uppercase text-xs">{platform}</span>} />
-      </div>
-
-      <div className="flex flex-wrap items-center gap-2">
-        <Button
-          onClick={onSync}
-          disabled={!canSync || syncing}
-          loading={syncing}
-          icon={<RefreshCw size={14} />}
-          size="sm"
-        >
-          {jobStatus.status === 'running' ? 'Syncing…' : 'Sync now'}
-        </Button>
-        <Button
-          variant="secondary"
-          size="sm"
-          icon={<KeyRound size={14} />}
-          onClick={onToggleRotate}
-        >
-          {rotating ? 'Cancel' : 'Update credentials'}
-        </Button>
-        <div className="flex-1" />
-        <Button
-          variant="danger"
-          size="sm"
-          onClick={onDisconnect}
-          disabled={disconnecting}
-        >
-          Disconnect
-        </Button>
-      </div>
-
-      {rotating && (
-        <div className="rounded-lg border border-gray-200 bg-gray-50 p-4">
-          <p className="text-xs text-gray-600 mb-3">
-            Save will only fire if the new keys pass a live Test & Save.
-          </p>
-          <div className="space-y-3">
-            <Input
-              label="New Site URL"
-              type="url"
-              value={rotateForm.siteUrl}
-              onChange={(e) => setRotateForm({ ...rotateForm, siteUrl: e.target.value })}
-              placeholder={siteUrl ?? 'https://yourstore.com'}
-            />
-            <Input
-              label="New Consumer Key"
-              type="text"
-              value={rotateForm.consumerKey}
-              onChange={(e) => setRotateForm({ ...rotateForm, consumerKey: e.target.value })}
-              placeholder="ck_..."
-            />
-            <Input
-              label="New Consumer Secret"
-              type="password"
-              value={rotateForm.consumerSecret}
-              onChange={(e) =>
-                setRotateForm({ ...rotateForm, consumerSecret: e.target.value })
-              }
-              placeholder="cs_..."
-            />
-            <TestResultBanner result={rotateTestResult} />
-            <div className="flex justify-end">
-              <Button
-                size="sm"
-                onClick={onTestAndRotate}
-                disabled={
-                  !rotateForm.siteUrl ||
-                  !rotateForm.consumerKey ||
-                  !rotateForm.consumerSecret ||
-                  rotateTesting ||
-                  rotateSaving
-                }
-                loading={rotateTesting || rotateSaving}
-              >
-                {rotateTesting ? 'Testing…' : rotateSaving ? 'Saving…' : 'Test & Save'}
-              </Button>
-            </div>
-          </div>
-        </div>
-      )}
+    <div>
+      <div className="text-[11px] text-fg-subtle">{label}</div>
+      <div className="text-[14px] text-fg mt-0.5">{value}</div>
     </div>
   );
 }
@@ -669,7 +1193,7 @@ function ConnectedPanel({
 function LastSyncValue({ jobStatus }: { jobStatus: TenantJobStatus }) {
   if (jobStatus.status === 'running') {
     return (
-      <span className="inline-flex items-center gap-1.5 text-indigo-600">
+      <span className="inline-flex items-center gap-1.5 text-accent-ink">
         <RefreshCw size={12} className="animate-spin" />
         Syncing…
       </span>
@@ -678,7 +1202,7 @@ function LastSyncValue({ jobStatus }: { jobStatus: TenantJobStatus }) {
   if (jobStatus.status === 'failed') {
     return (
       <span
-        className="inline-flex items-center gap-1.5 text-red-600"
+        className="inline-flex items-center gap-1.5 text-[color:var(--danger)]"
         title={jobStatus.lastError ?? undefined}
       >
         <AlertCircle size={12} />
@@ -688,48 +1212,47 @@ function LastSyncValue({ jobStatus }: { jobStatus: TenantJobStatus }) {
   }
   if (jobStatus.status === 'ok') {
     return (
-      <span className="inline-flex items-center gap-1.5 text-green-600">
+      <span className="inline-flex items-center gap-1.5 text-[color:var(--success)]">
         <CheckCircle2 size={12} />
         {formatRelative(jobStatus.lastFinishedAt)}
       </span>
     );
   }
-  return <span className="text-gray-400">Never</span>;
-}
-
-function Stat({ label, value }: { label: string; value: ReactNode }) {
-  return (
-    <div className="rounded-lg border border-gray-200 bg-white px-3 py-2">
-      <div className="text-[11px] uppercase tracking-wide text-gray-500">{label}</div>
-      <div className="text-sm font-medium text-gray-900 mt-0.5">{value}</div>
-    </div>
-  );
+  return <span className="text-fg-subtle">Never</span>;
 }
 
 function TestResultBanner({ result }: { result: TestResult | null }) {
   if (!result) return null;
   if (result.ok) {
     return (
-      <div className="flex items-start gap-2 rounded-lg border border-green-200 bg-green-50 px-3 py-2 text-sm">
-        <CheckCircle2 size={16} className="text-green-600 shrink-0 mt-0.5" />
-        <div className="text-green-800">
-          Connected to <strong>{result.storeName}</strong> — {result.productCount.toLocaleString()}{' '}
-          products found.
+      <div
+        className="flex items-start gap-2 rounded-lg px-3 py-2 text-sm"
+        style={{ background: 'var(--success-weak)', color: 'var(--success)' }}
+      >
+        <CheckCircle2 size={16} className="shrink-0 mt-0.5" />
+        <div>
+          Connected to <strong>{result.storeName}</strong> —{' '}
+          {result.productCount.toLocaleString()} products found.
         </div>
       </div>
     );
   }
   return (
-    <div className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm">
-      <AlertCircle size={16} className="text-red-600 shrink-0 mt-0.5" />
-      <div className="text-red-800">
+    <div
+      className="flex items-start gap-2 rounded-lg px-3 py-2 text-sm"
+      style={{ background: 'var(--danger-weak)', color: 'var(--danger)' }}
+    >
+      <AlertCircle size={16} className="shrink-0 mt-0.5" />
+      <div>
         <strong>{reasonLabel(result.reason)}.</strong> {result.message}
       </div>
     </div>
   );
 }
 
-function reasonLabel(reason: 'unreachable' | 'invalid_credentials' | 'not_woocommerce' | 'unknown') {
+function reasonLabel(
+  reason: 'unreachable' | 'invalid_credentials' | 'not_woocommerce' | 'unknown',
+) {
   switch (reason) {
     case 'unreachable':
       return 'Site unreachable';
@@ -742,31 +1265,11 @@ function reasonLabel(reason: 'unreachable' | 'invalid_credentials' | 'not_woocom
   }
 }
 
-function PlannedCard({
-  icon,
-  iconBg,
-  title,
-  description,
-}: {
-  icon: ReactNode;
-  iconBg: string;
-  title: string;
-  description: string;
-}) {
-  return (
-    <Card className="opacity-60">
-      <div className="flex items-start justify-between gap-3">
-        <div className="flex items-start gap-3">
-          <div className={`w-10 h-10 rounded-lg ${iconBg} flex items-center justify-center shrink-0`}>
-            {icon}
-          </div>
-          <div>
-            <h3 className="font-medium text-gray-900">{title}</h3>
-            <p className="text-sm text-gray-500 mt-0.5">{description}</p>
-          </div>
-        </div>
-        <Badge variant="neutral">Planned</Badge>
-      </div>
-    </Card>
-  );
+function cleanHostname(url: string): string {
+  try {
+    return new URL(url).host;
+  } catch {
+    return url;
+  }
 }
+

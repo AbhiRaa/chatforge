@@ -20,6 +20,7 @@ model Tenant {
   apiKeyHash     String?  @map("api_key_hash")
   config         Json     @default("{}")
   settings       Json     @default("{}")
+  deletedAt      DateTime? @map("deleted_at")
   createdAt      DateTime @default(now()) @map("created_at")
   updatedAt      DateTime @updatedAt @map("updated_at")
 
@@ -27,14 +28,35 @@ model Tenant {
   conversations  Conversation[]
   documents      KnowledgeDocument[]
   chunks         KnowledgeChunk[]
+  knowledgeHits  KnowledgeHit[]
   events         AnalyticsEvent[]
   leads          Lead[]
   analyticsDaily AnalyticsDaily[]
   apiKeys        ApiKey[]
   usage          TenantUsage[]
   products       Product[]
+  botSchedule    BotSchedule?
+  memberInvites  MemberInvite[]
+  messageFeedback MessageFeedback[]
 
+  @@index([deletedAt])
   @@map("tenants")
+}
+
+model BotSchedule {
+  id                 String   @id @default(uuid())
+  tenantId           String   @unique @map("tenant_id")
+  enabled            Boolean  @default(false)
+  timezone           String   @default("UTC")
+  hoursOfOperation   Json     @default("[]") @map("hours_of_operation")
+  outOfHoursMessage  String?  @map("out_of_hours_message")
+  outOfHoursBehavior String   @default("message_only") @map("out_of_hours_behavior")
+  createdAt          DateTime @default(now()) @map("created_at")
+  updatedAt          DateTime @updatedAt @map("updated_at")
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@map("bot_schedules")
 }
 
 enum Platform {
@@ -56,6 +78,7 @@ model User {
   tenant         Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   refreshTokens  RefreshToken[]
   passwordResets PasswordReset[]
+  sentInvites    MemberInvite[]  @relation("InvitedBy")
 
   @@unique([email, tenantId])
   @@map("users")
@@ -80,21 +103,55 @@ enum UserRole {
   owner
   admin
   member
+  viewer
+}
+
+model MemberInvite {
+  id          String    @id @default(uuid())
+  tenantId    String    @map("tenant_id")
+  email       String
+  role        UserRole
+  invitedById String    @map("invited_by_id")
+  tokenHash   String    @unique @map("token_hash")
+  expiresAt   DateTime  @map("expires_at")
+  acceptedAt  DateTime? @map("accepted_at")
+  revokedAt   DateTime? @map("revoked_at")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+
+  tenant    Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  invitedBy User   @relation("InvitedBy", fields: [invitedById], references: [id])
+
+  @@index([tenantId])
+  @@index([tokenHash])
+  @@index([tenantId, email])
+  @@map("member_invites")
 }
 
 model Conversation {
-  id        String    @id @default(uuid())
-  tenantId  String    @map("tenant_id")
-  visitorId String    @map("visitor_id")
-  metadata  Json      @default("{}")
-  startedAt DateTime  @default(now()) @map("started_at")
-  endedAt   DateTime? @map("ended_at")
+  id               String    @id @default(uuid())
+  tenantId         String    @map("tenant_id")
+  visitorId        String    @map("visitor_id")
+  metadata         Json      @default("{}")
+  startedAt        DateTime  @default(now()) @map("started_at")
+  endedAt          DateTime? @map("ended_at")
+  durationSec      Int?      @map("duration_sec")
+  /// Set on the first admin reply via POST /admin/conversations/:id/reply.
+  /// Set-only in v1 — presence suppresses the bot for all subsequent visitor
+  /// messages. TODO-209c stale-close (30m inactivity) handles re-engagement
+  /// by creating a fresh conversation with this field null.
+  agentTakenOverAt DateTime? @map("agent_taken_over_at")
+  /// TODO-232 H3: set-once guard for the contact-form prompt. Atomic claim
+  /// via `updateMany where formShown: false` so concurrent handoff triggers
+  /// can never double-emit the form. Mirrors the `agentTakenOverAt` pattern.
+  formShown        Boolean   @default(false) @map("form_shown")
 
   tenant   Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   messages ChatMessage[]
   leads    Lead[]
   signals  LeadSignal[]
   auditLog LeadAuditLog[]
+  knowledgeHits KnowledgeHit[]
 
   @@index([tenantId])
   @@index([visitorId])
@@ -111,10 +168,26 @@ model ChatMessage {
   createdAt      DateTime    @default(now()) @map("created_at")
 
   conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  feedback     MessageFeedback?
 
   @@index([conversationId])
   @@index([conversationId, role, createdAt])
   @@map("chat_messages")
+}
+
+model MessageFeedback {
+  id        String   @id @default(uuid())
+  tenantId  String   @map("tenant_id")
+  messageId String   @unique @map("message_id")
+  rating    Int      // -1 (down) or +1 (up)
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  tenant  Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  message ChatMessage @relation(fields: [messageId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, createdAt])
+  @@map("message_feedback")
 }
 
 enum MessageRole {
@@ -130,6 +203,7 @@ model KnowledgeDocument {
   sourceId   String?        @map("source_id")
   title      String
   content    String
+  fileSize   Int            @default(0) @map("file_size")
   sourceUrl  String?        @map("source_url")
   metadata   Json           @default("{}")
   status     DocumentStatus @default(pending)
@@ -139,6 +213,7 @@ model KnowledgeDocument {
 
   tenant Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   chunks KnowledgeChunk[]
+  hits   KnowledgeHit[]
 
   @@index([tenantId])
   @@index([tenantId, type])
@@ -225,6 +300,7 @@ model Lead {
   @@index([tenantId, type], map: "leads_tenant_id_lead_type_idx")
   @@index([visitorId, tenantId])
   @@index([tenantId, lastActivityAt])
+  @@index([tenantId, webhookLastAttemptAt])
   @@map("leads")
 }
 
@@ -252,19 +328,22 @@ model AnalyticsDaily {
 }
 
 model ApiKey {
-  id         String     @id @default(uuid())
-  tenantId   String     @map("tenant_id")
-  type       ApiKeyType
-  keyPrefix  String     @map("key_prefix")
-  keyHash    String     @unique @map("key_hash")
-  label      String?
-  lastUsedAt DateTime?  @map("last_used_at")
-  revokedAt  DateTime?  @map("revoked_at")
-  createdAt  DateTime   @default(now()) @map("created_at")
+  id              String     @id @default(uuid())
+  tenantId        String     @map("tenant_id")
+  type            ApiKeyType
+  keyPrefix       String     @map("key_prefix")
+  keyHash         String     @unique @map("key_hash")
+  label           String?
+  allowedOrigins  String[]   @default([]) @map("allowed_origins")
+  expiresAt       DateTime?  @map("expires_at")
+  lastUsedAt      DateTime?  @map("last_used_at")
+  revokedAt       DateTime?  @map("revoked_at")
+  createdAt       DateTime   @default(now()) @map("created_at")
 
   tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
 
   @@index([tenantId])
+  @@index([expiresAt])
   @@map("api_keys")
 }
 
@@ -376,7 +455,10 @@ model TenantUsage {
   date          DateTime @db.Date
   totalMessages Int      @default(0) @map("total_messages")
   totalTokens   Int      @default(0) @map("total_tokens")
+  inputTokens   Int      @default(0) @map("input_tokens")
+  outputTokens  Int      @default(0) @map("output_tokens")
   totalStorage  Int      @default(0) @map("total_storage")
+  apiCalls      Int      @default(0) @map("api_calls")
   createdAt     DateTime @default(now()) @map("created_at")
 
   tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
@@ -384,4 +466,23 @@ model TenantUsage {
   @@unique([tenantId, date])
   @@index([tenantId])
   @@map("tenant_usage")
+}
+
+model KnowledgeHit {
+  id              String   @id @default(uuid())
+  tenantId        String   @map("tenant_id")
+  documentId      String   @map("document_id")
+  chunkId         String?  @map("chunk_id")
+  conversationId  String?  @map("conversation_id")
+  messageId       String?  @map("message_id")
+  similarityScore Float    @map("similarity_score")
+  retrievedAt     DateTime @default(now()) @map("retrieved_at")
+
+  tenant       Tenant             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  document     KnowledgeDocument  @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  conversation Conversation?      @relation(fields: [conversationId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, retrievedAt])
+  @@index([tenantId, documentId, retrievedAt])
+  @@map("knowledge_hits")
 }

@@ -1,0 +1,453 @@
+/* ============================================================
+   ChatForge Redesign — Design Tokens + Signature Components
+   Paste into packages/dashboard/src/styles/tokens.css
+   Import once at the app root (e.g. main.tsx).
+   Pair with tailwind.config.ts — map these vars into
+   theme.extend.colors so utilities like `bg-elev`, `border-line`
+   work as in the prototype.
+   ============================================================ */
+
+/* --- Fonts --------------------------------------------------- */
+@import url('https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500&display=swap');
+
+/* --- Color tokens ------------------------------------------- */
+:root {
+  --bg:          #fafaf9;
+  --bg-elev:     #ffffff;
+  --bg-sunken:   #f3f3f1;
+  --line:        #e7e6e3;
+  --line-strong: #d1cfca;
+  --fg:          #121210;
+  --fg-muted:    #6e6b65;
+  --fg-subtle:   #9b9893;
+  --accent:      #e56a1a;
+  --accent-weak: #fff6ee;
+  --accent-ink:  #973d0f;
+  --success:     #2f7a4e;
+  --success-weak:#e7f3ec;
+  --warning:     #a5640b;
+  --warning-weak:#fbf0de;
+  --danger:      #a23030;
+  --danger-weak: #f7e6e6;
+}
+html.dark {
+  --bg:          #0b0b0a;
+  --bg-elev:     #141413;
+  --bg-sunken:   #1c1b18;
+  --line:        #2a2925;
+  --line-strong: #3b3a35;
+  --fg:          #f3f3f1;
+  --fg-muted:    #a09d96;
+  --fg-subtle:   #6e6b65;
+  --accent:      #f7a868;
+  --accent-weak: #2a1d10;
+  --accent-ink:  #fccca0;
+  --success:     #78c594;
+  --success-weak:#11231a;
+  --warning:     #e7b872;
+  --warning-weak:#241b0f;
+  --danger:      #e78686;
+  --danger-weak: #231212;
+}
+
+/* --- Base ---------------------------------------------------- */
+html, body {
+  font-family: 'Geist', ui-sans-serif, system-ui, sans-serif;
+  background: var(--bg);
+  color: var(--fg);
+}
+body { font-feature-settings: 'ss01', 'cv11'; }
+.mono { font-family: 'Geist Mono', ui-monospace, monospace; font-feature-settings: 'zero', 'tnum'; }
+.tnum { font-variant-numeric: tabular-nums; }
+
+/* --- Token utilities (mirror these in tailwind.config.ts) --- */
+.bg-app      { background: var(--bg); }
+.bg-elev     { background: var(--bg-elev); }
+.bg-sunken   { background: var(--bg-sunken); }
+.bg-accent   { background: var(--accent); }
+.bg-accent-weak { background: var(--accent-weak); }
+.text-fg     { color: var(--fg); }
+.text-muted  { color: var(--fg-muted); }
+.text-subtle { color: var(--fg-subtle); }
+.text-accent { color: var(--accent); }
+.text-accent-ink { color: var(--accent-ink); }
+.border-line    { border-color: var(--line); }
+.border-strong  { border-color: var(--line-strong); }
+.divide-line > * + * { border-color: var(--line); }
+
+/* --- Card ---------------------------------------------------- */
+.card {
+  background: var(--bg-elev);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+/* --- KBD hint ------------------------------------------------ */
+.kbd {
+  font-family: 'Geist Mono', monospace;
+  font-size: 10.5px;
+  line-height: 1;
+  padding: 3px 5px;
+  border: 1px solid var(--line-strong);
+  border-bottom-width: 2px;
+  border-radius: 4px;
+  color: var(--fg-muted);
+  background: var(--bg-elev);
+}
+
+/* --- Flame logo mark (CSS-only, no asset) ------------------- */
+.flame-mark {
+  position: relative;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: linear-gradient(180deg, #2f2d29, #121210);
+  display: grid;
+  place-items: center;
+  box-shadow: inset 0 0 0 1px rgba(255,255,255,.05), 0 1px 0 rgba(0,0,0,.35);
+}
+html.dark .flame-mark { background: linear-gradient(180deg, #1c1b18, #0b0b0a); }
+.flame-mark::before {
+  content: "";
+  position: absolute;
+  inset: -2px;
+  border-radius: 10px;
+  background: radial-gradient(closest-side, rgba(229,106,26,.55), rgba(229,106,26,0) 70%);
+  filter: blur(4px);
+  z-index: -1;
+}
+.flame-spark {
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  transform: rotate(45deg);
+  background: linear-gradient(135deg, #ffb066, #e56a1a 55%, #973d0f);
+  box-shadow: 0 0 8px rgba(229,106,26,.7);
+}
+
+/* --- Sidebar nav item --------------------------------------- */
+.nav-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 10px;
+  border-radius: 7px;
+  font-size: 13.5px;
+  color: var(--fg-muted);
+  position: relative;
+  cursor: pointer;
+}
+.nav-item:hover,
+.nav-item.is-active { color: var(--fg); background: var(--bg-sunken); }
+.nav-item.is-active::before {
+  content: "";
+  position: absolute;
+  left: -13px;
+  top: 6px;
+  bottom: 6px;
+  width: 2px;
+  background: var(--accent);
+  border-radius: 2px;
+}
+
+/* --- Segmented control -------------------------------------- */
+.seg button { color: var(--fg-muted); }
+.seg button.is-active {
+  background: var(--bg-elev);
+  color: var(--fg);
+  box-shadow: 0 1px 0 var(--line), 0 0 0 1px var(--line);
+}
+
+/* --- Rail accents (attention list rows) --------------------- */
+.rail-accent { box-shadow: inset 3px 0 0 var(--accent); }
+.rail-warn   { box-shadow: inset 3px 0 0 var(--warning); }
+.rail-danger { box-shadow: inset 3px 0 0 var(--danger); }
+
+/* --- Chart SVG tokens --------------------------------------- */
+.chart-grid  { stroke: var(--line); stroke-dasharray: 2 3; }
+.chart-line  { fill: none; stroke: var(--fg); stroke-width: 1.5; }
+.chart-fill  { fill: var(--fg); opacity: .06; }
+.chart-axis  { fill: var(--fg-subtle); font: 11px 'Geist Mono', monospace; }
+.chart-bench { stroke: var(--accent); stroke-dasharray: 3 3; stroke-width: 1; }
+.spark-line  { fill: none; stroke: var(--accent); stroke-width: 1.5; }
+.spark-area  { fill: var(--accent); opacity: .12; }
+
+/* --- Chat bubbles ------------------------------------------- */
+.bubble-user { background: var(--bg-sunken); color: var(--fg); border: 1px solid var(--line); }
+.bubble-bot  { background: var(--bg-elev);   color: var(--fg); border: 1px solid var(--line); }
+
+/* --- Placeholder/empty stripes ------------------------------ */
+.stripes {
+  background-image: repeating-linear-gradient(135deg, var(--line) 0 1px, transparent 1px 8px);
+}
+
+/* --- Live dot (pulsing orange) ------------------------------ */
+@keyframes pulseDot {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(229,106,26,.45); }
+  50%      { box-shadow: 0 0 0 6px rgba(229,106,26,0); }
+}
+.live-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  animation: pulseDot 1.8s ease-out infinite;
+}
+
+/* --- Page route transition ---------------------------------- */
+.page { animation: fade .22s ease; }
+@keyframes fade {
+  from { opacity: 0; transform: translateY(2px); }
+  to   { opacity: 1; transform: none; }
+}
+
+/* --- Scrollbar ---------------------------------------------- */
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-thumb {
+  background: var(--line-strong);
+  border-radius: 10px;
+  border: 2px solid var(--bg);
+}
+::-webkit-scrollbar-track { background: transparent; }
+
+/* --- Form controls ------------------------------------------ */
+.input {
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--bg-elev);
+  color: var(--fg);
+  outline: none;
+  font-size: 13px;
+  width: 100%;
+}
+.input:focus { border-color: var(--fg-muted); }
+
+.btn {
+  height: 34px;
+  padding: 0 12px;
+  border-radius: 7px;
+  font-size: 12.5px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.btn-primary { background: var(--fg); color: var(--bg); }
+.btn-ghost {
+  border: 1px solid var(--line);
+  color: var(--fg-muted);
+}
+.btn-ghost:hover { color: var(--fg); border-color: var(--line-strong); }
+.btn-accent { background: var(--accent); color: #fff; }
+html.dark .btn-accent { color: #0b0b0a; }
+
+/* --- Labels + chips ----------------------------------------- */
+.lbl {
+  font-size: 11px;
+  font-family: 'Geist Mono', monospace;
+  text-transform: uppercase;
+  letter-spacing: .06em;
+  color: var(--fg-subtle);
+}
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-family: 'Geist Mono', monospace;
+  border: 1px solid var(--line);
+  color: var(--fg-muted);
+}
+.chip-accent  { background: var(--accent-weak);  color: var(--accent-ink); border-color: transparent; }
+.chip-success { background: var(--success-weak); color: var(--success);    border-color: transparent; }
+.chip-warn    { background: var(--warning-weak); color: var(--warning);    border-color: transparent; }
+.chip-danger  { background: var(--danger-weak);  color: var(--danger);     border-color: transparent; }
+
+/* --- Toggle ------------------------------------------------- */
+.tog {
+  width: 30px;
+  height: 18px;
+  background: var(--bg-sunken);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  position: relative;
+  cursor: pointer;
+}
+.tog::after {
+  content: "";
+  position: absolute;
+  width: 12px;
+  height: 12px;
+  background: var(--fg);
+  border-radius: 50%;
+  top: 2px;
+  left: 2px;
+  transition: .15s;
+}
+.tog.on { background: var(--accent); border-color: transparent; }
+.tog.on::after { left: 14px; background: #fff; }
+
+/* ============================================================
+   MODAL SYSTEM — use inside your existing <Modal> primitive
+   ============================================================ */
+.modal-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: rgba(10,10,9,.55);
+  backdrop-filter: blur(4px);
+  animation: scrimIn .18s ease;
+}
+html.dark .modal-scrim { background: rgba(0,0,0,.7); }
+@keyframes scrimIn { from { opacity: 0 } to { opacity: 1 } }
+
+.modal {
+  position: fixed;
+  left: 50%;
+  top: 10vh;
+  transform: translateX(-50%);
+  z-index: 61;
+  width: min(640px, 92vw);
+  max-height: 82vh;
+  background: var(--bg-elev);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: 0 30px 80px rgba(0,0,0,.25);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  animation: modalIn .2s cubic-bezier(.2,.7,.3,1);
+}
+.modal-lg { width: min(860px, 94vw); }
+.modal-sm { width: min(440px, 92vw); }
+.modal-xl { width: min(1040px, 96vw); }
+@keyframes modalIn {
+  from { opacity: 0; transform: translate(-50%, -4px) scale(.98); }
+  to   { opacity: 1; transform: translate(-50%, 0)    scale(1);   }
+}
+
+.modal-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 18px 22px 14px;
+  border-bottom: 1px solid var(--line);
+}
+.modal-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  background: var(--bg-sunken);
+  border: 1px solid var(--line);
+  display: grid;
+  place-items: center;
+  color: var(--fg-muted);
+  flex-shrink: 0;
+}
+.modal-icon.accent  { background: var(--accent-weak);  color: var(--accent-ink); border-color: transparent; }
+.modal-icon.danger  { background: var(--danger-weak);  color: var(--danger);     border-color: transparent; }
+.modal-icon.success { background: var(--success-weak); color: var(--success);    border-color: transparent; }
+
+.modal-body { padding: 18px 22px; overflow-y: auto; flex: 1; }
+.modal-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 14px 22px;
+  border-top: 1px solid var(--line);
+  background: var(--bg-sunken);
+}
+.modal-foot-split { justify-content: space-between; }
+
+.modal-close {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  display: grid;
+  place-items: center;
+  color: var(--fg-muted);
+  cursor: pointer;
+}
+.modal-close:hover { color: var(--fg); background: var(--bg-sunken); }
+
+/* --- Modal form primitives ---------------------------------- */
+.field { margin-bottom: 14px; }
+.field-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+.field > label,
+.field-row > div > label {
+  display: block;
+  font-size: 12.5px;
+  color: var(--fg-muted);
+  margin-bottom: 5px;
+}
+.field .hint {
+  font-size: 11.5px;
+  color: var(--fg-subtle);
+  margin-top: 5px;
+}
+
+.radio-card {
+  display: flex;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  cursor: pointer;
+  align-items: flex-start;
+  transition: .12s;
+}
+.radio-card:hover { border-color: var(--line-strong); }
+.radio-card.is-sel {
+  border-color: var(--accent);
+  background: var(--accent-weak);
+}
+.radio-card .dot {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 1.5px solid var(--line-strong);
+  margin-top: 1px;
+  flex-shrink: 0;
+}
+.radio-card.is-sel .dot {
+  border-color: var(--accent);
+  background: radial-gradient(circle, var(--accent) 40%, transparent 42%);
+}
+
+/* --- Callout (info/warn/danger strip inside modals) --------- */
+.callout {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 12px 14px;
+  font-size: 12.5px;
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+}
+.callout.accent { background: var(--accent-weak);  border-color: transparent; color: var(--accent-ink); }
+.callout.danger { background: var(--danger-weak);  border-color: transparent; color: var(--danger); }
+.callout.warn   { background: var(--warning-weak); border-color: transparent; color: var(--warning); }
+
+/* --- Reveal-once key block (RevealKeyModal) ----------------- */
+.reveal-key {
+  font-family: 'Geist Mono', ui-monospace, monospace;
+  font-size: 12.5px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--bg-sunken);
+  word-break: break-all;
+}

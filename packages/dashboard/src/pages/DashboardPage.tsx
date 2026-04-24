@@ -1,41 +1,21 @@
 import { useQuery } from '@tanstack/react-query';
-import { useState, type ReactNode } from 'react';
+import { useState, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  MessageSquare,
-  Clock,
-  Users,
-  ArrowRight,
-  HelpCircle,
-  BarChart3,
-  Target,
-  HandMetal,
-  TrendingUp,
-} from 'lucide-react';
-import {
-  LineChart,
-  Line,
+  Area,
+  AreaChart,
+  ReferenceDot,
+  ReferenceLine,
+  ResponsiveContainer,
+  Tooltip,
   XAxis,
   YAxis,
-  Tooltip,
-  ResponsiveContainer,
 } from 'recharts';
 import { api } from '../api/client.js';
 import { ErrorBanner } from '../components/ErrorBanner.js';
-import {
-  Card,
-  LoadingSkeleton,
-  PageHeader,
-  Badge,
-  Button,
-  TrendIndicator,
-  Modal,
-  EmptyState,
-  StatTile,
-  StatTileGrid,
-} from '../components/ui/index.js';
-import { formatDate, formatDuration, formatNumber } from '../lib/format.js';
-import { useChartColors } from '../lib/chart-colors.js';
+import { LoadingSkeleton } from '../components/ui/index.js';
+import { useAuth } from '../hooks/use-auth.js';
+import { formatDuration, formatNumber } from '../lib/format.js';
 
 interface DashboardMetrics {
   totalChatsToday: number;
@@ -62,60 +42,122 @@ interface ConversationItem {
   durationMs?: number | null;
 }
 
-interface LeadItem {
+interface RecentLead {
   id: string;
-  email: string | null;
-  name: string | null;
-  phone: string | null;
+  conversationId?: string | null;
+  name?: string | null;
+  email?: string | null;
+  phone?: string | null;
   score?: number;
-  priority?: string;
-  productInterests?: string[];
+  productInterests: string[];
   createdAt: string;
+}
+
+interface RecentLeadsResponse {
+  leads: RecentLead[];
+}
+
+function leadScoreChipClass(score: number): string {
+  if (score >= 80) return 'chip chip-danger';
+  if (score >= 60) return 'chip chip-warn';
+  if (score >= 40) return 'chip chip-accent';
+  return 'chip';
 }
 
 interface AnalyticsData {
   chatsOverTime: { date: string; count: number }[];
-  popularQuestions: { question: string; count: number }[];
+  leadsOverTime: { date: string; count: number }[];
+  handoffsOverTime: { date: string; count: number }[];
   busiestHours: { hour: number; count: number }[];
 }
 
-function CardHeader({
-  icon,
-  iconBg,
-  title,
-  subtitle,
-}: {
-  icon: ReactNode;
-  iconBg: string;
-  title: string;
-  subtitle: string;
-}) {
-  return (
-    <div className="flex items-center gap-3">
-      <div
-        className={`w-10 h-10 rounded-lg ${iconBg} flex items-center justify-center shrink-0`}
-      >
-        {icon}
-      </div>
-      <div className="min-w-0">
-        <h3 className="font-medium text-gray-900">{title}</h3>
-        <p className="text-sm text-gray-500">{subtitle}</p>
-      </div>
-    </div>
-  );
+type Range = 'today' | '7d' | '30d';
+type ChartMetric = 'Chats' | 'Leads' | 'Handoffs';
+
+const RANGE_TO_DAYS: Record<Range, number> = { today: 1, '7d': 7, '30d': 30 };
+const RANGE_LABEL: Record<Range, string> = {
+  today: 'Today',
+  '7d': 'Last 7 days',
+  '30d': 'Last 30 days',
+};
+const METRIC_SERIES_KEY: Record<ChartMetric, keyof Pick<AnalyticsData, 'chatsOverTime' | 'leadsOverTime' | 'handoffsOverTime'>> = {
+  Chats: 'chatsOverTime',
+  Leads: 'leadsOverTime',
+  Handoffs: 'handoffsOverTime',
+};
+const METRIC_EMPTY_MESSAGE: Record<ChartMetric, string> = {
+  Chats: 'No chat activity yet.',
+  Leads: 'No leads captured yet.',
+  Handoffs: 'No handoffs triggered yet.',
+};
+
+function formatDateKicker(d: Date): string {
+  try {
+    return new Intl.DateTimeFormat(undefined, {
+      weekday: 'long',
+      month: 'short',
+      day: 'numeric',
+      year: 'numeric',
+    })
+      .format(d)
+      .replace(/,/g, ' ·');
+  } catch {
+    return d.toDateString();
+  }
 }
 
-function leadScoreVariant(score: number): 'success' | 'info' | 'warning' | 'neutral' {
-  if (score >= 80) return 'success';
-  if (score >= 60) return 'info';
-  if (score >= 40) return 'warning';
-  return 'neutral';
+function greetingFor(hour: number): string {
+  if (hour < 5) return 'Working late';
+  if (hour < 12) return 'Good morning';
+  if (hour < 18) return 'Good afternoon';
+  return 'Good evening';
+}
+
+function firstName(fullName: string): string {
+  return fullName.trim().split(/\s+/)[0] ?? fullName;
+}
+
+function relativeTime(iso: string): string {
+  const diff = Date.now() - new Date(iso).getTime();
+  const m = Math.floor(diff / 60000);
+  if (m < 1) return 'just now';
+  if (m < 60) return `${m}m ago`;
+  const h = Math.floor(m / 60);
+  if (h < 24) return `${h}h ago`;
+  const d = Math.floor(h / 24);
+  return `${d}d ago`;
+}
+
+function visitorShort(id: string): string {
+  return id.slice(0, 8);
+}
+
+interface Kpi {
+  kicker: string;
+  value: string;
+  sub: string;
+  trend: string;
+  trendClass: string;
+  live?: boolean;
+  rail?: boolean;
+}
+
+function trendLabel(current: number, previous: number): { label: string; cls: string } {
+  if (previous === 0) {
+    return current > 0 ? { label: 'new', cls: 'text-success' } : { label: '—', cls: 'text-fg-subtle' };
+  }
+  const delta = ((current - previous) / previous) * 100;
+  if (Math.abs(delta) < 1) return { label: '±0%', cls: 'text-fg-subtle' };
+  const sign = delta > 0 ? '+' : '';
+  const cls = delta > 0 ? 'text-success' : 'text-danger';
+  return { label: `${sign}${delta.toFixed(0)}%`, cls };
 }
 
 export function DashboardPage() {
   const navigate = useNavigate();
-  const [showHelp, setShowHelp] = useState(false);
-  const chartColors = useChartColors();
+  const { user } = useAuth();
+  const [range, setRange] = useState<Range>('today');
+  const [chartMetric, setChartMetric] = useState<ChartMetric>('Chats');
 
   const { data: metrics, isLoading, isError, error, refetch } = useQuery<DashboardMetrics>({
     queryKey: ['dashboard-metrics'],
@@ -123,9 +165,11 @@ export function DashboardPage() {
     refetchInterval: 30000,
   });
 
+  const days = RANGE_TO_DAYS[range];
   const { data: analytics } = useQuery<AnalyticsData>({
-    queryKey: ['dashboard-analytics'],
-    queryFn: () => api.get('/admin/analytics', { params: { days: 14 } }).then((r) => r.data),
+    queryKey: ['dashboard-analytics', range],
+    queryFn: () =>
+      api.get('/admin/analytics', { params: { days } }).then((r) => r.data),
   });
 
   const { data: conversationsData } = useQuery<{ conversations: ConversationItem[]; total: number }>({
@@ -133,330 +177,551 @@ export function DashboardPage() {
     queryFn: () => api.get('/admin/conversations', { params: { limit: 5 } }).then((r) => r.data),
   });
 
-  const { data: leadsData } = useQuery<{ leads: LeadItem[]; total: number }>({
-    queryKey: ['dashboard-leads'],
-    queryFn: () => api.get('/admin/leads', { params: { limit: 5 } }).then((r) => r.data),
+  // Separate query for "Needs your attention" so we can filter to handoffs
+  // server-side. Without this, the attention list is whatever the latest 5
+  // conversations happen to contain — an open handoff from the 6th-most-recent
+  // conversation would be invisible.
+  const { data: attentionData } = useQuery<{ conversations: ConversationItem[]; total: number }>({
+    queryKey: ['dashboard-attention'],
+    queryFn: () =>
+      api
+        .get('/admin/conversations', { params: { limit: 5, handoff: true } })
+        .then((r) => r.data),
   });
 
-  const helpIcon = (
-    <button
-      type="button"
-      onClick={() => setShowHelp(true)}
-      className="text-gray-400 hover:text-gray-600 transition-colors"
-      aria-label="What do these metrics mean?"
-    >
-      <HelpCircle size={18} />
-    </button>
-  );
-
-  if (isLoading) {
-    return (
-      <div>
-        <PageHeader title="Dashboard" subtitle="Today at a glance" titleAddon={helpIcon} />
-        <LoadingSkeleton variant="page" />
-      </div>
-    );
-  }
-
-  if (isError) {
-    return (
-      <div>
-        <PageHeader title="Dashboard" subtitle="Today at a glance" titleAddon={helpIcon} />
-        <ErrorBanner message={(error as Error)?.message} onRetry={() => refetch()} />
-      </div>
-    );
-  }
-
-  const chartData =
-    analytics?.chatsOverTime?.map((d) => ({
-      date: new Date(d.date).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }),
-      chats: d.count,
-    })) ?? [];
+  const { data: leadsData } = useQuery<RecentLeadsResponse>({
+    queryKey: ['dashboard-recent-leads'],
+    // sort=recent so the dashboard shows the 5 most-recently-captured leads
+    // regardless of score; /admin/leads defaults to score-ranked for the
+    // /leads triage page (admin.service getLeads).
+    queryFn: () =>
+      api.get('/admin/leads', { params: { limit: 5, sort: 'recent' } }).then((r) => r.data),
+  });
 
   const recentConversations = conversationsData?.conversations ?? [];
+  const attentionConversations = attentionData?.conversations ?? [];
   const recentLeads = leadsData?.leads ?? [];
+  const now = new Date();
+  const greeting = greetingFor(now.getHours());
+  const name = user?.name ? firstName(user.name) : 'there';
 
+  const chartData = useMemo(() => {
+    const seriesKey = METRIC_SERIES_KEY[chartMetric];
+    const series = analytics?.[seriesKey] ?? [];
+    return series.map((d) => ({
+      date: new Date(d.date).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }),
+      value: d.count,
+    }));
+  }, [analytics, chartMetric]);
+
+  const peakPoint = useMemo(() => {
+    if (chartData.length === 0) return null;
+    let bestIdx = 0;
+    for (let i = 1; i < chartData.length; i += 1) {
+      if ((chartData[i]?.value ?? 0) > (chartData[bestIdx]?.value ?? 0)) bestIdx = i;
+    }
+    const p = chartData[bestIdx];
+    return p ? { date: p.date, value: p.value } : null;
+  }, [chartData]);
+
+  const chartTotal = chartData.reduce((acc, d) => acc + d.value, 0);
+  const chartPrev = chartTotal / 2;
+  const chartRecent = chartData.slice(-Math.ceil(chartData.length / 2)).reduce((a, d) => a + d.value, 0);
+  const chartTrend = trendLabel(chartRecent, chartPrev);
+
+  if (isLoading) {
+    return <LoadingSkeleton variant="page" />;
+  }
+  if (isError) {
+    return <ErrorBanner message={(error as Error)?.message} onRetry={() => refetch()} />;
+  }
   const m = metrics!;
 
+  const trendChats = trendLabel(m.totalChatsToday, m.totalChatsYesterday);
+  const trendLeads = trendLabel(m.leadsToday, m.leadsYesterday);
+
+  const kpis: Kpi[] = [
+    {
+      kicker: 'Chats today',
+      value: formatNumber(m.totalChatsToday),
+      sub: `${formatNumber(m.totalChatsYesterday)} yesterday`,
+      trend: trendChats.label,
+      trendClass: trendChats.cls,
+    },
+    {
+      kicker: 'Avg response',
+      value: m.avgResponseTimeMs > 0 ? formatDuration(m.avgResponseTimeMs) : '—',
+      sub: 'p50 latency',
+      trend: 'live',
+      trendClass: 'text-fg-muted',
+    },
+    {
+      kicker: 'Active visitors',
+      value: formatNumber(m.activeVisitors),
+      sub: 'in the last hour',
+      trend: 'live',
+      trendClass: 'text-fg-muted',
+      live: true,
+    },
+    {
+      kicker: 'Leads today',
+      value: formatNumber(m.leadsToday),
+      sub: `${formatNumber(m.leadsYesterday)} yesterday`,
+      trend: trendLeads.label,
+      trendClass: trendLeads.cls,
+    },
+    {
+      kicker: 'Handoffs open',
+      value: formatNumber(m.handoffsActive),
+      sub: m.handoffsActive > 0 ? 'needs human' : 'all clear',
+      trend: m.handoffsActive > 0 ? 'attention' : '—',
+      trendClass: 'text-accent-ink',
+      rail: true,
+    },
+  ];
+
+  const handoffHeadline =
+    m.handoffsActive > 0
+      ? `${m.handoffsActive === 1 ? 'One conversation needs' : `${m.handoffsActive} conversations need`} a human.`
+      : `Everything's handled.`;
+
+  const attentionItems = buildAttentionItems(attentionConversations);
+
   return (
-    <div>
-      <PageHeader title="Dashboard" subtitle="Today at a glance" titleAddon={helpIcon} />
-
-      <StatTileGrid count={5}>
-        <StatTile
-          icon={<MessageSquare size={18} className="text-indigo-600" />}
-          iconBg="bg-indigo-100"
-          label="Chats Today"
-          value={formatNumber(m.totalChatsToday)}
-          sub={`${formatNumber(m.totalChatsYesterday)} yesterday`}
-          trend={<TrendIndicator current={m.totalChatsToday} previous={m.totalChatsYesterday} />}
-        />
-        <StatTile
-          icon={<Clock size={18} className="text-emerald-600" />}
-          iconBg="bg-emerald-100"
-          label="Avg Response"
-          value={m.avgResponseTimeMs > 0 ? formatDuration(m.avgResponseTimeMs) : '—'}
-          sub="User → assistant"
-        />
-        <StatTile
-          icon={<Users size={18} className="text-blue-600" />}
-          iconBg="bg-blue-100"
-          label="Active Visitors"
-          value={formatNumber(m.activeVisitors)}
-          sub="Last hour"
-        />
-        <StatTile
-          icon={<Target size={18} className="text-emerald-600" />}
-          iconBg="bg-emerald-100"
-          label="Leads Today"
-          value={formatNumber(m.leadsToday)}
-          sub={`${formatNumber(m.leadsYesterday)} yesterday`}
-          trend={<TrendIndicator current={m.leadsToday} previous={m.leadsYesterday} />}
-        />
-        <StatTile
-          icon={<HandMetal size={18} className="text-amber-600" />}
-          iconBg="bg-amber-100"
-          label="Handoffs Active"
-          value={formatNumber(m.handoffsActive)}
-          sub="Needs human"
-          accent="amber"
-        />
-      </StatTileGrid>
-
-      <div>
-        <Card>
-          <div className="flex items-center justify-between gap-3">
-            <CardHeader
-              icon={<BarChart3 size={20} className="text-indigo-600" />}
-              iconBg="bg-indigo-100"
-              title="Chats Over Time"
-              subtitle="Last 14 days"
-            />
-            <Button variant="ghost" size="sm" onClick={() => navigate('/analytics')}>
-              View analytics <ArrowRight size={14} />
-            </Button>
-          </div>
-          <div className="mt-4 h-64">
-            {chartData.length === 0 || chartData.every((d) => d.chats === 0) ? (
-              <EmptyState
-                icon={TrendingUp}
-                title="No chat activity yet"
-                description="Start chatting with your widget to see trends here."
-              />
-            ) : (
-              <ResponsiveContainer width="100%" height="100%">
-                <LineChart data={chartData}>
-                  <XAxis
-                    dataKey="date"
-                    tick={{ fontSize: 12, fill: chartColors.axisText }}
-                    tickLine={false}
-                    axisLine={false}
-                  />
-                  <YAxis
-                    tick={{ fontSize: 12, fill: chartColors.axisText }}
-                    tickLine={false}
-                    axisLine={false}
-                    allowDecimals={false}
-                  />
-                  <Tooltip
-                    contentStyle={{
-                      borderRadius: '8px',
-                      border: `1px solid ${chartColors.tooltipBorder}`,
-                      background: chartColors.tooltipBg,
-                      color: chartColors.tooltipText,
-                      fontSize: '13px',
-                    }}
-                    labelStyle={{ color: chartColors.tooltipText }}
-                    itemStyle={{ color: chartColors.tooltipText }}
-                  />
-                  <Line
-                    type="monotone"
-                    dataKey="chats"
-                    stroke={chartColors.primary}
-                    strokeWidth={2}
-                    dot={false}
-                    activeDot={{ r: 4 }}
-                  />
-                </LineChart>
-              </ResponsiveContainer>
-            )}
-          </div>
-        </Card>
-      </div>
-
-      <div className="mt-6 grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <Card>
-          <div className="flex items-center justify-between gap-3">
-            <CardHeader
-              icon={<MessageSquare size={20} className="text-blue-600" />}
-              iconBg="bg-blue-100"
-              title="Recent Conversations"
-              subtitle={
-                recentConversations.length === 0
-                  ? 'No conversations yet'
-                  : `${recentConversations.length} most recent`
-              }
-            />
-            <Button variant="ghost" size="sm" onClick={() => navigate('/conversations')}>
-              View all <ArrowRight size={14} />
-            </Button>
-          </div>
-          {recentConversations.length === 0 ? (
-            <div className="mt-4">
-              <EmptyState
-                icon={MessageSquare}
-                title="No conversations yet"
-                description="Your visitors' chat history will appear here."
-              />
+    <div className="cf-page">
+      {/* Hero band */}
+      <div className="px-8 pt-8 pb-6 border-b border-line bg-bg-elev">
+        <div className="flex items-end justify-between flex-wrap gap-4">
+          <div className="min-w-0">
+            <div className="text-[11.5px] mono uppercase tracking-wider text-fg-subtle mb-2">
+              {formatDateKicker(now)}
             </div>
-          ) : (
-            <div className="mt-4 divide-y divide-gray-100 -mx-5 -mb-5">
-              {recentConversations.map((conv) => (
+            <h1 className="text-[34px] leading-[1.05] tracking-tight font-semibold text-fg">
+              {greeting}, {name}. <span className="text-fg-muted">{handoffHeadline}</span>
+            </h1>
+            <p className="mt-3 text-[14px] text-fg-muted max-w-xl">
+              Here's what's happening across ChatForge today.
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <div className="seg flex h-8 p-0.5 text-[12px]">
+              {(['today', '7d', '30d'] as Range[]).map((r) => (
                 <button
-                  key={conv.id}
-                  onClick={() => navigate(`/conversations/${conv.id}`)}
-                  className="w-full text-left px-5 py-3 hover:bg-gray-50 transition-colors group"
+                  key={r}
+                  type="button"
+                  onClick={() => setRange(r)}
+                  className={range === r ? 'is-active px-3 rounded-[5px]' : 'px-3 rounded-[5px]'}
                 >
-                  <div className="flex items-center gap-2 mb-1 flex-wrap">
-                    <span className="text-sm font-medium text-gray-900 truncate">
-                      {conv.visitorId.slice(0, 8)}
-                    </span>
-                    <Badge variant={conv.endedAt ? 'neutral' : 'success'}>
-                      {conv.endedAt ? 'ended' : 'active'}
-                    </Badge>
-                    {conv.needsHuman && <Badge variant="warning">handoff</Badge>}
-                    {conv.hasLead && <Badge variant="info">lead</Badge>}
-                    <ArrowRight
-                      size={14}
-                      className="ml-auto text-gray-300 group-hover:text-gray-500 transition-colors"
-                    />
-                  </div>
-                  <p className="text-xs text-gray-500 truncate">
-                    {conv.lastMessage ?? 'No messages'}
-                  </p>
-                  <div className="flex items-center gap-3 mt-1 text-xs text-gray-400">
-                    <span>{conv.messageCount} messages</span>
-                    <span>{formatDate(conv.startedAt)}</span>
-                  </div>
+                  {r === 'today' ? 'Today' : r}
                 </button>
               ))}
             </div>
-          )}
-        </Card>
-
-        <Card>
-          <div className="flex items-center justify-between gap-3">
-            <CardHeader
-              icon={<Target size={20} className="text-emerald-600" />}
-              iconBg="bg-emerald-100"
-              title="Recent Leads"
-              subtitle={
-                recentLeads.length === 0
-                  ? 'No leads yet'
-                  : `${recentLeads.length} most recent`
-              }
-            />
-            <Button variant="ghost" size="sm" onClick={() => navigate('/leads')}>
-              View all <ArrowRight size={14} />
-            </Button>
           </div>
-          {recentLeads.length === 0 ? (
-            <div className="mt-4">
-              <EmptyState
-                icon={Target}
-                title="No leads captured"
-                description="Leads captured in chat will appear here."
-              />
-            </div>
-          ) : (
-            <div className="mt-4 divide-y divide-gray-100 -mx-5 -mb-5">
-              {recentLeads.map((lead) => (
-                <div key={lead.id} className="px-5 py-3">
-                  <div className="flex items-center gap-2 mb-1 flex-wrap">
-                    <span className="text-sm font-medium text-gray-900 truncate">
-                      {lead.name || lead.email || 'Anonymous'}
-                    </span>
-                    {typeof lead.score === 'number' && (
-                      <Badge variant={leadScoreVariant(lead.score)}>
-                        {lead.score}
-                      </Badge>
-                    )}
+        </div>
+      </div>
+
+      <div className="px-8 py-6 space-y-6">
+        {/* KPI strip */}
+        <section className="cf-card overflow-hidden">
+          <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-5">
+            {kpis.map((k, i) => (
+              <div
+                key={k.kicker}
+                className={`relative p-5 ${i < kpis.length - 1 ? 'border-b md:border-b-0 md:border-r border-line' : ''}`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div
+                    className={`text-[10.5px] mono uppercase tracking-wider truncate ${
+                      k.rail ? 'text-accent-ink' : 'text-fg-subtle'
+                    }`}
+                  >
+                    {k.kicker}
                   </div>
-                  {lead.email && <p className="text-xs text-gray-500">{lead.email}</p>}
-                  {lead.productInterests && lead.productInterests.length > 0 && (
-                    <div className="flex flex-wrap gap-1 mt-1">
-                      {lead.productInterests.slice(0, 2).map((p) => (
-                        <span
-                          key={p}
-                          className="text-xs px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700"
-                        >
+                  {k.live ? (
+                    <span className="live-dot shrink-0" aria-hidden />
+                  ) : (
+                    <div className={`text-[10.5px] mono shrink-0 ${k.trendClass}`}>{k.trend}</div>
+                  )}
+                </div>
+                <div
+                  className={`mt-3 mono tnum text-[26px] font-medium leading-[1.1] ${
+                    k.rail ? 'text-accent-ink' : 'text-fg'
+                  }`}
+                >
+                  {k.value}
+                </div>
+                <div className="text-[11.5px] text-fg-subtle mt-1">{k.sub}</div>
+                {k.rail && (
+                  <div
+                    className="absolute inset-y-0 right-0 w-[3px] bg-accent rounded-r-[10px]"
+                    aria-hidden
+                  />
+                )}
+              </div>
+            ))}
+          </div>
+        </section>
+
+        {/* Attention + chart */}
+        <section className="grid grid-cols-12 gap-6">
+          <div className="col-span-12 xl:col-span-5 cf-card">
+            <div className="px-5 py-3.5 border-b border-line">
+              <div className="text-[11px] mono uppercase tracking-wider text-fg-subtle">
+                Needs your attention
+              </div>
+              <div className="text-[14.5px] font-medium mt-0.5 text-fg">
+                {attentionItems.length === 0
+                  ? 'All clear'
+                  : `${attentionItems.length} item${attentionItems.length === 1 ? '' : 's'} · triaged by urgency`}
+              </div>
+            </div>
+            {attentionItems.length === 0 ? (
+              <div className="px-5 py-10 text-center text-[13px] text-fg-subtle">
+                Nothing needs a human right now.
+              </div>
+            ) : (
+              <ul className="divide-y divide-line">
+                {attentionItems.map((item) => (
+                  <li
+                    key={item.id}
+                    className={`px-5 py-3.5 hover:bg-bg-sunken cursor-pointer ${item.railClass}`}
+                    onClick={() => navigate(`/conversations/${item.id}`)}
+                    role="button"
+                    tabIndex={0}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        navigate(`/conversations/${item.id}`);
+                      }
+                    }}
+                  >
+                    <div className="flex items-start gap-3">
+                      <div className="min-w-0 flex-1">
+                        <div className="text-[13.5px] font-medium text-fg truncate">
+                          {item.title}
+                        </div>
+                        <p className="text-[12.5px] text-fg-muted mt-1 leading-snug truncate max-w-[360px]">
+                          {item.excerpt}
+                        </p>
+                        <div className="text-[11px] mono text-fg-subtle mt-1.5">
+                          visitor {visitorShort(item.visitorId)} · {item.time}
+                        </div>
+                      </div>
+                      <span className={`chip shrink-0 ${item.chipClass}`}>{item.chip}</span>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+
+          <div className="col-span-12 xl:col-span-7 cf-card p-5">
+            <div className="flex items-start justify-between gap-4 mb-2 flex-wrap">
+              <div className="min-w-0">
+                <div className="text-[11px] mono uppercase tracking-wider text-fg-subtle">
+                  {chartMetric} over time
+                </div>
+                <div className="text-[14.5px] font-medium mt-1 text-fg">{RANGE_LABEL[range]}</div>
+              </div>
+              <div className="seg flex h-8 p-0.5 text-[12px] shrink-0">
+                {(['Chats', 'Leads', 'Handoffs'] as const).map((c) => (
+                  <button
+                    key={c}
+                    type="button"
+                    onClick={() => setChartMetric(c)}
+                    className={
+                      chartMetric === c
+                        ? 'is-active px-2.5 rounded-[5px]'
+                        : 'px-2.5 rounded-[5px]'
+                    }
+                  >
+                    {c}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="grid grid-cols-3 gap-4 mt-3 mb-4">
+              <div>
+                <div className="text-[11px] mono uppercase tracking-wider text-fg-subtle">Total</div>
+                <div className="mono tnum text-[20px] font-medium mt-1 text-fg">
+                  {formatNumber(chartTotal)}
+                </div>
+              </div>
+              <div>
+                <div className="text-[11px] mono uppercase tracking-wider text-fg-subtle">Peak</div>
+                <div className="mono tnum text-[20px] font-medium mt-1 text-fg">
+                  {peakPoint ? `${peakPoint.date} · ${peakPoint.value}` : '—'}
+                </div>
+              </div>
+              <div>
+                <div className="text-[11px] mono uppercase tracking-wider text-fg-subtle">Trend</div>
+                <div className={`mono tnum text-[20px] font-medium mt-1 ${chartTrend.cls}`}>
+                  {chartTrend.label}
+                </div>
+              </div>
+            </div>
+            <div className="h-[240px]" data-chart="main">
+              {chartData.length === 0 ? (
+                <div className="h-full flex items-center justify-center text-[13px] text-fg-subtle">
+                  {METRIC_EMPTY_MESSAGE[chartMetric]}
+                </div>
+              ) : (
+                <ResponsiveContainer width="100%" height="100%">
+                  <AreaChart data={chartData} margin={{ top: 20, right: 20, left: 0, bottom: 6 }}>
+                    <defs>
+                      <linearGradient id="chartFill" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0%" stopColor="var(--fg)" stopOpacity={0.12} />
+                        <stop offset="100%" stopColor="var(--fg)" stopOpacity={0} />
+                      </linearGradient>
+                    </defs>
+                    <XAxis
+                      dataKey="date"
+                      tick={{ fontSize: 11, fill: 'var(--fg-subtle)', fontFamily: 'Geist Mono' }}
+                      axisLine={false}
+                      tickLine={false}
+                    />
+                    <YAxis
+                      tick={{ fontSize: 11, fill: 'var(--fg-subtle)', fontFamily: 'Geist Mono' }}
+                      axisLine={false}
+                      tickLine={false}
+                      width={36}
+                    />
+                    <Tooltip
+                      contentStyle={{
+                        background: 'var(--bg-elev)',
+                        border: '1px solid var(--line)',
+                        borderRadius: 8,
+                        fontSize: 12,
+                        color: 'var(--fg)',
+                      }}
+                      labelStyle={{ color: 'var(--fg-muted)' }}
+                    />
+                    <Area
+                      type="monotone"
+                      dataKey="value"
+                      stroke="var(--fg)"
+                      strokeWidth={1.5}
+                      fill="url(#chartFill)"
+                    />
+                    {peakPoint && (
+                      <>
+                        <ReferenceLine
+                          x={peakPoint.date}
+                          stroke="var(--accent)"
+                          strokeDasharray="3 3"
+                        />
+                        <ReferenceDot
+                          x={peakPoint.date}
+                          y={peakPoint.value}
+                          r={4}
+                          fill="var(--bg-elev)"
+                          stroke="var(--accent)"
+                          strokeWidth={1.5}
+                          label={{
+                            value: `Peak · ${peakPoint.value}`,
+                            position: 'top',
+                            fill: 'var(--accent-ink)',
+                            fontSize: 11,
+                            fontFamily: 'Geist Mono',
+                          }}
+                        />
+                      </>
+                    )}
+                  </AreaChart>
+                </ResponsiveContainer>
+              )}
+            </div>
+          </div>
+        </section>
+
+        {/* Recent conversations + Recent leads */}
+        <section className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <div className="cf-card overflow-hidden">
+            <div className="flex items-start justify-between gap-4 px-5 py-3.5 border-b border-line">
+              <div className="min-w-0">
+                <div className="text-[11px] mono uppercase tracking-wider text-fg-subtle">
+                  Recent conversations
+                </div>
+                <div className="text-[14.5px] font-medium mt-1 text-fg">Live stream</div>
+              </div>
+              <button
+                type="button"
+                className="text-[12px] text-fg-muted hover:text-fg shrink-0 mt-1"
+                onClick={() => navigate('/conversations')}
+              >
+                See all →
+              </button>
+            </div>
+            {recentConversations.length === 0 ? (
+              <div className="px-5 py-10 text-center text-[13px] text-fg-subtle">
+                No conversations yet.
+              </div>
+            ) : (
+              <ul className="divide-y divide-line">
+                {recentConversations.slice(0, 5).map((c) => (
+                  <li
+                    key={c.id}
+                    onClick={() => navigate(`/conversations/${c.id}`)}
+                    className="px-5 py-3 hover:bg-bg-sunken cursor-pointer"
+                    role="button"
+                    tabIndex={0}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        navigate(`/conversations/${c.id}`);
+                      }
+                    }}
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="mono text-[12.5px] text-fg">
+                            {visitorShort(c.visitorId)}
+                          </span>
+                          {c.hasLead && <span className="chip chip-accent">lead</span>}
+                          {c.needsHuman && <span className="chip chip-danger">handoff</span>}
+                          {c.endedAt && <span className="chip">ended</span>}
+                        </div>
+                        <div className="text-[12px] text-fg-muted truncate mt-1">
+                          {c.lastMessage ?? 'No messages yet'}
+                        </div>
+                      </div>
+                      <div className="text-right mono tnum text-[11.5px] text-fg-subtle shrink-0">
+                        {relativeTime(c.startedAt)}
+                      </div>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+
+          <RecentLeadsCard leads={recentLeads} />
+        </section>
+      </div>
+    </div>
+  );
+}
+
+interface AttentionItem {
+  id: string;
+  visitorId: string;
+  title: string;
+  excerpt: string;
+  time: string;
+  chip: string;
+  chipClass: string;
+  railClass: string;
+}
+
+// Build at most 3 attention rows from the handoff-filtered conversation list.
+// Caller passes in a list already filtered server-side (handoff=true), so
+// every row here is a handoff row — no secondary "hasLead" branch. List is
+// already ordered startedAt desc by the server so items are most-recent first.
+function buildAttentionItems(conversations: ConversationItem[]): AttentionItem[] {
+  const items: AttentionItem[] = [];
+  for (const c of conversations) {
+    if (items.length >= 3) break;
+    if (!c.needsHuman) continue; // defensive; server filter should guarantee this
+    items.push({
+      id: c.id,
+      visitorId: c.visitorId,
+      title: c.lastMessage?.split('\n')[0]?.slice(0, 80) ?? 'Handoff requested',
+      excerpt: c.lastMessage ?? 'Visitor asked to talk to a human.',
+      time: `${relativeTime(c.startedAt)} waiting`,
+      chip: 'handoff',
+      chipClass: 'chip-danger',
+      railClass: 'rail-danger',
+    });
+  }
+  return items;
+}
+
+function RecentLeadsCard({ leads }: { leads: RecentLead[] }) {
+  const navigate = useNavigate();
+  return (
+    <div className="cf-card overflow-hidden">
+      <div className="flex items-start justify-between gap-4 px-5 py-3.5 border-b border-line">
+        <div className="min-w-0">
+          <div className="text-[11px] mono uppercase tracking-wider text-fg-subtle">
+            Recent leads
+          </div>
+          <div className="text-[14.5px] font-medium mt-1 text-fg">Fresh captures</div>
+        </div>
+        <button
+          type="button"
+          className="text-[12px] text-fg-muted hover:text-fg shrink-0 mt-1"
+          onClick={() => navigate('/leads')}
+        >
+          See all →
+        </button>
+      </div>
+      {leads.length === 0 ? (
+        <div className="px-5 py-10 text-center text-[13px] text-fg-subtle">
+          No leads captured yet.
+        </div>
+      ) : (
+        <ul className="divide-y divide-line">
+          {leads.slice(0, 5).map((lead) => {
+            const title = lead.name || lead.email || lead.phone || 'Anonymous';
+            const target = lead.conversationId
+              ? `/conversations/${lead.conversationId}`
+              : '/leads';
+            return (
+              <li
+                key={lead.id}
+                onClick={() => navigate(target)}
+                className="px-5 py-3 hover:bg-bg-sunken cursor-pointer"
+                role="button"
+                tabIndex={0}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    navigate(target);
+                  }
+                }}
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0 flex-1">
+                    {/* Row 1: name + score chip + first interest chip + overflow, all inline.
+                        Compact layout lets 5 leads fit the card without overflowing
+                        Recent conversations' height. */}
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="text-[13px] text-fg truncate">{title}</span>
+                      {typeof lead.score === 'number' && (
+                        <span className={leadScoreChipClass(lead.score)}>
+                          {lead.score}
+                        </span>
+                      )}
+                      {lead.productInterests.slice(0, 1).map((p) => (
+                        <span key={p} className="chip chip-accent" title={p}>
                           {p}
                         </span>
                       ))}
+                      {lead.productInterests.length > 1 && (
+                        <span
+                          className="chip"
+                          title={lead.productInterests.slice(1).join(', ')}
+                        >
+                          +{lead.productInterests.length - 1}
+                        </span>
+                      )}
                     </div>
-                  )}
-                  <p className="text-xs text-gray-400 mt-1">{formatDate(lead.createdAt)}</p>
+                    {lead.email && lead.email !== title ? (
+                      <div className="mono text-[11.5px] text-fg-subtle truncate mt-0.5">
+                        {lead.email}
+                      </div>
+                    ) : null}
+                  </div>
+                  <div className="text-right mono tnum text-[11.5px] text-fg-subtle shrink-0">
+                    {relativeTime(lead.createdAt)}
+                  </div>
                 </div>
-              ))}
-            </div>
-          )}
-        </Card>
-      </div>
-
-      <Modal
-        open={showHelp}
-        onClose={() => setShowHelp(false)}
-        title="Dashboard metrics explained"
-        size="lg"
-      >
-        <dl className="space-y-4 text-sm">
-          <div>
-            <dt className="font-medium text-gray-900">Chats Today</dt>
-            <dd className="text-gray-600">
-              Conversations started since midnight local time. The trend arrow compares to the full
-              day yesterday.
-            </dd>
-          </div>
-          <div>
-            <dt className="font-medium text-gray-900">Avg Response Time</dt>
-            <dd className="text-gray-600">
-              Average time between a user message and the assistant's reply for all turns today. A
-              single user-then-assistant pair counts as one latency sample; conversation length
-              does not inflate this number.
-            </dd>
-          </div>
-          <div>
-            <dt className="font-medium text-gray-900">Active Visitors</dt>
-            <dd className="text-gray-600">
-              Distinct visitor IDs that started a conversation in the last hour.
-            </dd>
-          </div>
-          <div>
-            <dt className="font-medium text-gray-900">Leads Today</dt>
-            <dd className="text-gray-600">
-              Leads captured since midnight, with a trend arrow comparing to yesterday's full-day
-              count.
-            </dd>
-          </div>
-          <div>
-            <dt className="font-medium text-gray-900">Handoffs Active</dt>
-            <dd className="text-gray-600">
-              Conversations flagged as needing a human (metadata <code>needsHuman=true</code>) that
-              are still open and started within the last 24 hours.
-            </dd>
-          </div>
-          <div>
-            <dt className="font-medium text-gray-900">Knowledge Docs</dt>
-            <dd className="text-gray-600">
-              Total documents in your knowledge base. Below it, the total conversations ever across
-              all tenants.
-            </dd>
-          </div>
-          <div className="pt-2 text-xs text-gray-500">
-            Dashboard auto-refreshes every 30 seconds.
-          </div>
-        </dl>
-      </Modal>
+              </li>
+            );
+          })}
+        </ul>
+      )}
     </div>
   );
 }

@@ -14,6 +14,10 @@ export {
   type ChatMessage,
   type Conversation,
   type MessageRole,
+  type ContactFormField,
+  type ContactFormPromptMetadata,
+  type ContactFormResponseMetadata,
+  type HumanReplyMetadata,
 } from './chat.js';
 export { AnalyticsEventSchema, type AnalyticsEvent } from './analytics.js';
 export {

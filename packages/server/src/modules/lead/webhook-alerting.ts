@@ -1,7 +1,9 @@
 import pino from 'pino';
 
 import { getDatabase } from '../../config/database.js';
-import { sendEmail } from '../../lib/email.js';
+import { getEmailProvider } from '../email/email.module.js';
+import { resolveEmailConfig } from '../email/resolve-email-config.js';
+import { webhookDeadLetterTemplate } from '../email/templates/index.js';
 import { leadWebhookDeadTotal } from '../../middleware/metrics.js';
 
 const logger = pino({ name: 'webhook-alerting' });
@@ -15,28 +17,12 @@ export interface WebhookDeadAlertInput {
   retryCount?: number;
 }
 
-function fmtField(label: string, value: unknown): string {
-  if (value === null || value === undefined || value === '') return `${label}: —`;
-  return `${label}: ${String(value)}`;
-}
-
-function escapeHtml(value: unknown): string {
-  if (value === null || value === undefined) return '—';
-  const s = String(value);
-  return s
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
-}
-
 /**
  * Handles terminal webhook delivery failure by emailing the tenant owner.
  *
- * Swallows all errors (owner lookup, lead lookup, SMTP send) and always logs.
+ * Swallows all errors (owner lookup, lead lookup, email send) and always logs.
  * Alerting must never crash the worker — the lead is already marked `dead` by
- * the time this runs.
+ * the time this runs; the email is a courtesy, not a correctness requirement.
  */
 export async function webhookDeadAlertHandler(
   input: WebhookDeadAlertInput,
@@ -57,6 +43,15 @@ export async function webhookDeadAlertHandler(
 
   try {
     const db = getDatabase();
+
+    const tenant = await db.tenant.findUnique({ where: { id: tenantId } });
+    if (!tenant) {
+      logger.warn(
+        { leadId, tenantId },
+        'lead.webhook.dead: tenant not found, skipping alert email',
+      );
+      return;
+    }
 
     const owner = await db.user.findFirst({
       where: { tenantId, role: 'owner' },
@@ -84,58 +79,32 @@ export async function webhookDeadAlertHandler(
       },
     });
 
-    const subject = 'Lead webhook delivery failed';
+    const vars = {
+      leadId,
+      webhookUrl,
+      lastError,
+      retryCount: retryCount ?? null,
+      lead: {
+        name: lead?.name ?? null,
+        email: lead?.email ?? email ?? null,
+        phone: lead?.phone ?? null,
+        type: lead?.type ?? null,
+        priority: lead?.priority ?? null,
+        score: lead?.score ?? null,
+        createdAt: lead?.createdAt ?? null,
+      },
+    };
 
-    const leadSummaryLines = [
-      fmtField('Name', lead?.name),
-      fmtField('Email', lead?.email ?? email),
-      fmtField('Phone', lead?.phone),
-      fmtField('Type', lead?.type),
-      fmtField('Priority', lead?.priority),
-      fmtField('Score', lead?.score),
-      fmtField('Created', lead?.createdAt?.toISOString()),
-    ];
+    const sender = resolveEmailConfig(tenant, 'admin');
 
-    const text = [
-      `A webhook delivery for lead ${leadId} failed permanently after all retries.`,
-      '',
-      'Lead summary:',
-      ...leadSummaryLines,
-      '',
-      fmtField('Webhook URL', webhookUrl),
-      fmtField('Retry count', retryCount ?? '—'),
-      fmtField('Last error', lastError),
-      '',
-      'Please check the tenant webhook config and consider replaying the lead.',
-    ].join('\n');
-
-    const html = `
-<!doctype html>
-<html>
-  <body style="font-family: sans-serif;">
-    <h2>Lead webhook delivery failed</h2>
-    <p>A webhook delivery for lead <code>${escapeHtml(leadId)}</code> failed permanently after all retries.</p>
-    <h3>Lead summary</h3>
-    <ul>
-      <li>Name: ${escapeHtml(lead?.name)}</li>
-      <li>Email: ${escapeHtml(lead?.email ?? email)}</li>
-      <li>Phone: ${escapeHtml(lead?.phone)}</li>
-      <li>Type: ${escapeHtml(lead?.type)}</li>
-      <li>Priority: ${escapeHtml(lead?.priority)}</li>
-      <li>Score: ${escapeHtml(lead?.score)}</li>
-      <li>Created: ${escapeHtml(lead?.createdAt?.toISOString())}</li>
-    </ul>
-    <h3>Delivery details</h3>
-    <ul>
-      <li>Webhook URL: <code>${escapeHtml(webhookUrl)}</code></li>
-      <li>Retry count: ${escapeHtml(retryCount ?? '—')}</li>
-      <li>Last error: <code>${escapeHtml(lastError)}</code></li>
-    </ul>
-    <p>Please check the tenant webhook config and consider replaying the lead.</p>
-  </body>
-</html>`.trim();
-
-    await sendEmail({ to: owner.email, subject, text, html });
+    await getEmailProvider().send({
+      to: { email: owner.email, name: owner.name },
+      from: sender.from,
+      subject: webhookDeadLetterTemplate.subject(vars),
+      text: webhookDeadLetterTemplate.text(vars),
+      html: webhookDeadLetterTemplate.html(vars),
+      tags: [webhookDeadLetterTemplate.id],
+    });
 
     logger.info(
       { leadId, tenantId, to: owner.email },

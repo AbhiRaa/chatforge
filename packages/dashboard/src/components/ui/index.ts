@@ -14,9 +14,27 @@ export { PageHeader } from './PageHeader.js';
 export { TrendIndicator } from './TrendIndicator.js';
 export { SearchInput } from './SearchInput.js';
 export { Breadcrumbs } from './Breadcrumbs.js';
-export { UserMenu } from './UserMenu.js';
+export { AccountMenu } from './AccountMenu.js';
 export { ImpactRow } from './ImpactRow.js';
 export { StatTile, StatTileGrid } from './StatTile.js';
+export { SectionHeader } from './SectionHeader.js';
+export { ProgressBar } from './ProgressBar.js';
+export { KpiCell } from './KpiCell.js';
+export { PreviewBadge, PreviewNote } from './PreviewBadge.js';
+export { SegmentedControl } from './SegmentedControl.js';
 export { ThemeToggle } from './ThemeToggle.js';
 export { BrandMark } from './BrandMark.js';
 export { Alert } from './Alert.js';
+export { FlameMark } from './FlameMark.js';
+export { ToggleSwitch } from './ToggleSwitch.js';
+export { Popover } from './Popover.js';
+export {
+  ModalShell,
+  ModalHeader,
+  ModalBody,
+  ModalFooter,
+  RadioCard,
+  Callout,
+  FeaturePreviewCallout,
+  useConfirmSlug,
+} from './ModalShell.js';

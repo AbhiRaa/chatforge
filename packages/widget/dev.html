@@ -62,7 +62,7 @@
       <li>Type a message and press Enter</li>
       <li>Press Shift+Enter for a newline</li>
       <li>Resize the browser below 768px — should go full-screen</li>
-      <li>Check localStorage for <code>chatforge_visitor_id</code> and <code>chatforge_session_id</code></li>
+      <li>Check localStorage for <code>cf_visitor_id</code> and <code>cf_session_id</code></li>
       <li>Refresh the page — session should persist</li>
     </ul>
   </div>
@@ -78,10 +78,24 @@
     Replace YOUR_TENANT_API_KEY with a real API key from your database.
     data-api-url points to the local dev server.
   -->
+  <!-- Cache-bust query param so the browser always picks up the latest bundle during dev. -->
   <script
-    src="./dist/widget.js"
-    data-tenant="YOUR_TENANT_API_KEY"
+    src="./dist/widget.js?t=dev"
+    data-tenant="pk_989cc3ae28d7c3f3aade2c23113059c3bd116b6e31ad5237bea784c4a9fa9d1b"
     data-api-url="http://localhost:3000"
   ></script>
+
+  <script>
+    // Dev-only: listen for dashboard saves on the same origin and hot-refresh widget config.
+    try {
+      const bc = new BroadcastChannel('chatforge-config');
+      bc.onmessage = (ev) => {
+        if (ev.data?.type !== 'config-updated') return;
+        window.cfWidget?.refreshConfig?.();
+      };
+    } catch (e) {
+      // BroadcastChannel unsupported
+    }
+  </script>
 </body>
 </html>

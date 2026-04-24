@@ -1,10 +1,14 @@
 import pino from 'pino';
-import { generateId } from '@chatforge/core';
+import {
+  generateId,
+  type ContactFormField,
+  type ContactFormPromptMetadata,
+} from '@chatforge/core';
 
 import { getDatabase } from '../../config/database.js';
 import { parseEnv } from '../../config/env.js';
-import { AppError } from '../../lib/errors.js';
-import { createLLMProvider, type LLMProvider, type LLMMessage } from '../../lib/index.js';
+import { AppError, FormAlreadyShownError, FormEmitError } from '../../lib/errors.js';
+import { createLLMProvider, type LLMProvider, type LLMMessage, type LLMUsage } from '../../lib/index.js';
 import { KnowledgeService, type BuildContextResult } from '../knowledge/knowledge.service.js';
 import {
   OrderTrackingService,
@@ -13,6 +17,8 @@ import {
 import type { ProductSearchResult } from './productSearch.service.js';
 import type { SendMessageInput } from './chat.schema.js';
 import { UsageService } from '../usage/usage.service.js';
+import { BotScheduleService } from '../bot-schedule/bot-schedule.service.js';
+import { isWithinHours } from '../bot-schedule/is-within-hours.js';
 import { LeadReducer } from '../lead/lead-reducer.js';
 import { recordMismatches } from '../lead/shadow-extractor.js';
 import {
@@ -30,14 +36,203 @@ import {
   validateOrganization,
   validatePhone,
 } from './lead-intel.validators.js';
+import {
+  DEFAULT_HANDOFF_BUTTON_TEXT,
+  DEFAULT_HANDOFF_MESSAGE,
+} from '../tenant/tenant.schema.js';
 
 const logger = pino({ name: 'chat-service' });
+
+/**
+ * Collapse the legacy `handoffContact` free-text field and the canonical
+ * `handoff.*` block into one resolved handoff spec, or `undefined` if the
+ * tenant has no WhatsApp number configured / has opted out.
+ */
+export function resolveHandoff(
+  tenantConfig: TenantConfig,
+):
+  | { whatsappNumber: string; message: string; buttonText: string }
+  | undefined {
+  const cfg = tenantConfig.handoff;
+  if (cfg?.enabled === false) return undefined;
+
+  const number =
+    cfg?.whatsappNumber ?? tenantConfig.handoffContact ?? tenantConfig.contactInfo;
+  if (!number) return undefined;
+
+  return {
+    whatsappNumber: number,
+    message: cfg?.message ?? DEFAULT_HANDOFF_MESSAGE,
+    buttonText: cfg?.buttonText ?? DEFAULT_HANDOFF_BUTTON_TEXT,
+  };
+}
+
+export interface HandoffConfig {
+  enabled?: boolean;
+  whatsappNumber?: string;
+  message?: string;
+  buttonText?: string;
+}
+
+/**
+ * Copy for the contact-form prompt. Shown as the assistant bubble's text
+ * above the form inputs on the widget. Kept tenant-neutral — no brand
+ * strings — so Rule 2 holds with zero per-tenant customization.
+ */
+export const CONTACT_FORM_PROMPT_CONTENT =
+  'Introduce yourself to deliver your message. The team will reply as soon as possible.';
+
+const CONTACT_FORM_FIELDS: ContactFormField[] = ['firstName', 'lastName', 'email', 'phone'];
+const CONTACT_FORM_REQUIRED: ContactFormField[] = ['firstName', 'email', 'phone'];
+
+/**
+ * Look up the current visitor's lead row and derive the prefill + completeness
+ * signal for the contact-form prompt. Mirrors the `visitorId`-first lookup
+ * used by `LeadService.capture` so cross-conversation leads are honored.
+ * Treats the lead as "complete" when both email and phone are present —
+ * matches tracker decision 2 (`Lead.email && Lead.phone`).
+ */
+async function getContactFormPrefill(
+  tenantId: string,
+  visitorId: string,
+): Promise<{ complete: boolean; prefilled: Partial<Record<ContactFormField, string>> }> {
+  const db = getDatabase();
+  const lead = await db.lead.findFirst({
+    where: { tenantId, visitorId },
+    select: { email: true, phone: true, name: true },
+  });
+
+  const prefilled: Partial<Record<ContactFormField, string>> = {};
+  if (lead?.email) prefilled.email = lead.email;
+  if (lead?.phone) prefilled.phone = lead.phone;
+  if (lead?.name) {
+    const parts = lead.name.trim().split(/\s+/).filter(Boolean);
+    if (parts.length > 0) prefilled.firstName = parts[0]!;
+    if (parts.length > 1) prefilled.lastName = parts.slice(1).join(' ');
+  }
+
+  const complete = !!(prefilled.email && prefilled.phone);
+  return { complete, prefilled };
+}
+
+/**
+ * Persist a contact-form prompt as an assistant ChatMessage row and flip the
+ * conversation's `needsHuman` flag. Returns the emitted prompt payload, or
+ * `null` when the visitor's lead already has email+phone OR when another
+ * concurrent emit already won the race.
+ *
+ * Atomicity (TODO-232 H3 + M2):
+ *   All three DB writes (atomic claim on `formShown`, message row insert,
+ *   needsHuman metadata merge) run inside a single `prisma.$transaction`.
+ *   The claim is a conditional `updateMany where formShown: false` — Prisma
+ *   returns `count === 1` for exactly one writer per conversation; every
+ *   other concurrent caller gets `count === 0`, throws
+ *   `FormAlreadyShownError`, the transaction rolls back, and the outer
+ *   catch surfaces `null` so that caller falls back to the plain-text path.
+ *
+ *   Any other failure (DB hiccup, constraint violation) rolls everything
+ *   back and throws `FormEmitError`. Handoff-site callers wrap this in
+ *   try/catch and fall through to the plain-text handoff message — we
+ *   never leave a phantom form row or a stuck flag in the DB.
+ *
+ * Callers: handoff sites (handleHandoff, applyBotSchedule.offer_handoff,
+ * uncertainty auto-handoff inside tokenGenerator) and the top-level
+ * carry-forward guard. All invoke this function identically.
+ */
+async function emitContactFormPrompt(
+  tenantId: string,
+  conversationId: string,
+  visitorId: string,
+): Promise<ContactFormStreamPayload | null> {
+  const db = getDatabase();
+  const { complete, prefilled } = await getContactFormPrefill(tenantId, visitorId);
+  if (complete) return null;
+
+  const messageId = generateId();
+  const metadata: ContactFormPromptMetadata = {
+    type: 'contact-form',
+    state: 'pending',
+    fields: CONTACT_FORM_FIELDS,
+    required: CONTACT_FORM_REQUIRED,
+    ...(Object.keys(prefilled).length > 0 ? { prefilled } : {}),
+  };
+
+  try {
+    await db.$transaction(async (tx) => {
+      // Atomic claim: exactly one concurrent caller wins (count === 1).
+      // Losers get count === 0 and throw a typed error so the transaction
+      // rolls back cleanly without any message-row side effects.
+      const claim = await tx.conversation.updateMany({
+        where: { id: conversationId, formShown: false },
+        data: { formShown: true },
+      });
+      if (claim.count === 0) {
+        throw new FormAlreadyShownError();
+      }
+
+      // Winner path: persist the form-prompt row.
+      await tx.chatMessage.create({
+        data: {
+          id: messageId,
+          conversationId,
+          role: 'assistant',
+          content: CONTACT_FORM_PROMPT_CONTENT,
+          metadata: metadata as unknown as Record<string, string | number | boolean | string[]>,
+        },
+      });
+
+      // Merge `needsHuman: true` into conversation metadata. Fresh-read
+      // inside the transaction so we coexist with prior writes
+      // (leadScanned, outOfHours, etc.). `formShown` is now a column, not
+      // a metadata key — the guard reads `conversation.formShown` directly
+      // after this commit.
+      const fresh = (await tx.conversation.findUnique({
+        where: { id: conversationId },
+        select: { metadata: true },
+      }))?.metadata as Record<string, unknown> | null;
+      await tx.conversation.update({
+        where: { id: conversationId },
+        data: {
+          metadata: {
+            ...(fresh ?? {}),
+            needsHuman: true,
+          } as Record<string, string | number | boolean>,
+        },
+      });
+    });
+  } catch (err) {
+    if (err instanceof FormAlreadyShownError) {
+      // Race lost. Winner's path will deliver the form; we stay silent.
+      return null;
+    }
+    // Non-race transaction failure (DB hiccup, constraint violation,
+    // connection drop). Callers at handoff Sites 1/3/4 wrap this call
+    // in try/catch (TODO-232 M2 Commit 6) and fall through to the
+    // existing plain-text handoff message so the visitor still sees a
+    // response. The typed throw lets callers discriminate cleanly —
+    // they must NOT conflate this with `FormAlreadyShownError` above,
+    // which is a benign race-loss.
+    logger.warn(
+      { err, conversationId },
+      'emitContactFormPrompt transaction failed; caller must fall back to plain-text handoff',
+    );
+    throw new FormEmitError('Contact form emit failed', { cause: err });
+  }
+
+  return {
+    messageId,
+    content: CONTACT_FORM_PROMPT_CONTENT,
+    metadata,
+  };
+}
 
 export interface TenantConfig {
   name: string;
   contactInfo?: string;
   orderTracking?: OrderTrackingConfig;
+  /** Legacy free-text contact string still read by some flows. Prefer `handoff.whatsappNumber`. */
   handoffContact?: string;
+  handoff?: HandoffConfig;
   webhookUrl?: string;
 }
 
@@ -61,11 +256,40 @@ interface SendMessageResult {
   sources: BuildContextResult['sources'];
 }
 
+export interface ContactFormStreamPayload {
+  /** ChatMessage.id of the form prompt row. */
+  messageId: string;
+  /** Prompt copy shown above the form inputs. */
+  content: string;
+  metadata: ContactFormPromptMetadata;
+}
+
 export interface SendMessageStreamResult {
   conversationId: string;
+  /**
+   * Id of the assistant ChatMessage row that will be (or has been) written
+   * for this response. The controller forwards it on the SSE `done` chunk so
+   * the widget can tag the rendered bubble and POST feedback against it.
+   * Predetermined before streaming begins so the client can reference it
+   * even before the message row is persisted.
+   */
+  assistantMessageId: string;
   stream: AsyncIterable<string>;
   products?: ProductSearchResult[];
   needsHandoff?: boolean;
+  /**
+   * Set when a handoff site decides to emit a contact-form prompt in lieu of
+   * (or alongside) the plain-text handoff message. Controller writes a
+   * dedicated SSE chunk after tokens drain; widget/dashboard render the form
+   * inline from this payload. The row itself is also persisted as a ChatMessage
+   * so history replay and the persistent SSE channel re-deliver it.
+   *
+   * For sites that run BEFORE the token stream (top-level guard, Sites 3 & 4),
+   * this is set synchronously before `return result`. For Site 1 (uncertainty
+   * auto-handoff inside tokenGenerator), the generator mutates `result.contactForm`
+   * via closure before the for-await in the controller exits.
+   */
+  contactForm?: ContactFormStreamPayload;
 }
 
 interface SystemPromptOptions {
@@ -82,6 +306,49 @@ interface SystemPromptOptions {
   isExitIntent?: boolean;
   customerName?: string;
   leadCaptureAsked?: boolean;
+  /**
+   * IANA timezone for the tenant (e.g. `Asia/Kolkata`). Used to stamp the
+   * current-context block with the correct local day/time so the LLM never
+   * guesses the day-of-week. Falls back to `Asia/Kolkata` when omitted.
+   */
+  timezone?: string;
+  /**
+   * Reference instant for the current-context block. Defaults to `new Date()`.
+   * Exposed for deterministic testing; production calls omit it.
+   */
+  now?: Date;
+}
+
+const DEFAULT_TIMEZONE = 'Asia/Kolkata';
+
+/**
+ * Format a "Current context" block stamped with the tenant-local day, date,
+ * and time plus a disputation safety net. Locale is pinned to `en-IN` so the
+ * day name is always English regardless of the Node process locale.
+ */
+function formatCurrentContext(timezone: string | undefined, now: Date = new Date()): string {
+  const tz = timezone ?? DEFAULT_TIMEZONE;
+  const dateFormatted = new Intl.DateTimeFormat('en-IN', {
+    timeZone: tz,
+    weekday: 'long',
+    year: 'numeric',
+    month: 'long',
+    day: 'numeric',
+  }).format(now);
+  const timeFormatted = new Intl.DateTimeFormat('en-IN', {
+    timeZone: tz,
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).format(now);
+  return (
+    `Current context:\n` +
+    `- Today is ${dateFormatted}.\n` +
+    `- Current local time is ${timeFormatted} (${tz}).\n\n` +
+    `If the user disputes the current day or date, acknowledge that you may be mistaken, ` +
+    `and ask them to confirm before answering any time-sensitive question about store hours, ` +
+    `scheduled events, or availability.\n\n`
+  );
 }
 
 function buildSystemPrompt(options: SystemPromptOptions): string {
@@ -89,11 +356,13 @@ function buildSystemPrompt(options: SystemPromptOptions): string {
     tenantName, context, contactInfo, handoffContact, productContext,
     failedAttempts, detectedLanguage, hasContactInfo, hasBulkInquiry,
     outOfStockProducts, isExitIntent, customerName, leadCaptureAsked,
+    timezone, now,
   } = options;
   const contactSuffix = contactInfo ? ` at ${contactInfo}` : '';
   const handoffSuffix = handoffContact ?? contactInfo ?? '';
 
   let prompt =
+    formatCurrentContext(timezone, now) +
     `You are ${tenantName}'s helpful shopping assistant. Answer based ONLY on the provided context.\n\n` +
     `## Handling Customer Information\n` +
     `- When a customer shares their name, email, phone number, or any contact details, acknowledge it warmly.\n` +
@@ -225,15 +494,25 @@ function buildSystemPrompt(options: SystemPromptOptions): string {
 // preposition-anchored `to customer support` still catches the genuine
 // handoff verb phrase ("please transfer me to customer support").
 const HANDOFF_PHRASES = [
-  'talk to a human', 'speak to someone', 'real person',
+  // Article-ful and article-less variants — "talk to human" without the "a"
+  // is extremely common in chat input.
+  'talk to a human', 'talk to human',
+  'speak to a human', 'speak to human',
+  'chat with a human', 'chat with human',
+  'speak to someone', 'real person',
   'talk to support', 'to customer support', 'human agent',
   'agent please', 'live chat', 'speak to agent',
   // "connect me / transfer me" must be disambiguated from "connect me AT <number>"
   // (user sharing contact info), so we require an explicit handoff target.
-  'connect me to a human', 'connect me to an agent', 'connect me to someone',
-  'connect me with a human', 'connect me with an agent', 'connect me with someone',
+  'connect me to a human', 'connect me to human',
+  'connect me to an agent', 'connect me to agent',
+  'connect me to someone',
+  'connect me with a human', 'connect me with human',
+  'connect me with an agent', 'connect me with agent',
+  'connect me with someone',
   'connect me to support', 'connect me with support',
-  'transfer me to a human', 'transfer me to an agent',
+  'transfer me to a human', 'transfer me to human',
+  'transfer me to an agent', 'transfer me to agent',
   'transfer me to support', 'transfer me to someone',
 ];
 
@@ -686,6 +965,8 @@ export {
   scanConversationMessagesForLeadData,
   isValidNameOrOrg,
   buildSystemPrompt,
+  formatCurrentContext,
+  DEFAULT_TIMEZONE,
 };
 
 export class ChatService {
@@ -693,6 +974,7 @@ export class ChatService {
   private readonly knowledgeService: KnowledgeService;
   private readonly orderTrackingService: OrderTrackingService;
   private readonly usageService: UsageService;
+  private readonly botScheduleService: BotScheduleService;
   private readonly leadReducer: LeadReducer;
   private readonly leadIntelExtractor: LeadIntelExtractor;
   private productSearchService: {
@@ -714,8 +996,26 @@ export class ChatService {
     this.knowledgeService = new KnowledgeService();
     this.orderTrackingService = new OrderTrackingService();
     this.usageService = new UsageService();
+    this.botScheduleService = new BotScheduleService();
     this.leadReducer = new LeadReducer();
     this.leadIntelExtractor = new LeadIntelExtractor(this.llmProvider);
+  }
+
+  /**
+   * Resolve the tenant's IANA timezone for stamping the system prompt's
+   * current-context block. Reads `BotSchedule.timezone` (canonical per-tenant
+   * timezone, shared with TODO-209 analytics windowing) and falls back to the
+   * Surgical Shoppe default when the tenant has no schedule row yet or the
+   * lookup fails. One indexed single-row query per call.
+   */
+  private async resolveTenantTimezone(tenantId: string): Promise<string> {
+    try {
+      const schedule = await this.botScheduleService.get(tenantId);
+      return schedule?.timezone ?? DEFAULT_TIMEZONE;
+    } catch (err) {
+      logger.warn({ err, tenantId }, 'Failed to resolve tenant timezone; using default');
+      return DEFAULT_TIMEZONE;
+    }
   }
 
   /**
@@ -765,25 +1065,38 @@ export class ChatService {
 
     const history = await this.getConversationHistory(conversation.id);
 
-    const { context, sources } = await this.knowledgeService.buildContext(tenantId, input.message);
-
     const detectedLanguage = detectLanguage(input.message);
+
+    // Persist the user message first so downstream retrieval instrumentation
+    // (KnowledgeHit) and any future per-message telemetry can attach to a
+    // real `messageId`. Mirrors the ordering in `sendMessageStream`.
+    const userMessageId = generateId();
+    await db.chatMessage.create({
+      data: {
+        id: userMessageId,
+        conversationId: conversation.id,
+        role: 'user',
+        content: input.message,
+        metadata: { detectedLanguage },
+      },
+    });
+
+    const [{ context, sources }, timezone] = await Promise.all([
+      this.knowledgeService.buildContext(
+        tenantId,
+        input.message,
+        5,
+        { conversationId: conversation.id, messageId: userMessageId },
+      ),
+      this.resolveTenantTimezone(tenantId),
+    ]);
 
     const systemPrompt = buildSystemPrompt({
       tenantName: tenantConfig.name,
       context,
       contactInfo: tenantConfig.contactInfo,
       detectedLanguage,
-    });
-
-    await db.chatMessage.create({
-      data: {
-        id: generateId(),
-        conversationId: conversation.id,
-        role: 'user',
-        content: input.message,
-        metadata: { detectedLanguage },
-      },
+      timezone,
     });
 
     const messages: LLMMessage[] = [
@@ -795,7 +1108,12 @@ export class ChatService {
       { role: 'user' as const, content: input.message },
     ];
 
-    const assistantContent = await this.llmProvider.chat(messages);
+    let capturedUsage: LLMUsage | undefined;
+    const assistantContent = await this.llmProvider.chat(messages, {
+      onUsage: (usage) => {
+        capturedUsage = usage;
+      },
+    });
 
     const assistantMessage = await db.chatMessage.create({
       data: {
@@ -813,6 +1131,15 @@ export class ChatService {
         },
       },
     });
+
+    this.usageService
+      .trackMessage(tenantId, {
+        input: capturedUsage?.input ?? 0,
+        output: capturedUsage?.output ?? 0,
+      })
+      .catch((err: unknown) => {
+        logger.error({ err, tenantId }, 'Failed to track usage');
+      });
 
     return {
       conversation,
@@ -836,9 +1163,10 @@ export class ChatService {
 
     const detectedLanguage = detectLanguage(input.message);
 
+    const userMessageId = generateId();
     await db.chatMessage.create({
       data: {
-        id: generateId(),
+        id: userMessageId,
         conversationId: conversation.id,
         role: 'user',
         content: input.message,
@@ -846,10 +1174,149 @@ export class ChatService {
       },
     });
 
+    // --- Top-level contact-form carry-forward guard (TODO-220 Adjustment A) ---
+    // Site 2 (retroactive handoff inside captureLeadIntel's background job)
+    // flags `needsHuman = true` but can't emit the form from a background job
+    // without racing with the in-flight streamed bot reply. We carry the
+    // emission to the next visitor turn — if the conv is flagged AND no form
+    // has been shown AND the lead is incomplete, the form is the first thing
+    // the visitor sees this turn, bypassing LLM work entirely.
+    //
+    // TODO-232 H3: `formShown` is now a first-class column on Conversation
+    // (not a metadata key), read here as the pre-check and atomically
+    // claimed inside `emitContactFormPrompt`'s transaction. Narrowing the
+    // check window still matters — if formShown is already true we skip
+    // the full emit transaction entirely.
+    const carryForwardMeta = (conversation.metadata ?? {}) as Record<string, unknown>;
+    const formShownColumn = (conversation as typeof conversation & { formShown?: boolean })
+      .formShown === true;
+    if (
+      carryForwardMeta['needsHuman'] === true &&
+      !formShownColumn
+    ) {
+      // TODO-232 M2: emitContactFormPrompt throws FormEmitError on non-race
+      // DB failures. At the carry-forward guard, a failure just means we
+      // fall through to normal LLM flow for this turn — the `needsHuman`
+      // flag stays set, and the next turn retries the emission. No
+      // plain-text fallback here: a DB hiccup shouldn't convert a regular
+      // LLM reply into a handoff message.
+      let emitted: ContactFormStreamPayload | null;
+      try {
+        emitted = await emitContactFormPrompt(
+          tenantId,
+          conversation.id,
+          input.visitorId,
+        );
+      } catch (err) {
+        if (err instanceof FormEmitError) {
+          logger.warn(
+            { err, tenantId, conversationId: conversation.id },
+            'carry-forward guard: form emit failed; falling through to normal LLM flow',
+          );
+          emitted = null;
+        } else {
+          throw err;
+        }
+      }
+      if (emitted) {
+        async function* formOnlyStream(): AsyncIterable<string> {
+          // Intentionally yields nothing. The widget/dashboard render the
+          // form bubble from the `contactForm` SSE chunk the controller
+          // emits post-stream, so we don't duplicate the prompt content
+          // into the streamed assistant message.
+        }
+        return {
+          conversationId: conversation.id,
+          assistantMessageId: emitted.messageId,
+          stream: formOnlyStream(),
+          needsHandoff: true,
+          contactForm: emitted,
+        };
+      }
+
+      // TODO-232 M3: clear the sticky `needsHuman` flag when the carry-
+      // forward guard finds the lead is now complete (emit returned null
+      // specifically because `getContactFormPrefill` reported
+      // `complete: true`). Without this, `needsHuman` stays `true` in
+      // metadata forever once Site 2 sets it — every subsequent turn
+      // pays a full `getContactFormPrefill` DB lookup and any admin UI
+      // that filters on `metadata.needsHuman` sees a stale flag.
+      //
+      // We re-check completeness here (one indexed lead lookup) to avoid
+      // clearing the flag when emit's null was a race-loss or a failed
+      // transaction — in those cases the flag must stay set so the next
+      // turn retries. No extra conversation read: `conversation.metadata`
+      // is already in-hand from `getOrCreateConversation` above.
+      const { complete: leadComplete } = await getContactFormPrefill(
+        tenantId,
+        input.visitorId,
+      );
+      if (leadComplete) {
+        try {
+          const freshMeta = (await db.conversation.findUnique({
+            where: { id: conversation.id },
+            select: { metadata: true },
+          }))?.metadata as Record<string, unknown> | null;
+          await db.conversation.update({
+            where: { id: conversation.id },
+            data: {
+              metadata: {
+                ...(freshMeta ?? {}),
+                needsHuman: false,
+              } as Record<string, string | number | boolean>,
+            },
+          });
+        } catch (err) {
+          logger.warn(
+            { err, conversationId: conversation.id },
+            'carry-forward guard: failed to clear sticky needsHuman flag; will retry next turn',
+          );
+        }
+      }
+    }
+
+    // --- Bot suppression (TODO-220 Commit 6) ---
+    // Once an admin has taken over, the bot is silenced for the remainder
+    // of the conversation. The visitor's message is already persisted
+    // above; we return an empty stream so the existing SSE path produces
+    // just a `done` event. The widget handles empty streams gracefully
+    // (no bubble rendered), and the admin sees the visitor message on
+    // the next transcript refresh (dashboard) or persistent SSE push
+    // (widget, Commit 7/8).
+    //
+    // Adjudication (Adjustment D): this is the single suppression check,
+    // placed immediately after getOrCreateConversation. Do not duplicate
+    // it anywhere downstream.
+    const conversationWithTakeover = conversation as typeof conversation & {
+      agentTakenOverAt: Date | null;
+    };
+    if (conversationWithTakeover.agentTakenOverAt) {
+      async function* emptyStream(): AsyncIterable<string> {
+        // No tokens; widget receives the done event and clears the
+        // typing indicator without rendering a bubble.
+      }
+      return {
+        conversationId: conversation.id,
+        assistantMessageId: generateId(),
+        stream: emptyStream(),
+      };
+    }
+
     // Check for human handoff request
     if (detectHandoffRequest(input.message)) {
-      return this.handleHandoff(conversation.id, tenantConfig);
+      return this.handleHandoff(conversation.id, tenantConfig, input.visitorId);
     }
+
+    // Out-of-hours short-circuit. Runs before RAG/LLM so an off-hours message
+    // never spends tokens. `offer_handoff` still consults the tenant's
+    // WhatsApp config; if none is set, falls through to the canned message.
+    const botScheduleResult = await this.applyBotSchedule(
+      tenantId,
+      conversation.id,
+      tenantConfig,
+      input.visitorId,
+    );
+    if (botScheduleResult) return botScheduleResult;
 
     // Check for order tracking intent before going to RAG
     if (tenantConfig.orderTracking) {
@@ -864,9 +1331,10 @@ export class ChatService {
           ? result.formattedResponse
           : `I couldn't find order #${orderId}. Please double-check the order number and try again, or contact support${tenantConfig.contactInfo ? ` at ${tenantConfig.contactInfo}` : ''}.`;
 
+        const orderAssistantMessageId = generateId();
         await db.chatMessage.create({
           data: {
-            id: generateId(),
+            id: orderAssistantMessageId,
             conversationId: conversation.id,
             role: 'assistant',
             content,
@@ -878,7 +1346,11 @@ export class ChatService {
           yield content;
         }
 
-        return { conversationId: conversation.id, stream: singleResponse() };
+        return {
+          conversationId: conversation.id,
+          assistantMessageId: orderAssistantMessageId,
+          stream: singleResponse(),
+        };
       }
     }
 
@@ -888,13 +1360,19 @@ export class ChatService {
       this.countFailedAttempts(conversation.id),
     ]);
 
-    // Run product search in parallel with RAG if product intent detected
+    // Run product search in parallel with RAG if product intent detected.
+    // Timezone resolution piggybacks on the same fan-out so the prompt build
+    // below doesn't pay a sequential DB hit for BotSchedule lookup.
     const hasProductIntent = detectProductIntent(input.message);
-    const [ragResult, productResults] = await Promise.all([
-      this.knowledgeService.buildContext(tenantId, input.message),
+    const [ragResult, productResults, timezone] = await Promise.all([
+      this.knowledgeService.buildContext(tenantId, input.message, 5, {
+        conversationId: conversation.id,
+        messageId: userMessageId,
+      }),
       hasProductIntent && this.productSearchService
         ? this.productSearchService.searchProducts(tenantId, input.message, 3)
         : Promise.resolve([] as ProductSearchResult[]),
+      this.resolveTenantTimezone(tenantId),
     ]);
 
     const { context, sources } = ragResult;
@@ -952,7 +1430,7 @@ export class ChatService {
       tenantName: tenantConfig.name,
       context,
       contactInfo: tenantConfig.contactInfo,
-      handoffContact: tenantConfig.handoffContact,
+      handoffContact: resolveHandoff(tenantConfig)?.whatsappNumber,
       productContext,
       failedAttempts,
       detectedLanguage,
@@ -962,6 +1440,7 @@ export class ChatService {
       isExitIntent,
       customerName,
       leadCaptureAsked,
+      timezone,
     });
 
     // Mark leadCaptureAsked if we included lead capture sections
@@ -987,19 +1466,56 @@ export class ChatService {
       { role: 'user' as const, content: input.message },
     ];
 
-    const llmStream = this.llmProvider.chatStream(messages);
+    let capturedUsage: LLMUsage | undefined;
+    const llmStream = this.llmProvider.chatStream(messages, {
+      onUsage: (usage) => {
+        capturedUsage = usage;
+      },
+    });
     const conversationId = conversation.id;
-    const handoffContact = tenantConfig.handoffContact ?? tenantConfig.contactInfo;
+    const resolvedHandoff = resolveHandoff(tenantConfig);
     const currentFailedAttempts = failedAttempts;
     const usageService = this.usageService;
     const visitorId = input.visitorId;
     const customerData = input.customerData;
     const webhookUrl = tenantConfig.webhookUrl;
+    // Pre-allocate the assistant message id so the SSE done chunk can carry
+    // it to the widget for per-message feedback, even though the row itself
+    // is persisted only after the stream completes.
+    const assistantMessageId = generateId();
     // Capture `this` so the free-function tokenGenerator can dispatch
     // background work onto the ChatService instance.
     const self = this;
 
+    // Declared up-front so the generator can mutate `result.contactForm`
+    // via closure when Site 1 (uncertainty handoff) emits the contact form
+    // post-stream. Fields are populated after the generator is constructed;
+    // the controller reads `result.contactForm` after draining the stream.
+    const result = {} as SendMessageStreamResult;
+
     async function* tokenGenerator(): AsyncIterable<string> {
+      // TODO-232 M1: re-check agentTakenOverAt right before consuming the
+      // LLM stream to close the TOCTOU window. `getOrCreateConversation`
+      // loaded the row earlier in `sendMessageStream`; in the meantime an
+      // admin may have clicked Send and run `replyToConversation`, setting
+      // the column. The outer suppression check runs against the stale
+      // snapshot — this narrow re-read (one indexed lookup, `select:
+      // agentTakenOverAt`) catches any takeover that landed in the
+      // intervening millisecond window. Exits the generator without
+      // consuming any `llmStream` tokens so we don't spend LLM cost on a
+      // conversation the human has already taken.
+      const takeoverRecheck = await db.conversation.findUnique({
+        where: { id: conversationId },
+        select: { agentTakenOverAt: true },
+      });
+      if (takeoverRecheck?.agentTakenOverAt) {
+        logger.info(
+          { tenantId, conversationId },
+          'bot suppressed after pre-LLM re-check: takeover landed during request window',
+        );
+        return;
+      }
+
       let fullContent = '';
 
       for await (const token of llmStream) {
@@ -1031,7 +1547,7 @@ export class ChatService {
       try {
         await db.chatMessage.create({
           data: {
-            id: generateId(),
+            id: assistantMessageId,
             conversationId,
             role: 'assistant',
             content: fullContent,
@@ -1042,44 +1558,81 @@ export class ChatService {
         logger.error({ err, conversationId, tenantId }, 'Failed to persist assistant message');
       }
 
-      // Track usage (fire-and-forget)
-      const tokenEstimate = Math.ceil(fullContent.length / 4);
-      usageService.trackMessage(tenantId, tokenEstimate).catch((err: unknown) => {
-        logger.error({ err, tenantId, tokenEstimate }, 'Failed to track usage');
-      });
+      // Track usage (fire-and-forget). Real input/output tokens come from
+      // the provider's onUsage callback (OpenAI stream_options.include_usage;
+      // Anthropic message_start + message_delta events). Falls back to 0/0
+      // if usage never arrived so chat never breaks on observability.
+      const inputTokens = capturedUsage?.input ?? 0;
+      const outputTokens = capturedUsage?.output ?? 0;
+      if (!capturedUsage) {
+        logger.warn({ tenantId, conversationId }, 'LLM usage metadata missing; recording 0/0');
+      }
+      usageService
+        .trackMessage(tenantId, { input: inputTokens, output: outputTokens })
+        .catch((err: unknown) => {
+          logger.error({ err, tenantId, inputTokens, outputTokens }, 'Failed to track usage');
+        });
 
       // --- Uncertainty handoff (synchronous, user-facing) ---
       // Runs BEFORE lead capture so the canned handoff message yields to the
-      // user without waiting on the extractor's LLM call. The metadata write
-      // here is merged via fresh-read so it doesn't clobber flags set by any
-      // prior background work.
-      if (isUncertain && currentFailedAttempts >= 1 && handoffContact) {
-        const handoffMsg =
-          `\n\nI'll connect you with our team. You can reach them on WhatsApp: ${handoffContact}`;
-        yield handoffMsg;
-
+      // user without waiting on the extractor's LLM call. When the visitor's
+      // lead is incomplete, emit the contact-form prompt instead of the
+      // plain-text handoff line (TODO-220 Site 1). The form becomes a second
+      // assistant message below the bot's main answer — stream yields no
+      // additional text; widget renders the form from the `contactForm` SSE
+      // chunk the controller emits post-stream.
+      if (isUncertain && currentFailedAttempts >= 1 && resolvedHandoff) {
+        // TODO-232 M2: emit may throw FormEmitError on a non-race DB
+        // failure; fall through to the plain-text handoff branch so the
+        // visitor still sees a handoff response. `FormAlreadyShownError`
+        // is converted to null inside emit, so we never see it here.
+        let emitted: ContactFormStreamPayload | null;
         try {
-          await db.chatMessage.create({
-            data: {
-              id: generateId(),
-              conversationId,
-              role: 'assistant',
-              content: handoffMsg.trim(),
-              metadata: { intent: 'human_handoff' },
-            },
-          });
-
-          const freshMeta = (await db.conversation.findUnique({
-            where: { id: conversationId },
-            select: { metadata: true },
-          }))?.metadata as Record<string, string | number | boolean> | null;
-
-          await db.conversation.update({
-            where: { id: conversationId },
-            data: { metadata: { ...(freshMeta ?? {}), needsHuman: true } },
-          });
+          emitted = await emitContactFormPrompt(tenantId, conversationId, visitorId);
         } catch (err) {
-          logger.error({ err, conversationId }, 'Failed to persist handoff message/metadata');
+          if (err instanceof FormEmitError) {
+            logger.warn(
+              { err, tenantId, conversationId },
+              'uncertainty handoff: form emit failed; falling back to plain-text handoff',
+            );
+            emitted = null;
+          } else {
+            throw err;
+          }
+        }
+        if (emitted) {
+          result.contactForm = emitted;
+          result.needsHandoff = true;
+        } else {
+          // Either the lead is complete OR emit failed — either way, fall
+          // back to the plain-text handoff message with the tenant's
+          // WhatsApp button.
+          const handoffMsg = `\n\n${resolvedHandoff.message}`;
+          yield handoffMsg;
+
+          try {
+            await db.chatMessage.create({
+              data: {
+                id: generateId(),
+                conversationId,
+                role: 'assistant',
+                content: handoffMsg.trim(),
+                metadata: { intent: 'human_handoff' },
+              },
+            });
+
+            const freshMeta = (await db.conversation.findUnique({
+              where: { id: conversationId },
+              select: { metadata: true },
+            }))?.metadata as Record<string, string | number | boolean> | null;
+
+            await db.conversation.update({
+              where: { id: conversationId },
+              data: { metadata: { ...(freshMeta ?? {}), needsHuman: true } },
+            });
+          } catch (err) {
+            logger.error({ err, conversationId }, 'Failed to persist handoff message/metadata');
+          }
         }
       }
 
@@ -1107,10 +1660,9 @@ export class ChatService {
       );
     }
 
-    const result: SendMessageStreamResult = {
-      conversationId: conversation.id,
-      stream: tokenGenerator(),
-    };
+    result.conversationId = conversation.id;
+    result.assistantMessageId = assistantMessageId;
+    result.stream = tokenGenerator();
 
     if (productResults.length > 0) {
       result.products = productResults;
@@ -1147,10 +1699,12 @@ export class ChatService {
     }
 
     // If conversation is already ended or stale, return empty to start fresh
-    if (conversation.endedAt || await this.isConversationStale(conversation.id)) {
-      if (!conversation.endedAt) {
-        await this.closeConversation(conversation.id);
-      }
+    if (conversation.endedAt) {
+      return { messages: [], conversationId: null };
+    }
+    const lastActivity = await this.getStaleLastActivity(conversation.id);
+    if (lastActivity) {
+      await this.closeConversation(conversation.id, lastActivity);
       return { messages: [], conversationId: null };
     }
 
@@ -1163,6 +1717,10 @@ export class ChatService {
         role: true,
         content: true,
         createdAt: true,
+        // Metadata exposed so the widget can replay structured rows
+        // (contact-form prompts, receipts, human_reply bubbles) on
+        // reconnect without a separate round-trip per row.
+        metadata: true,
       },
     });
 
@@ -1205,7 +1763,13 @@ export class ChatService {
     });
   }
 
-  private async isConversationStale(conversationId: string): Promise<boolean> {
+  /**
+   * Returns the last message timestamp if the conversation is stale (inactive
+   * for longer than `CONVERSATION_INACTIVITY_MS`). Returns `null` when active
+   * or when no messages have been sent yet (brand-new conversation can't be
+   * stale).
+   */
+  private async getStaleLastActivity(conversationId: string): Promise<Date | null> {
     const db = getDatabase();
     const lastMessage = await db.chatMessage.findFirst({
       where: { conversationId },
@@ -1213,17 +1777,41 @@ export class ChatService {
       select: { createdAt: true },
     });
 
-    if (!lastMessage) return false; // No messages yet — not stale
+    if (!lastMessage) return null;
 
-    return Date.now() - lastMessage.createdAt.getTime() > CONVERSATION_INACTIVITY_MS;
+    const isStale =
+      Date.now() - lastMessage.createdAt.getTime() > CONVERSATION_INACTIVITY_MS;
+    return isStale ? lastMessage.createdAt : null;
   }
 
-  private async closeConversation(conversationId: string): Promise<void> {
+  /**
+   * Close a conversation by stamping `endedAt = lastActivityAt` (the last
+   * message timestamp) and persisting `durationSec = endedAt - startedAt`. The
+   * close is fire-and-forget from the caller's perspective: failures are
+   * swallowed because inactivity closure must never block the chat flow.
+   */
+  private async closeConversation(
+    conversationId: string,
+    lastActivityAt: Date,
+  ): Promise<void> {
     const db = getDatabase();
-    await db.conversation.update({
-      where: { id: conversationId },
-      data: { endedAt: new Date() },
-    });
+    try {
+      const conv = await db.conversation.findUnique({
+        where: { id: conversationId },
+        select: { startedAt: true },
+      });
+      if (!conv) return;
+      const durationSec = Math.max(
+        0,
+        Math.round((lastActivityAt.getTime() - conv.startedAt.getTime()) / 1000),
+      );
+      await db.conversation.update({
+        where: { id: conversationId },
+        data: { endedAt: lastActivityAt, durationSec },
+      });
+    } catch (err) {
+      logger.warn({ err, conversationId }, 'closeConversation failed');
+    }
   }
 
   private async getOrCreateConversation(tenantId: string, visitorId: string, sessionId?: string) {
@@ -1235,11 +1823,10 @@ export class ChatService {
         where: { id: sessionId, tenantId },
       });
 
-      if (existing) {
-        if (existing.endedAt) {
-          // Already closed — fall through to create new
-        } else if (await this.isConversationStale(existing.id)) {
-          await this.closeConversation(existing.id);
+      if (existing && !existing.endedAt) {
+        const lastActivity = await this.getStaleLastActivity(existing.id);
+        if (lastActivity) {
+          await this.closeConversation(existing.id, lastActivity);
           // Fall through to create new
         } else {
           return existing;
@@ -1254,8 +1841,9 @@ export class ChatService {
     });
 
     if (existing) {
-      if (await this.isConversationStale(existing.id)) {
-        await this.closeConversation(existing.id);
+      const lastActivity = await this.getStaleLastActivity(existing.id);
+      if (lastActivity) {
+        await this.closeConversation(existing.id, lastActivity);
       } else {
         return existing;
       }
@@ -1550,20 +2138,219 @@ export class ChatService {
     }
   }
 
+  /**
+   * Load the tenant's bot schedule and, if configured + outside hours, return a
+   * short-circuit stream response per the configured out-of-hours behavior.
+   * Returns null when the schedule is disabled or currently open → caller
+   * proceeds to normal RAG/LLM flow.
+   */
+  private async applyBotSchedule(
+    tenantId: string,
+    conversationId: string,
+    tenantConfig: TenantConfig,
+    visitorId: string,
+  ): Promise<SendMessageStreamResult | null> {
+    let schedule;
+    try {
+      schedule = await this.botScheduleService.get(tenantId);
+    } catch (err) {
+      logger.warn({ err, tenantId }, 'Failed to load bot schedule; proceeding as open');
+      return null;
+    }
+    if (!schedule || !schedule.enabled) return null;
+    if (isWithinHours(schedule, new Date())) return null;
+
+    const db = getDatabase();
+    const fallback = "We're currently closed. We'll respond when we're back.";
+    const baseMessage = schedule.outOfHoursMessage?.trim() || fallback;
+
+    if (schedule.outOfHoursBehavior === 'offer_handoff') {
+      // Prefer the contact-form path when the lead is incomplete.
+      // TODO-232 M2: emit may throw FormEmitError on a DB failure; fall
+      // through to the existing plain-text handoff branch below so the
+      // visitor still sees a response rather than an unhandled 500.
+      let emitted: ContactFormStreamPayload | null;
+      try {
+        emitted = await emitContactFormPrompt(tenantId, conversationId, visitorId);
+      } catch (err) {
+        if (err instanceof FormEmitError) {
+          logger.warn(
+            { err, tenantId, conversationId },
+            'offer_handoff: form emit failed; falling back to plain-text handoff',
+          );
+          emitted = null;
+        } else {
+          throw err;
+        }
+      }
+      if (emitted) {
+        // Also mark the conversation as outOfHours — fresh-read merge inside
+        // emitContactFormPrompt already set needsHuman + formShown, so merge
+        // a second time here to add the outOfHours flag without stomping.
+        try {
+          const freshMeta = (await db.conversation.findUnique({
+            where: { id: conversationId },
+            select: { metadata: true },
+          }))?.metadata as Record<string, unknown> | null;
+          await db.conversation.update({
+            where: { id: conversationId },
+            data: {
+              metadata: {
+                ...(freshMeta ?? {}),
+                outOfHours: true,
+              } as Record<string, string | number | boolean>,
+            },
+          });
+        } catch (err) {
+          logger.warn({ err, conversationId }, 'offer_handoff outOfHours merge failed');
+        }
+        async function* formOnlyStream(): AsyncIterable<string> {
+          // Widget renders form from contactForm chunk.
+        }
+        return {
+          conversationId,
+          assistantMessageId: emitted.messageId,
+          stream: formOnlyStream(),
+          needsHandoff: true,
+          contactForm: emitted,
+        };
+      }
+
+      const resolvedHandoff = resolveHandoff(tenantConfig);
+      if (resolvedHandoff) {
+        // Persist the canned message; the widget will render the WhatsApp
+        // button off the `needsHandoff: true` done-event flag.
+        const content = `${baseMessage}\n\n${resolvedHandoff.message}`;
+        const assistantMessageId = generateId();
+        await db.chatMessage.create({
+          data: {
+            id: assistantMessageId,
+            conversationId,
+            role: 'assistant',
+            content,
+            metadata: { intent: 'out_of_hours_handoff' },
+          },
+        });
+        // Drive-by fix (TODO-220 Adjustment C): fresh-read merge so prior
+        // flags (leadScanned, formShown) are preserved.
+        try {
+          const freshMeta = (await db.conversation.findUnique({
+            where: { id: conversationId },
+            select: { metadata: true },
+          }))?.metadata as Record<string, unknown> | null;
+          await db.conversation.update({
+            where: { id: conversationId },
+            data: {
+              metadata: {
+                ...(freshMeta ?? {}),
+                needsHuman: true,
+                outOfHours: true,
+              } as Record<string, string | number | boolean>,
+            },
+          });
+        } catch (err) {
+          logger.warn({ err, conversationId }, 'offer_handoff metadata merge failed');
+        }
+
+        async function* stream(): AsyncIterable<string> {
+          yield content;
+        }
+        return {
+          conversationId,
+          assistantMessageId,
+          stream: stream(),
+          needsHandoff: true,
+        };
+      }
+      // No handoff configured — fall through to message_only path.
+    }
+
+    const leadAsk =
+      schedule.outOfHoursBehavior === 'capture_lead'
+        ? ' If you share your email or phone, we will reach out as soon as we are open.'
+        : '';
+    const content = `${baseMessage}${leadAsk}`;
+
+    const assistantMessageId = generateId();
+    await db.chatMessage.create({
+      data: {
+        id: assistantMessageId,
+        conversationId,
+        role: 'assistant',
+        content,
+        metadata: {
+          intent: 'out_of_hours',
+          behavior: schedule.outOfHoursBehavior,
+        },
+      },
+    });
+    await db.conversation.update({
+      where: { id: conversationId },
+      data: { metadata: { outOfHours: true } },
+    });
+
+    async function* stream(): AsyncIterable<string> {
+      yield content;
+    }
+    return { conversationId, assistantMessageId, stream: stream() };
+  }
+
   private async handleHandoff(
     conversationId: string,
     tenantConfig: TenantConfig,
+    visitorId: string,
   ): Promise<SendMessageStreamResult> {
     const db = getDatabase();
-    const contact = tenantConfig.handoffContact ?? tenantConfig.contactInfo ?? 'our support team';
+    const tenantId = await getTenantIdForConversation(conversationId);
 
-    const content =
-      `I'll connect you with our team right away. You can reach them on WhatsApp: ${contact}\n\n` +
-      `Alternatively, share your email and question here, and our team will get back to you.`;
+    // Prefer the contact-form path when the lead is incomplete — captures
+    // structured contact details before the human agent picks up the thread.
+    // Falls back to the plain-text handoff message when email+phone are both
+    // already on file (tracker decision 2), when the form has already been
+    // shown in this conversation (TODO-232 H3 atomic claim returns null for
+    // losers), or when emit throws FormEmitError (TODO-232 M2 — DB failure;
+    // caller falls through to the existing plain-text path below).
+    if (tenantId) {
+      let emitted: ContactFormStreamPayload | null;
+      try {
+        emitted = await emitContactFormPrompt(tenantId, conversationId, visitorId);
+      } catch (err) {
+        if (err instanceof FormEmitError) {
+          logger.warn(
+            { err, tenantId, conversationId },
+            'explicit handoff: form emit failed; falling back to plain-text handoff',
+          );
+          emitted = null;
+        } else {
+          throw err;
+        }
+      }
+      if (emitted) {
+        async function* formOnlyStream(): AsyncIterable<string> {
+          // Widget renders form from the `contactForm` SSE chunk, not tokens.
+        }
+        return {
+          conversationId,
+          assistantMessageId: emitted.messageId,
+          stream: formOnlyStream(),
+          needsHandoff: true,
+          contactForm: emitted,
+        };
+      }
+    }
 
+    const resolved = resolveHandoff(tenantConfig);
+
+    const content = resolved
+      ? `${resolved.message}\n\n` +
+        `Alternatively, share your email and question here, and our team will get back to you.`
+      : `I'll connect you with our team right away. ` +
+        `Please share your email and question here, and our team will get back to you.`;
+
+    const assistantMessageId = generateId();
     await db.chatMessage.create({
       data: {
-        id: generateId(),
+        id: assistantMessageId,
         conversationId,
         role: 'assistant',
         content,
@@ -1571,15 +2358,50 @@ export class ChatService {
       },
     });
 
-    await db.conversation.update({
-      where: { id: conversationId },
-      data: { metadata: { needsHuman: true } },
-    });
+    // Drive-by fix (TODO-220 Adjustment C): fresh-read merge so prior flags
+    // set earlier in the conversation (leadScanned, outOfHours, formShown)
+    // are not stomped by this overwrite.
+    try {
+      const freshMeta = (await db.conversation.findUnique({
+        where: { id: conversationId },
+        select: { metadata: true },
+      }))?.metadata as Record<string, unknown> | null;
+      await db.conversation.update({
+        where: { id: conversationId },
+        data: {
+          metadata: {
+            ...(freshMeta ?? {}),
+            needsHuman: true,
+          } as Record<string, string | number | boolean>,
+        },
+      });
+    } catch (err) {
+      logger.warn({ err, conversationId }, 'handleHandoff metadata merge failed');
+    }
 
     async function* singleResponse(): AsyncIterable<string> {
       yield content;
     }
 
-    return { conversationId, stream: singleResponse(), needsHandoff: true };
+    return {
+      conversationId,
+      assistantMessageId,
+      stream: singleResponse(),
+      needsHandoff: true,
+    };
   }
+}
+
+/**
+ * Small adapter used by handoff sites that only hold a conversationId to
+ * reconstruct the tenant context. Returns `null` if the conversation row is
+ * missing — callers gracefully fall back to the plain-text handoff path.
+ */
+async function getTenantIdForConversation(conversationId: string): Promise<string | null> {
+  const db = getDatabase();
+  const conv = await db.conversation.findUnique({
+    where: { id: conversationId },
+    select: { tenantId: true },
+  });
+  return conv?.tenantId ?? null;
 }

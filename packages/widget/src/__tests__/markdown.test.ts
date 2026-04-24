@@ -122,3 +122,144 @@ describe('renderMarkdown', () => {
     expect(result).toContain('href="https://example.com/safe"');
   });
 });
+
+describe('nested lists [TODO-234]', () => {
+  const littmannSample = [
+    "We have a few 3M Littmann Stethoscopes available. Here's what I found:",
+    '',
+    '1. **3M Littmann Cardiology IV 6176**',
+    '   - Price: ₹18,393',
+    '   - Availability: Out of stock',
+    '   - [View Product](https://surgicalshoppe.co.in/product/6176/)',
+    '',
+    '2. **3M Littmann Cardiology IV 6201**',
+    '   - Price: ₹17,768',
+    '   - Availability: Out of stock',
+    '   - [View Product](https://surgicalshoppe.co.in/product/6201/)',
+    '',
+    '3. **3M Littmann Classic III 5863**',
+    '   - Price: ₹10,000',
+    '   - Availability: In stock',
+    '   - [View Product](https://surgicalshoppe.co.in/product/5863/)',
+  ].join('\n');
+
+  function parseHtml(html: string): HTMLElement {
+    const wrapper = document.createElement('div');
+    wrapper.innerHTML = html;
+    return wrapper;
+  }
+
+  // jsdom's `:scope >` combinator inside querySelectorAll is flaky across
+  // versions (it matches descendants even when the combinator restricts to
+  // direct children) — walk `.children` directly instead so the tests are
+  // deterministic across environments.
+  function directChildrenByTag<T extends Element = HTMLElement>(
+    parent: Element,
+    tag: string,
+  ): T[] {
+    const out: T[] = [];
+    for (const child of Array.from(parent.children)) {
+      if (child.tagName === tag.toUpperCase()) out.push(child as T);
+    }
+    return out;
+  }
+
+  it('preserves sequential numbering across sub-bulleted items (1, 2, 3 — no reset)', () => {
+    const wrapper = parseHtml(renderMarkdown(littmannSample));
+    const orderedLists = wrapper.querySelectorAll('ol');
+    expect(orderedLists).toHaveLength(1);
+    const items = directChildrenByTag(orderedLists[0]!, 'li');
+    expect(items).toHaveLength(3);
+    expect(items[0]!.querySelector('strong')!.textContent).toContain('6176');
+    expect(items[1]!.querySelector('strong')!.textContent).toContain('6201');
+    expect(items[2]!.querySelector('strong')!.textContent).toContain('5863');
+  });
+
+  it('nests <ul> of sub-bullets as a DOM child of the parent <li>, not as a sibling', () => {
+    const wrapper = parseHtml(renderMarkdown(littmannSample));
+    const ol = wrapper.querySelector('ol')!;
+    const topLevelItems = directChildrenByTag(ol, 'li');
+    topLevelItems.forEach((li) => {
+      const childLists = directChildrenByTag(li, 'ul');
+      expect(childLists).toHaveLength(1);
+      expect(directChildrenByTag(childLists[0]!, 'li')).toHaveLength(3);
+    });
+    expect(directChildrenByTag(wrapper, 'ul')).toHaveLength(0);
+  });
+
+  it('pops multiple list frames when dedenting past a deeply nested level', () => {
+    const input = [
+      '1. Top A',
+      '   - mid A.1',
+      '     - deep A.1.a',
+      '     - deep A.1.b',
+      '   - mid A.2',
+      '2. Top B',
+    ].join('\n');
+    const wrapper = parseHtml(renderMarkdown(input));
+    const ol = wrapper.querySelector('ol')!;
+    const topLevelItems = directChildrenByTag(ol, 'li');
+    expect(topLevelItems).toHaveLength(2);
+
+    const firstTopLi = topLevelItems[0]!;
+    const firstMidUls = directChildrenByTag(firstTopLi, 'ul');
+    expect(firstMidUls).toHaveLength(1);
+    const firstMidItems = directChildrenByTag(firstMidUls[0]!, 'li');
+    expect(firstMidItems).toHaveLength(2);
+
+    const deepUls = directChildrenByTag(firstMidItems[0]!, 'ul');
+    expect(deepUls).toHaveLength(1);
+    const deepItems = directChildrenByTag(deepUls[0]!, 'li');
+    expect(deepItems).toHaveLength(2);
+    expect(deepItems[0]!.textContent).toContain('deep A.1.a');
+    expect(deepItems[1]!.textContent).toContain('deep A.1.b');
+
+    expect(firstMidItems[1]!.textContent).toContain('mid A.2');
+    expect(directChildrenByTag(firstMidItems[1]!, 'ul')).toHaveLength(0);
+
+    expect(topLevelItems[1]!.textContent).toContain('Top B');
+    expect(directChildrenByTag(topLevelItems[1]!, 'ul')).toHaveLength(0);
+  });
+
+  it('still renders a single-item ordered list correctly (base-case regression guard)', () => {
+    const result = renderMarkdown('1. Only one');
+    const wrapper = parseHtml(result);
+    const ol = wrapper.querySelector('ol')!;
+    const items = directChildrenByTag(ol, 'li');
+    expect(items).toHaveLength(1);
+    expect(items[0]!.textContent).toBe('Only one');
+  });
+
+  it('anchor tags inside a nested list keep rel="noopener noreferrer" and target="_blank"', () => {
+    const wrapper = parseHtml(renderMarkdown(littmannSample));
+    const links = wrapper.querySelectorAll('a');
+    expect(links.length).toBeGreaterThan(0);
+    links.forEach((a) => {
+      expect(a.getAttribute('target')).toBe('_blank');
+      expect(a.getAttribute('rel')).toBe('noopener noreferrer');
+      expect(a.getAttribute('href')).toMatch(/^https:\/\//);
+    });
+  });
+
+  it('neutralizes javascript: URIs inside a nested list item', () => {
+    const input = [
+      '1. **Header**',
+      '   - [Click me](javascript:alert(1))',
+    ].join('\n');
+    const result = renderMarkdown(input);
+    expect(result).not.toContain('javascript');
+    expect(result).not.toContain('<a ');
+    expect(result).toContain('Click me');
+  });
+
+  it('HTML-escapes content inside a nested list item (XSS regression guard)', () => {
+    const input = [
+      '1. **Header**',
+      '   - <script>alert("pwn")</script>',
+    ].join('\n');
+    const result = renderMarkdown(input);
+    expect(result).not.toContain('<script>');
+    expect(result).toContain('&lt;script&gt;');
+    expect(result).toContain('&quot;pwn&quot;');
+  });
+});

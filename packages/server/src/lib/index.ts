@@ -3,6 +3,7 @@ export {
   type LLMProvider,
   type LLMMessage,
   type LLMOptions,
+  type LLMUsage,
 } from './llm/index.js';
 export { createEmbeddingProvider, type EmbeddingProvider, chunkText } from './embedding/index.js';
 export {

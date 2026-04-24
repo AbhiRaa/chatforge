@@ -23,14 +23,18 @@ vi.mock('../../config/redis.js', () => ({
 }));
 
 vi.mock('@chatforge/core', () => ({
-  HTTP_STATUS: { UNAUTHORIZED: 401 },
+  HTTP_STATUS: { UNAUTHORIZED: 401, NOT_FOUND: 404 },
 }));
 
 import { resolveTenant } from '../tenant-resolver.js';
 
-function createMockReqRes(apiKey?: string) {
+function createMockReqRes(apiKey?: string, origin?: string) {
+  const headers: Record<string, string> = {};
+  if (apiKey) headers['x-api-key'] = apiKey;
+  if (origin) headers['origin'] = origin;
+
   const req = {
-    headers: apiKey ? { 'x-api-key': apiKey } : {},
+    headers,
   } as unknown as Request;
 
   const res = {
@@ -80,6 +84,8 @@ describe('resolveTenant', () => {
       tenantId: 'tenant-1',
       type: 'publishable',
       revokedAt: new Date(),
+      allowedOrigins: [],
+      expiresAt: null,
       tenant: { id: 'tenant-1', name: 'Test' },
     });
 
@@ -98,6 +104,8 @@ describe('resolveTenant', () => {
       tenantId: 'tenant-1',
       type: 'publishable',
       revokedAt: null,
+      allowedOrigins: [],
+      expiresAt: null,
       tenant,
     });
 
@@ -160,6 +168,8 @@ describe('resolveTenant', () => {
       tenantId: 'tenant-1',
       type: 'publishable',
       revokedAt: null,
+      allowedOrigins: [],
+      expiresAt: null,
       tenant,
     });
     mockApiKeyUpdate.mockResolvedValue({});
@@ -183,5 +193,221 @@ describe('resolveTenant', () => {
     await resolveTenant(req, res, next);
 
     expect(next).toHaveBeenCalledWith(error);
+  });
+
+  describe('expiry enforcement', () => {
+    const tenant = { id: 'tenant-1', name: 'Test' };
+
+    it('returns 401 API_KEY_EXPIRED when expiresAt is in the past', async () => {
+      mockFindUnique.mockResolvedValue({
+        id: 'key-1',
+        tenantId: 'tenant-1',
+        type: 'publishable',
+        revokedAt: null,
+        allowedOrigins: [],
+        expiresAt: new Date(Date.now() - 86_400_000),
+        tenant,
+      });
+
+      const { req, res, next } = createMockReqRes('pk_expired');
+
+      await resolveTenant(req, res, next);
+
+      expect(res.status).toHaveBeenCalledWith(401);
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'API key expired',
+        code: 'API_KEY_EXPIRED',
+      });
+      expect(next).not.toHaveBeenCalled();
+    });
+
+    it('allows keys whose expiresAt is in the future', async () => {
+      mockFindUnique.mockResolvedValue({
+        id: 'key-1',
+        tenantId: 'tenant-1',
+        type: 'publishable',
+        revokedAt: null,
+        allowedOrigins: [],
+        expiresAt: new Date(Date.now() + 7 * 86_400_000),
+        tenant,
+      });
+
+      const { req, res, next } = createMockReqRes('pk_fresh');
+
+      await resolveTenant(req, res, next);
+      expect(next).toHaveBeenCalled();
+    });
+
+    it('allows keys with expiresAt=null (never expires)', async () => {
+      mockFindUnique.mockResolvedValue({
+        id: 'key-1',
+        tenantId: 'tenant-1',
+        type: 'publishable',
+        revokedAt: null,
+        allowedOrigins: [],
+        expiresAt: null,
+        tenant,
+      });
+
+      const { req, res, next } = createMockReqRes('pk_never');
+      await resolveTenant(req, res, next);
+      expect(next).toHaveBeenCalled();
+    });
+  });
+
+  describe('origin enforcement', () => {
+    const tenant = { id: 'tenant-1', name: 'Test' };
+
+    it('rejects publishable key when origin is not in allowedOrigins', async () => {
+      mockFindUnique.mockResolvedValue({
+        id: 'key-1',
+        tenantId: 'tenant-1',
+        type: 'publishable',
+        revokedAt: null,
+        allowedOrigins: ['https://allowed.com'],
+        expiresAt: null,
+        tenant,
+      });
+
+      const { req, res, next } = createMockReqRes('pk_pinned', 'https://evil.com');
+      await resolveTenant(req, res, next);
+
+      expect(res.status).toHaveBeenCalledWith(401);
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Origin not allowed for this API key',
+        code: 'ORIGIN_NOT_ALLOWED',
+      });
+      expect(next).not.toHaveBeenCalled();
+    });
+
+    it('rejects publishable key when Origin header is missing but restrictions exist', async () => {
+      mockFindUnique.mockResolvedValue({
+        id: 'key-1',
+        tenantId: 'tenant-1',
+        type: 'publishable',
+        revokedAt: null,
+        allowedOrigins: ['https://allowed.com'],
+        expiresAt: null,
+        tenant,
+      });
+
+      const { req, res, next } = createMockReqRes('pk_pinned'); // no origin header
+      await resolveTenant(req, res, next);
+
+      expect(res.status).toHaveBeenCalledWith(401);
+      expect(res.json).toHaveBeenCalledWith({
+        error: 'Origin not allowed for this API key',
+        code: 'ORIGIN_NOT_ALLOWED',
+      });
+    });
+
+    it('allows publishable key when origin matches allowedOrigins', async () => {
+      mockFindUnique.mockResolvedValue({
+        id: 'key-1',
+        tenantId: 'tenant-1',
+        type: 'publishable',
+        revokedAt: null,
+        allowedOrigins: ['https://allowed.com'],
+        expiresAt: null,
+        tenant,
+      });
+
+      const { req, res, next } = createMockReqRes('pk_pinned', 'https://allowed.com');
+      await resolveTenant(req, res, next);
+      expect(next).toHaveBeenCalled();
+    });
+
+    it('allows publishable key with empty allowedOrigins regardless of origin', async () => {
+      mockFindUnique.mockResolvedValue({
+        id: 'key-1',
+        tenantId: 'tenant-1',
+        type: 'publishable',
+        revokedAt: null,
+        allowedOrigins: [],
+        expiresAt: null,
+        tenant,
+      });
+
+      const { req, res, next } = createMockReqRes('pk_open', 'https://anywhere.com');
+      await resolveTenant(req, res, next);
+      expect(next).toHaveBeenCalled();
+    });
+
+    it('does not enforce origin on secret keys even with allowedOrigins set', async () => {
+      // Secret keys are S2S — silently-ignored allowedOrigins (service drops
+      // them on write, but defensively: enforcement path also skips).
+      mockFindUnique.mockResolvedValue({
+        id: 'key-1',
+        tenantId: 'tenant-1',
+        type: 'secret',
+        revokedAt: null,
+        allowedOrigins: ['https://allowed.com'],
+        expiresAt: null,
+        tenant,
+      });
+
+      const { req, res, next } = createMockReqRes('sk_server', undefined); // no origin
+      await resolveTenant(req, res, next);
+      expect(next).toHaveBeenCalled();
+    });
+  });
+
+  describe('soft-delete guard', () => {
+    const baseTenant = { id: 'tenant-1', name: 'Test', deletedAt: null };
+
+    it('returns 404 when tenant is soft-deleted (widget path)', async () => {
+      mockFindUnique.mockResolvedValue({
+        id: 'key-1',
+        tenantId: 'tenant-1',
+        type: 'publishable',
+        revokedAt: null,
+        allowedOrigins: [],
+        expiresAt: null,
+        tenant: { ...baseTenant, deletedAt: new Date() },
+      });
+
+      const { req, res, next } = createMockReqRes('pk_valid');
+      await resolveTenant(req, res, next);
+
+      expect(res.status).toHaveBeenCalledWith(404);
+      expect(res.json).toHaveBeenCalledWith({ error: 'Tenant not found' });
+      expect(next).not.toHaveBeenCalled();
+    });
+
+    it('proceeds normally when tenant deletedAt is null', async () => {
+      mockFindUnique.mockResolvedValue({
+        id: 'key-1',
+        tenantId: 'tenant-1',
+        type: 'publishable',
+        revokedAt: null,
+        allowedOrigins: [],
+        expiresAt: null,
+        tenant: baseTenant,
+      });
+
+      const { req, res, next } = createMockReqRes('pk_valid');
+      await resolveTenant(req, res, next);
+      expect(next).toHaveBeenCalled();
+    });
+
+    it('respects cached tenantDeletedAt from Redis', async () => {
+      mockRedisGet.mockResolvedValueOnce(
+        JSON.stringify({
+          tenantId: 'tenant-1',
+          tenant: baseTenant,
+          keyType: 'publishable',
+          keyId: 'key-1',
+          allowedOrigins: [],
+          expiresAt: null,
+          tenantDeletedAt: new Date().toISOString(),
+        }),
+      );
+
+      const { req, res, next } = createMockReqRes('pk_cached');
+      await resolveTenant(req, res, next);
+
+      expect(res.status).toHaveBeenCalledWith(404);
+      expect(mockFindUnique).not.toHaveBeenCalled();
+    });
   });
 });

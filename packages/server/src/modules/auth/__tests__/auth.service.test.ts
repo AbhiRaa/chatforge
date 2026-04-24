@@ -343,5 +343,20 @@ describe('AuthService', () => {
         }),
       ).rejects.toMatchObject({ statusCode: 404, code: 'USER_NOT_FOUND' });
     });
+
+    it('rejects when the new password is identical to the current one', async () => {
+      const hashedCurrent = await bcrypt.hash('same-pw', 10);
+      mockDb.user.findUnique.mockResolvedValue({ id: 'user-1', password: hashedCurrent });
+
+      await expect(
+        service.changePassword('user-1', {
+          currentPassword: 'same-pw',
+          newPassword: 'same-pw',
+        }),
+      ).rejects.toMatchObject({ statusCode: 400, code: 'SAME_AS_CURRENT' });
+
+      expect(mockDb.user.update).not.toHaveBeenCalled();
+      expect(mockDb.refreshToken.deleteMany).not.toHaveBeenCalled();
+    });
   });
 });

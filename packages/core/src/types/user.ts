@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-export const UserRoleSchema = z.enum(['owner', 'admin', 'member']);
+export const UserRoleSchema = z.enum(['owner', 'admin', 'member', 'viewer']);
 export type UserRole = z.infer<typeof UserRoleSchema>;
 
 export const UserSchema = z.object({

@@ -6,6 +6,7 @@ const mockGetConversation = vi.fn();
 const mockListConversations = vi.fn();
 const mockSearchProducts = vi.fn();
 const mockLeadCapture = vi.fn();
+const mockAnalyticsTrack = vi.fn();
 
 vi.mock('../chat.service.js', () => ({
   ChatService: vi.fn().mockImplementation(() => ({
@@ -27,19 +28,32 @@ vi.mock('../../lead/lead.service.js', () => ({
   })),
 }));
 
+vi.mock('../../analytics/analytics.service.js', () => ({
+  AnalyticsService: vi.fn().mockImplementation(() => ({
+    track: mockAnalyticsTrack,
+  })),
+}));
+
 import { ChatController } from '../chat.controller.js';
 import { ChatService } from '../chat.service.js';
 import { ProductSearchService } from '../productSearch.service.js';
 
 function createMockReq(
-  overrides: { body?: Record<string, unknown>; params?: Record<string, string>; query?: Record<string, string> } = {},
+  overrides: {
+    body?: Record<string, unknown>;
+    params?: Record<string, string>;
+    query?: Record<string, string>;
+    headers?: Record<string, string>;
+  } = {},
 ): Partial<Request> {
+  const headers = overrides.headers ?? {};
   return {
     body: overrides.body ?? {},
     params: overrides.params ?? {},
     query: overrides.query ?? {},
     on: vi.fn(),
-  } as Partial<Request>;
+    get: vi.fn((name: string) => headers[name.toLowerCase()]),
+  } as unknown as Partial<Request>;
 }
 
 function createMockRes(tenantId = 'tenant-1'): Partial<Response> & { writtenData: string[] } {
@@ -298,6 +312,88 @@ describe('ChatController', () => {
 
       expect(res.status).toHaveBeenCalledWith(500);
       expect(res.json).toHaveBeenCalledWith({ error: 'Product search not configured' });
+    });
+  });
+
+  describe('recordVisit', () => {
+    const CHROME_UA =
+      'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
+
+    it('creates widget-visit AnalyticsEvent for a legitimate browser UA', async () => {
+      const req = createMockReq({
+        body: { sessionId: 'session-abc' },
+        headers: { 'user-agent': CHROME_UA },
+      });
+      const res = createMockRes();
+
+      await controller.recordVisit(req as Request, res as unknown as Response);
+
+      expect(mockAnalyticsTrack).toHaveBeenCalledTimes(1);
+      expect(mockAnalyticsTrack).toHaveBeenCalledWith('tenant-1', {
+        eventType: 'widget-visit',
+        payload: { userAgent: CHROME_UA, sessionId: 'session-abc' },
+      });
+      expect(res.status).toHaveBeenCalledWith(200);
+      expect(res.json).toHaveBeenCalledWith({ ok: true });
+    });
+
+    it('responds 200 but creates NO row when UA matches a bot pattern', async () => {
+      const req = createMockReq({
+        body: { sessionId: 'session-abc' },
+        headers: { 'user-agent': 'Googlebot/2.1 (+http://www.google.com/bot.html)' },
+      });
+      const res = createMockRes();
+
+      await controller.recordVisit(req as Request, res as unknown as Response);
+
+      expect(mockAnalyticsTrack).not.toHaveBeenCalled();
+      // Silent filtering: bots can't distinguish a filtered response from a
+      // recorded one by status code.
+      expect(res.status).toHaveBeenCalledWith(200);
+      expect(res.json).toHaveBeenCalledWith({ ok: true });
+    });
+
+    it('treats a missing User-Agent as a bot (no row)', async () => {
+      const req = createMockReq({
+        body: { sessionId: 'session-abc' },
+        headers: {}, // no user-agent header
+      });
+      const res = createMockRes();
+
+      await controller.recordVisit(req as Request, res as unknown as Response);
+
+      expect(mockAnalyticsTrack).not.toHaveBeenCalled();
+      expect(res.status).toHaveBeenCalledWith(200);
+    });
+
+    it('tolerates an empty body (sessionId is optional)', async () => {
+      const req = createMockReq({
+        body: {},
+        headers: { 'user-agent': CHROME_UA },
+      });
+      const res = createMockRes();
+
+      await controller.recordVisit(req as Request, res as unknown as Response);
+
+      expect(mockAnalyticsTrack).toHaveBeenCalledWith('tenant-1', {
+        eventType: 'widget-visit',
+        payload: { userAgent: CHROME_UA },
+      });
+    });
+
+    it('attributes the event to the resolved tenant (isolation)', async () => {
+      const req = createMockReq({
+        body: { sessionId: 'session-abc' },
+        headers: { 'user-agent': CHROME_UA },
+      });
+      const res = createMockRes('tenant-ACME');
+
+      await controller.recordVisit(req as Request, res as unknown as Response);
+
+      expect(mockAnalyticsTrack).toHaveBeenCalledWith(
+        'tenant-ACME',
+        expect.objectContaining({ eventType: 'widget-visit' }),
+      );
     });
   });
 });

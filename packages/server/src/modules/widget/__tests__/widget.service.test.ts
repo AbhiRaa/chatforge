@@ -32,6 +32,7 @@ describe('WidgetService.getConfigByApiKey', () => {
       config: {
         companyName: 'Acme Brand',
         botName: 'AcmeBot',
+        headerTitle: 'Support',
         avatar: 'https://example.com/a.png',
         welcomeMessage: 'Welcome!',
         theme: {
@@ -42,6 +43,7 @@ describe('WidgetService.getConfigByApiKey', () => {
         },
         quickActions: ['Hours', 'Pricing', 'Contact'],
         proactiveTrigger: { message: 'Need help?', delayMs: 5000 },
+        showPoweredBy: true,
       },
     });
 
@@ -50,6 +52,7 @@ describe('WidgetService.getConfigByApiKey', () => {
     expect(result).toMatchObject({
       tenantName: 'Acme Brand',
       botName: 'AcmeBot',
+      headerTitle: 'Support',
       avatar: 'https://example.com/a.png',
       welcomeMessage: 'Welcome!',
       theme: {
@@ -60,7 +63,18 @@ describe('WidgetService.getConfigByApiKey', () => {
       },
       quickActions: ['Hours', 'Pricing', 'Contact'],
       proactiveTrigger: { message: 'Need help?', delayMs: 5000 },
+      showPoweredBy: true,
     });
+  });
+
+  it('defaults showPoweredBy to false and omits headerTitle when unset', async () => {
+    mockDb.apiKey.findUnique.mockResolvedValue(null);
+    mockDb.tenant.findUnique.mockResolvedValue({ ...baseTenant, config: {} });
+
+    const result = await service.getConfigByApiKey('pk_test');
+
+    expect(result.showPoweredBy).toBe(false);
+    expect(result.headerTitle).toBeUndefined();
   });
 
   it('falls back tenantName/botName to tenant.name when companyName/botName missing', async () => {
@@ -129,7 +143,10 @@ describe('WidgetService.getConfigByApiKey', () => {
 
   it('prefers ApiKey table over legacy tenant.apiKey', async () => {
     mockDb.apiKey.findUnique.mockResolvedValue({
+      type: 'publishable',
       revokedAt: null,
+      allowedOrigins: [],
+      expiresAt: null,
       tenant: { ...baseTenant, name: 'From ApiKey', config: {} },
     });
     mockDb.tenant.findUnique.mockResolvedValue({ ...baseTenant, name: 'Legacy', config: {} });
@@ -138,6 +155,78 @@ describe('WidgetService.getConfigByApiKey', () => {
 
     expect(result.tenantName).toBe('From ApiKey');
     expect(mockDb.tenant.findUnique).not.toHaveBeenCalled();
+  });
+
+  describe('expiry and origin enforcement', () => {
+    it('throws API_KEY_EXPIRED when expiresAt is in the past', async () => {
+      mockDb.apiKey.findUnique.mockResolvedValue({
+        type: 'publishable',
+        revokedAt: null,
+        allowedOrigins: [],
+        expiresAt: new Date(Date.now() - 86_400_000),
+        tenant: { ...baseTenant, config: {} },
+      });
+
+      await expect(service.getConfigByApiKey('pk_stale')).rejects.toMatchObject({
+        statusCode: 401,
+        code: 'API_KEY_EXPIRED',
+      });
+    });
+
+    it('throws ORIGIN_NOT_ALLOWED when origin does not match allowedOrigins', async () => {
+      mockDb.apiKey.findUnique.mockResolvedValue({
+        type: 'publishable',
+        revokedAt: null,
+        allowedOrigins: ['https://acme.local'],
+        expiresAt: null,
+        tenant: { ...baseTenant, config: {} },
+      });
+
+      await expect(
+        service.getConfigByApiKey('pk_pinned', 'https://evil.com'),
+      ).rejects.toMatchObject({
+        statusCode: 401,
+        code: 'ORIGIN_NOT_ALLOWED',
+      });
+    });
+
+    it('allows matching origin', async () => {
+      mockDb.apiKey.findUnique.mockResolvedValue({
+        type: 'publishable',
+        revokedAt: null,
+        allowedOrigins: ['https://acme.local'],
+        expiresAt: null,
+        tenant: { ...baseTenant, config: {} },
+      });
+      const result = await service.getConfigByApiKey('pk_pinned', 'https://acme.local');
+      expect(result.tenantName).toBe('Acme Corp');
+    });
+
+    it('allows any origin when allowedOrigins is empty (backward-compat)', async () => {
+      mockDb.apiKey.findUnique.mockResolvedValue({
+        type: 'publishable',
+        revokedAt: null,
+        allowedOrigins: [],
+        expiresAt: null,
+        tenant: { ...baseTenant, config: {} },
+      });
+      const result = await service.getConfigByApiKey('pk_open', 'https://whatever.com');
+      expect(result.tenantName).toBe('Acme Corp');
+    });
+
+    it('throws 404 when tenant is soft-deleted', async () => {
+      mockDb.apiKey.findUnique.mockResolvedValue({
+        type: 'publishable',
+        revokedAt: null,
+        allowedOrigins: [],
+        expiresAt: null,
+        tenant: { ...baseTenant, config: {}, deletedAt: new Date() },
+      });
+      await expect(service.getConfigByApiKey('pk_any')).rejects.toMatchObject({
+        statusCode: 404,
+        code: 'TENANT_NOT_FOUND',
+      });
+    });
   });
 
   it('falls back to legacy tenant.apiKey when ApiKey is revoked', async () => {

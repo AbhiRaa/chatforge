@@ -1,13 +1,22 @@
 import type { Request, Response } from 'express';
+import pino from 'pino';
 import { z } from 'zod';
 import { HTTP_STATUS } from '@chatforge/core';
+import { getDatabase } from '../../config/database.js';
+import { parseEnv } from '../../config/env.js';
+import { AppError } from '../../lib/errors.js';
 import { getAuthUser } from '../../lib/request-context.js';
+import { getEmailProvider } from '../email/email.module.js';
+import { resolveEmailConfig } from '../email/resolve-email-config.js';
+import { passwordResetTemplate } from '../email/templates/index.js';
 import { AdminService } from './admin.service.js';
 import { WidgetConfigSchema } from '../tenant/tenant.schema.js';
 import {
   IngestDocumentSchema,
   UpdateDocumentSchema,
 } from '../knowledge/knowledge.schema.js';
+
+const emailLogger = pino({ name: 'admin-email' });
 
 const ListConversationsQuerySchema = z.object({
   page: z.coerce.number().int().min(1).default(1),
@@ -46,11 +55,66 @@ const ListLeadsQuerySchema = z.object({
     .enum(['none', 'queued', 'delivered', 'failed_retrying', 'dead'])
     .optional(),
   search: z.string().trim().min(1).optional(),
+  sort: z.enum(['score', 'recent']).optional(),
+  sortBy: z.enum(['score', 'createdAt', 'name']).optional(),
+  sortOrder: z.enum(['asc', 'desc']).optional(),
 });
 
 const LeadReviewQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(200).default(50),
   offset: z.coerce.number().int().min(0).default(0),
+});
+
+const ExportConversationsSchema = z.object({
+  format: z.enum(['csv', 'json', 'jsonl']),
+  range: z.enum(['7d', '30d', '90d', 'all', 'custom']),
+  customFrom: z.string().optional(),
+  customTo: z.string().optional(),
+  include: z.object({
+    messages: z.boolean(),
+    visitor: z.boolean(),
+    leadScores: z.boolean(),
+    feedback: z.boolean(),
+  }),
+  filters: z
+    .object({
+      search: z.string().optional(),
+      status: z.enum(['active', 'ended']).optional(),
+      handoff: z.boolean().optional(),
+      hasLead: z.boolean().optional(),
+    })
+    .optional(),
+  ids: z.array(z.string().uuid()).max(10_000).optional(),
+});
+
+const ExportLeadsSchema = z.object({
+  format: z.enum(['csv', 'json', 'jsonl']),
+  range: z.enum(['7d', '30d', '90d', 'all', 'custom']),
+  customFrom: z.string().optional(),
+  customTo: z.string().optional(),
+  include: z.object({
+    contact: z.boolean(),
+    interests: z.boolean(),
+    signals: z.boolean(),
+    scoreBreakdown: z.boolean(),
+  }),
+  filters: z
+    .object({
+      search: z.string().optional(),
+      type: z.enum(['warm', 'contact', 'customer', 'b2b', 'rejected']).optional(),
+      priority: z.enum(['low', 'normal', 'high', 'urgent']).optional(),
+      minScore: z.number().int().min(0).max(100).optional(),
+      reviewed: z.boolean().optional(),
+      webhookStatus: z
+        .enum(['none', 'queued', 'delivered', 'failed_retrying', 'dead'])
+        .optional(),
+    })
+    .optional(),
+  ids: z.array(z.string().uuid()).max(10_000).optional(),
+});
+
+const ReplyConversationSchema = z.object({
+  content: z.string().trim().min(1).max(4000),
 });
 
 const ReviewLeadSchema = z.object({
@@ -98,6 +162,49 @@ export class AdminController {
     res.status(HTTP_STATUS.OK).json(conversation);
   }
 
+  /**
+   * Sync conversation export. Streams the serialized body straight to the
+   * response with an `attachment; filename=…` Content-Disposition so the
+   * browser triggers a download. TODO-246 Commit 6. Async+email path is a
+   * follow-up once tenant sizes warrant it.
+   */
+  async exportConversations(req: Request, res: Response): Promise<void> {
+    const tenantId = getAuthUser(req).tenantId;
+    const payload = ExportConversationsSchema.parse(req.body);
+
+    const result = await this.adminService.exportConversations(tenantId, payload);
+
+    res.setHeader('Content-Type', result.contentType);
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="${result.filename}"`,
+    );
+    res.setHeader('X-Row-Count', String(result.rowCount));
+    res.status(HTTP_STATUS.OK).send(result.body);
+  }
+
+  /**
+   * Persist an agent reply to a conversation + fan out via the persistent
+   * SSE broker. TODO-220 Commit 9.
+   */
+  async replyToConversation(req: Request, res: Response): Promise<void> {
+    const user = getAuthUser(req);
+    const conversationId = String(req.params['id']);
+    const { content } = ReplyConversationSchema.parse(req.body);
+
+    const result = await this.adminService.replyToConversation({
+      tenantId: user.tenantId,
+      conversationId,
+      userId: user.userId,
+      content,
+    });
+
+    res.status(HTTP_STATUS.OK).json({
+      messageId: result.messageId,
+      agentTakenOverAt: result.agentTakenOverAt.toISOString(),
+    });
+  }
+
   async getAnalytics(req: Request, res: Response): Promise<void> {
     const tenantId = getAuthUser(req).tenantId;
     const daysParam = req.query['days'];
@@ -105,6 +212,15 @@ export class AdminController {
 
     const data = await this.adminService.getAnalyticsData(tenantId, days);
     res.status(HTTP_STATUS.OK).json(data);
+  }
+
+  async getAnalyticsDeltas(req: Request, res: Response): Promise<void> {
+    const tenantId = getAuthUser(req).tenantId;
+    const parsed = z
+      .object({ days: z.coerce.number().int().min(1).max(90).default(7) })
+      .parse(req.query);
+    const deltas = await this.adminService.getAnalyticsDeltas(tenantId, parsed.days);
+    res.status(HTTP_STATUS.OK).json(deltas);
   }
 
   async getWidgetConfig(req: Request, res: Response): Promise<void> {
@@ -124,6 +240,12 @@ export class AdminController {
     const tenantId = getAuthUser(req).tenantId;
     const documents = await this.adminService.getKnowledgeDocuments(tenantId);
     res.status(HTTP_STATUS.OK).json(documents);
+  }
+
+  async getKnowledgeSummary(req: Request, res: Response): Promise<void> {
+    const tenantId = getAuthUser(req).tenantId;
+    const summary = await this.adminService.getKnowledgeSummary(tenantId);
+    res.status(HTTP_STATUS.OK).json(summary);
   }
 
   async addKnowledgeDocument(req: Request, res: Response): Promise<void> {
@@ -168,6 +290,15 @@ export class AdminController {
     res.status(HTTP_STATUS.OK).json(status);
   }
 
+  async getWebhookDeliveries(req: Request, res: Response): Promise<void> {
+    const tenantId = getAuthUser(req).tenantId;
+    const hoursParam = req.query['hours'];
+    const hours =
+      typeof hoursParam === 'string' ? Number(hoursParam) || 24 : 24;
+    const result = await this.adminService.getWebhookDeliveries(tenantId, hours);
+    res.status(HTTP_STATUS.OK).json(result);
+  }
+
   async getLeads(req: Request, res: Response): Promise<void> {
     const tenantId = getAuthUser(req).tenantId;
     const parsed = ListLeadsQuerySchema.parse(req.query);
@@ -180,8 +311,31 @@ export class AdminController {
       ...(parsed.reviewed !== undefined ? { reviewed: parsed.reviewed } : {}),
       ...(parsed.webhookStatus ? { webhookStatus: parsed.webhookStatus } : {}),
       ...(parsed.search ? { search: parsed.search } : {}),
+      ...(parsed.sort ? { sort: parsed.sort } : {}),
+      ...(parsed.sortBy ? { sortBy: parsed.sortBy } : {}),
+      ...(parsed.sortOrder ? { sortOrder: parsed.sortOrder } : {}),
     });
     res.status(HTTP_STATUS.OK).json(result);
+  }
+
+  /**
+   * Sync leads export. Same download contract as exportConversations —
+   * body streams as the requested format with a `Content-Disposition:
+   * attachment; filename=…` header.
+   */
+  async exportLeads(req: Request, res: Response): Promise<void> {
+    const tenantId = getAuthUser(req).tenantId;
+    const payload = ExportLeadsSchema.parse(req.body);
+
+    const result = await this.adminService.exportLeads(tenantId, payload);
+
+    res.setHeader('Content-Type', result.contentType);
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="${result.filename}"`,
+    );
+    res.setHeader('X-Row-Count', String(result.rowCount));
+    res.status(HTTP_STATUS.OK).send(result.body);
   }
 
   async retryLeadWebhook(req: Request, res: Response): Promise<void> {
@@ -232,5 +386,76 @@ export class AdminController {
       ...(parsed.since ? { since: parsed.since } : {}),
     });
     res.status(HTTP_STATUS.OK).json(result);
+  }
+
+  /**
+   * Surface the resolved email delivery state so the dashboard Settings page
+   * can show "Configured via Brevo" / "Log-only in dev" banners. No secrets
+   * are returned — only the provider name + whether BREVO_API_KEY is set.
+   */
+  async getEmailStatus(_req: Request, res: Response): Promise<void> {
+    const env = parseEnv();
+    const provider = getEmailProvider();
+    res.status(HTTP_STATUS.OK).json({
+      provider: provider.name,
+      brevoConfigured: Boolean(env.BREVO_API_KEY),
+      smtpConfigured: Boolean(env.SMTP_HOST && env.SMTP_USER && env.SMTP_PASS),
+      fromAddress: env.EMAIL_FROM_ADDRESS,
+      emailDomain: env.EMAIL_DOMAIN,
+    });
+  }
+
+  /**
+   * Send a password-reset-style test email to the acting admin's own address.
+   * Verifies end-to-end delivery through the resolved provider. Rate-limited
+   * by the global admin rate limiter; no extra throttle here.
+   */
+  async sendTestEmail(req: Request, res: Response): Promise<void> {
+    const authUser = getAuthUser(req);
+    const db = getDatabase();
+
+    const [tenant, user] = await Promise.all([
+      db.tenant.findUnique({ where: { id: authUser.tenantId } }),
+      db.user.findUnique({ where: { id: authUser.userId } }),
+    ]);
+    if (!tenant) throw new AppError('Tenant not found', 404, 'TENANT_NOT_FOUND');
+    if (!user) throw new AppError('User not found', 404, 'USER_NOT_FOUND');
+
+    const vars = {
+      userName: user.name,
+      // Synthetic link — this is a test send, not a real reset token.
+      resetLink: `${parseEnv().API_BASE_URL}/reset-password?token=TEST-ONLY`,
+    };
+    const sender = resolveEmailConfig(tenant, 'admin');
+
+    try {
+      const result = await getEmailProvider().send({
+        to: { email: user.email, name: user.name },
+        from: sender.from,
+        subject: `[Test] ${passwordResetTemplate.subject(vars)}`,
+        text: `This is a test email from the ChatForge Settings page.\n\n${passwordResetTemplate.text(vars)}`,
+        html: `<p><em>This is a test email from the ChatForge Settings page.</em></p>\n${passwordResetTemplate.html(vars)}`,
+        tags: ['test-email'],
+      });
+      emailLogger.info(
+        { userId: user.id, tenantId: tenant.id, provider: result.provider },
+        'admin.email.test.dispatched',
+      );
+      res.status(HTTP_STATUS.OK).json({
+        ok: true,
+        provider: result.provider,
+        messageId: result.messageId,
+        to: user.email,
+      });
+    } catch (err) {
+      emailLogger.error({ err, userId: user.id, tenantId: tenant.id }, 'admin.email.test.failed');
+      const message =
+        err instanceof Error ? err.message : 'Test email delivery failed';
+      throw new AppError(
+        `Test email failed: ${message}`,
+        502,
+        'EMAIL_TEST_SEND_FAILED',
+      );
+    }
   }
 }

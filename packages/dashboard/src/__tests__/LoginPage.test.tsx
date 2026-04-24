@@ -46,7 +46,7 @@ describe('LoginPage', () => {
     renderLoginPage();
 
     expect(screen.getByPlaceholderText('you@example.com')).toBeInTheDocument();
-    expect(screen.getByPlaceholderText('Min. 8 characters')).toBeInTheDocument();
+    expect(screen.getByPlaceholderText('Your password')).toBeInTheDocument();
     expect(screen.getByPlaceholderText('e.g. surgical-shoppe')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /sign in/i })).toBeInTheDocument();
   });
@@ -59,7 +59,7 @@ describe('LoginPage', () => {
 
     await user.type(screen.getByPlaceholderText('e.g. surgical-shoppe'), 'test-tenant');
     await user.type(screen.getByPlaceholderText('you@example.com'), 'test@example.com');
-    await user.type(screen.getByPlaceholderText('Min. 8 characters'), 'password123');
+    await user.type(screen.getByPlaceholderText('Your password'), 'password123');
     await user.click(screen.getByRole('button', { name: /sign in/i }));
 
     await waitFor(() => {
@@ -75,7 +75,7 @@ describe('LoginPage', () => {
 
     await user.type(screen.getByPlaceholderText('e.g. surgical-shoppe'), 'test-tenant');
     await user.type(screen.getByPlaceholderText('you@example.com'), 'test@example.com');
-    await user.type(screen.getByPlaceholderText('Min. 8 characters'), 'password123');
+    await user.type(screen.getByPlaceholderText('Your password'), 'password123');
     await user.click(screen.getByRole('button', { name: /sign in/i }));
 
     await waitFor(() => {

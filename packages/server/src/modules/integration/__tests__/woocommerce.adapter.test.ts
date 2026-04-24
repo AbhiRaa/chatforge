@@ -1,4 +1,10 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import crypto from 'node:crypto';
+import { describe, it, expect, vi, beforeEach, beforeAll, afterEach } from 'vitest';
+
+beforeAll(() => {
+  process.env.ENCRYPTION_KEY = crypto.randomBytes(32).toString('base64');
+});
+
 import { WooCommerceAdapter, WooCommerceApiError } from '../woocommerce.adapter.js';
 import { wcProductSimple, wcProductVariable, wcVariations, wcCategories, wcOrder } from './fixtures/woocommerce.js';
 
@@ -258,6 +264,34 @@ describe('WooCommerceAdapter', () => {
       const calledUrl = fetchSpy.mock.calls[0]![0] as string;
       expect(calledUrl).not.toContain('consumer_key');
       expect(calledUrl).not.toContain('consumer_secret');
+    });
+  });
+
+  describe('encrypted consumerSecret', () => {
+    it('decrypts an encrypted consumerSecret and sends plaintext credentials in Basic auth', async () => {
+      const { encrypt } = await import('../../../lib/encryption.js');
+      const encryptedAdapter = new WooCommerceAdapter({
+        ...TEST_CONFIG,
+        consumerSecret: encrypt('cs_real_secret_value'),
+      });
+
+      fetchSpy.mockResolvedValueOnce(mockFetchResponse(wcProductSimple));
+
+      await encryptedAdapter.getProduct('101');
+
+      const expectedAuth = 'Basic ' + Buffer.from('ck_test:cs_real_secret_value').toString('base64');
+      const callHeaders = fetchSpy.mock.calls[0]![1]!.headers as Record<string, string>;
+      expect(callHeaders['Authorization']).toBe(expectedAuth);
+    });
+
+    it('accepts a plaintext consumerSecret for backward compatibility', async () => {
+      // TEST_CONFIG.consumerSecret is plaintext 'cs_test' — adapter should not attempt decryption.
+      fetchSpy.mockResolvedValueOnce(mockFetchResponse(wcProductSimple));
+      await adapter.getProduct('101');
+
+      const expectedAuth = 'Basic ' + Buffer.from('ck_test:cs_test').toString('base64');
+      const callHeaders = fetchSpy.mock.calls[0]![1]!.headers as Record<string, string>;
+      expect(callHeaders['Authorization']).toBe(expectedAuth);
     });
   });
 });

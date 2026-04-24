@@ -18,6 +18,16 @@ vi.mock('../api/client.js', () => ({
   },
 }));
 
+vi.mock('../hooks/use-auth.js', () => ({
+  useAuth: () => ({
+    user: { id: 'u1', email: 'owner@acme.com', name: 'Owner', role: 'owner', tenantId: 't1' },
+    isAuthenticated: true,
+    login: vi.fn(),
+    register: vi.fn(),
+    logout: vi.fn(),
+  }),
+}));
+
 function createQueryClient() {
   return new QueryClient({
     defaultOptions: {
@@ -57,6 +67,8 @@ describe('KnowledgePage', () => {
           sourceUrl: null,
           createdAt: '2024-01-01T00:00:00Z',
           updatedAt: '2024-01-02T00:00:00Z',
+          hits7d: 12,
+          avgConfidence7d: 0.82,
         },
         {
           id: '2',
@@ -67,6 +79,8 @@ describe('KnowledgePage', () => {
           sourceUrl: null,
           createdAt: '2024-01-01T00:00:00Z',
           updatedAt: '2024-01-03T00:00:00Z',
+          hits7d: 0,
+          avgConfidence7d: null,
         },
       ],
     });
@@ -79,6 +93,9 @@ describe('KnowledgePage', () => {
     expect(screen.getByText('Return Policy')).toBeInTheDocument();
     expect(screen.getAllByText('FAQ').length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText('indexed')).toBeInTheDocument();
+    // Hit count and confidence render from server-provided fields.
+    expect(screen.getByText('12')).toBeInTheDocument();
+    expect(screen.getByText('82%')).toBeInTheDocument();
   });
 
   it('shows loading state', () => {
@@ -107,13 +124,13 @@ describe('KnowledgePage', () => {
     renderKnowledgePage();
 
     await waitFor(() => {
-      expect(screen.getByText('No documents')).toBeInTheDocument();
+      expect(screen.getByText(/No documents yet/i)).toBeInTheDocument();
     });
 
-    await user.click(screen.getByRole('button', { name: /add document/i }));
+    await user.click(screen.getByRole('button', { name: /^add document$/i }));
 
-    expect(screen.getByText('Title')).toBeInTheDocument();
-    expect(screen.getByText('Content')).toBeInTheDocument();
-    expect(screen.getByText('Type')).toBeInTheDocument();
+    expect(screen.getByLabelText(/title/i)).toBeInTheDocument();
+    expect(screen.getByLabelText(/content/i)).toBeInTheDocument();
+    expect(screen.getByLabelText(/^type$/i)).toBeInTheDocument();
   });
 });

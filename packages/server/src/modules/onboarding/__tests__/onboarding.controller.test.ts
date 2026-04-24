@@ -144,6 +144,8 @@ describe('OnboardingController', () => {
           type: 'publishable',
           keyPrefix: 'pk_new',
           label: 'Production Key',
+          allowedOrigins: [],
+          expiresAt: null,
         },
         plaintext: 'pk_full_key_here',
       };
@@ -160,6 +162,8 @@ describe('OnboardingController', () => {
         tenantId: '550e8400-e29b-41d4-a716-446655440000',
         type: 'publishable',
         label: 'Production Key',
+        allowedOrigins: [],
+        expiry: 'never',
       });
       expect(res.status).toHaveBeenCalledWith(201);
       expect(res.json).toHaveBeenCalledWith({
@@ -167,8 +171,44 @@ describe('OnboardingController', () => {
         type: 'publishable',
         keyPrefix: 'pk_new',
         label: 'Production Key',
+        allowedOrigins: [],
+        expiresAt: null,
         key: 'pk_full_key_here',
       });
+    });
+
+    it('passes through allowedOrigins and expiry when provided', async () => {
+      const apiKeyResult = {
+        key: {
+          id: 'key-2',
+          type: 'publishable',
+          keyPrefix: 'pk_two',
+          label: 'Acme Prod',
+          allowedOrigins: ['https://acme.com'],
+          expiresAt: new Date('2099-01-01'),
+        },
+        plaintext: 'pk_full',
+      };
+      mockApiKeyCreate.mockResolvedValue(apiKeyResult);
+
+      const req = createMockReq({
+        body: {
+          type: 'publishable',
+          label: 'Acme Prod',
+          allowedOrigins: ['https://acme.com'],
+          expiry: '90d',
+        },
+      });
+      const res = createMockRes();
+
+      await controller.createApiKey(req as Request, res as Response);
+
+      expect(mockApiKeyCreate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          allowedOrigins: ['https://acme.com'],
+          expiry: '90d',
+        }),
+      );
     });
   });
 

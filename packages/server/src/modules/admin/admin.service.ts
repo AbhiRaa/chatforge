@@ -1,3 +1,4 @@
+import { generateId, type HumanReplyMetadata } from '@chatforge/core';
 import { getDatabase } from '../../config/database.js';
 import { AppError } from '../../lib/errors.js';
 import { AnalyticsService } from '../analytics/analytics.service.js';
@@ -6,6 +7,7 @@ import { buildWebhookPayload } from '../lead/lead.service.js';
 import { computeScore, type LlmConfidence } from '../lead/lead-scorer.js';
 import { enqueueWebhook } from '../lead/webhook.worker.js';
 import { KnowledgeService } from '../knowledge/knowledge.service.js';
+import { streamBroker } from '../chat/stream-broker.js';
 import type {
   IngestDocumentInput,
   UpdateDocumentInput,
@@ -33,6 +35,7 @@ export interface ConversationListItem {
   needsHuman: boolean;
   hasLead: boolean;
   leadId: string | null;
+  email: string | null;
 }
 
 export interface ConversationListCounts {
@@ -56,8 +59,10 @@ export interface ConversationDetailLead {
   phone: string | null;
   organization: string | null;
   score: number;
+  scoreBreakdown: Record<string, number> | null;
   priority: string;
   type: string;
+  tags: string[];
   productInterests: string[];
   reviewed: boolean;
   createdAt: Date;
@@ -86,6 +91,16 @@ export interface ListLeadsOptions {
   reviewed?: boolean;
   webhookStatus?: 'none' | 'queued' | 'delivered' | 'failed_retrying' | 'dead';
   search?: string;
+  /**
+   * Legacy shortcut. 'score' (default) maps to sortBy=score, sortOrder=desc;
+   * 'recent' maps to sortBy=createdAt, sortOrder=desc. New callers should use
+   * `sortBy` + `sortOrder` directly; this param stays backward-compat for
+   * the Overview Recent Leads card which ships `sort=recent`.
+   */
+  sort?: 'score' | 'recent';
+  /** Column to sort by. Precedence over `sort` when both present. */
+  sortBy?: 'score' | 'createdAt' | 'name';
+  sortOrder?: 'asc' | 'desc';
 }
 
 export interface ConversationDetail {
@@ -105,6 +120,94 @@ export interface ConversationDetail {
     createdAt: Date;
     metadata: unknown;
   }>;
+}
+
+export interface ExportConversationsPayload {
+  format: 'csv' | 'json' | 'jsonl';
+  range: '7d' | '30d' | '90d' | 'all' | 'custom';
+  customFrom?: string;
+  customTo?: string;
+  include: {
+    messages: boolean;
+    visitor: boolean;
+    leadScores: boolean;
+    feedback: boolean;
+  };
+  filters?: {
+    search?: string;
+    status?: 'active' | 'ended';
+    handoff?: boolean;
+    hasLead?: boolean;
+  };
+  /**
+   * Explicit row selection. When non-empty, overrides `filters` and `range`
+   * and exports exactly those ids (tenant-scoped). Used by the dashboard's
+   * "Export selected" button.
+   */
+  ids?: string[];
+}
+
+export interface ExportConversationsResult {
+  filename: string;
+  contentType: string;
+  body: string;
+  rowCount: number;
+}
+
+/** Safety cap on export size. Sync path only — larger tenants get an async
+ *  follow-up (TODO-246 scope doc). */
+export const EXPORT_MAX_ROWS = 10_000;
+
+export interface ExportLeadsPayload {
+  format: 'csv' | 'json' | 'jsonl';
+  range: '7d' | '30d' | '90d' | 'all' | 'custom';
+  customFrom?: string;
+  customTo?: string;
+  include: {
+    contact: boolean;
+    interests: boolean;
+    signals: boolean;
+    scoreBreakdown: boolean;
+  };
+  filters?: {
+    search?: string;
+    type?: 'warm' | 'contact' | 'customer' | 'b2b' | 'rejected';
+    priority?: 'low' | 'normal' | 'high' | 'urgent';
+    minScore?: number;
+    reviewed?: boolean;
+    webhookStatus?: 'none' | 'queued' | 'delivered' | 'failed_retrying' | 'dead';
+  };
+  /**
+   * Explicit row selection. When non-empty, overrides filters + range.
+   * Mirror of ExportConversationsPayload.ids.
+   */
+  ids?: string[];
+}
+
+/**
+ * Build Prisma `orderBy` for /admin/leads. New callers pass `sortBy` +
+ * `sortOrder` directly; the legacy `sort` param (Overview's "Recent leads"
+ * card) is still honored when sortBy is absent. Default is score desc then
+ * createdAt desc — score-ranked triage.
+ */
+function buildLeadsOrderBy(
+  options: ListLeadsOptions,
+): Array<Record<string, 'asc' | 'desc'>> {
+  if (options.sortBy) {
+    const order = options.sortOrder ?? 'desc';
+    return [{ [options.sortBy]: order }];
+  }
+  if (options.sort === 'recent') {
+    return [{ createdAt: 'desc' }];
+  }
+  return [{ score: 'desc' }, { createdAt: 'desc' }];
+}
+
+function csvEscape(v: unknown): string {
+  if (v === null || v === undefined) return '';
+  const s = typeof v === 'string' ? v : JSON.stringify(v);
+  if (/[",\n\r]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
+  return s;
 }
 
 export class AdminService {
@@ -178,7 +281,7 @@ export class AdminService {
             leads: {
               orderBy: { createdAt: 'desc' as const },
               take: 1,
-              select: { id: true, score: true },
+              select: { id: true, score: true, email: true },
             },
             _count: { select: { messages: true } },
           },
@@ -213,6 +316,10 @@ export class AdminService {
           needsHuman: metadata['needsHuman'] === true,
           hasLead: !!firstLead,
           leadId: firstLead?.id ?? null,
+          // Lead email (if captured) so the dashboard can render it under the
+          // visitor shortId. `firstLead` is already selected by the include
+          // clause — no extra query cost.
+          email: firstLead?.email ?? null,
         };
       }),
       total,
@@ -260,8 +367,10 @@ export class AdminService {
           phone: leadRow.phone,
           organization: leadRow.organization,
           score: leadRow.score,
+          scoreBreakdown: (leadRow.scoreBreakdown ?? null) as Record<string, number> | null,
           priority: leadRow.priority,
           type: leadRow.type,
+          tags: leadRow.tags,
           productInterests: leadRow.productInterests,
           reviewed: leadRow.reviewed,
           createdAt: leadRow.createdAt,
@@ -290,15 +399,332 @@ export class AdminService {
     };
   }
 
+  /**
+   * Build and return a serialized conversation export for the tenant.
+   * Sync-only path: fetches all matching rows (up to EXPORT_MAX_ROWS) in one
+   * query, serializes to CSV/JSON/JSONL per `payload.format`, and returns
+   * `{ filename, contentType, body }`.
+   *
+   * Scope rules:
+   * - Tenant-scoped on every row (`tenantId` is always in the where clause).
+   * - `payload.ids` overrides filters + range when non-empty — "Export selected"
+   *   from the dashboard ships exactly those ids.
+   * - Otherwise `payload.filters` + `payload.range` build the same where as
+   *   listConversations plus a date-range constraint on `startedAt`.
+   *
+   * Include toggles: `visitor` is always included (visitorId is the
+   * lowest-value identifier). `messages` / `leadScores` / `feedback` each
+   * extend the query's `include` clause and the row's exported columns.
+   */
+  async exportConversations(
+    tenantId: string,
+    payload: ExportConversationsPayload,
+  ): Promise<ExportConversationsResult> {
+    const db = getDatabase();
+
+    const where: Record<string, unknown> = { tenantId };
+
+    if (payload.ids && payload.ids.length > 0) {
+      where['id'] = { in: payload.ids };
+    } else {
+      if (payload.filters?.search) {
+        where['OR'] = [
+          { visitorId: { contains: payload.filters.search, mode: 'insensitive' } },
+          {
+            messages: {
+              some: { content: { contains: payload.filters.search, mode: 'insensitive' } },
+            },
+          },
+        ];
+      }
+      if (payload.filters?.status === 'active') where['endedAt'] = null;
+      else if (payload.filters?.status === 'ended') where['endedAt'] = { not: null };
+      if (payload.filters?.handoff === true) {
+        where['metadata'] = { path: ['needsHuman'], equals: true };
+      }
+      if (payload.filters?.hasLead === true) where['leads'] = { some: {} };
+
+      const now = Date.now();
+      const DAY_MS = 86_400_000;
+      let startedAtFilter: { gte?: Date; lte?: Date } | null = null;
+      if (payload.range === '7d') startedAtFilter = { gte: new Date(now - 7 * DAY_MS) };
+      else if (payload.range === '30d') startedAtFilter = { gte: new Date(now - 30 * DAY_MS) };
+      else if (payload.range === '90d') startedAtFilter = { gte: new Date(now - 90 * DAY_MS) };
+      else if (payload.range === 'custom') {
+        const f: { gte?: Date; lte?: Date } = {};
+        if (payload.customFrom) f.gte = new Date(payload.customFrom);
+        if (payload.customTo) f.lte = new Date(payload.customTo);
+        if (f.gte || f.lte) startedAtFilter = f;
+      }
+      if (startedAtFilter) where['startedAt'] = startedAtFilter;
+    }
+
+    const includeMessages = payload.include.messages;
+    const includeLeads = payload.include.leadScores;
+    const includeFeedback = payload.include.feedback;
+
+    const conversations = await db.conversation.findMany({
+      where,
+      orderBy: { startedAt: 'desc' as const },
+      take: EXPORT_MAX_ROWS,
+      include: {
+        ...(includeMessages
+          ? {
+              messages: {
+                orderBy: { createdAt: 'asc' as const },
+                select: {
+                  id: true,
+                  role: true,
+                  content: true,
+                  createdAt: true,
+                  ...(includeFeedback
+                    ? { feedback: { select: { rating: true } } }
+                    : {}),
+                },
+              },
+            }
+          : {}),
+        ...(includeLeads
+          ? {
+              leads: {
+                orderBy: { createdAt: 'desc' as const },
+                take: 1,
+                select: { id: true, email: true, score: true, type: true, priority: true },
+              },
+            }
+          : {}),
+        _count: { select: { messages: true } },
+      },
+    });
+
+    const rows = conversations.map((c: typeof conversations[number]) => {
+      const metadata = (c.metadata ?? {}) as Record<string, unknown>;
+      const row: Record<string, unknown> = {
+        id: c.id,
+        visitorId: c.visitorId,
+        startedAt: c.startedAt.toISOString(),
+        endedAt: c.endedAt ? c.endedAt.toISOString() : null,
+        durationMs: c.endedAt ? c.endedAt.getTime() - c.startedAt.getTime() : null,
+        messageCount: (c as typeof c & { _count: { messages: number } })._count.messages,
+        needsHuman: metadata['needsHuman'] === true,
+      };
+      if (includeLeads) {
+        const leads = (c as typeof c & { leads?: Array<Record<string, unknown>> }).leads;
+        const firstLead = leads?.[0] ?? null;
+        row['leadId'] = firstLead?.['id'] ?? null;
+        row['leadEmail'] = firstLead?.['email'] ?? null;
+        row['leadScore'] = firstLead?.['score'] ?? null;
+        row['leadType'] = firstLead?.['type'] ?? null;
+        row['leadPriority'] = firstLead?.['priority'] ?? null;
+      }
+      if (includeMessages) {
+        type ExportedMessage = {
+          role: string;
+          content: string;
+          createdAt: Date;
+          feedback?: { rating: number } | null;
+        };
+        const raw = (c as unknown as { messages?: ExportedMessage[] }).messages ?? [];
+        row['messages'] = raw.map((m: ExportedMessage) => {
+          const fb = includeFeedback ? m.feedback ?? null : null;
+          return {
+            role: m.role,
+            content: m.content,
+            createdAt: m.createdAt.toISOString(),
+            ...(fb ? { feedback: { rating: fb.rating } } : {}),
+          };
+        });
+      }
+      return row;
+    });
+
+    const timestamp = new Date().toISOString().split('T')[0];
+    const baseName = `conversations-${timestamp}`;
+
+    if (payload.format === 'json') {
+      return {
+        filename: `${baseName}.json`,
+        contentType: 'application/json; charset=utf-8',
+        body: JSON.stringify(rows, null, 2),
+        rowCount: rows.length,
+      };
+    }
+
+    if (payload.format === 'jsonl') {
+      return {
+        filename: `${baseName}.jsonl`,
+        contentType: 'application/x-ndjson; charset=utf-8',
+        body: rows.map((r) => JSON.stringify(r)).join('\n'),
+        rowCount: rows.length,
+      };
+    }
+
+    // CSV — flatten `messages` array into a single JSON-encoded cell so the
+    // row count stays 1:1 with conversations. Spreadsheet-friendly columns
+    // are the scalar fields (id, visitorId, startedAt, …).
+    const columns: string[] = [
+      'id',
+      'visitorId',
+      'startedAt',
+      'endedAt',
+      'durationMs',
+      'messageCount',
+      'needsHuman',
+    ];
+    if (includeLeads) columns.push('leadId', 'leadEmail', 'leadScore', 'leadType', 'leadPriority');
+    if (includeMessages) columns.push('messages');
+
+    const header = columns.join(',');
+    const lines = rows.map((r) => columns.map((col) => csvEscape(r[col])).join(','));
+
+    return {
+      filename: `${baseName}.csv`,
+      contentType: 'text/csv; charset=utf-8',
+      body: [header, ...lines].join('\n'),
+      rowCount: rows.length,
+    };
+  }
+
+  /**
+   * Persists an agent reply to a conversation, sets `agentTakenOverAt` on
+   * first send (idempotent — last-write-wins per tracker decision 11), and
+   * fans out to any live widget subscribers via the persistent SSE broker.
+   *
+   * Cross-tenant safety: conversation must belong to the caller's tenant;
+   * mismatch throws 404 so the response code itself doesn't leak existence.
+   *
+   * Returns the new message id so the dashboard can optimistically append
+   * to the transcript without waiting for a polling refetch.
+   */
+  async replyToConversation(params: {
+    tenantId: string;
+    conversationId: string;
+    userId: string;
+    content: string;
+  }): Promise<{ messageId: string; agentTakenOverAt: Date }> {
+    const db = getDatabase();
+
+    // Verify conversation belongs to this tenant. Same 404-not-403 pattern
+    // admin.getConversation uses.
+    const conversation = await db.conversation.findFirst({
+      where: { id: params.conversationId, tenantId: params.tenantId },
+      select: { id: true, agentTakenOverAt: true },
+    });
+    if (!conversation) {
+      throw new AppError('Conversation not found', 404, 'CONVERSATION_NOT_FOUND');
+    }
+
+    // Snapshot the agent's display name at send time so the visitor's
+    // bubble byline survives future renames (tracker decision 6).
+    //
+    // TODO-232 L2: use `||` + trim instead of `??` so an empty-string
+    // `user.name = ''` falls back to 'Support' — `??` only catches
+    // null/undefined, leaving a blank byline on the widget.
+    const user = await db.user.findUnique({
+      where: { id: params.userId },
+      select: { name: true },
+    });
+    const agentName = user?.name?.trim() || 'Support';
+
+    const metadata: HumanReplyMetadata = {
+      source: 'human_reply',
+      agentUserId: params.userId,
+      agentName,
+    };
+
+    const messageId = generateId();
+    const createdAt = new Date();
+
+    await db.chatMessage.create({
+      data: {
+        id: messageId,
+        conversationId: conversation.id,
+        role: 'assistant',
+        content: params.content,
+        createdAt,
+        metadata: metadata as unknown as Record<string, string | number | boolean>,
+      },
+    });
+
+    // Atomic set-once on agentTakenOverAt (TODO-232 H1).
+    //
+    // Earlier pattern was a check-then-update against the local
+    // `conversation.agentTakenOverAt` snapshot — two concurrent admin
+    // replies both read null, both updated, both published
+    // `agent-takeover`. `updateMany` with `where: { agentTakenOverAt: null }`
+    // is atomic: exactly one writer gets `count === 1`, the other gets
+    // `count === 0` and stays silent. Message creation still runs
+    // unconditionally below so every reply persists.
+    let agentTakenOverAt: Date = conversation.agentTakenOverAt ?? createdAt;
+    if (!conversation.agentTakenOverAt) {
+      const claim = await db.conversation.updateMany({
+        where: { id: conversation.id, agentTakenOverAt: null },
+        data: { agentTakenOverAt: createdAt },
+      });
+      if (claim.count === 1) {
+        // We won the race. Only this writer publishes the takeover event.
+        streamBroker.publish(conversation.id, {
+          event: 'agent-takeover',
+          data: { agentTakenOverAt: agentTakenOverAt.toISOString(), agentName },
+        });
+      } else {
+        // A concurrent reply won the race. Re-fetch the authoritative
+        // timestamp so the response body carries the real first-takeover
+        // moment, not this request's `createdAt`.
+        const latest = await db.conversation.findUnique({
+          where: { id: conversation.id },
+          select: { agentTakenOverAt: true },
+        });
+        agentTakenOverAt = latest?.agentTakenOverAt ?? createdAt;
+      }
+    }
+
+    // Live fan-out of the reply itself. Carries `id:` for Last-Event-ID
+    // replay on widget reconnect.
+    streamBroker.publish(conversation.id, {
+      event: 'message',
+      id: messageId,
+      data: {
+        id: messageId,
+        role: 'assistant',
+        content: params.content,
+        metadata,
+        createdAt: createdAt.toISOString(),
+      },
+    });
+
+    return { messageId, agentTakenOverAt };
+  }
+
   async getAnalyticsData(tenantId: string, days: number = 30) {
-    const [chatsOverTime, popularQuestions, busiestHours, dailyAggregates] = await Promise.all([
+    const [
+      chatsOverTime,
+      leadsOverTime,
+      handoffsOverTime,
+      popularQuestions,
+      busiestHours,
+      dailyAggregates,
+    ] = await Promise.all([
       this.analyticsService.getChatsOverTime(tenantId, days),
+      this.analyticsService.getLeadsOverTime(tenantId, days),
+      this.analyticsService.getHandoffsOverTime(tenantId, days),
       this.analyticsService.getPopularQuestions(tenantId),
       this.analyticsService.getBusiestHours(tenantId, days),
       this.analyticsService.getDailyAggregates(tenantId, days),
     ]);
 
-    return { chatsOverTime, popularQuestions, busiestHours, dailyAggregates };
+    return {
+      chatsOverTime,
+      leadsOverTime,
+      handoffsOverTime,
+      popularQuestions,
+      busiestHours,
+      dailyAggregates,
+    };
+  }
+
+  async getAnalyticsDeltas(tenantId: string, days: number = 7) {
+    return this.analyticsService.getDeltas(tenantId, new Date(), days);
   }
 
   async getLeads(tenantId: string, options: ListLeadsOptions = {}) {
@@ -341,7 +767,7 @@ export class AdminService {
     ] = await Promise.all([
       db.lead.findMany({
         where,
-        orderBy: [{ score: 'desc' as const }, { createdAt: 'desc' as const }],
+        orderBy: buildLeadsOrderBy(options),
         skip,
         take: limit,
       }),
@@ -372,6 +798,145 @@ export class AdminService {
     };
 
     return { leads, total, counts };
+  }
+
+  /**
+   * Build and return a serialized lead export. Tenant-scoped sync-only stream
+   * — same contract as exportConversations. Selection (ids) overrides filters
+   * + range; otherwise range applies to Lead.createdAt and filters map 1:1 to
+   * the getLeads where clause.
+   */
+  async exportLeads(
+    tenantId: string,
+    payload: ExportLeadsPayload,
+  ): Promise<ExportConversationsResult> {
+    const db = getDatabase();
+
+    const where: Record<string, unknown> = { tenantId };
+
+    if (payload.ids && payload.ids.length > 0) {
+      where['id'] = { in: payload.ids };
+    } else {
+      const f = payload.filters ?? {};
+      if (f.search) {
+        where['OR'] = [
+          { email: { contains: f.search, mode: 'insensitive' } },
+          { name: { contains: f.search, mode: 'insensitive' } },
+          { organization: { contains: f.search, mode: 'insensitive' } },
+          { phone: { contains: f.search } },
+        ];
+      }
+      if (f.type) where['type'] = f.type;
+      if (f.priority) where['priority'] = f.priority;
+      if (typeof f.minScore === 'number') where['score'] = { gte: f.minScore };
+      if (typeof f.reviewed === 'boolean') where['reviewed'] = f.reviewed;
+      if (f.webhookStatus) where['webhookStatus'] = f.webhookStatus;
+
+      const now = Date.now();
+      const DAY_MS = 86_400_000;
+      let createdAtFilter: { gte?: Date; lte?: Date } | null = null;
+      if (payload.range === '7d') createdAtFilter = { gte: new Date(now - 7 * DAY_MS) };
+      else if (payload.range === '30d') createdAtFilter = { gte: new Date(now - 30 * DAY_MS) };
+      else if (payload.range === '90d') createdAtFilter = { gte: new Date(now - 90 * DAY_MS) };
+      else if (payload.range === 'custom') {
+        const c: { gte?: Date; lte?: Date } = {};
+        if (payload.customFrom) c.gte = new Date(payload.customFrom);
+        if (payload.customTo) c.lte = new Date(payload.customTo);
+        if (c.gte || c.lte) createdAtFilter = c;
+      }
+      if (createdAtFilter) where['createdAt'] = createdAtFilter;
+    }
+
+    const leads = await db.lead.findMany({
+      where,
+      orderBy: [{ score: 'desc' as const }, { createdAt: 'desc' as const }],
+      take: EXPORT_MAX_ROWS,
+    });
+
+    const includeContact = payload.include.contact;
+    const includeInterests = payload.include.interests;
+    const includeSignals = payload.include.signals;
+    const includeScoreBreakdown = payload.include.scoreBreakdown;
+
+    const rows = leads.map((lead) => {
+      const row: Record<string, unknown> = {
+        id: lead.id,
+        conversationId: lead.conversationId,
+        type: lead.type,
+        priority: lead.priority,
+        score: lead.score,
+        webhookStatus: lead.webhookStatus,
+        webhookRetryCount: lead.webhookRetryCount,
+        reviewed: lead.reviewed,
+        createdAt: lead.createdAt.toISOString(),
+      };
+      if (includeContact) {
+        row['name'] = lead.name;
+        row['email'] = lead.email;
+        row['phone'] = lead.phone;
+        row['organization'] = lead.organization;
+      }
+      if (includeInterests) {
+        row['interestedProduct'] = lead.interestedProduct;
+        row['productInterests'] = lead.productInterests;
+      }
+      if (includeSignals) {
+        row['tags'] = lead.tags;
+      }
+      if (includeScoreBreakdown) {
+        row['scoreBreakdown'] = lead.scoreBreakdown;
+      }
+      return row;
+    });
+
+    const timestamp = new Date().toISOString().split('T')[0];
+    const baseName = `leads-${timestamp}`;
+
+    if (payload.format === 'json') {
+      return {
+        filename: `${baseName}.json`,
+        contentType: 'application/json; charset=utf-8',
+        body: JSON.stringify(rows, null, 2),
+        rowCount: rows.length,
+      };
+    }
+
+    if (payload.format === 'jsonl') {
+      return {
+        filename: `${baseName}.jsonl`,
+        contentType: 'application/x-ndjson; charset=utf-8',
+        body: rows.map((r) => JSON.stringify(r)).join('\n'),
+        rowCount: rows.length,
+      };
+    }
+
+    // CSV — flat columns per lead. Array/JSON fields serialize to JSON strings
+    // so the cell stays single-line and spreadsheet-friendly.
+    const columns: string[] = [
+      'id',
+      'conversationId',
+      'type',
+      'priority',
+      'score',
+      'webhookStatus',
+      'webhookRetryCount',
+      'reviewed',
+      'createdAt',
+    ];
+    if (includeContact) columns.push('name', 'email', 'phone', 'organization');
+    if (includeInterests) columns.push('interestedProduct', 'productInterests');
+    if (includeSignals) columns.push('tags');
+    if (includeScoreBreakdown) columns.push('scoreBreakdown');
+
+    const header = columns.join(',');
+    const lines = rows.map((r) => columns.map((col) => csvEscape(r[col])).join(','));
+
+    return {
+      filename: `${baseName}.csv`,
+      contentType: 'text/csv; charset=utf-8',
+      body: [header, ...lines].join('\n'),
+      rowCount: rows.length,
+    };
   }
 
   async retryLeadWebhook(tenantId: string, leadId: string, userId: string) {
@@ -623,22 +1188,131 @@ export class AdminService {
     return this.tenantService.updateWidgetConfig(tenantId, config);
   }
 
-  async getKnowledgeDocuments(tenantId: string) {
+  async getKnowledgeDocuments(tenantId: string): Promise<
+    Array<{
+      id: string;
+      type: string;
+      title: string;
+      status: string;
+      chunkCount: number;
+      sourceUrl: string | null;
+      createdAt: Date;
+      updatedAt: Date;
+      hits7d: number;
+      avgConfidence7d: number | null;
+    }>
+  > {
     const db = getDatabase();
-    return db.knowledgeDocument.findMany({
-      where: { tenantId },
-      orderBy: { createdAt: 'desc' },
-      select: {
-        id: true,
-        type: true,
-        title: true,
-        status: true,
-        chunkCount: true,
-        sourceUrl: true,
-        createdAt: true,
-        updatedAt: true,
-      },
+    const sevenDaysAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
+
+    // Parallel: full document list + per-doc 7-day rollup. The groupBy uses
+    // the (tenant_id, retrieved_at) + (tenant_id, document_id, retrieved_at)
+    // indexes on knowledge_hits for an index-only scan. Merging in JS
+    // preserves the "zero hits → hits7d=0, avgConfidence7d=null" semantics
+    // without needing a LEFT JOIN; list scale is <500 docs per tenant.
+    const [documents, hitAggregates] = await Promise.all([
+      db.knowledgeDocument.findMany({
+        where: { tenantId },
+        orderBy: { createdAt: 'desc' },
+        select: {
+          id: true,
+          type: true,
+          title: true,
+          status: true,
+          chunkCount: true,
+          sourceUrl: true,
+          createdAt: true,
+          updatedAt: true,
+        },
+      }),
+      db.knowledgeHit.groupBy({
+        by: ['documentId'],
+        where: {
+          tenantId,
+          retrievedAt: { gte: sevenDaysAgo },
+        },
+        _count: { _all: true },
+        _avg: { similarityScore: true },
+      }),
+    ]);
+
+    const metricsByDoc = new Map<string, { hits: number; avgConfidence: number | null }>();
+    for (const row of hitAggregates) {
+      metricsByDoc.set(row.documentId, {
+        hits: row._count._all,
+        avgConfidence: row._avg.similarityScore,
+      });
+    }
+
+    return documents.map((doc) => {
+      const m = metricsByDoc.get(doc.id);
+      return {
+        ...doc,
+        hits7d: m?.hits ?? 0,
+        avgConfidence7d: m?.avgConfidence ?? null,
+      };
     });
+  }
+
+  /**
+   * Summary roll-up for the KnowledgePage KPI strip. Single groupBy gives us
+   * total docs + byStatus; chunkCount sum and the 24h "recentlyIndexed" count
+   * come from two small aggregate queries. `updatedAt` is the stand-in for
+   * "last indexed" — `KnowledgeDocument` has no dedicated indexed-at column
+   * and `updatedAt` auto-bumps on the status→indexed transition, which is
+   * close enough in practice.
+   */
+  async getKnowledgeSummary(tenantId: string): Promise<{
+    totalDocuments: number;
+    byStatus: { pending: number; processing: number; indexed: number; failed: number };
+    totalChunks: number;
+    recentlyIndexed: number;
+    lastIndexedAt: string | null;
+  }> {
+    const db = getDatabase();
+    const twentyFourHoursAgo = new Date(Date.now() - 24 * 60 * 60 * 1000);
+
+    const [grouped, chunkAgg, recentlyIndexed, latestIndexed] = await Promise.all([
+      db.knowledgeDocument.groupBy({
+        by: ['status'],
+        where: { tenantId },
+        _count: { _all: true },
+      }),
+      db.knowledgeDocument.aggregate({
+        where: { tenantId },
+        _sum: { chunkCount: true },
+      }),
+      db.knowledgeDocument.count({
+        where: {
+          tenantId,
+          status: 'indexed',
+          updatedAt: { gte: twentyFourHoursAgo },
+        },
+      }),
+      db.knowledgeDocument.findFirst({
+        where: { tenantId, status: 'indexed' },
+        orderBy: { updatedAt: 'desc' },
+        select: { updatedAt: true },
+      }),
+    ]);
+
+    const byStatus = { pending: 0, processing: 0, indexed: 0, failed: 0 };
+    let totalDocuments = 0;
+    for (const row of grouped) {
+      const count = row._count._all;
+      totalDocuments += count;
+      if (row.status in byStatus) {
+        byStatus[row.status as keyof typeof byStatus] = count;
+      }
+    }
+
+    return {
+      totalDocuments,
+      byStatus,
+      totalChunks: chunkAgg._sum.chunkCount ?? 0,
+      recentlyIndexed,
+      lastIndexedAt: latestIndexed?.updatedAt.toISOString() ?? null,
+    };
   }
 
   async addKnowledgeDocument(tenantId: string, input: IngestDocumentInput) {
@@ -799,6 +1473,127 @@ export class AdminService {
       ...(input.sourceUrl !== undefined ? { sourceUrl: input.sourceUrl } : {}),
       ...(input.metadata !== undefined ? { metadata: input.metadata } : {}),
     });
+  }
+
+  /**
+   * Webhook delivery heatmap — 24 one-hour buckets over the last 24h, each
+   * split by webhook lifecycle status. Reads from the Lead table (the lead
+   * webhook pipeline is the only outbound webhook we ship today). The query
+   * is served by the (tenantId, webhookLastAttemptAt) composite index
+   * introduced in the 20260422_add_lead_webhook_last_attempt_idx migration.
+   *
+   * The dashboard renders hourly cells (not 30-minute buckets as the
+   * original heatmap placeholder implied) — a 24-cell grid is easier to
+   * read, and half-hour precision is noise at the delivery volumes we ship
+   * at today.
+   */
+  async getWebhookDeliveries(
+    tenantId: string,
+    hours: number = 24,
+    now: Date = new Date(),
+  ): Promise<{
+    bucketSize: 'hour';
+    windowHours: number;
+    generatedAt: string;
+    buckets: Array<{
+      hourStart: string;
+      delivered: number;
+      failed: number;
+      dead: number;
+      queued: number;
+    }>;
+    totals: { delivered: number; failed: number; dead: number; queued: number };
+  }> {
+    const db = getDatabase();
+    const cappedHours = Math.min(Math.max(hours, 1), 168); // 1h..7d
+    const HOUR_MS = 60 * 60 * 1000;
+
+    // Anchor the newest bucket at the current hour floor (e.g. 15:42 → 15:00)
+    // and tile `cappedHours` buckets backwards. Aligning the DB cutoff with
+    // the oldest bucket's hourStart (rather than "now - cappedHours h") keeps
+    // the returned rows in a 1:1 mapping with our bucket grid — no row
+    // survives the filter only to be dropped for lack of a matching bucket.
+    const anchorMs = Math.floor(now.getTime() / HOUR_MS) * HOUR_MS;
+    const oldestBucketMs = anchorMs - (cappedHours - 1) * HOUR_MS;
+    const cutoff = new Date(oldestBucketMs);
+
+    const rows = await db.lead.findMany({
+      where: {
+        tenantId,
+        webhookLastAttemptAt: { gte: cutoff },
+      },
+      select: {
+        webhookStatus: true,
+        webhookLastAttemptAt: true,
+      },
+    });
+
+    // Pre-seed the bucket array so cells without activity render as zeros
+    // rather than being omitted (the dashboard needs a contiguous timeline).
+    const buckets: Array<{
+      hourStart: string;
+      delivered: number;
+      failed: number;
+      dead: number;
+      queued: number;
+    }> = [];
+    for (let i = cappedHours - 1; i >= 0; i -= 1) {
+      buckets.push({
+        hourStart: new Date(anchorMs - i * HOUR_MS).toISOString(),
+        delivered: 0,
+        failed: 0,
+        dead: 0,
+        queued: 0,
+      });
+    }
+    const indexByHour = new Map<number, number>();
+    buckets.forEach((b, idx) => {
+      indexByHour.set(new Date(b.hourStart).getTime(), idx);
+    });
+
+    const totals = { delivered: 0, failed: 0, dead: 0, queued: 0 };
+
+    for (const row of rows) {
+      if (!row.webhookLastAttemptAt) continue;
+      const hourMs =
+        Math.floor(row.webhookLastAttemptAt.getTime() / (60 * 60 * 1000)) *
+        60 *
+        60 *
+        1000;
+      const idx = indexByHour.get(hourMs);
+      if (idx === undefined) continue;
+
+      const bucket = buckets[idx]!;
+      switch (row.webhookStatus) {
+        case 'delivered':
+          bucket.delivered += 1;
+          totals.delivered += 1;
+          break;
+        case 'failed_retrying':
+          bucket.failed += 1;
+          totals.failed += 1;
+          break;
+        case 'dead':
+          bucket.dead += 1;
+          totals.dead += 1;
+          break;
+        case 'queued':
+          bucket.queued += 1;
+          totals.queued += 1;
+          break;
+        default:
+          // 'none' or unrecognized statuses don't contribute to any bucket.
+          break;
+      }
+    }
+
+    return {
+      bucketSize: 'hour',
+      windowHours: cappedHours,
+      generatedAt: now.toISOString(),
+      buckets,
+      totals,
+    };
   }
 
   async getIntegrationStatus(tenantId: string) {

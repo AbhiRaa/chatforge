@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AuthProvider } from './hooks/use-auth.js';
 import { ProtectedRoute } from './components/ProtectedRoute.js';
 import { ErrorBoundary } from './components/ErrorBoundary.js';
-import { Layout } from './components/Layout.js';
+import { AppShell } from './components/layout/AppShell.js';
 import { LoginPage } from './pages/LoginPage.js';
 import { DashboardPage } from './pages/DashboardPage.js';
 import { ConversationsPage } from './pages/ConversationsPage.js';
@@ -19,8 +19,10 @@ import { LeadReviewPage } from './pages/LeadReviewPage.js';
 import { ApiKeysPage } from './pages/ApiKeysPage.js';
 import { UsagePage } from './pages/UsagePage.js';
 import { SchedulersPage } from './pages/SchedulersPage.js';
+import { DialogsPage } from './pages/DialogsPage.js';
 import { ForgotPasswordPage } from './pages/ForgotPasswordPage.js';
 import { ResetPasswordPage } from './pages/ResetPasswordPage.js';
+import { AcceptInvitePage } from './pages/AcceptInvitePage.js';
 import { ToastProvider } from './components/ui/Toast.js';
 import { ThemeProvider } from './hooks/use-theme.js';
 
@@ -45,10 +47,11 @@ export function App() {
             <Route path="/login" element={<LoginPage />} />
             <Route path="/forgot-password" element={<ForgotPasswordPage />} />
             <Route path="/reset-password" element={<ResetPasswordPage />} />
+            <Route path="/accept-invite" element={<AcceptInvitePage />} />
             <Route
               element={
                 <ProtectedRoute>
-                  <Layout />
+                  <AppShell />
                 </ProtectedRoute>
               }
             >
@@ -66,6 +69,9 @@ export function App() {
               <Route path="/api-keys" element={<ApiKeysPage />} />
               <Route path="/usage" element={<UsagePage />} />
               <Route path="/schedulers" element={<SchedulersPage />} />
+              {import.meta.env.DEV && (
+                <Route path="/dev/dialogs" element={<DialogsPage />} />
+              )}
             </Route>
           </Routes>
         </BrowserRouter>

@@ -35,6 +35,22 @@ export const GetHistorySchema = z.object({
 
 export type GetHistoryInput = z.infer<typeof GetHistorySchema>;
 
+export const MessageFeedbackSchema = z.object({
+  rating: z.union([z.literal(1), z.literal(-1)]),
+});
+
+export const RecordVisitSchema = z.object({
+  sessionId: z.string().min(1).max(128).optional(),
+});
+
+export type RecordVisitInput = z.infer<typeof RecordVisitSchema>;
+
+export type MessageFeedbackInput = z.infer<typeof MessageFeedbackSchema>;
+
+export const MessageFeedbackParamsSchema = z.object({
+  messageId: z.string().uuid(),
+});
+
 export const CaptureLeadSchema = z.object({
   email: z.string().email().optional(),
   name: z.string().optional(),
@@ -47,3 +63,29 @@ export const CaptureLeadSchema = z.object({
 });
 
 export type CaptureLeadInput = z.infer<typeof CaptureLeadSchema>;
+
+export const FormResponseParamsSchema = z.object({
+  messageId: z.string().uuid(),
+});
+
+/**
+ * Shape of the body POSTed by the widget when a visitor submits the inline
+ * contact-form. Client-side validation is a UX nicety; this schema is the
+ * trust boundary. Per-field constraints intentionally leave detailed format
+ * checks (phone E.164, email regex) to `lead-intel.validators` so the
+ * widget-path scanner and this endpoint stay in lockstep.
+ *
+ * `visitorId` is required so the server-side Lead upsert dedupes across
+ * browsers/sessions via the same path LeadService.capture already uses.
+ */
+export const FormResponseBodySchema = z.object({
+  visitorId: z.string().min(1).max(128),
+  values: z.object({
+    firstName: z.string().trim().min(1).max(100),
+    lastName: z.string().trim().max(100).optional(),
+    email: z.string().trim().max(254),
+    phone: z.string().trim().max(30),
+  }),
+});
+
+export type FormResponseInput = z.infer<typeof FormResponseBodySchema>;

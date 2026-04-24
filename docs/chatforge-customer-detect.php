@@ -30,8 +30,11 @@ add_action('wp_footer', function () {
         return $value !== '' && $value !== null;
     });
 
+    // Emit under both the new (__cf_customer) and legacy (__chatforge_customer)
+    // window keys so sites mid-migration keep working. The widget reads the new
+    // key first and falls back to the legacy one.
     printf(
-        '<script>window.__chatforge_customer = %s;</script>',
+        '<script>window.__cf_customer = %s; window.__chatforge_customer = window.__cf_customer;</script>',
         wp_json_encode($customer_data)
     );
 });

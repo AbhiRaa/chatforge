@@ -1,32 +1,39 @@
-import { useState, type ReactNode } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
-import {
-  ArrowLeft,
-  User,
-  Bot,
-  Info,
-  Target,
-  MessageSquare,
-  Clock as ClockIcon,
-  ChevronDown,
-  ChevronRight,
-  AlertTriangle,
-  Copy,
-  Check,
-  Package,
-  BookOpen,
-} from 'lucide-react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { ChevronLeft } from 'lucide-react';
 import { api } from '../api/client.js';
 import { ErrorBanner } from '../components/ErrorBanner.js';
 import {
+  FlameMark,
   LoadingSkeleton,
-  PageHeader,
-  Card,
-  Badge,
-  Button,
+  ProgressBar,
+  useToast,
 } from '../components/ui/index.js';
-import { formatDate, formatDuration } from '../lib/format.js';
+import { formatDuration } from '../lib/format.js';
+import { useAuth } from '../hooks/use-auth.js';
+import { canWrite } from '../lib/role-helpers.js';
+import { TagPill } from '../lib/lead-tags.js';
+import {
+  getVisibleScoreSignals,
+  prettifyBreakdownKey,
+} from '../lib/lead-score-breakdown.js';
+
+export type ContactFormField = 'firstName' | 'lastName' | 'email' | 'phone';
+
+export interface ContactFormPromptMeta {
+  type: 'contact-form';
+  state: 'pending' | 'submitted';
+  fields: ContactFormField[];
+  required: ContactFormField[];
+  prefilled?: Partial<Record<ContactFormField, string>>;
+}
+
+export interface ContactFormResponseMeta {
+  type: 'contact-form-response';
+  parentMessageId: string;
+  values: Partial<Record<ContactFormField, string>>;
+}
 
 interface MessageMetadata {
   sources?: Array<{ documentId?: string; chunkId?: string; score?: number }>;
@@ -37,10 +44,23 @@ interface MessageMetadata {
     title?: string;
   }>;
   uncertain?: boolean;
+  confidence?: number;
   tokenEstimate?: number;
+  /** Contact-form discriminator — set on prompt + receipt rows only. */
+  type?: 'contact-form' | 'contact-form-response';
+  state?: 'pending' | 'submitted';
+  fields?: ContactFormField[];
+  required?: ContactFormField[];
+  prefilled?: Partial<Record<ContactFormField, string>>;
+  parentMessageId?: string;
+  values?: Partial<Record<ContactFormField, string>>;
+  /** Human-reply discriminator — set on agent-sent assistant messages. */
+  source?: 'human_reply';
+  agentUserId?: string;
+  agentName?: string;
 }
 
-interface Message {
+export interface Message {
   id: string;
   role: string;
   content: string;
@@ -57,9 +77,11 @@ interface LeadSummary {
   score: number;
   priority: string;
   type: string;
+  tags: string[];
   productInterests: string[];
   reviewed: boolean;
   createdAt: string;
+  scoreBreakdown?: Record<string, number | undefined> | null;
 }
 
 interface ConversationDetail {
@@ -75,207 +97,101 @@ interface ConversationDetail {
   metadata?: Record<string, unknown>;
 }
 
-function MetaRow({ label, value }: { label: string; value: ReactNode }) {
-  return (
-    <div className="flex items-center justify-between gap-3">
-      <span className="text-gray-500 text-sm">{label}</span>
-      <span className="text-gray-900 font-medium text-sm text-right min-w-0 truncate">
-        {value}
-      </span>
-    </div>
-  );
+function formatClock(iso: string): string {
+  const d = new Date(iso);
+  return d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 }
 
-function CardHeader({
-  icon,
-  iconBg,
-  title,
-  subtitle,
-}: {
-  icon: ReactNode;
-  iconBg: string;
-  title: string;
-  subtitle: string;
-}) {
-  return (
-    <div className="flex items-center gap-3">
-      <div
-        className={`w-10 h-10 rounded-lg ${iconBg} flex items-center justify-center shrink-0`}
-      >
-        {icon}
-      </div>
-      <div className="min-w-0">
-        <h3 className="font-medium text-gray-900">{title}</h3>
-        <p className="text-sm text-gray-500">{subtitle}</p>
-      </div>
-    </div>
-  );
+function formatStartTime(iso: string): string {
+  const d = new Date(iso);
+  return d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
 }
 
-function leadScoreVariant(score: number): 'success' | 'info' | 'warning' | 'neutral' {
-  if (score >= 80) return 'success';
-  if (score >= 60) return 'info';
-  if (score >= 40) return 'warning';
-  return 'neutral';
+function relativeTime(iso: string): string {
+  const diff = Date.now() - new Date(iso).getTime();
+  const m = Math.floor(diff / 60000);
+  if (m < 1) return 'just now';
+  if (m < 60) return `${m}m ago`;
+  const h = Math.floor(m / 60);
+  if (h < 24) return `${h}h ago`;
+  const d = Math.floor(h / 24);
+  return `${d}d ago`;
 }
 
-function CopyButton({ value }: { value: string }) {
-  const [copied, setCopied] = useState(false);
-  return (
-    <button
-      type="button"
-      onClick={async () => {
-        await navigator.clipboard.writeText(value);
-        setCopied(true);
-        setTimeout(() => setCopied(false), 1500);
-      }}
-      className="p-1 rounded text-gray-400 hover:text-gray-600 hover:bg-gray-100 transition-colors"
-      aria-label="Copy"
-    >
-      {copied ? <Check size={12} /> : <Copy size={12} />}
-    </button>
-  );
-}
-
-function MessageRow({
-  msg,
-  prevUserTs,
-}: {
-  msg: Message;
-  prevUserTs: number | null;
-}) {
-  const [open, setOpen] = useState(false);
-  const isAssistant = msg.role === 'assistant';
-  const meta = msg.metadata ?? {};
-  const sources = meta.sources ?? [];
-  const products = meta.productRecommendations ?? [];
-  const uncertain = meta.uncertain === true;
-  const hasDetails = sources.length > 0 || products.length > 0 || typeof meta.tokenEstimate === 'number';
-
-  const responseMs =
-    isAssistant && prevUserTs != null
-      ? new Date(msg.createdAt).getTime() - prevUserTs
-      : null;
-
-  return (
-    <div className="flex gap-3 px-5 py-4">
-      <div
-        className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 ${
-          isAssistant ? 'bg-indigo-100 text-indigo-600' : 'bg-gray-100 text-gray-600'
-        }`}
-      >
-        {isAssistant ? <Bot size={16} /> : <User size={16} />}
-      </div>
-      <div className="flex-1 min-w-0">
-        <div className="flex items-center gap-2 flex-wrap mb-1">
-          <span className="text-sm font-medium text-gray-900">
-            {isAssistant ? 'Assistant' : 'Visitor'}
-          </span>
-          <span className="text-xs text-gray-400">
-            {new Date(msg.createdAt).toLocaleTimeString()}
-          </span>
-          {responseMs != null && responseMs > 0 && (
-            <span className="inline-flex items-center gap-1 text-xs px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700">
-              <ClockIcon size={10} />
-              {formatDuration(responseMs)}
-            </span>
-          )}
-          {uncertain && <Badge variant="warning">uncertain</Badge>}
-        </div>
-        <p className="text-sm text-gray-700 whitespace-pre-wrap">{msg.content}</p>
-        {isAssistant && hasDetails && (
-          <div className="mt-2">
-            <button
-              type="button"
-              onClick={() => setOpen((o) => !o)}
-              className="inline-flex items-center gap-1 text-xs text-gray-500 hover:text-gray-700"
-            >
-              {open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
-              Details
-              <span className="text-gray-400">
-                ({sources.length} source{sources.length === 1 ? '' : 's'}
-                {products.length > 0 ? `, ${products.length} product${products.length === 1 ? '' : 's'}` : ''}
-                )
-              </span>
-            </button>
-            {open && (
-              <div className="mt-2 rounded-lg bg-gray-50 border border-gray-200 p-3 space-y-3">
-                {sources.length > 0 && (
-                  <div>
-                    <p className="text-xs font-medium text-gray-700 mb-1.5 flex items-center gap-1.5">
-                      <BookOpen size={12} /> Knowledge sources
-                    </p>
-                    <div className="flex flex-wrap gap-1.5">
-                      {sources.map((s, i) => {
-                        const docId = s.documentId ?? '';
-                        const label = docId ? docId.slice(0, 8) : 'unknown';
-                        const title =
-                          typeof s.score === 'number' ? `score: ${s.score.toFixed(3)}` : undefined;
-                        return docId ? (
-                          <Link
-                            key={`${docId}-${i}`}
-                            to={`/knowledge/${docId}`}
-                            title={title}
-                            className="text-xs px-2 py-0.5 rounded bg-white border border-gray-200 text-indigo-700 hover:border-indigo-300 hover:bg-indigo-50 transition-colors"
-                          >
-                            {label}
-                          </Link>
-                        ) : (
-                          <span
-                            key={i}
-                            className="text-xs px-2 py-0.5 rounded bg-white border border-gray-200 text-gray-500"
-                          >
-                            {label}
-                          </span>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
-                {products.length > 0 && (
-                  <div>
-                    <p className="text-xs font-medium text-gray-700 mb-1.5 flex items-center gap-1.5">
-                      <Package size={12} /> Products recommended
-                    </p>
-                    <div className="flex flex-wrap gap-1.5">
-                      {products.map((p, i) => {
-                        const label = p.name ?? p.title ?? p.productId ?? p.id ?? 'product';
-                        return (
-                          <span
-                            key={i}
-                            className="text-xs px-2 py-0.5 rounded bg-white border border-gray-200 text-gray-700"
-                          >
-                            {label}
-                          </span>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
-                {typeof meta.tokenEstimate === 'number' && (
-                  <p className="text-xs text-gray-500">
-                    Token estimate: {meta.tokenEstimate.toLocaleString()}
-                  </p>
-                )}
-              </div>
-            )}
-          </div>
-        )}
-      </div>
-    </div>
-  );
-}
+const EXPORT_DISABLED_TITLE = 'Conversation export ships in TODO-204';
+const ASSIGN_DISABLED_TITLE = 'Agent assignment ships in TODO-223';
+const COMPOSER_READONLY_TITLE = 'Viewer role cannot reply. Ask an admin or member to respond.';
 
 export function ConversationDetailPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
-  const [showSystem, setShowSystem] = useState(false);
+  const [reply, setReply] = useState('');
+  const [sendError, setSendError] = useState<string | null>(null);
+  const { toast } = useToast();
+  const { user } = useAuth();
+  const queryClient = useQueryClient();
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+
+  const canReply = canWrite(user?.role);
 
   const { data, isLoading, isError, error, refetch } = useQuery<ConversationDetail>({
     queryKey: ['conversation', id],
     queryFn: () => api.get(`/admin/conversations/${id}`).then((r) => r.data),
     enabled: !!id,
+    // Poll every 10s so visitor replies picked up by the widget arrive in
+    // the admin's transcript without a manual refresh. Background-false
+    // keeps idle tabs from driving load — agents on inactive tabs don't
+    // need real-time updates (TODO-220 Adjustment E).
+    refetchInterval: 10_000,
+    refetchIntervalInBackground: false,
   });
+
+  const sendReply = useMutation({
+    mutationFn: async (content: string) => {
+      const res = await api.post<{ messageId: string; agentTakenOverAt: string }>(
+        `/admin/conversations/${id}/reply`,
+        { content },
+      );
+      return res.data;
+    },
+    onSuccess: (result, content) => {
+      setReply('');
+      setSendError(null);
+      // Optimistic append: insert the new assistant message into the
+      // cached conversation so the admin sees it immediately, without
+      // waiting for the next 10s poll.
+      queryClient.setQueryData<ConversationDetail>(['conversation', id], (prev) => {
+        if (!prev) return prev;
+        const optimistic: Message = {
+          id: result.messageId,
+          role: 'assistant',
+          content,
+          createdAt: new Date().toISOString(),
+          metadata: {
+            source: 'human_reply',
+            agentName: user?.name ?? 'Support',
+            agentUserId: user?.id ?? '',
+          } as unknown as MessageMetadata,
+        };
+        return { ...prev, messages: [...prev.messages, optimistic] };
+      });
+    },
+    onError: (err) => {
+      const message = (err as Error)?.message ?? 'Could not send reply';
+      setSendError(message);
+      toast.error(message);
+    },
+  });
+
+  function handleSend() {
+    const content = reply.trim();
+    if (!content || !canReply || sendReply.isPending) return;
+    sendReply.mutate(content);
+  }
+
+  function focusComposer() {
+    textareaRef.current?.focus();
+  }
 
   if (isLoading) return <LoadingSkeleton variant="page" />;
   if (isError) {
@@ -283,213 +199,588 @@ export function ConversationDetailPage() {
   }
   if (!data) {
     return (
-      <div className="text-center py-12 text-gray-500">
+      <div className="text-center py-12 text-fg-subtle text-[13px]">
         Conversation not found.{' '}
-        <Link to="/conversations" className="text-indigo-600 hover:text-indigo-700">
+        <Link to="/conversations" className="text-accent-ink hover:underline">
           Back to Conversations
         </Link>
       </div>
     );
   }
 
-  const systemMessages = data.messages.filter((m) => m.role === 'system');
-  const visibleMessages = data.messages.filter((m) =>
-    m.role === 'system' ? showSystem : true,
-  );
-
-  // Pair assistant responses to their preceding user message for latency chips.
-  // Walk the raw (filtered-for-display) list and track last user timestamp per turn.
-  const messagesWithPrev = visibleMessages.map((msg, idx, arr) => {
-    if (msg.role !== 'assistant') return { msg, prevUserTs: null as number | null };
-    for (let j = idx - 1; j >= 0; j -= 1) {
-      const prev = arr[j]!;
-      if (prev.role === 'user') {
-        return { msg, prevUserTs: new Date(prev.createdAt).getTime() };
-      }
-      if (prev.role === 'assistant') break;
-    }
-    return { msg, prevUserTs: null };
-  });
+  const visible = data.messages.filter((m) => m.role !== 'system');
+  const shortId = data.visitorId.slice(0, 8);
+  const leadName = data.lead?.name ?? null;
+  const leadOrg = data.lead?.organization ?? null;
+  const titleName =
+    leadName ?? data.lead?.email ?? `Visitor ${shortId}`;
+  const titleOrg = leadOrg ? ` · ${leadOrg}` : '';
 
   return (
-    <div>
-      <PageHeader
-        title="Conversation"
-        subtitle={`${data.visitorId.slice(0, 8)} \u00b7 ${data.messages.length} messages`}
-        actions={
-          <Button
-            variant="ghost"
+    // Viewport-bounded layout: the page fills #app-scroll exactly and
+    // never overflows — scrolling happens inside the transcript message
+    // region and (if needed) the right aside. See TODO-236 in the
+    // redesign tracker for why the earlier sticky-on-aside fix was
+    // insufficient.
+    <div className="cf-page flex flex-col h-full min-h-0">
+      {/* Header */}
+      <div className="px-8 pt-8 pb-5 border-b border-line bg-bg-elev flex-shrink-0">
+        <div className="flex items-start gap-4 flex-wrap">
+          <button
+            type="button"
             onClick={() => navigate('/conversations')}
-            icon={<ArrowLeft size={16} />}
+            className="mt-1 h-8 w-8 grid place-items-center rounded-md border border-line text-fg-muted hover:text-fg hover:border-line-strong"
+            aria-label="Back to conversations"
           >
-            Back
-          </Button>
-        }
-      />
-
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-        <div className="lg:col-span-1 space-y-4">
-          <Card>
-            <CardHeader
-              icon={<Info size={20} className="text-gray-600" />}
-              iconBg="bg-gray-100"
-              title="Details"
-              subtitle="Conversation metadata"
-            />
-            <div className="mt-4 space-y-2.5">
-              <MetaRow
-                label="Visitor"
-                value={
-                  <span className="inline-flex items-center gap-1">
-                    <span className="font-mono text-xs">{data.visitorId.slice(0, 12)}…</span>
-                    <CopyButton value={data.visitorId} />
+            <ChevronLeft size={16} />
+          </button>
+          <div className="flex-1 min-w-0">
+            <div className="text-[11.5px] mono uppercase tracking-wider text-fg-subtle mb-1">
+              Conversation · <span className="text-fg-muted">{shortId}</span>
+            </div>
+            <div className="flex items-center gap-3 flex-wrap">
+              <h1 className="text-[24px] font-semibold tracking-tight text-fg">
+                {titleName}
+                {titleOrg && <span className="text-fg-muted font-normal">{titleOrg}</span>}
+              </h1>
+              {data.lead && (
+                <span className="chip chip-accent">lead · {data.lead.score}</span>
+              )}
+              <span className={`chip ${data.endedAt ? '' : 'chip-success'}`}>
+                {data.endedAt ? 'ended' : 'active'}
+              </span>
+              <span className="chip">
+                {data.messages.length} message{data.messages.length === 1 ? '' : 's'}
+              </span>
+              {data.durationMs != null && (
+                <span className="chip">{formatDuration(data.durationMs)}</span>
+              )}
+            </div>
+            <p className="text-[13.5px] text-fg-muted mt-1">
+              {data.lead?.email ? (
+                <>
+                  <span className="mono">{data.lead.email}</span> ·{' '}
+                </>
+              ) : null}
+              started {formatStartTime(data.startedAt)}
+              {data.uncertainCount > 0 && (
+                <>
+                  {' · '}
+                  <span className="text-warning">
+                    {data.uncertainCount} low-confidence repl
+                    {data.uncertainCount === 1 ? 'y' : 'ies'}
                   </span>
-                }
-              />
-              <MetaRow
-                label="Status"
-                value={
-                  <Badge variant={data.endedAt ? 'neutral' : 'success'}>
-                    {data.endedAt ? 'ended' : 'active'}
-                  </Badge>
-                }
-              />
-              <MetaRow label="Started" value={formatDate(data.startedAt)} />
-              <MetaRow
-                label="Ended"
-                value={data.endedAt ? formatDate(data.endedAt) : '—'}
-              />
-              <MetaRow
-                label="Duration"
-                value={data.durationMs != null ? formatDuration(data.durationMs) : 'Active'}
-              />
-              <MetaRow label="Messages" value={String(data.messages.length)} />
-              <MetaRow
-                label="Uncertain"
-                value={
-                  data.uncertainCount > 0 ? (
-                    <span className="inline-flex items-center gap-1 text-amber-700">
-                      <AlertTriangle size={12} />
-                      {data.uncertainCount}
-                    </span>
-                  ) : (
-                    '0'
-                  )
-                }
-              />
-              <MetaRow
-                label="Handoff"
-                value={
-                  data.handoff ? (
-                    <Badge variant="warning">needs human</Badge>
-                  ) : (
-                    <span className="text-gray-400">—</span>
-                  )
-                }
-              />
-            </div>
-          </Card>
-
-          {data.lead && (
-            <Card>
-              <CardHeader
-                icon={<Target size={20} className="text-emerald-600" />}
-                iconBg="bg-emerald-100"
-                title="Captured Lead"
-                subtitle={data.lead.reviewed ? 'Reviewed' : 'Pending review'}
-              />
-              <div className="mt-4 space-y-2.5">
-                <MetaRow
-                  label="Name"
-                  value={data.lead.name ?? <span className="text-gray-400">—</span>}
-                />
-                <MetaRow
-                  label="Email"
-                  value={data.lead.email ?? <span className="text-gray-400">—</span>}
-                />
-                <MetaRow
-                  label="Phone"
-                  value={data.lead.phone ?? <span className="text-gray-400">—</span>}
-                />
-                {data.lead.organization && (
-                  <MetaRow label="Organization" value={data.lead.organization} />
-                )}
-                <MetaRow
-                  label="Score"
-                  value={
-                    <Badge variant={leadScoreVariant(data.lead.score)}>
-                      {data.lead.score} · {data.lead.priority}
-                    </Badge>
-                  }
-                />
-                <MetaRow label="Type" value={<Badge>{data.lead.type}</Badge>} />
-                {data.lead.productInterests.length > 0 && (
-                  <div>
-                    <p className="text-sm text-gray-500 mb-1">Product interests</p>
-                    <div className="flex flex-wrap gap-1">
-                      {data.lead.productInterests.map((p) => (
-                        <span
-                          key={p}
-                          className="text-xs px-2 py-0.5 rounded bg-indigo-50 text-indigo-700"
-                        >
-                          {p}
-                        </span>
-                      ))}
-                    </div>
-                  </div>
-                )}
-              </div>
-              <div className="mt-4 pt-3 border-t border-gray-100 flex gap-2">
-                {!data.lead.reviewed && (
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    onClick={() => navigate('/leads/review')}
-                  >
-                    Review queue
-                  </Button>
-                )}
-                <Button variant="ghost" size="sm" onClick={() => navigate('/leads')}>
-                  All leads
-                </Button>
-              </div>
-            </Card>
-          )}
-        </div>
-
-        <div className="lg:col-span-2">
-          <Card>
-            <div className="flex items-center justify-between gap-3 flex-wrap">
-              <CardHeader
-                icon={<MessageSquare size={20} className="text-indigo-600" />}
-                iconBg="bg-indigo-100"
-                title="Transcript"
-                subtitle={`${data.messages.length} message${data.messages.length === 1 ? '' : 's'}`}
-              />
-              {systemMessages.length > 0 && (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => setShowSystem((v) => !v)}
-                >
-                  {showSystem
-                    ? `Hide system (${systemMessages.length})`
-                    : `Show system (${systemMessages.length})`}
-                </Button>
+                </>
               )}
-            </div>
-            <div className="mt-4 -mx-5 -mb-5 divide-y divide-gray-100 max-h-[70vh] overflow-y-auto">
-              {messagesWithPrev.length === 0 ? (
-                <div className="p-8 text-center text-sm text-gray-500">No messages</div>
-              ) : (
-                messagesWithPrev.map(({ msg, prevUserTs }) => (
-                  <MessageRow key={msg.id} msg={msg} prevUserTs={prevUserTs} />
-                ))
-              )}
-            </div>
-          </Card>
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              className="btn btn-ghost disabled:cursor-not-allowed disabled:opacity-60"
+              disabled
+              title={EXPORT_DISABLED_TITLE}
+              aria-label="Export conversation"
+            >
+              Export
+            </button>
+            <button
+              type="button"
+              className="btn btn-ghost disabled:cursor-not-allowed disabled:opacity-60"
+              disabled
+              title={ASSIGN_DISABLED_TITLE}
+              aria-label="Assign conversation"
+            >
+              Assign
+            </button>
+            <button
+              type="button"
+              className="btn btn-accent"
+              onClick={focusComposer}
+              title="Focus the reply composer"
+              aria-label="Focus reply composer"
+            >
+              Reply in chat
+            </button>
+          </div>
         </div>
       </div>
+
+      <div className="px-8 py-6 grid grid-cols-12 gap-4 flex-1 min-h-0">
+        {/* Transcript */}
+        <div className="col-span-12 lg:col-span-8 cf-card overflow-hidden flex flex-col min-h-0">
+          <div className="px-5 py-3.5 border-b border-line flex items-center justify-between flex-shrink-0">
+            <div>
+              <div className="text-[11px] mono uppercase tracking-wider text-fg-subtle">
+                Transcript
+              </div>
+              <div className="text-[14.5px] font-medium mt-0.5 text-fg">
+                {data.messages.length} message{data.messages.length === 1 ? '' : 's'}
+              </div>
+            </div>
+            <div className="flex items-center gap-2 text-[11.5px] text-fg-subtle">
+              {!data.endedAt && <span className="live-dot" aria-hidden />}
+              {data.endedAt ? 'ended' : 'active now'}
+            </div>
+          </div>
+
+          <div className="p-5 space-y-4 overflow-y-auto flex-1 min-h-0">
+            {visible.length === 0 ? (
+              <div className="text-center text-[13px] text-fg-subtle py-8">
+                No messages yet.
+              </div>
+            ) : (
+              visible.map((msg) => <TranscriptBubble key={msg.id} msg={msg} />)
+            )}
+          </div>
+
+          <div className="border-t border-line bg-bg-sunken rounded-b-[10px] flex-shrink-0">
+            <div className="px-3 pt-2.5 flex items-center justify-between">
+              <div className="text-[11px] mono uppercase tracking-wider text-fg-subtle">
+                Reply composer
+              </div>
+              {sendError && (
+                <span className="text-[11px] mono text-warning" role="alert">
+                  {sendError}
+                </span>
+              )}
+            </div>
+            <div className="p-3 pt-2 flex items-end gap-2">
+              <textarea
+                ref={textareaRef}
+                rows={2}
+                value={reply}
+                onChange={(e) => setReply(e.target.value)}
+                onKeyDown={(e) => {
+                  if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+                    e.preventDefault();
+                    handleSend();
+                  }
+                }}
+                placeholder={
+                  canReply
+                    ? 'Type a reply and press ⌘↵ to send…'
+                    : 'Viewer role cannot reply'
+                }
+                readOnly={!canReply}
+                aria-disabled={!canReply}
+                title={canReply ? undefined : COMPOSER_READONLY_TITLE}
+                className={`flex-1 bg-transparent text-[13.5px] outline-none resize-none placeholder:text-fg-subtle text-fg ${
+                  canReply ? '' : 'opacity-60 cursor-not-allowed'
+                }`}
+              />
+              <button
+                type="button"
+                onClick={handleSend}
+                disabled={!canReply || reply.trim().length === 0 || sendReply.isPending}
+                title={
+                  canReply
+                    ? 'Send reply (⌘↵)'
+                    : COMPOSER_READONLY_TITLE
+                }
+                className="btn btn-primary disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {sendReply.isPending ? 'Sending…' : 'Send ⌘↵'}
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* Right rail — viewport-bounded by the grid row (which is
+            `flex-1 min-h-0`), so the rail scrolls internally if its
+            content (LeadScore + Enrichment + Activity) exceeds the
+            available height. The earlier sticky approach was replaced
+            with internal scrolling because the page itself no longer
+            scrolls. */}
+        <aside className="col-span-12 lg:col-span-4 space-y-4 overflow-y-auto min-h-0">
+          {data.lead ? (
+            <LeadScoreCard lead={data.lead} />
+          ) : (
+            <NoLeadCard />
+          )}
+          <EnrichmentCard lead={data.lead} visitorId={data.visitorId} />
+          <ActivityCard conversation={data} />
+        </aside>
+      </div>
+    </div>
+  );
+}
+
+const FIELD_LABELS: Record<ContactFormField, string> = {
+  firstName: 'First name',
+  lastName: 'Last name',
+  email: 'Email',
+  phone: 'Phone',
+};
+
+function TranscriptBubble({ msg }: { msg: Message }) {
+  const meta = msg.metadata ?? {};
+  // Structured contact-form rows get dedicated treatment: the prompt row
+  // renders as a "Contact form sent" card (with state chip) and the
+  // receipt row renders as a "Visitor submitted" card with the captured
+  // values. Regular bot/visitor bubbles fall through to the default path.
+  if (meta.type === 'contact-form') {
+    return <ContactFormPromptBubble msg={msg} meta={meta as ContactFormPromptMeta} />;
+  }
+  if (meta.type === 'contact-form-response') {
+    return <ContactFormReceiptBubble msg={msg} meta={meta as ContactFormResponseMeta} />;
+  }
+  if (meta.source === 'human_reply') {
+    return <HumanReplyBubble msg={msg} agentName={meta.agentName ?? 'Support'} />;
+  }
+
+  const isAssistant = msg.role === 'assistant';
+  const sources = meta.sources ?? [];
+  const uncertain = meta.uncertain === true;
+  const confidence = typeof meta.confidence === 'number' ? meta.confidence.toFixed(2) : null;
+  const avatarInitial = isAssistant ? null : 'V';
+
+  const timeLabel = (() => {
+    const t = formatClock(msg.createdAt);
+    if (confidence) return `${t} · confidence ${confidence}`;
+    return t;
+  })();
+
+  return (
+    <div className="flex gap-3">
+      {isAssistant ? (
+        <FlameMark size={28} />
+      ) : (
+        <div className="w-7 h-7 shrink-0 rounded-full bg-bg-sunken border border-line grid place-items-center text-[11px] font-medium text-fg-muted">
+          {avatarInitial}
+        </div>
+      )}
+      <div className="flex-1 min-w-0">
+        <div className="text-[11.5px] text-fg-subtle mono mb-1">
+          {isAssistant ? 'Assistant' : 'Visitor'} · {timeLabel}
+        </div>
+        <div
+          className={`${isAssistant ? 'bubble-bot' : 'bubble-user'} rounded-lg rounded-tl-sm px-3.5 py-2.5 text-[13.5px] max-w-[70%] whitespace-pre-wrap ${
+            uncertain ? 'border-dashed' : ''
+          }`}
+        >
+          {msg.content}
+        </div>
+        {sources.length > 0 && (
+          <div className="text-[11px] mono text-fg-subtle mt-1.5 flex gap-2 flex-wrap">
+            {sources.slice(0, 3).map((s, i) => {
+              const docId = s.documentId ?? '';
+              const label = `cited: ${(docId || 'unknown').slice(0, 10)}`;
+              const title =
+                docId +
+                (typeof s.score === 'number' ? ` · score ${s.score.toFixed(3)}` : '');
+              return docId ? (
+                <Link
+                  key={`${docId}-${i}`}
+                  to={`/knowledge/${docId}`}
+                  title={title || undefined}
+                  className="px-1.5 py-0.5 rounded bg-bg-sunken hover:bg-bg-elev hover:text-fg transition-colors"
+                >
+                  {label}
+                </Link>
+              ) : (
+                <span
+                  key={`unknown-${i}`}
+                  className="px-1.5 py-0.5 rounded bg-bg-sunken"
+                >
+                  {label}
+                </span>
+              );
+            })}
+          </div>
+        )}
+        {uncertain && (
+          <div
+            className="text-[11px] mono mt-1.5 flex items-center gap-2"
+            style={{ color: 'var(--warning)' }}
+          >
+            ⚠ low confidence · knowledge gap detected
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export function ContactFormPromptBubble({
+  msg,
+  meta,
+}: {
+  msg: Message;
+  meta: ContactFormPromptMeta;
+}) {
+  // The prompt bubble represents the *request* for contact details, so its
+  // label is fixed at "requested" regardless of whether the same row's
+  // metadata.state has since been flipped to 'submitted' by the filled
+  // response. The receipt bubble's presence in the transcript is the
+  // submission signal — a state-dependent chip here made the prompt bubble
+  // look like it was "submitted" once the visitor filled the form (TODO-231).
+  return (
+    <div className="flex gap-3">
+      <FlameMark size={28} />
+      <div className="flex-1 min-w-0">
+        <div className="text-[11.5px] text-fg-subtle mono mb-1">
+          Assistant · {formatClock(msg.createdAt)}
+        </div>
+        <div className="bubble-bot rounded-lg rounded-tl-sm px-3.5 py-2.5 text-[13.5px] max-w-[70%]">
+          <div className="mb-2 text-[11px] mono uppercase tracking-wider text-fg-subtle">
+            Contact form · requested
+          </div>
+          <div className="whitespace-pre-wrap">{msg.content}</div>
+          <div className="mt-2 text-[11.5px] text-fg-muted mono">
+            Requested:{' '}
+            {meta.fields
+              .map((f) => (meta.required.includes(f) ? `${FIELD_LABELS[f]}*` : FIELD_LABELS[f]))
+              .join(' · ')}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function HumanReplyBubble({ msg, agentName }: { msg: Message; agentName: string }) {
+  return (
+    <div className="flex gap-3">
+      <div className="w-7 h-7 shrink-0 rounded-full bg-accent/10 border border-accent/40 grid place-items-center text-[11px] font-medium text-accent-ink">
+        {agentName.charAt(0).toUpperCase()}
+      </div>
+      <div className="flex-1 min-w-0">
+        <div className="text-[11.5px] text-fg-subtle mono mb-1 flex items-center gap-2">
+          <span>{agentName}</span>
+          <span className="chip chip-accent">agent</span>
+          <span className="text-fg-subtle">· {formatClock(msg.createdAt)}</span>
+        </div>
+        <div className="bubble-bot rounded-lg rounded-tl-sm px-3.5 py-2.5 text-[13.5px] max-w-[70%] whitespace-pre-wrap border-l-2 border-accent">
+          {msg.content}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function ContactFormReceiptBubble({
+  msg,
+  meta,
+}: {
+  msg: Message;
+  meta: ContactFormResponseMeta;
+}) {
+  const entries = (Object.keys(FIELD_LABELS) as ContactFormField[])
+    .map((f) => [f, meta.values?.[f]] as const)
+    .filter(([, v]) => v && String(v).trim().length > 0) as Array<[ContactFormField, string]>;
+
+  return (
+    <div className="flex gap-3">
+      <div className="w-7 h-7 shrink-0 rounded-full bg-bg-sunken border border-line grid place-items-center text-[11px] font-medium text-fg-muted">
+        V
+      </div>
+      <div className="flex-1 min-w-0">
+        <div className="text-[11.5px] text-fg-subtle mono mb-1">
+          Visitor · {formatClock(msg.createdAt)}
+        </div>
+        <div className="bubble-user rounded-lg rounded-tl-sm px-3.5 py-2.5 text-[13.5px] max-w-[70%]">
+          <div className="mb-2 text-[11px] mono uppercase tracking-wider text-fg-subtle">
+            Contact form · submitted
+          </div>
+          {entries.length === 0 ? (
+            <div className="text-fg-subtle">No values captured.</div>
+          ) : (
+            <dl className="grid grid-cols-[auto,1fr] gap-x-3 gap-y-1 text-[12.5px]">
+              {entries.map(([f, v]) => (
+                <>
+                  <dt key={`${f}-label`} className="text-fg-subtle">
+                    {FIELD_LABELS[f]}
+                  </dt>
+                  <dd key={`${f}-value`} className="text-fg mono break-all">
+                    {v}
+                  </dd>
+                </>
+              ))}
+            </dl>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function LeadScoreCard({ lead }: { lead: LeadSummary }) {
+  const breakdown = (lead.scoreBreakdown ?? {}) as Record<string, number | undefined>;
+  // Shared helper — same filter + sort logic as LeadReviewPage so the two
+  // breakdowns always stay in sync. See lib/lead-score-breakdown.ts.
+  const entries = getVisibleScoreSignals(breakdown);
+
+  return (
+    <div className="cf-card p-5">
+      <div className="lbl mb-3">Lead score</div>
+      {entries.length === 0 ? (
+        <div className="text-[13px] text-fg-subtle">No signals captured.</div>
+      ) : (
+        entries.map(([label, value]) => {
+          const pct = Math.min(100, Math.max(0, Math.abs(value) * 3));
+          return (
+            <div key={label} className="mb-2.5">
+              <div className="flex justify-between text-[12px] text-fg">
+                <span className="truncate">{prettifyBreakdownKey(label)}</span>
+                <span className="mono">
+                  {value >= 0 ? `+${value}` : value}
+                </span>
+              </div>
+              <ProgressBar value={pct} height={6} className="mt-1" />
+            </div>
+          );
+        })
+      )}
+      <div className="mt-3 pt-3 border-t border-line flex items-baseline justify-between">
+        <span className="text-[12px] text-fg-muted">Total score</span>
+        <span className="mono tnum text-[32px] font-medium text-accent-ink leading-none">
+          {lead.score}
+          <span className="text-[12px] text-fg-subtle ml-1">/ 100</span>
+        </span>
+      </div>
+    </div>
+  );
+}
+
+function NoLeadCard() {
+  return (
+    <div className="cf-card p-5">
+      <div className="lbl mb-3">Lead score</div>
+      <p className="text-[13px] text-fg-subtle">
+        No lead captured for this conversation yet.
+      </p>
+    </div>
+  );
+}
+
+function EnrichmentCard({
+  lead,
+  visitorId,
+}: {
+  lead: LeadSummary | null;
+  visitorId: string;
+}) {
+  return (
+    <div className="cf-card p-5">
+      <div className="lbl mb-3">Enrichment</div>
+      <dl className="text-[13px] grid grid-cols-[auto,1fr] gap-x-4 gap-y-2">
+        <Dt label="Visitor" />
+        <Dd>
+          <span className="mono text-[12px]">{visitorId.slice(0, 12)}</span>
+        </Dd>
+        <Dt label="Company" />
+        <Dd>{lead?.organization ?? <span className="text-fg-subtle">—</span>}</Dd>
+        <Dt label="Email" />
+        <Dd>
+          {lead?.email ? (
+            <span className="mono text-[12px]">{lead.email}</span>
+          ) : (
+            <span className="text-fg-subtle">—</span>
+          )}
+        </Dd>
+        <Dt label="Phone" />
+        <Dd>
+          {lead?.phone ? (
+            <span className="mono text-[12px]">{lead.phone}</span>
+          ) : (
+            <span className="text-fg-subtle">—</span>
+          )}
+        </Dd>
+        <Dt label="Interests" />
+        <Dd>
+          {lead && lead.productInterests.length > 0 ? (
+            <div className="flex flex-wrap gap-1">
+              {lead.productInterests.map((p) => (
+                <span key={p} className="chip chip-accent" title={p}>
+                  {p}
+                </span>
+              ))}
+            </div>
+          ) : (
+            <span className="text-fg-subtle">—</span>
+          )}
+        </Dd>
+        <Dt label="Signals" />
+        <Dd>
+          {lead && lead.tags.length > 0 ? (
+            <div className="flex flex-wrap gap-1">
+              {lead.tags.map((tag) => (
+                <TagPill key={tag} tag={tag} size="xs" />
+              ))}
+            </div>
+          ) : (
+            <span className="text-fg-subtle">—</span>
+          )}
+        </Dd>
+        <Dt label="Type" />
+        <Dd>
+          {lead ? <span className="chip">{lead.type}</span> : <span className="text-fg-subtle">—</span>}
+        </Dd>
+      </dl>
+    </div>
+  );
+}
+
+function Dt({ label }: { label: string }) {
+  return <dt className="text-fg-subtle">{label}</dt>;
+}
+
+function Dd({ children }: { children: ReactNode }) {
+  return <dd className="text-fg min-w-0">{children}</dd>;
+}
+
+function ActivityCard({ conversation }: { conversation: ConversationDetail }) {
+  const events: Array<{ label: string; time: string; active?: boolean }> = [];
+
+  if (conversation.handoff) {
+    events.push({
+      label: 'Handoff requested',
+      time: relativeTime(conversation.startedAt),
+      active: true,
+    });
+  }
+  if (conversation.lead) {
+    events.push({
+      label: 'Lead captured',
+      time: relativeTime(conversation.lead.createdAt),
+    });
+  }
+  if (conversation.uncertainCount > 0) {
+    events.push({
+      label: `${conversation.uncertainCount} low-confidence repl${conversation.uncertainCount === 1 ? 'y' : 'ies'}`,
+      time: relativeTime(conversation.startedAt),
+    });
+  }
+  events.push({
+    label: 'Conversation started',
+    time: relativeTime(conversation.startedAt),
+  });
+  if (conversation.endedAt) {
+    events.push({
+      label: 'Conversation ended',
+      time: relativeTime(conversation.endedAt),
+    });
+  }
+
+  return (
+    <div className="cf-card p-5">
+      <div className="lbl mb-3">Activity</div>
+      <ol className="relative border-l border-line ml-1 space-y-3 text-[12.5px] text-fg">
+        {events.map((e, idx) => (
+          <li key={`${idx}-${e.label}`} className="pl-3.5 relative">
+            <span
+              className={`absolute -left-[5px] top-1 w-2.5 h-2.5 rounded-full ${
+                e.active ? 'bg-accent' : 'bg-bg-sunken border border-line'
+              }`}
+              aria-hidden
+            />
+            <div>
+              {e.label} · <span className="text-fg-subtle mono">{e.time}</span>
+            </div>
+          </li>
+        ))}
+      </ol>
     </div>
   );
 }
