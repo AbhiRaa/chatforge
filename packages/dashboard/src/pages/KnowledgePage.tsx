@@ -20,6 +20,7 @@ import {
   SectionHeader,
   KpiCell,
   SegmentedControl,
+  PreviewBadge,
 } from '../components/ui/index.js';
 import { AddDocumentModal } from '../components/modals/AddDocumentModal.js';
 import { ReindexKnowledgeModal } from '../components/modals/ReindexKnowledgeModal.js';
@@ -271,11 +272,6 @@ export function KnowledgePage() {
     setPrefillTitle(undefined);
   };
 
-  const prefillFromGap = (question: string) => {
-    setPrefillTitle(question);
-    setShowAdd(true);
-  };
-
   return (
     <div className="cf-page">
       <SectionHeader
@@ -478,7 +474,10 @@ export function KnowledgePage() {
         <div className="cf-card p-5">
           <div className="flex items-center justify-between mb-3">
             <div>
-              <div className="lbl">Gaps · knowledge not covered</div>
+              <div className="lbl flex items-center gap-2">
+                Gaps · knowledge not covered
+                <PreviewBadge title="Sample gaps — live coverage tracking ships in v1.1" />
+              </div>
               <div className="text-[14px] font-medium mt-0.5">
                 Coverage gaps · questions we can't answer confidently
               </div>
@@ -502,7 +501,8 @@ export function KnowledgePage() {
                 <button
                   type="button"
                   className="btn btn-ghost"
-                  onClick={() => prefillFromGap(gap.q)}
+                  disabled
+                  title="Gaps are sample data — Create doc prefill ships with live gap tracking in v1.1"
                 >
                   Create doc
                 </button>
