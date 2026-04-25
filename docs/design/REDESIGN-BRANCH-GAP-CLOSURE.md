@@ -2250,11 +2250,25 @@ Test-prod at `91.108.104.175` went live after three manual VPS fixes that weren'
 ---
 
 ## INVESTIGATE-ORDER-LOOKUP — Is the bot returning real order data?
-Status: [in progress]
+Status: [x] Phase 1 closed 2026-04-25 — verdict: real data via pre-LLM
+  intercept (chat.service.ts:1322 → OrderTrackingService → live
+  WooCommerce REST). Not hallucinated. See commit 8cc1eb2.
 Priority: CRITICAL (correctness risk)
 Discovered: 2026-04-24 during test-prod tenant #1 bringup
-Scope: Phase 1 investigation — identify the source of the bot's
-  order-data responses. No code changes in this TODO.
+Scope: Phase 1 investigation only. Two follow-ups surfaced during the
+  audit (authz gap + intercept inconsistency) — both bundled into
+  TODO-ORDERLOOKUP-AUTHZ below.
+
+---
+
+## TODO-ORDERLOOKUP-AUTHZ + INTERCEPT-CONSISTENCY
+Status: [in progress]
+Priority: CRITICAL (security + correctness)
+Discovered: 2026-04-24 test-prod tenant #1 bringup
+Scope: Phase 1 investigation, then unified Phase 2 fix.
+Findings already logged: 8cc1eb2 (Phase 1 of authz audit).
+New finding: intercept fires inconsistently within a single
+  conversation. Need root-cause before fix.
 
 ---
 
