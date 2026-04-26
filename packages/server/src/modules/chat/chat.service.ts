@@ -1337,17 +1337,16 @@ export class ChatService {
     if (botScheduleResult) return botScheduleResult;
 
     // Check for order tracking intent before going to RAG
-    if (tenantConfig.orderTracking) {
-      const interceptResult = await this.runOrderTrackingIntercept(
-        conversation.id,
-        conversation.metadata as Record<string, unknown> | null,
-        input.message,
-        userMessageId,
-        tenantConfig.orderTracking,
-        tenantConfig.defaultCountryCode,
-      );
-      if (interceptResult) return interceptResult;
-    }
+    const interceptResult = await this.runOrderTrackingIntercept(
+      tenantId,
+      conversation.id,
+      conversation.metadata as Record<string, unknown> | null,
+      input.message,
+      userMessageId,
+      tenantConfig.orderTracking ?? null,
+      tenantConfig.defaultCountryCode,
+    );
+    if (interceptResult) return interceptResult;
 
     const [history, failedAttempts] = await Promise.all([
       this.getConversationHistory(conversation.id),
@@ -1887,22 +1886,44 @@ export class ChatService {
    * letting the caller fall through to RAG/LLM.
    */
   private async runOrderTrackingIntercept(
+    tenantId: string,
     conversationId: string,
     conversationMetadata: Record<string, unknown> | null,
     message: string,
     excludeMessageId: string,
-    config: OrderTrackingConfig,
+    config: OrderTrackingConfig | null,
     countryCode?: string,
   ): Promise<SendMessageStreamResult | null> {
     const db = getDatabase();
-    const intent = this.orderTrackingService.detectOrderIntent(message, countryCode);
+    const hasConfig = !!config;
+    const intent = hasConfig
+      ? this.orderTrackingService.detectOrderIntent(message, countryCode)
+      : null;
 
     // Resolve orderId from current message OR pending conversation state.
     const pendingState = (conversationMetadata?.['pendingOrderTracking'] ?? null) as
       | { orderId?: string }
       | null;
     const orderId = intent?.orderId ?? pendingState?.orderId ?? null;
-    if (!orderId) return null;
+
+    // Boundary log emitted on EVERY chat turn so we can see both fires and
+    // skips. The branch label is filled in below for fires; for skips it's
+    // 'no_intent' (no orderId resolved) or 'no_config' (gate disabled).
+    if (!hasConfig || !orderId) {
+      logger.info(
+        {
+          tenantId,
+          conversationId,
+          intent: 'order_tracking',
+          hasConfig,
+          orderId: null,
+          fired: false,
+          branch: hasConfig ? 'no_intent' : 'no_config',
+        },
+        'order_tracking.intercept.evaluated',
+      );
+      return null;
+    }
 
     // Resolve credentials: prefer current-message extraction, otherwise look
     // back at the last 2 visitor messages (excluding the just-persisted one).
@@ -1929,6 +1950,24 @@ export class ChatService {
       { email, phone },
       config,
       countryCode,
+    );
+
+    logger.info(
+      {
+        tenantId,
+        conversationId,
+        intent: 'order_tracking',
+        hasConfig: true,
+        orderId,
+        fired: true,
+        branch: outcome.kind,
+        verified: outcome.kind === 'verified',
+        // Don't log credential values; presence-only telemetry suffices.
+        hadEmail: !!email,
+        hadPhone: !!phone,
+        usedPendingState: !intent?.orderId && !!pendingState?.orderId,
+      },
+      'order_tracking.intercept.dispatched',
     );
 
     let content: string;
