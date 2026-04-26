@@ -2262,13 +2262,202 @@ Scope: Phase 1 investigation only. Two follow-ups surfaced during the
 ---
 
 ## TODO-ORDERLOOKUP-AUTHZ + INTERCEPT-CONSISTENCY
-Status: [in progress]
-Priority: CRITICAL (security + correctness)
-Discovered: 2026-04-24 test-prod tenant #1 bringup
-Scope: Phase 1 investigation, then unified Phase 2 fix.
-Findings already logged: 8cc1eb2 (Phase 1 of authz audit).
-New finding: intercept fires inconsistently within a single
-  conversation. Need root-cause before fix.
+**Status:** `[x]` Shipped 2026-04-25 on `dashboard-redesign-handoff`
+**Effort:** ~6h (2 phases of investigation + 10 commits Phase 2)
+**Type:** Security + correctness — chat intercept rewrite
+**Priority:** CRITICAL
+**Discovered:** 2026-04-24 test-prod tenant #1 bringup
+**Shipped:** 2026-04-25
+
+### Context
+
+End-user transcripts on test-prod (`91.108.104.175`) showed the bot
+returning structured order details for any order ID supplied by a
+visitor — items, quantities, totals, payment method — with zero
+authorization. WooCommerce REST consumer keys are store-wide-scope, so
+the API itself has no way to enforce per-customer ownership; the chat
+intercept had to do it. Separately, the same intercept silently failed
+to fire on test-prod even when a valid order was supplied, because the
+gate at `chat.controller.ts:72` required `tenant.platform === 'WOOCOMMERCE'`
+and `create-admin.ts` left tenants stuck on the Postgres default `CUSTOM`.
+
+Phase 1 investigations: `8cc1eb2` (data-source audit), `e0df764`
+(consistency-bug bundling).
+
+### Phase 2 commits (10)
+
+| # | Commit | Hash |
+|---|---|---|
+| 1 | `feat(integration): identity-verified order lookup helpers` | `deb2e0c` |
+| 2 | `refactor(integration): tighten detectOrderIntent + extract credentials` | `eabceb3` |
+| 3 | `feat(chat): identity-verified order-tracking intercept` | `6854dc9` |
+| 4 | `fix(chat): drop redundant platform check from order-tracking gate` | `10fca16` |
+| 5 | `fix(scripts): create-admin reads ADMIN_PLATFORM and writes it on update` | `4e833c6` |
+| 6 | `chore(chat): structured logging at order-tracking intercept boundary` | `2fc10c6` |
+| 7 | `feat(scripts): audit-order-tracking-exposure.ts` | `4996c9c` |
+| 8 | `test(chat): regression suite for order-tracking intercept` | `c2f6946` |
+| 9 | `fix(integration): delete unused fuzzy getOrdersByEmail` | `9fc81c1` |
+| 10 | `docs(tracker): stamp TODO-ORDERLOOKUP-AUTHZ` | _this commit_ |
+
+### What shipped
+
+**Identity verification** (`deb2e0c`, `6854dc9`).
+`OrderTrackingService.trackOrderVerified(orderId, credentials, config,
+countryCode)` returns a discriminated `VerifiedTrackingOutcome`:
+`verified` | `unverified` | `needsCredential`. Email path uses
+`WooCommerceAdapter.getOrderByIdAndEmail` (case-insensitive trim equality
+on billing email). Phone path normalizes both sides via `toE164` against
+the tenant's `defaultCountryCode` (default `+91`). Mismatch and 404
+collapse to `unverified` so the bot cannot leak order existence.
+
+**Tighter intent extraction** (`eabceb3`).
+- Pattern #3 (`/\b(\d{4,})\b/`) dropped — combined with substring keyword
+  matching ("ordered" → "order") it allowed any 4+ digit token in any
+  message to enumerate the order table.
+- Pattern #1 fixed to handle natural-language separators (`is`, `=`)
+  alongside `:` and `-`.
+- `detectOrderIntent` now returns `OrderIntent | null` —
+  `{ orderId, email?, phone? }` extracted from the same message, with
+  `extractEmail` / `extractPhone` exposed for the caller to look back
+  through prior visitor messages.
+
+**Three-branch intercept** (`6854dc9`).
+- *Verified* — formatted order text, no LLM, no special flags.
+- *Unverified* — `ORDER_TRACKING_FAILCLOSED_MESSAGE` ("I couldn't verify
+  those details against an order in our system. If you'd like, I can
+  connect you with our support team for further help.") + `needsHandoff:
+  true`. Widget surfaces a support button — visitor opts in, no automatic
+  ticket / attacker-summons-support risk.
+- *NeedsCredential* — `ORDER_TRACKING_NEEDS_CREDENTIAL_MESSAGE` ("Sure —
+  to confirm it's your order, please share the email address or phone
+  number you used at checkout.") + `promptForCredential: true` (widget
+  suppresses the WhatsApp handoff button). Persists
+  `pendingOrderTracking.orderId` on the conversation; the next visitor
+  message that supplies only a credential completes verification using
+  the stored ID.
+
+**Lead-capture suppression** (Phase 2 Adjustment A) is satisfied by
+construction: the intercept never reaches `buildSystemPrompt`, so the
+system-prompt's lead-capture variants never run. The fail-closed and
+needs-credential copy is deliberately transactional (verification),
+not lead-capture-shaped (no "share your contact for our team to reach
+out"). Cross-references the symptom that would have been **TODO-RAG-
+QUALITY symptom #3**.
+
+**Hypothesis A fix** (`10fca16` + `4e833c6`).
+- `chat.controller.ts:72` gate is now credentials-only
+  (`wc?.consumerKey && wc?.consumerSecret`). The platform check was the
+  trap.
+- `create-admin.ts` reads `ADMIN_PLATFORM` env (default `WOOCOMMERCE`),
+  writes platform on BOTH the create AND update path of the tenant
+  upsert. Re-running bootstrap on a stuck-on-CUSTOM tenant corrects it
+  without manual SQL.
+
+**Observability** (`2fc10c6`, `4996c9c`).
+- `order_tracking.intercept.evaluated` log on every chat turn that exits
+  the intercept early (branch: `no_config` | `no_intent`).
+- `order_tracking.intercept.dispatched` log on every fire (branch:
+  `verified` | `unverified` | `needsCredential`, plus presence-only
+  flags `hadEmail`, `hadPhone`, `usedPendingState`). No credential
+  values, no PII.
+- `audit-order-tracking-exposure.ts` script — read-only CSV enumerator
+  for historical exposures. Optional `--tenant-slug`. Pre-Phase-2 rows
+  surface as `legacy_miss` (matched the old "I couldn't find order #N"
+  prefix) or `legacy_exposure`.
+
+**Test coverage** (`c2f6946`).
+Seven new fixtures under `describe('order-tracking intercept')` in
+`chat.service.test.ts`: Hypothesis A regression, both verified branches,
+both fail-closed cases (mismatch and nonexistent — same response, leak
+guard explicit in test), needsCredential with persisted state, and
+pending-state recovery on a credential-only follow-up turn. Lead-capture
+suppression covered implicitly across all five fire paths via
+`expect(mockChatStream).not.toHaveBeenCalled()`.
+
+### Hard constraints (verified)
+
+- Each commit kept the branch green: typecheck + test + build pass on
+  every commit (87 test files, 1207 tests passing on commit 9).
+- Pre-commit hook (`pnpm test`) green on every commit.
+- No new npm deps.
+- Audit script not wired to any deploy hook — manual one-shot only.
+
+### Manual end-to-end test plan (test-prod VPS)
+
+Run after this branch deploys. Same widget at `http://91.108.104.175/dev.html`.
+
+1. `track order 118946 phone 9811009907` (real order, real billing phone)
+   → returns formatted order details
+2. `track order 118946 phone 9999999999` (real order, wrong phone)
+   → fail-closed copy + handoff button
+3. `track order 999999999 phone 1234567890` (nonexistent order)
+   → SAME fail-closed copy as test 2 (existence-leak guard)
+4. `track my order 118946` alone (no credential)
+   → bot asks for email or phone; widget hides WhatsApp handoff button
+5. `My phone is 9811009907` (continuation of 4 in same conv)
+   → bot completes verification using stored orderId, returns formatted
+     order details
+
+### Knowledge-doc copy update (user pastes manually)
+
+The hardcoded prompt-for-credential and fail-closed copy live in
+`packages/server/src/modules/integration/order-tracking.service.ts` as
+`ORDER_TRACKING_NEEDS_CREDENTIAL_MESSAGE` and
+`ORDER_TRACKING_FAILCLOSED_MESSAGE`. The dashboard knowledge-doc copy
+should be updated to match:
+
+```diff
+ ## Order tracking
+-You can ask "where is my order #12345" and the bot will look it up.
++You can ask "where is my order #12345" and the bot will look it up.
++To confirm the order is yours, the bot will ask for the email address
++OR the phone number you used at checkout (you don't need both — either
++one works). If neither matches our records, the bot won't share order
++details, and will offer to connect you with our support team instead.
+```
+
+### Surprises
+
+- Cross-module cycle. Adding `toE164` to `order-tracking.service.ts`
+  (in `integration/`) initially imported it from `chat/lead-intel.validators.ts`,
+  which itself imports `chat.service.ts` (the chat module is allowed to
+  contain its own cycles). That made `order-tracking.test.ts` start
+  hitting `chat.service.ts:920`'s top-level `parseEnv()` call at module
+  load, breaking the test environment. Fix in commit 1: extracted
+  `toE164` + `DEFAULT_COUNTRY_CODE` + `DEFAULT_COUNTRY_CODE_BY_TENANT`
+  to `lib/phone.ts`. `lead-intel.validators.ts` re-exports for callers
+  on the existing path.
+- Phone-number ambiguity in extraction. A 10-digit Indian mobile order ID
+  (e.g., `9876543210`) toE164-normalizes as a valid phone in the same
+  message. `extractPhone` excludes the orderId substring before scanning,
+  so the test fixture asserts the order ID is NOT mistaken for a phone.
+- Pre-commit-3 ChatMessage rows have `metadata: { intent: 'order_tracking',
+  orderId }` with no `branch` field. The audit script labels them
+  `legacy_miss` (content starts with the old "I couldn't find order #"
+  miss prefix) or `legacy_exposure` so post-deploy review can grep by
+  category.
+
+### Follow-ups (NOT fixed in this PR)
+
+**Tenant-resolver Redis cache invalidation gap.** `tenant-resolver.ts:76`
+caches the tenant row for 300s; cache is invalidated only on
+`softDelete`. A platform/config update via `PATCH /tenants/:id` (e.g.,
+the dashboard's "Connect WooCommerce" form, or the new ADMIN_PLATFORM
+fix in commit 5) is stale for up to 5 minutes. This was an *amplifier*
+for the original Hypothesis A symptom but not the root cause; the
+credentials-only gate in commit 4 makes the gap less critical because
+the per-config field that matters (`config.woocommerce.*`) is read from
+the same cached row that already drives every chat request — but a
+fresh PATCH still won't take effect for up to 5 minutes. Log as
+`TODO-CACHE-INVALIDATION` when prioritizing a follow-up.
+
+**WooCommerce API rate-limit fairness under enumeration probing.** With
+the credential-co-occurrence requirement now enforced, an attacker
+spamming `order id N + email guess` still costs us one WC API call per
+attempt. The intercept inherits the existing per-tenant `RATE_LIMIT_*`
+cap on `/api/chat/messages` but does not have an order-tracking-specific
+sub-limit. Probably fine given the 60 req/min default, but worth
+revisiting if real probe traffic shows up in the audit script output.
 
 ---
 
