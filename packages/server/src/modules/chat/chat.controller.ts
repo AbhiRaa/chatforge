@@ -63,6 +63,7 @@ function extractTenantConfig(res: Response): { tenantId: string; tenantConfig: T
     handoffContact: tenant.config.handoffContact as string | undefined,
     handoff: tenant.config['handoff'] as TenantConfig['handoff'],
     webhookUrl: tenant.config.webhookUrl as string | undefined,
+    defaultCountryCode: DEFAULT_COUNTRY_CODE_BY_TENANT(tenant.config),
   };
 
   const wc = tenant.config.woocommerce as
@@ -123,7 +124,7 @@ export class ChatController {
 
     try {
       const result = await this.chatService.sendMessageStream(tenantId, input, tenantConfig);
-      const { conversationId, assistantMessageId, stream, products, needsHandoff } = result;
+      const { conversationId, assistantMessageId, stream, products, needsHandoff, promptForCredential } = result;
 
       // Send product cards before text stream if available
       if (products && products.length > 0) {
@@ -163,6 +164,12 @@ export class ChatController {
       };
       if (needsHandoff || result.contactForm) {
         donePayload['needsHandoff'] = true;
+      }
+      if (promptForCredential) {
+        // Order-tracking intercept asked the visitor for a credential. Widget
+        // uses this to suppress the WhatsApp handoff button on this turn — the
+        // visitor isn't blocked, they're being asked for one more piece of info.
+        donePayload['promptForCredential'] = true;
       }
 
       clearInterval(heartbeat);

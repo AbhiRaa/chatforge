@@ -5,6 +5,29 @@ import { toE164 } from '../../lib/phone.js';
 import { WooCommerceAdapter, type WooCommerceConfig } from './woocommerce.adapter.js';
 import { ShiprocketAdapter, type ShiprocketConfig } from './shiprocket.adapter.js';
 
+/**
+ * Generic copy returned for any failure mode that could leak order existence:
+ * mismatched email, mismatched phone, or order-not-found. The caller MUST NOT
+ * substitute a more-specific message for any of these branches — distinguishing
+ * "wrong email" from "no such order" is the leak we're plugging.
+ *
+ * Free of lead-capture phrasing per Phase 2 Adjustment A: no "share your
+ * contact details", no "we'll follow up". The handoff offer is an actionable
+ * signal the widget renders as a button, not an automatic ticket.
+ */
+export const ORDER_TRACKING_FAILCLOSED_MESSAGE =
+  "I couldn't verify those details against an order in our system. If you'd like, I can connect you with our support team for further help.";
+
+/**
+ * Copy returned when the visitor supplied an order ID but no verifying
+ * credential (email or phone) in the current message OR the previous two
+ * visitor messages. The conversation state stores `pendingOrderTracking`
+ * so a follow-up message containing only the credential can complete
+ * verification without re-asking for the order ID.
+ */
+export const ORDER_TRACKING_NEEDS_CREDENTIAL_MESSAGE =
+  "Sure — to confirm it's your order, please share the email address or phone number you used at checkout.";
+
 export interface OrderTrackingConfig {
   woocommerce: WooCommerceConfig;
   shiprocket?: ShiprocketConfig;
@@ -46,6 +69,23 @@ export interface OrderIntent {
   email?: string;
   phone?: string;
 }
+
+/**
+ * Discriminated outcome of an identity-verified lookup.
+ *
+ * - `verified` — at least one supplied credential (email OR phone) matched
+ *   the stored order; the formatted response is ready to render.
+ * - `unverified` — the order does not exist OR none of the supplied
+ *   credentials matched. Both cases collapse to the same outcome so the
+ *   intercept can return the same generic copy and not leak order existence.
+ * - `needsCredential` — no credential was supplied. The intercept persists
+ *   the orderId on the conversation so a follow-up message can complete
+ *   verification.
+ */
+export type VerifiedTrackingOutcome =
+  | { kind: 'verified'; result: OrderTrackingResult }
+  | { kind: 'unverified' }
+  | { kind: 'needsCredential'; orderId: string };
 
 export class OrderTrackingService {
   async trackOrder(
@@ -100,6 +140,38 @@ export class OrderTrackingService {
     if (!stored || !supplied || stored !== supplied) return null;
 
     return this.attachTrackingAndFormat(order, config);
+  }
+
+  /**
+   * Identity-verified entry point used by the chat intercept. Tries email
+   * verification first (when supplied), then phone (when supplied). Either
+   * match returns `verified`. Both supplied + neither matching returns
+   * `unverified`. No credential supplied returns `needsCredential` so the
+   * caller can persist conversation state and prompt for one.
+   */
+  async trackOrderVerified(
+    orderId: string,
+    credentials: { email?: string; phone?: string },
+    config: OrderTrackingConfig,
+    countryCode?: string,
+  ): Promise<VerifiedTrackingOutcome> {
+    const hasEmail = !!credentials.email && credentials.email.length > 0;
+    const hasPhone = !!credentials.phone && credentials.phone.length > 0;
+
+    if (!hasEmail && !hasPhone) {
+      return { kind: 'needsCredential', orderId };
+    }
+
+    if (hasEmail) {
+      const result = await this.trackOrderByEmail(orderId, credentials.email!, config);
+      if (result) return { kind: 'verified', result };
+    }
+    if (hasPhone) {
+      const result = await this.trackOrderByPhone(orderId, credentials.phone!, config, countryCode);
+      if (result) return { kind: 'verified', result };
+    }
+
+    return { kind: 'unverified' };
   }
 
   private async attachTrackingAndFormat(

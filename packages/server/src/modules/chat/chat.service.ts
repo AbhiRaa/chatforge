@@ -13,6 +13,8 @@ import { KnowledgeService, type BuildContextResult } from '../knowledge/knowledg
 import {
   OrderTrackingService,
   type OrderTrackingConfig,
+  ORDER_TRACKING_FAILCLOSED_MESSAGE,
+  ORDER_TRACKING_NEEDS_CREDENTIAL_MESSAGE,
 } from '../integration/order-tracking.service.js';
 import type { ProductSearchResult } from './productSearch.service.js';
 import type { SendMessageInput } from './chat.schema.js';
@@ -234,6 +236,13 @@ export interface TenantConfig {
   handoffContact?: string;
   handoff?: HandoffConfig;
   webhookUrl?: string;
+  /**
+   * Tenant's default country code in E.164 prefix form (`+91`, `+1`, …).
+   * Used by phone normalization (lead capture, order-tracking verification).
+   * Resolved by `DEFAULT_COUNTRY_CODE_BY_TENANT(tenant.config)` on the
+   * controller side; defaults to `+91` when absent.
+   */
+  defaultCountryCode?: string;
 }
 
 interface SendMessageResult {
@@ -290,6 +299,15 @@ export interface SendMessageStreamResult {
    * via closure before the for-await in the controller exits.
    */
   contactForm?: ContactFormStreamPayload;
+  /**
+   * Set by the identity-verified order-tracking intercept when it asks the
+   * visitor for a credential (email or phone) instead of running the lookup.
+   * Controller forwards it to the SSE done payload so the widget knows to
+   * render the next visitor turn as a follow-up to a verification prompt
+   * (and specifically NOT to surface the WhatsApp handoff button — the
+   * visitor isn't blocked, they're being asked for one more piece of info).
+   */
+  promptForCredential?: boolean;
 }
 
 interface SystemPromptOptions {
@@ -1320,39 +1338,15 @@ export class ChatService {
 
     // Check for order tracking intent before going to RAG
     if (tenantConfig.orderTracking) {
-      const intent = this.orderTrackingService.detectOrderIntent(input.message);
-      const orderId = intent?.orderId ?? null;
-      if (orderId) {
-        const result = await this.orderTrackingService.trackOrder(
-          orderId,
-          tenantConfig.orderTracking,
-        );
-
-        const content = result
-          ? result.formattedResponse
-          : `I couldn't find order #${orderId}. Please double-check the order number and try again, or contact support${tenantConfig.contactInfo ? ` at ${tenantConfig.contactInfo}` : ''}.`;
-
-        const orderAssistantMessageId = generateId();
-        await db.chatMessage.create({
-          data: {
-            id: orderAssistantMessageId,
-            conversationId: conversation.id,
-            role: 'assistant',
-            content,
-            metadata: { intent: 'order_tracking', orderId },
-          },
-        });
-
-        async function* singleResponse(): AsyncIterable<string> {
-          yield content;
-        }
-
-        return {
-          conversationId: conversation.id,
-          assistantMessageId: orderAssistantMessageId,
-          stream: singleResponse(),
-        };
-      }
+      const interceptResult = await this.runOrderTrackingIntercept(
+        conversation.id,
+        conversation.metadata as Record<string, unknown> | null,
+        input.message,
+        userMessageId,
+        tenantConfig.orderTracking,
+        tenantConfig.defaultCountryCode,
+      );
+      if (interceptResult) return interceptResult;
     }
 
     const [history, failedAttempts] = await Promise.all([
@@ -1870,6 +1864,142 @@ export class ChatService {
     });
 
     return messages.reverse();
+  }
+
+  /**
+   * Identity-verified order-tracking intercept. Runs before RAG/LLM. Three
+   * branches, all yielding a single SSE chunk and bypassing the LLM:
+   *
+   *  - **verified** — order ID + matching email/phone. Returns the formatted
+   *    order details. Clears any pending orderId on the conversation.
+   *  - **unverified** — order ID + non-matching credential, OR order ID for a
+   *    nonexistent order. Returns the generic ORDER_TRACKING_FAILCLOSED_MESSAGE
+   *    with `needsHandoff` set so the widget surfaces a support button. Both
+   *    failure modes collapse to the same outcome to avoid leaking order
+   *    existence.
+   *  - **needsCredential** — order ID with no credential in current message
+   *    or last 2 visitor messages. Persists `pendingOrderTracking.orderId`
+   *    on the conversation and asks for email/phone. Subsequent messages
+   *    that supply only a credential complete verification using the stored
+   *    orderId.
+   *
+   * Returns null when no order intent is present (and no pending state),
+   * letting the caller fall through to RAG/LLM.
+   */
+  private async runOrderTrackingIntercept(
+    conversationId: string,
+    conversationMetadata: Record<string, unknown> | null,
+    message: string,
+    excludeMessageId: string,
+    config: OrderTrackingConfig,
+    countryCode?: string,
+  ): Promise<SendMessageStreamResult | null> {
+    const db = getDatabase();
+    const intent = this.orderTrackingService.detectOrderIntent(message, countryCode);
+
+    // Resolve orderId from current message OR pending conversation state.
+    const pendingState = (conversationMetadata?.['pendingOrderTracking'] ?? null) as
+      | { orderId?: string }
+      | null;
+    const orderId = intent?.orderId ?? pendingState?.orderId ?? null;
+    if (!orderId) return null;
+
+    // Resolve credentials: prefer current-message extraction, otherwise look
+    // back at the last 2 visitor messages (excluding the just-persisted one).
+    let email = intent?.email ?? this.orderTrackingService.extractEmail(message);
+    let phone =
+      intent?.phone ?? this.orderTrackingService.extractPhone(message, orderId, countryCode);
+
+    if (!email && !phone) {
+      const recentVisitor = await db.chatMessage.findMany({
+        where: { conversationId, role: 'user', id: { not: excludeMessageId } },
+        orderBy: { createdAt: 'desc' },
+        take: 2,
+        select: { content: true },
+      });
+      for (const row of recentVisitor) {
+        if (!email) email = this.orderTrackingService.extractEmail(row.content);
+        if (!phone) phone = this.orderTrackingService.extractPhone(row.content, undefined, countryCode);
+        if (email && phone) break;
+      }
+    }
+
+    const outcome = await this.orderTrackingService.trackOrderVerified(
+      orderId,
+      { email, phone },
+      config,
+      countryCode,
+    );
+
+    let content: string;
+    let metadata: Record<string, unknown>;
+    let needsHandoff = false;
+    let promptForCredential = false;
+    let nextPendingState: { pendingOrderTracking?: { orderId: string; askedAt: string } } = {};
+
+    if (outcome.kind === 'verified') {
+      content = outcome.result.formattedResponse;
+      metadata = { intent: 'order_tracking', branch: 'verified', orderId };
+      // Clear any pending state on success.
+    } else if (outcome.kind === 'unverified') {
+      content = ORDER_TRACKING_FAILCLOSED_MESSAGE;
+      metadata = { intent: 'order_tracking', branch: 'unverified', orderId };
+      needsHandoff = true;
+    } else {
+      content = ORDER_TRACKING_NEEDS_CREDENTIAL_MESSAGE;
+      metadata = { intent: 'order_tracking', branch: 'needsCredential', orderId };
+      promptForCredential = true;
+      nextPendingState = {
+        pendingOrderTracking: { orderId, askedAt: new Date().toISOString() },
+      };
+    }
+
+    // Persist pending-state transition on the conversation. Verified and
+    // unverified clear it; needsCredential sets it. We always write so a
+    // stale pendingOrderTracking from an earlier turn doesn't linger.
+    try {
+      const baseMeta = (conversationMetadata ?? {}) as Record<string, unknown>;
+      const { pendingOrderTracking: _drop, ...rest } = baseMeta as {
+        pendingOrderTracking?: unknown;
+      };
+      await db.conversation.update({
+        where: { id: conversationId },
+        data: {
+          metadata: {
+            ...rest,
+            ...nextPendingState,
+          } as Record<string, string | number | boolean>,
+        },
+      });
+    } catch (err) {
+      logger.warn(
+        { err, conversationId },
+        'order_tracking.intercept: failed to update pendingOrderTracking; continuing',
+      );
+    }
+
+    const orderAssistantMessageId = generateId();
+    await db.chatMessage.create({
+      data: {
+        id: orderAssistantMessageId,
+        conversationId,
+        role: 'assistant',
+        content,
+        metadata: metadata as Record<string, string | number | boolean>,
+      },
+    });
+
+    async function* singleResponse(): AsyncIterable<string> {
+      yield content;
+    }
+
+    return {
+      conversationId,
+      assistantMessageId: orderAssistantMessageId,
+      stream: singleResponse(),
+      ...(needsHandoff ? { needsHandoff: true } : {}),
+      ...(promptForCredential ? { promptForCredential: true } : {}),
+    };
   }
 
   private async countFailedAttempts(conversationId: string): Promise<number> {
