@@ -41,8 +41,4 @@ export class ShopifyAdapter implements PlatformAdapter {
   async getOrder(_orderId: string): Promise<Order | null> {
     throw new NotImplementedError('ShopifyAdapter.getOrder');
   }
-
-  async getOrdersByEmail(_email: string): Promise<Order[]> {
-    throw new NotImplementedError('ShopifyAdapter.getOrdersByEmail');
-  }
 }

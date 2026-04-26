@@ -27,10 +27,6 @@ describe('ShopifyAdapter', () => {
     await expect(adapter.getOrder('123')).rejects.toThrow(NotImplementedError);
   });
 
-  it('should throw NotImplementedError for getOrdersByEmail', async () => {
-    await expect(adapter.getOrdersByEmail('test@test.com')).rejects.toThrow(NotImplementedError);
-  });
-
   it('should have statusCode 501', async () => {
     try {
       await adapter.getProducts(1, 10);

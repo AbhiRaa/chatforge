@@ -75,10 +75,6 @@ export class CustomAdapter implements PlatformAdapter {
     return null;
   }
 
-  async getOrdersByEmail(_email: string): Promise<Order[]> {
-    return [];
-  }
-
   private docToProduct(doc: {
     id: string;
     sourceId: string | null;

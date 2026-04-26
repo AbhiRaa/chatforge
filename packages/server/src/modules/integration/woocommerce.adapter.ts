@@ -298,13 +298,6 @@ export class WooCommerceAdapter implements PlatformAdapter {
     return order;
   }
 
-  async getOrdersByEmail(email: string): Promise<Order[]> {
-    const response = await this.request<WcOrder[]>(
-      `/orders?search=${encodeURIComponent(email)}&per_page=10&orderby=date&order=desc`,
-    );
-    return response.data.map(mapOrder);
-  }
-
   async getAllProducts(): Promise<Product[]> {
     const allProducts: Product[] = [];
     let page = 1;

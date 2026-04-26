@@ -186,19 +186,6 @@ describe('WooCommerceAdapter', () => {
     });
   });
 
-  describe('getOrdersByEmail', () => {
-    it('fetches orders by email', async () => {
-      fetchSpy.mockResolvedValueOnce(
-        mockFetchResponse([wcOrder]),
-      );
-
-      const orders = await adapter.getOrdersByEmail('rahul@cityhospital.in');
-
-      expect(orders).toHaveLength(1);
-      expect(orders[0]!.customerEmail).toBe('rahul@cityhospital.in');
-    });
-  });
-
   describe('error handling', () => {
     it('throws WooCommerceApiError on 4xx without retrying', async () => {
       fetchSpy.mockResolvedValue(mockFetchError(401, 'Unauthorized'));

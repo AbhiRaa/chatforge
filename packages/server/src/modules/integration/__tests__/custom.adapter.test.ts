@@ -100,10 +100,5 @@ describe('CustomAdapter', () => {
       const result = await adapter.getOrder('123');
       expect(result).toBeNull();
     });
-
-    it('getOrdersByEmail should return empty array', async () => {
-      const result = await adapter.getOrdersByEmail('test@test.com');
-      expect(result).toEqual([]);
-    });
   });
 });
