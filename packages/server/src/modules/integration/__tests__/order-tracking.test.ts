@@ -54,27 +54,25 @@ describe('OrderTrackingService', () => {
 
   describe('detectOrderIntent', () => {
     it('detects "Where is my order #12345"', () => {
-      expect(service.detectOrderIntent('Where is my order #12345')).toBe('12345');
+      expect(service.detectOrderIntent('Where is my order #12345')).toEqual({ orderId: '12345' });
     });
 
     it('detects "Track order 12345"', () => {
-      expect(service.detectOrderIntent('Track order 12345')).toBe('12345');
+      expect(service.detectOrderIntent('Track order 12345')).toEqual({ orderId: '12345' });
     });
 
-    it('detects "order status for 5001"', () => {
-      expect(service.detectOrderIntent('What is the order status for 5001?')).toBe('5001');
+    it('detects "my order id is 5001" (Pattern #1 with "is" separator)', () => {
+      expect(service.detectOrderIntent('my order id is 5001')).toEqual({ orderId: '5001' });
     });
 
     it('detects "tracking number 98765"', () => {
-      expect(service.detectOrderIntent('Can you check tracking number 98765')).toBe('98765');
+      expect(service.detectOrderIntent('Can you check tracking number 98765')).toEqual({
+        orderId: '98765',
+      });
     });
 
     it('detects "where is my delivery #5001"', () => {
-      expect(service.detectOrderIntent('where is my delivery #5001')).toBe('5001');
-    });
-
-    it('detects order with "shipment" keyword', () => {
-      expect(service.detectOrderIntent('Check my shipment 7890')).toBe('7890');
+      expect(service.detectOrderIntent('where is my delivery #5001')).toEqual({ orderId: '5001' });
     });
 
     it('returns null for non-order messages', () => {
@@ -87,6 +85,45 @@ describe('OrderTrackingService', () => {
 
     it('returns null for messages with short numbers (< 3 digits)', () => {
       expect(service.detectOrderIntent('I ordered 2 items')).toBeNull();
+    });
+
+    it('returns null for bare-digit messages without keyword anchor', () => {
+      // Pattern #3 (`/\b\d{4,}\b/`) was dropped — bare 4+ digit tokens no
+      // longer trigger an order lookup. The visitor must use one of the
+      // anchored phrasings ("order id 5001", "#5001", "tracking number ...").
+      expect(service.detectOrderIntent('My pincode is 110001')).toBeNull();
+      expect(service.detectOrderIntent('Check my shipment 7890')).toBeNull();
+    });
+
+    it('extracts email credential from same message', () => {
+      expect(
+        service.detectOrderIntent('My order id is 12345 and my email is foo@example.com'),
+      ).toEqual({ orderId: '12345', email: 'foo@example.com' });
+    });
+
+    it('extracts phone credential from same message (E.164 normalized)', () => {
+      expect(
+        service.detectOrderIntent('order #12345 phone 9811009907'),
+      ).toEqual({ orderId: '12345', phone: '+919811009907' });
+    });
+
+    it('extracts both credentials when both supplied', () => {
+      expect(
+        service.detectOrderIntent('order id 12345, email foo@example.com, phone 9811009907'),
+      ).toEqual({
+        orderId: '12345',
+        email: 'foo@example.com',
+        phone: '+919811009907',
+      });
+    });
+
+    it('does not mistake the order ID for a phone number', () => {
+      // 10-digit order ID 9876543210 starts with 9 → would E.164-normalize as
+      // a valid +91 mobile if the order ID weren't excluded. Confirm the
+      // exclusion logic kicks in.
+      expect(service.detectOrderIntent('track order 9876543210')).toEqual({
+        orderId: '9876543210',
+      });
     });
   });
 

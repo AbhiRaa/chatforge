@@ -1320,7 +1320,8 @@ export class ChatService {
 
     // Check for order tracking intent before going to RAG
     if (tenantConfig.orderTracking) {
-      const orderId = this.orderTrackingService.detectOrderIntent(input.message);
+      const intent = this.orderTrackingService.detectOrderIntent(input.message);
+      const orderId = intent?.orderId ?? null;
       if (orderId) {
         const result = await this.orderTrackingService.trackOrder(
           orderId,

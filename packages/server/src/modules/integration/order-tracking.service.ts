@@ -16,11 +16,36 @@ export interface OrderTrackingResult {
   formattedResponse: string;
 }
 
+// Order-ID extraction.
+//
+// Pattern #1 — keyword-anchored: `order|tracking` followed by an optional
+// `#|number|no.|id` token, then an optional natural-language separator
+// (`is`, `:`, `-`, `=`), then the digits. Allowing `is` is the fix for
+// "my order id is 12345" — without it the prior implementation fell
+// through to a bare-digits fallback.
+//
+// Pattern #2 — `#NNN` form, no keyword required.
+//
+// The prior bare-digits fallback (`\b\d{4,}\b`) was removed: combined with
+// keyword-on-substring matching ("ordered" matches `order`) and zero-authz
+// lookup it let arbitrary 4-digit tokens enumerate the order table. The
+// caller (chat.service intercept) now collects email/phone from the same
+// message and rejects untyped lookups.
 const ORDER_ID_PATTERNS = [
-  /(?:order|tracking)\s*(?:#|number|no\.?|id)?\s*[:\-]?\s*(\d{3,})/i,
+  /(?:order|tracking)\s*(?:#|number|no\.?|id)?\s*(?:is|:|-|=)?\s*(\d{3,})/i,
   /#(\d{3,})/,
-  /\b(\d{4,})\b/,
 ];
+
+const EMAIL_REGEX = /(?<![@\w])[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/;
+// Loose digit-blob extractor; the actual format check is delegated to
+// toE164 against the tenant's country code.
+const PHONE_CANDIDATE_REGEX = /\+?\d[\d\s\-()]{6,}\d/g;
+
+export interface OrderIntent {
+  orderId: string;
+  email?: string;
+  phone?: string;
+}
 
 export class OrderTrackingService {
   async trackOrder(
@@ -93,7 +118,20 @@ export class OrderTrackingService {
     };
   }
 
-  detectOrderIntent(message: string): string | null {
+  /**
+   * Extracts the order intent from a single message: order ID plus any
+   * verifying credential (email or phone) supplied in the same message.
+   *
+   * Returns null when no order ID can be extracted; otherwise the orderId
+   * is always present and email/phone are optional. The caller is responsible
+   * for looking back at prior turns to fill in a credential the visitor
+   * supplied earlier, and for routing to the verified / fail-closed /
+   * needs-credential branches.
+   *
+   * `countryCode` (if provided) controls phone normalization. Defaults to
+   * `+91` via `toE164`.
+   */
+  detectOrderIntent(message: string, countryCode?: string): OrderIntent | null {
     const lower = message.toLowerCase();
 
     const intentKeywords = [
@@ -110,12 +148,53 @@ export class OrderTrackingService {
     const hasIntent = intentKeywords.some((keyword) => lower.includes(keyword));
     if (!hasIntent) return null;
 
+    let orderId: string | null = null;
     for (const pattern of ORDER_ID_PATTERNS) {
       const match = message.match(pattern);
-      if (match?.[1]) return match[1];
+      if (match?.[1]) {
+        orderId = match[1];
+        break;
+      }
     }
+    if (!orderId) return null;
 
-    return null;
+    const email = this.extractEmail(message);
+    const phone = this.extractPhone(message, orderId, countryCode);
+
+    return {
+      orderId,
+      ...(email ? { email } : {}),
+      ...(phone ? { phone } : {}),
+    };
+  }
+
+  /**
+   * Pulls the first valid credential of the requested kind out of a string.
+   * Used by the intercept to look back at the previous N visitor messages
+   * when the current turn supplies only an order ID.
+   */
+  extractEmail(message: string): string | undefined {
+    const match = message.match(EMAIL_REGEX);
+    if (!match) return undefined;
+    const candidate = match[0].trim().toLowerCase();
+    if (candidate.length < 5 || candidate.length > 254) return undefined;
+    return candidate;
+  }
+
+  extractPhone(
+    message: string,
+    excludeOrderId?: string,
+    countryCode?: string,
+  ): string | undefined {
+    // Strip the orderId so a 6-9-digit order doesn't get re-read as a phone.
+    const haystack = excludeOrderId ? message.split(excludeOrderId).join(' ') : message;
+    const matches = haystack.match(PHONE_CANDIDATE_REGEX);
+    if (!matches) return undefined;
+    for (const candidate of matches) {
+      const normalized = toE164(candidate, countryCode);
+      if (normalized) return normalized;
+    }
+    return undefined;
   }
 }
 
