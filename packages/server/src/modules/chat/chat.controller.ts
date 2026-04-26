@@ -70,7 +70,17 @@ function extractTenantConfig(res: Response): { tenantId: string; tenantConfig: T
     | { url: string; consumerKey: string; consumerSecret: string }
     | undefined;
 
-  if (tenant.platform === 'WOOCOMMERCE' && wc?.consumerKey) {
+  // Credential-only gate. The previous `tenant.platform === 'WOOCOMMERCE'`
+  // clause was a trap: tenants created via `create-admin.ts` default to
+  // platform='CUSTOM' (Postgres enum default — the bootstrap script doesn't
+  // pass platform), and the dashboard's "Connect WooCommerce" PATCH only
+  // writes config.woocommerce, never touches platform. Result: WC creds
+  // present but the intercept silently disabled. The credential check is
+  // sufficient — if a tenant has both consumer key and secret set, we have
+  // everything we need to talk to WC. tenant.platform stays as a hint for
+  // platform-specific paths like triggerSync but is no longer load-bearing
+  // for chat-time order lookup.
+  if (wc?.consumerKey && wc?.consumerSecret) {
     config.orderTracking = {
       woocommerce: {
         url: wc.url ?? tenant.siteUrl ?? '',
