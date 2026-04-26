@@ -98,6 +98,25 @@ vi.mock('@chatforge/core', () => ({
   MAX_MESSAGE_LENGTH: 4000,
 }));
 
+const mockDetectOrderIntent = vi.fn();
+const mockTrackOrderVerified = vi.fn();
+const mockExtractEmail = vi.fn();
+const mockExtractPhone = vi.fn();
+
+vi.mock('../../integration/order-tracking.service.js', async (importOriginal) => {
+  const orig =
+    await importOriginal<typeof import('../../integration/order-tracking.service.js')>();
+  return {
+    ...orig,
+    OrderTrackingService: vi.fn().mockImplementation(() => ({
+      detectOrderIntent: mockDetectOrderIntent,
+      trackOrderVerified: mockTrackOrderVerified,
+      extractEmail: mockExtractEmail,
+      extractPhone: mockExtractPhone,
+    })),
+  };
+});
+
 describe('ChatService', () => {
   let service: ChatService;
 
@@ -112,6 +131,11 @@ describe('ChatService', () => {
     mockCompleteStructured.mockRejectedValue(new Error('extractor disabled in test'));
     // Default: bot schedule not configured → normal flow.
     mockBotScheduleGet.mockResolvedValue(null);
+    // Default: order-tracking detection returns null (no intent), and the
+    // extractors return undefined. Tests that exercise the intercept override.
+    mockDetectOrderIntent.mockReturnValue(null);
+    mockExtractEmail.mockReturnValue(undefined);
+    mockExtractPhone.mockReturnValue(undefined);
   });
 
   describe('sendMessage', () => {
@@ -1465,6 +1489,242 @@ describe('ChatService', () => {
         resolveTenantTimezone: (tenantId: string) => Promise<string>;
       }).resolveTenantTimezone('tenant-1');
       expect(tz).toBe('Asia/Kolkata');
+    });
+  });
+
+  // -----------------------------------------------------------------------
+  // TODO-ORDERLOOKUP-AUTHZ — order-tracking intercept regression suite.
+  //
+  // Covers Hypothesis A (the platform-gate trap that silently disabled the
+  // intercept) and Finding 1 (the three identity-verification branches:
+  // verified / unverified / needsCredential). Ensures lead-capture system-
+  // prompt sections do not run on intercept fires (LLM is bypassed).
+  // -----------------------------------------------------------------------
+  describe('order-tracking intercept', () => {
+    const orderTrackingTenantConfig = {
+      name: 'Test Store',
+      contactInfo: 'support@test.com',
+      defaultCountryCode: '+91',
+      orderTracking: {
+        woocommerce: {
+          url: 'https://shop.test',
+          consumerKey: 'ck_test',
+          consumerSecret: 'cs_test',
+        },
+      },
+    };
+
+    function setupConversation(overrides: Record<string, unknown> = {}): void {
+      mockConversationFindFirst.mockResolvedValue(null);
+      mockConversationCreate.mockResolvedValue({
+        id: 'conv-1',
+        tenantId: 'tenant-1',
+        visitorId: 'v-1',
+        metadata: {},
+        startedAt: new Date(),
+        endedAt: null,
+        ...overrides,
+      });
+      mockMessageFindMany.mockResolvedValue([]);
+      mockMessageCreate.mockResolvedValue({ id: 'order-asst' });
+      mockConversationUpdate.mockResolvedValue({});
+      mockBuildContext.mockResolvedValue({ context: '', sources: [] });
+    }
+
+    async function drain(stream: AsyncIterable<string>): Promise<string> {
+      const out: string[] = [];
+      for await (const t of stream) out.push(t);
+      return out.join('');
+    }
+
+    it('Hypothesis A: skips intercept when orderTracking config is undefined', async () => {
+      // Even with a clearly-order-shaped message, intercept must not fire when
+      // tenantConfig.orderTracking is missing — which is the test-prod failure
+      // mode that motivated commits 4 + 5. RAG/LLM should run instead.
+      setupConversation();
+      async function* fakeStream() {
+        yield 'fallback';
+      }
+      mockChatStream.mockReturnValue(fakeStream());
+
+      const result = await service.sendMessageStream(
+        'tenant-1',
+        { message: 'my order id is 12345', visitorId: 'v-1' },
+        { name: 'Test Store' }, // NO orderTracking config
+      );
+
+      const body = await drain(result.stream);
+      expect(body).toBe('fallback');
+      expect(mockTrackOrderVerified).not.toHaveBeenCalled();
+      expect(mockChatStream).toHaveBeenCalled();
+    });
+
+    it('verified email path: returns formatted order text, no LLM call', async () => {
+      setupConversation();
+      mockDetectOrderIntent.mockReturnValueOnce({
+        orderId: '12345',
+        email: 'foo@example.com',
+      });
+      mockTrackOrderVerified.mockResolvedValueOnce({
+        kind: 'verified',
+        result: {
+          order: { orderNumber: '12345' },
+          tracking: null,
+          formattedResponse: '**Order #12345**\nStatus: Delivered',
+        },
+      });
+
+      const result = await service.sendMessageStream(
+        'tenant-1',
+        { message: 'my order id is 12345 email foo@example.com', visitorId: 'v-1' },
+        orderTrackingTenantConfig,
+      );
+
+      const body = await drain(result.stream);
+      expect(body).toContain('**Order #12345**');
+      expect(result.needsHandoff).toBeUndefined();
+      expect(result.promptForCredential).toBeUndefined();
+      // Lead-capture suppression — LLM never runs on the verified intercept path.
+      expect(mockChatStream).not.toHaveBeenCalled();
+
+      const [orderId, credentials] = mockTrackOrderVerified.mock.calls[0]!;
+      expect(orderId).toBe('12345');
+      expect(credentials).toMatchObject({ email: 'foo@example.com' });
+    });
+
+    it('verified phone path: returns formatted order text, no LLM call', async () => {
+      setupConversation();
+      mockDetectOrderIntent.mockReturnValueOnce({
+        orderId: '12345',
+        phone: '+919811009907',
+      });
+      mockTrackOrderVerified.mockResolvedValueOnce({
+        kind: 'verified',
+        result: {
+          order: { orderNumber: '12345' },
+          tracking: null,
+          formattedResponse: '**Order #12345**\nStatus: Processing',
+        },
+      });
+
+      const result = await service.sendMessageStream(
+        'tenant-1',
+        { message: 'track order 12345 phone 9811009907', visitorId: 'v-1' },
+        orderTrackingTenantConfig,
+      );
+
+      const body = await drain(result.stream);
+      expect(body).toContain('**Order #12345**');
+      expect(mockChatStream).not.toHaveBeenCalled();
+      const [, credentials] = mockTrackOrderVerified.mock.calls[0]!;
+      expect(credentials).toMatchObject({ phone: '+919811009907' });
+    });
+
+    it('mismatch credential: fail-closed copy + needsHandoff, no LLM call', async () => {
+      setupConversation();
+      mockDetectOrderIntent.mockReturnValueOnce({
+        orderId: '12345',
+        phone: '+919999999999',
+      });
+      mockTrackOrderVerified.mockResolvedValueOnce({ kind: 'unverified' });
+
+      const result = await service.sendMessageStream(
+        'tenant-1',
+        { message: 'order 12345 phone 9999999999', visitorId: 'v-1' },
+        orderTrackingTenantConfig,
+      );
+
+      const body = await drain(result.stream);
+      expect(body).toContain("couldn't verify those details");
+      expect(result.needsHandoff).toBe(true);
+      expect(mockChatStream).not.toHaveBeenCalled();
+    });
+
+    it('order does not exist: identical fail-closed copy as mismatch (leak guard)', async () => {
+      setupConversation();
+      mockDetectOrderIntent.mockReturnValueOnce({
+        orderId: '999999999',
+        phone: '+911234567890',
+      });
+      // The service collapses order-not-found and credential-mismatch to the
+      // same `unverified` outcome — the chat layer must NOT distinguish them.
+      mockTrackOrderVerified.mockResolvedValueOnce({ kind: 'unverified' });
+
+      const result = await service.sendMessageStream(
+        'tenant-1',
+        { message: 'order 999999999 phone 1234567890', visitorId: 'v-1' },
+        orderTrackingTenantConfig,
+      );
+
+      const body = await drain(result.stream);
+      expect(body).toContain("couldn't verify those details");
+      expect(body).not.toContain('999999999');
+      expect(body).not.toContain('not found');
+      expect(result.needsHandoff).toBe(true);
+    });
+
+    it('order ID with no credential: prompt-for-credential branch + persisted pending state', async () => {
+      setupConversation();
+      mockDetectOrderIntent.mockReturnValueOnce({ orderId: '12345' });
+      mockTrackOrderVerified.mockResolvedValueOnce({
+        kind: 'needsCredential',
+        orderId: '12345',
+      });
+
+      const result = await service.sendMessageStream(
+        'tenant-1',
+        { message: 'track my order 12345', visitorId: 'v-1' },
+        orderTrackingTenantConfig,
+      );
+
+      const body = await drain(result.stream);
+      expect(body).toContain('email address or phone number');
+      expect(result.promptForCredential).toBe(true);
+      expect(result.needsHandoff).toBeUndefined();
+      expect(mockChatStream).not.toHaveBeenCalled();
+
+      // pendingOrderTracking persisted on the conversation so the next turn
+      // can complete verification without re-asking for the order ID.
+      const updates = mockConversationUpdate.mock.calls.map(
+        (c) => (c[0] as { data: { metadata: Record<string, unknown> } }).data.metadata,
+      );
+      const pendingWrite = updates.find(
+        (m) => (m['pendingOrderTracking'] as { orderId?: string } | undefined)?.orderId === '12345',
+      );
+      expect(pendingWrite).toBeDefined();
+    });
+
+    it('pending state recovery: credential-only follow-up message completes verification', async () => {
+      // Conversation already has pendingOrderTracking from a prior turn.
+      setupConversation({
+        metadata: { pendingOrderTracking: { orderId: '12345', askedAt: '2026-04-25T00:00:00Z' } },
+      });
+      // Current message has no orderId in regex (just a phone), but extractor
+      // pulls the phone out via extractPhone fallback.
+      mockDetectOrderIntent.mockReturnValueOnce(null);
+      mockExtractPhone.mockReturnValueOnce('+919811009907');
+      mockTrackOrderVerified.mockResolvedValueOnce({
+        kind: 'verified',
+        result: {
+          order: { orderNumber: '12345' },
+          tracking: null,
+          formattedResponse: '**Order #12345**\nStatus: Delivered',
+        },
+      });
+
+      const result = await service.sendMessageStream(
+        'tenant-1',
+        { message: '9811009907', visitorId: 'v-1' },
+        orderTrackingTenantConfig,
+      );
+
+      const body = await drain(result.stream);
+      expect(body).toContain('**Order #12345**');
+      // trackOrderVerified should have been called with the orderId pulled
+      // from conversation state, not from the (empty) intent.
+      const [orderIdArg, credentialsArg] = mockTrackOrderVerified.mock.calls[0]!;
+      expect(orderIdArg).toBe('12345');
+      expect(credentialsArg).toMatchObject({ phone: '+919811009907' });
     });
   });
 });
