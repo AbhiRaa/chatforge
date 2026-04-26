@@ -2272,6 +2272,16 @@ New finding: intercept fires inconsistently within a single
 
 ---
 
+## TODO-262 — Query router for structured product queries
+Status: [in progress]
+Priority: HIGH
+Discovered: 2026-04-25 test-prod tenant #1 self-test
+Scope: Phase 1 investigation only. Confirm hypothesis: RAG returns
+  top-K embedding results, can't satisfy range/sort/aggregate
+  queries. Recommend query-router architecture.
+
+---
+
 ## DEPLOY-001 — Hostinger deployment-readiness audit (Phase 1 only)
 
 **Status:** `[x]` Shipped 2026-04-24 on `dashboard-redesign-handoff`
