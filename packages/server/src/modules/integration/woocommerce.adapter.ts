@@ -282,6 +282,22 @@ export class WooCommerceAdapter implements PlatformAdapter {
     }
   }
 
+  /**
+   * Identity-verified single-order lookup. Fetches the order by ID, then
+   * post-filters by exact (case-insensitive, trimmed) match on the billing
+   * email. Returns null on 404, missing email, or mismatch — the caller MUST
+   * NOT distinguish between these cases in user-visible output, so an attacker
+   * cannot probe whether a given order ID exists.
+   */
+  async getOrderByIdAndEmail(orderId: string, email: string): Promise<Order | null> {
+    const order = await this.getOrder(orderId);
+    if (!order) return null;
+    const stored = (order.customerEmail ?? '').trim().toLowerCase();
+    const supplied = email.trim().toLowerCase();
+    if (!stored || !supplied || stored !== supplied) return null;
+    return order;
+  }
+
   async getOrdersByEmail(email: string): Promise<Order[]> {
     const response = await this.request<WcOrder[]>(
       `/orders?search=${encodeURIComponent(email)}&per_page=10&orderby=date&order=desc`,

@@ -1,5 +1,7 @@
 import type { Order, ShipmentTracking } from '@chatforge/core';
 
+import { toE164 } from '../../lib/phone.js';
+
 import { WooCommerceAdapter, type WooCommerceConfig } from './woocommerce.adapter.js';
 import { ShiprocketAdapter, type ShiprocketConfig } from './shiprocket.adapter.js';
 
@@ -30,12 +32,60 @@ export class OrderTrackingService {
 
     if (!order) return null;
 
+    return this.attachTrackingAndFormat(order, config);
+  }
+
+  /**
+   * Identity-verified order lookup by ID + billing email. Mismatched email,
+   * missing order, and missing stored email all collapse to a null return so
+   * the caller cannot distinguish between cases (existence-leak guard). The
+   * caller is responsible for surfacing a generic "couldn't verify" message.
+   */
+  async trackOrderByEmail(
+    orderId: string,
+    email: string,
+    config: OrderTrackingConfig,
+  ): Promise<OrderTrackingResult | null> {
+    const wc = new WooCommerceAdapter(config.woocommerce);
+    const order = await wc.getOrderByIdAndEmail(orderId, email);
+    if (!order) return null;
+    return this.attachTrackingAndFormat(order, config);
+  }
+
+  /**
+   * Identity-verified order lookup by ID + billing phone. The supplied phone
+   * and the order's billing.phone are both normalized to E.164 (using the
+   * tenant's configured country code, default `+91`) before exact comparison,
+   * so a customer who supplies `9811009907` matches a stored `+91 98110 09907`
+   * cleanly. Returns null on any mismatch — same existence-leak guard as
+   * `trackOrderByEmail`.
+   */
+  async trackOrderByPhone(
+    orderId: string,
+    phone: string,
+    config: OrderTrackingConfig,
+    countryCode?: string,
+  ): Promise<OrderTrackingResult | null> {
+    const wc = new WooCommerceAdapter(config.woocommerce);
+    const order = await wc.getOrder(orderId);
+    if (!order) return null;
+
+    const stored = toE164(order.billingAddress?.phone ?? '', countryCode);
+    const supplied = toE164(phone, countryCode);
+    if (!stored || !supplied || stored !== supplied) return null;
+
+    return this.attachTrackingAndFormat(order, config);
+  }
+
+  private async attachTrackingAndFormat(
+    order: Order,
+    config: OrderTrackingConfig,
+  ): Promise<OrderTrackingResult> {
     let tracking: ShipmentTracking | null = null;
     if (config.shiprocket) {
       const shiprocket = new ShiprocketAdapter(config.shiprocket);
       tracking = await shiprocket.trackByOrderId(order.orderNumber);
     }
-
     return {
       order,
       tracking,
