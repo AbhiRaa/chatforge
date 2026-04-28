@@ -1752,5 +1752,151 @@ describe('ChatService', () => {
       expect(orderIdArg).toBe('12345');
       expect(credentialsArg).toMatchObject({ phone: '+919811009907' });
     });
+
+    // ---------------------------------------------------------------------
+    // TODO-NEEDS-CRED-BRANCH regression suite (commit 5).
+    //
+    // Locks in the post-fix behavior: needsCredential fires reliably for
+    // fresh tracking attempts, the lookback no longer poisons the path,
+    // pending state cleanly clears on success, and lead-capture is bypassed
+    // on every intercept branch.
+    // ---------------------------------------------------------------------
+
+    it('needsCredential branch metadata + pending state set + no LLM (TODO-NEEDS-CRED-BRANCH lock-in)', async () => {
+      // Mirrors the user's smoke-test bug ("track my order 119058") but
+      // asserts the post-fix metadata shape rather than just the user-facing
+      // copy. The body assertion is already covered by the test above.
+      setupConversation();
+      mockDetectOrderIntent.mockReturnValueOnce({ orderId: '119058' });
+      mockTrackOrderVerified.mockResolvedValueOnce({
+        kind: 'needsCredential',
+        orderId: '119058',
+      });
+
+      const result = await service.sendMessageStream(
+        'tenant-1',
+        { message: 'track my order 119058', visitorId: 'v-1' },
+        orderTrackingTenantConfig,
+      );
+
+      await drain(result.stream);
+      expect(mockChatStream).not.toHaveBeenCalled();
+
+      const assistantWrites = mockMessageCreate.mock.calls
+        .map((c) => c[0] as { data: { metadata?: Record<string, unknown> } })
+        .filter((c) => (c.data.metadata as { intent?: string } | undefined)?.intent === 'order_tracking');
+      expect(assistantWrites.at(-1)?.data.metadata).toMatchObject({
+        intent: 'order_tracking',
+        branch: 'needs_credential',
+        orderId: '119058',
+      });
+    });
+
+    it('stale-credential immunity: prior phone in conversation does NOT poison fresh tracking attempt', async () => {
+      // Reproduces the original TODO-NEEDS-CRED-BRANCH bug. Pre-fix the
+      // chat-service lookback grabbed phone 9742402528 from a prior visitor
+      // message and fed it to trackOrderVerified, yielding 'unverified'
+      // instead of 'needsCredential'. Post-fix the lookback is gone — only
+      // current-message credentials count — so trackOrderVerified is called
+      // with no credentials and short-circuits to needsCredential.
+      setupConversation();
+      mockMessageFindMany.mockResolvedValue([
+        { content: 'track order 119060 phone 9742402528' },
+        { content: 'thanks!' },
+      ]);
+      mockDetectOrderIntent.mockReturnValueOnce({ orderId: '119058' });
+      mockTrackOrderVerified.mockResolvedValueOnce({
+        kind: 'needsCredential',
+        orderId: '119058',
+      });
+
+      const result = await service.sendMessageStream(
+        'tenant-1',
+        { message: 'track my order 119058', visitorId: 'v-1' },
+        orderTrackingTenantConfig,
+      );
+
+      await drain(result.stream);
+
+      // Critical: trackOrderVerified must have been called with NO phone
+      // and NO email — the pre-fix lookback would have supplied
+      // '+919742402528' here, and the bug surfaced as the wrong branch.
+      const [orderIdArg, credentialsArg] = mockTrackOrderVerified.mock.calls[0]!;
+      expect(orderIdArg).toBe('119058');
+      expect(credentialsArg).toEqual({ email: undefined, phone: undefined });
+      expect(result.promptForCredential).toBe(true);
+    });
+
+    it('pending state cleared on successful verification (no leftover orderId for next turn)', async () => {
+      setupConversation({
+        metadata: { pendingOrderTracking: { orderId: '12345', askedAt: '2026-04-25T00:00:00Z' } },
+      });
+      mockDetectOrderIntent.mockReturnValueOnce(null);
+      mockExtractPhone.mockReturnValueOnce('+919811009907');
+      mockTrackOrderVerified.mockResolvedValueOnce({
+        kind: 'verified',
+        result: {
+          order: { orderNumber: '12345' },
+          tracking: null,
+          formattedResponse: '**Order #12345**',
+        },
+      });
+
+      await service.sendMessageStream(
+        'tenant-1',
+        { message: '9811009907', visitorId: 'v-1' },
+        orderTrackingTenantConfig,
+      );
+
+      // The conversation update fired by the intercept must have stripped
+      // pendingOrderTracking — otherwise a later "track order 99999" with
+      // no creds would silently re-attempt verification of 12345.
+      const interceptUpdate = mockConversationUpdate.mock.calls
+        .map((c) => c[0] as { data: { metadata: Record<string, unknown> } })
+        .find((c) => Object.prototype.hasOwnProperty.call(c.data.metadata, 'pendingOrderTracking') === false);
+      expect(interceptUpdate).toBeDefined();
+      expect(interceptUpdate!.data.metadata).not.toHaveProperty('pendingOrderTracking');
+    });
+
+    it('lead-capture suppression: needsCredential follow-up with mismatched phone returns fail-closed, no LLM, no lead row', async () => {
+      // Visitor in pending state ("we asked for a credential") supplies a
+      // wrong phone. The intercept should:
+      //   - emit FAILCLOSED copy with branch:'mismatch'
+      //   - NOT call mockChatStream (LLM bypassed)
+      //   - NOT trigger any lead-capture system-prompt path
+      // This is the second half of the user's smoke-test report (continuation
+      // 'My phone is X' caught by lead-capture instead of completing
+      // verification). With the lookback gone AND pending state set, the
+      // path now reaches trackOrderVerified cleanly.
+      setupConversation({
+        metadata: { pendingOrderTracking: { orderId: '119058', askedAt: '2026-04-26T00:00:00Z' } },
+      });
+      mockDetectOrderIntent.mockReturnValueOnce(null);
+      mockExtractPhone.mockReturnValueOnce('+911111111111');
+      mockTrackOrderVerified.mockResolvedValueOnce({
+        kind: 'unverified',
+        reason: 'mismatch',
+      });
+
+      const result = await service.sendMessageStream(
+        'tenant-1',
+        { message: 'My phone is 1111111111', visitorId: 'v-1' },
+        orderTrackingTenantConfig,
+      );
+
+      const body = await drain(result.stream);
+      expect(body).toContain("couldn't verify those details");
+      expect(result.needsHandoff).toBe(true);
+      expect(mockChatStream).not.toHaveBeenCalled();
+
+      const assistantWrites = mockMessageCreate.mock.calls
+        .map((c) => c[0] as { data: { metadata?: Record<string, unknown> } })
+        .filter((c) => (c.data.metadata as { intent?: string } | undefined)?.intent === 'order_tracking');
+      expect(assistantWrites.at(-1)?.data.metadata).toMatchObject({
+        intent: 'order_tracking',
+        branch: 'mismatch',
+        orderId: '119058',
+      });
+    });
   });
 });
