@@ -6086,6 +6086,50 @@ stock badge.
 
 ---
 
+## TODO-262-REGRESSION-FIX — Close two regressions from the TODO-262 router
+
+[ ] In progress (this hotfix) — Notion 35000b0f-8219-819c-9773-da41b219dd15
+
+Audit 2026-04-28 found two regressions caused by TODO-262 commit
+`4ce58d0` (router intercept):
+
+1. **Classifier over-matching.** `'premium'` is in `SORT_DESC_TOKENS`
+   and bare `'available'` is in `IN_STOCK_TOKENS`. Surgicalshoppe
+   has ~30 product names containing the word "Premium" (e.g.,
+   "Premium 3M Littmann Classic III Stethoscope 5960"). Visitor
+   messages quoting these names hit `kind: 'sort_desc'` and the
+   bot returns generic top-5 most-expensive cards instead of the
+   named product. Same shape for `'available'` matching anywhere
+   in the message (e.g., "I want to know when this is available").
+2. **Lead-pipeline bypass.** `runProductQueryIntercept` returns
+   early without ever invoking `captureLeadIntel`. The OOS
+   lead-tag flow shipped 2026-04-15 in `fa87494` — fully wired
+   via signal-emitter `emitCatalogSignals` + lead-reducer AND-rule
+   — is silently unreachable for ~7% of real visitor traffic
+   (specific-product / availability queries the classifier
+   over-matches). User reported: "OOS specific product → lead with
+   OOS tag" no longer works. Confirmed: yes it's broken; no it's
+   not imagined; it shipped, was working, and the router walks
+   around it.
+
+Bundling:
+- TODO-ORDER-TRACKING-LEAD-BYPASS-EXPLICIT (Notion
+  35000b0f-8219-81af-8769-ee93a70f39b9) — make the deliberate
+  transactional-lane bypass explicit + regression guard test.
+- Behavior-preservation test mechanism: hand-curated baseline
+  replay fixture + executor that any future routing change must
+  update with rationale.
+
+Out of scope:
+- TODO-PRODUCT-LOOKUP-RIGOR (Notion
+  35000b0f-8219-8199-9e86-fae75ffecc77) — proper SKU/exact-name
+  search path. The embed-sort path's vector match for specific
+  product names is "good enough" today; deferred until measurable.
+- Consent-aware OOS-notify capture (`Lead.consent='oos_notify'`)
+  — stays under TODO-RAG-QUALITY.
+
+---
+
 ## TODO-262-WIDGET-RENDER — Widget didn't consume products SSE chunk
 
 [x] Shipped 2026-04-28
