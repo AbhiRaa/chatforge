@@ -421,4 +421,178 @@ describe('Product search widget integration', () => {
       expect(card!.querySelector('.cf-product-img-placeholder')).not.toBeNull();
     });
   });
+
+  // -----------------------------------------------------------------------
+  // 6. TODO-262-WIDGET-RENDER — streaming SSE products → grid attached.
+  //
+  // The streaming flow goes updateStreamingMessage(content) repeatedly,
+  // then finishStreaming(messageId, products?). Phase 1 found the cards
+  // never rendered because the controller's products SSE chunk reached
+  // the widget but had nowhere to land. Commit 1 wired finishStreaming
+  // to take an optional products array and append the grid mirroring
+  // the addMessage layout. These tests assert the wire.
+  // -----------------------------------------------------------------------
+  describe('streaming SSE products → grid attached (TODO-262-WIDGET-RENDER)', () => {
+    it('finishStreaming appends product grid between bubble and timestamp', () => {
+      const messageList = createMessageList();
+      document.body.appendChild(messageList.element);
+
+      // Simulate a few token chunks streaming in.
+      messageList.updateStreamingMessage('Here are our');
+      messageList.updateStreamingMessage('Here are our stethoscopes');
+
+      // Stream ends — products array passed in.
+      messageList.finishStreaming('msg-router-1', [makeProduct()]);
+
+      const wrapper = messageList.element.querySelector('.cf-message-assistant')!;
+      expect(wrapper).not.toBeNull();
+      const grid = wrapper.querySelector('.cf-product-grid');
+      expect(grid).not.toBeNull();
+
+      // Layout invariant: bubble before grid before timestamp.
+      const bubble = wrapper.querySelector('.cf-message-bubble');
+      const time = wrapper.querySelector('.cf-message-time');
+      const children = Array.from(wrapper.children);
+      expect(children.indexOf(bubble!)).toBeLessThan(children.indexOf(grid!));
+      expect(children.indexOf(grid!)).toBeLessThan(children.indexOf(time!));
+    });
+
+    it('finishStreaming without products renders bubble only — no empty grid', () => {
+      const messageList = createMessageList();
+      document.body.appendChild(messageList.element);
+
+      messageList.updateStreamingMessage('Just text, no products.');
+      messageList.finishStreaming('msg-text-only-1');
+
+      const wrapper = messageList.element.querySelector('.cf-message-assistant')!;
+      expect(wrapper).not.toBeNull();
+      expect(wrapper.querySelector('.cf-message-bubble')).not.toBeNull();
+      // No empty grid — the `if (products && length > 0)` guard prevents
+      // a ghost cf-product-grid div from appearing on text-only replies
+      // (e.g., the empty-result fallback "We don't have any X above ₹Y").
+      expect(wrapper.querySelector('.cf-product-grid')).toBeNull();
+    });
+
+    it('finishStreaming with empty products array renders bubble only', () => {
+      const messageList = createMessageList();
+      document.body.appendChild(messageList.element);
+
+      messageList.updateStreamingMessage('Stream content');
+      messageList.finishStreaming('msg-empty-1', []);
+
+      const wrapper = messageList.element.querySelector('.cf-message-assistant')!;
+      expect(wrapper.querySelector('.cf-product-grid')).toBeNull();
+    });
+
+    it('multiple streaming updates render all cards once finishStreaming fires', () => {
+      const messageList = createMessageList();
+      document.body.appendChild(messageList.element);
+
+      messageList.updateStreamingMessage('Showing 3 of 8.');
+      messageList.finishStreaming('msg-multi-1', [
+        makeProduct({ id: 'p1', name: 'Cardio I' }),
+        makeProduct({ id: 'p2', name: 'Cardio II' }),
+        makeProduct({ id: 'p3', name: 'Cardio III' }),
+      ]);
+
+      const cards = messageList.element.querySelectorAll('.cf-product-card');
+      expect(cards.length).toBe(3);
+      const names = Array.from(cards).map(
+        (c) => c.querySelector('.cf-product-name')!.textContent,
+      );
+      expect(names).toEqual(['Cardio I', 'Cardio II', 'Cardio III']);
+    });
+
+    it('embed-sort RAG path: same wire contract → cards render via shared finishStreaming hook', async () => {
+      // Per Phase 1 §7, the embed-sort path emits the same SSE
+      // products frame as the structured-query router. One widget
+      // capture point fixes both. This test documents that intent —
+      // the message and product set look like an embed-sort fire
+      // ("I need a stethoscope for cardiology"), but the widget code
+      // path being exercised is identical to the router test above.
+      const { normalizeServerProducts } = await import('../widget');
+      const wirePayload = [
+        {
+          id: 'embed-sort-p1',
+          name: 'Littmann Cardiology IV',
+          price: '24500',
+          description: 'For cardiology auscultation',
+          image: 'https://cdn.example.com/lit-cardio.jpg',
+          url: 'https://shop.example.com/lit-cardio',
+          sourceUrl: 'https://shop.example.com/lit-cardio',
+          stockStatus: 'in_stock',
+        },
+      ];
+      const cards = normalizeServerProducts(wirePayload);
+
+      const messageList = createMessageList();
+      document.body.appendChild(messageList.element);
+
+      messageList.updateStreamingMessage(
+        'For cardiology auscultation, the Littmann Cardiology IV is a popular choice.',
+      );
+      messageList.finishStreaming('msg-embed-sort-1', cards);
+
+      const grid = messageList.element.querySelector('.cf-product-grid');
+      expect(grid).not.toBeNull();
+      const cardName = grid!.querySelector('.cf-product-name');
+      expect(cardName!.textContent).toBe('Littmann Cardiology IV');
+    });
+  });
+
+  // -----------------------------------------------------------------------
+  // 7. TODO-262-WIDGET-RENDER — wire-shape normalizer.
+  // -----------------------------------------------------------------------
+  describe('normalizeServerProducts wire→render mapping', () => {
+    it('coerces null price to empty string and omits missing optionals', async () => {
+      const { normalizeServerProducts } = await import('../widget');
+      const cards = normalizeServerProducts([
+        {
+          id: 'p-null-price',
+          name: 'Mystery',
+          price: null,
+          image: null,
+          url: '',
+          stockStatus: null,
+        },
+      ]);
+      expect(cards).toHaveLength(1);
+      expect(cards[0]!.price).toBe('');
+      expect(cards[0]!.image).toBeUndefined();
+      expect(cards[0]!.sourceUrl).toBeUndefined();
+      expect(cards[0]!.stockStatus).toBeUndefined();
+    });
+
+    it('passes through valid stockStatus and drops unknown values', async () => {
+      const { normalizeServerProducts } = await import('../widget');
+      const cards = normalizeServerProducts([
+        { id: 'a', name: 'A', price: '100', image: null, url: '', stockStatus: 'in_stock' },
+        { id: 'b', name: 'B', price: '100', image: null, url: '', stockStatus: 'out_of_stock' },
+        { id: 'c', name: 'C', price: '100', image: null, url: '', stockStatus: 'on_backorder' },
+        // Unknown WC native value — drop rather than mis-render.
+        { id: 'd', name: 'D', price: '100', image: null, url: '', stockStatus: 'instock' },
+      ]);
+      expect(cards[0]!.stockStatus).toBe('in_stock');
+      expect(cards[1]!.stockStatus).toBe('out_of_stock');
+      expect(cards[2]!.stockStatus).toBe('on_backorder');
+      expect(cards[3]!.stockStatus).toBeUndefined();
+    });
+
+    it('preserves sourceUrl when distinct from url', async () => {
+      const { normalizeServerProducts } = await import('../widget');
+      const cards = normalizeServerProducts([
+        {
+          id: 'p',
+          name: 'Test',
+          price: '500',
+          image: null,
+          url: 'https://shop/p',
+          sourceUrl: 'https://shop/p?utm=cf',
+          stockStatus: null,
+        },
+      ]);
+      expect(cards[0]!.url).toBe('https://shop/p');
+      expect(cards[0]!.sourceUrl).toBe('https://shop/p?utm=cf');
+    });
+  });
 });

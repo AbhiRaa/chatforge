@@ -39,7 +39,7 @@ import { createProactiveTrigger } from './ui/proactive-trigger';
  */
 const KNOWN_STOCK_STATUSES = new Set(['in_stock', 'out_of_stock', 'on_backorder']);
 
-function normalizeServerProducts(payloads: ServerProductPayload[]): ProductCard[] {
+export function normalizeServerProducts(payloads: ServerProductPayload[]): ProductCard[] {
   return payloads.map((p) => {
     const card: ProductCard = {
       id: p.id,
