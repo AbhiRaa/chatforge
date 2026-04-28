@@ -1,0 +1,280 @@
+[
+  {
+    "query": "show me a stethoscope above ₹20000",
+    "expectedRoute": "router",
+    "expectedPlan": { "kind": "price_above" },
+    "rationale": "Range query — structured intent, classifier matches price_above."
+  },
+  {
+    "query": "stethoscope above 20000",
+    "expectedRoute": "router",
+    "expectedPlan": { "kind": "price_above" },
+    "rationale": "Same as above without currency symbol; classifier still matches."
+  },
+  {
+    "query": "stethoscope under 10000",
+    "expectedRoute": "router",
+    "expectedPlan": { "kind": "price_below" },
+    "rationale": "Range query, price_below shape."
+  },
+  {
+    "query": "stethoscope between 5000 and 15000",
+    "expectedRoute": "router",
+    "expectedPlan": { "kind": "price_between" },
+    "rationale": "Two-bound range query."
+  },
+  {
+    "query": "most expensive stethoscope",
+    "expectedRoute": "router",
+    "expectedPlan": { "kind": "sort_desc" },
+    "rationale": "Superlative sort — classifier matches sort_desc."
+  },
+  {
+    "query": "cheapest stethoscope",
+    "expectedRoute": "router",
+    "expectedPlan": { "kind": "sort_asc" },
+    "rationale": "Minimum-price sort."
+  },
+  {
+    "query": "what stethoscopes are in stock",
+    "expectedRoute": "router",
+    "expectedPlan": { "kind": "in_stock" },
+    "rationale": "Two-word 'in stock' trigger; classifier matches in_stock."
+  },
+  {
+    "query": "any oximeter available now",
+    "expectedRoute": "router",
+    "expectedPlan": { "kind": "in_stock" },
+    "rationale": "'available now' is in IN_STOCK_TOKENS post-tightening."
+  },
+
+  {
+    "query": "I want this Premium 3M Littmann Classic III Stethoscope - Plum Mirror Chestpiece, Pink Stem 5960",
+    "expectedRoute": "embed_sort",
+    "expectedPlan": null,
+    "rationale": "Specific product reference (demonstrative + caps + model number). Guard returns null; embed-sort vector match handles it. This is the user's reported regression."
+  },
+  {
+    "query": "Do you have 3M Littmann Classic III Stethoscope Black with Smoke Chest Piece 5811?",
+    "expectedRoute": "embed_sort",
+    "expectedPlan": null,
+    "rationale": "Caps run + model number. Guard fires."
+  },
+  {
+    "query": "Whenever 3M Littmann Lightweight II S.E. Stethoscope, comes back in stock notify me",
+    "expectedRoute": "embed_sort",
+    "expectedPlan": null,
+    "rationale": "Caps run guard fires before 'in stock' trigger; embed-sort handles, lead pipeline picks up OOS intent + catalog signal."
+  },
+  {
+    "query": "iske bare me or specific bta - 3M Littmann Cardiology IV Diagnostic Stethoscope",
+    "expectedRoute": "embed_sort",
+    "expectedPlan": null,
+    "rationale": "Hindi/English mix with caps run; guard fires on caps."
+  },
+  {
+    "query": "I want to know when this is available",
+    "expectedRoute": "embed_sort",
+    "expectedPlan": null,
+    "rationale": "Bare 'available' was dropped from IN_STOCK_TOKENS post-tightening; classifier returns null; embed-sort takes over with prior-turn context."
+  },
+
+  {
+    "query": "Show me wheelchairs",
+    "expectedRoute": "embed_sort",
+    "expectedPlan": null,
+    "rationale": "Plain category recommendation; no signal tokens; embed-sort vector search."
+  },
+  {
+    "query": "I want wheelchair",
+    "expectedRoute": "embed_sort",
+    "expectedPlan": null,
+    "rationale": "Same as above, singular."
+  },
+  {
+    "query": "Recommend some ophthalmoscope",
+    "expectedRoute": "embed_sort",
+    "expectedPlan": null,
+    "rationale": "Recommendation intent; no structured filter."
+  },
+  {
+    "query": "Suggest me some wheelchairs",
+    "expectedRoute": "embed_sort",
+    "expectedPlan": null,
+    "rationale": "'Suggest' triggers product intent in detector; classifier itself returns null."
+  },
+  {
+    "query": "Can you show me a wheelchair",
+    "expectedRoute": "embed_sort",
+    "expectedPlan": null,
+    "rationale": "Conversational product query."
+  },
+  {
+    "query": "Show me some recommendations",
+    "expectedRoute": "embed_sort",
+    "expectedPlan": null,
+    "rationale": "Generic recommendation; no filter; vector search by recency/popularity."
+  },
+  {
+    "query": "Show me more options",
+    "expectedRoute": "embed_sort",
+    "expectedPlan": null,
+    "rationale": "Mid-conversation pivot; embed-sort uses turn context."
+  },
+  {
+    "query": "Actually what about crutches?",
+    "expectedRoute": "embed_sort",
+    "expectedPlan": null,
+    "rationale": "Mid-conversation pivot to a new category."
+  },
+
+  {
+    "query": "I need 50 pulse oximeters for our hospital",
+    "expectedRoute": "embed_sort",
+    "expectedPlan": null,
+    "rationale": "Bulk inquiry + product; classifier returns null (no range/sort tokens); lead pipeline downstream tags bulk_inquiry."
+  },
+  {
+    "query": "Hi, I need a quote for 50 stethoscopes. My email is <email>",
+    "expectedRoute": "embed_sort",
+    "expectedPlan": null,
+    "rationale": "Bulk + email contact; embed-sort handles, lead pipeline captures contact + bulk_inquiry tag."
+  },
+  {
+    "query": "I am intrested in ordering 50 stethoscope and 10 BP monitors.",
+    "expectedRoute": "embed_sort",
+    "expectedPlan": null,
+    "rationale": "Bulk inquiry; embed-sort + bulk_inquiry signal."
+  },
+  {
+    "query": "I am here to enquiry about a bulk order i need to place for <organization>",
+    "expectedRoute": "embed_sort",
+    "expectedPlan": null,
+    "rationale": "Bulk inquiry; org redacted."
+  },
+
+  {
+    "query": "Track my order",
+    "expectedRoute": "order_tracking",
+    "expectedPlan": null,
+    "rationale": "Bare track verb; intercept asks for order ID + credential next turn."
+  },
+  {
+    "query": "track order <orderId> phone <phone>",
+    "expectedRoute": "order_tracking",
+    "expectedPlan": null,
+    "rationale": "Order ID + phone credential; intercept verifies and dispatches result."
+  },
+  {
+    "query": "my order id is <orderId>",
+    "expectedRoute": "order_tracking",
+    "expectedPlan": null,
+    "rationale": "Order ID stated; intercept enters needsCredential branch."
+  },
+
+  {
+    "query": "Return policy",
+    "expectedRoute": "embed_sort",
+    "expectedPlan": null,
+    "rationale": "Knowledge-base lookup. Embed-sort retrieves the policy doc."
+  },
+  {
+    "query": "Refund Policy",
+    "expectedRoute": "embed_sort",
+    "expectedPlan": null,
+    "rationale": "Knowledge-base lookup."
+  },
+  {
+    "query": "Is the shop open today?",
+    "expectedRoute": "embed_sort",
+    "expectedPlan": null,
+    "rationale": "Schedule / KB lookup. No structured filter."
+  },
+  {
+    "query": "CAn i pay using UPI?",
+    "expectedRoute": "embed_sort",
+    "expectedPlan": null,
+    "rationale": "Payments KB lookup."
+  },
+  {
+    "query": "COD available hai?",
+    "expectedRoute": "embed_sort",
+    "expectedPlan": null,
+    "rationale": "Hindi/Hinglish payments query. Bare 'available' was dropped from IN_STOCK_TOKENS so this no longer routes to in_stock."
+  },
+  {
+    "query": "Kya help kr skte h aap meri",
+    "expectedRoute": "embed_sort",
+    "expectedPlan": null,
+    "rationale": "Hindi conversational opener. No signal tokens."
+  },
+
+  {
+    "query": "Hi",
+    "expectedRoute": "embed_sort",
+    "expectedPlan": null,
+    "rationale": "Greeting. Embed-sort returns the welcome KB or LLM small-talk."
+  },
+  {
+    "query": "Hey",
+    "expectedRoute": "embed_sort",
+    "expectedPlan": null,
+    "rationale": "Greeting."
+  },
+  {
+    "query": "Bye",
+    "expectedRoute": "embed_sort",
+    "expectedPlan": null,
+    "rationale": "Exit signal handled in detectExitIntent downstream; classifier returns null."
+  },
+  {
+    "query": "Thanks bye",
+    "expectedRoute": "embed_sort",
+    "expectedPlan": null,
+    "rationale": "Exit signal."
+  },
+  {
+    "query": "Okay thanks",
+    "expectedRoute": "embed_sort",
+    "expectedPlan": null,
+    "rationale": "Acknowledgment / exit signal."
+  },
+
+  {
+    "query": "5960",
+    "expectedRoute": "embed_sort",
+    "expectedPlan": null,
+    "rationale": "Bare model number; no signal tokens; classifier returns null and embed-sort vector matches."
+  },
+  {
+    "query": "what about 5960",
+    "expectedRoute": "embed_sort",
+    "expectedPlan": null,
+    "rationale": "Conversational product reference by model number alone."
+  },
+  {
+    "query": "something premium",
+    "expectedRoute": "embed_sort",
+    "expectedPlan": null,
+    "rationale": "'premium' was dropped from SORT_DESC_TOKENS post-tightening (commit 2). Falls through."
+  },
+  {
+    "query": "is the support team available",
+    "expectedRoute": "embed_sort",
+    "expectedPlan": null,
+    "rationale": "Bare 'available' dropped from IN_STOCK_TOKENS. KB lookup or LLM small-talk."
+  },
+
+  {
+    "query": "stethoscope above ₹5000 in stock",
+    "expectedRoute": "router",
+    "expectedPlan": { "kind": "price_above", "inStockOnly": true },
+    "rationale": "Two filter signals (price_above + in_stock) — within cap of 2; classifier combines."
+  },
+  {
+    "query": "cheapest stethoscope above ₹5000 in stock under ₹20000",
+    "expectedRoute": "embed_sort",
+    "expectedPlan": null,
+    "rationale": "Four filter signals exceed cap of 2; classifier returns null; partial-slice hedge in system prompt protects the LLM from asserting categorical absence."
+  }
+]
