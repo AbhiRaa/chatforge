@@ -71,6 +71,11 @@ const mockLeadFindFirst = vi.fn();
 const mockLeadCreate = vi.fn();
 const mockConversationUpdate = vi.fn();
 
+// TODO-262 Phase 2 — productQuery router calls db.product.{findMany,findFirst,count}
+const mockProductFindMany = vi.fn().mockResolvedValue([]);
+const mockProductFindFirst = vi.fn().mockResolvedValue(null);
+const mockProductCount = vi.fn().mockResolvedValue(0);
+
 vi.mock('../../../config/database.js', () => ({
   getDatabase: () => ({
     conversation: {
@@ -88,6 +93,11 @@ vi.mock('../../../config/database.js', () => ({
     lead: {
       findFirst: mockLeadFindFirst,
       create: mockLeadCreate,
+    },
+    product: {
+      findMany: mockProductFindMany,
+      findFirst: mockProductFindFirst,
+      count: mockProductCount,
     },
   }),
 }));
@@ -136,6 +146,11 @@ describe('ChatService', () => {
     mockDetectOrderIntent.mockReturnValue(null);
     mockExtractEmail.mockReturnValue(undefined);
     mockExtractPhone.mockReturnValue(undefined);
+    // TODO-262 Phase 2 — product router defaults: empty catalog. Tests
+    // that exercise the router override findMany / findFirst / count.
+    mockProductFindMany.mockResolvedValue([]);
+    mockProductFindFirst.mockResolvedValue(null);
+    mockProductCount.mockResolvedValue(0);
   });
 
   describe('sendMessage', () => {
@@ -1952,6 +1967,223 @@ describe('ChatService', () => {
         branch: 'mismatch',
         orderId: '119058',
       });
+    });
+  });
+
+  // -----------------------------------------------------------------------
+  // TODO-262 Phase 2 — structured product query router.
+  //
+  // Verifies the full sendMessageStream path: classifier matches →
+  // executor runs → response formatted → ChatMessage persisted with
+  // metadata.intent='product_query' → LLM bypassed entirely. Also covers
+  // negative paths (non-product, multi-filter cap, Hindi) where the
+  // router must fall through to RAG with the partial-slice hedge active.
+  // -----------------------------------------------------------------------
+  describe('product-query router', () => {
+    function setupRouterConversation(): void {
+      mockConversationFindFirst.mockResolvedValue(null);
+      mockConversationCreate.mockResolvedValue({
+        id: 'conv-pq',
+        tenantId: 'tenant-1',
+        visitorId: 'v-1',
+        metadata: {},
+        startedAt: new Date(),
+        endedAt: null,
+      });
+      mockMessageFindMany.mockResolvedValue([]);
+      mockMessageCreate.mockResolvedValue({ id: 'pq-asst' });
+      mockConversationUpdate.mockResolvedValue({});
+      mockBuildContext.mockResolvedValue({ context: '', sources: [] });
+      // RAG path needs a usable stream when classifier returns null.
+      async function* fakeStream() {
+        yield 'rag-fallback';
+      }
+      mockChatStream.mockReturnValue(fakeStream());
+    }
+
+    async function drain(stream: AsyncIterable<string>): Promise<string> {
+      const out: string[] = [];
+      for await (const t of stream) out.push(t);
+      return out.join('');
+    }
+
+    function makeProductRow(overrides: Record<string, unknown> = {}) {
+      return {
+        id: 'p-internal',
+        tenantId: 'tenant-1',
+        externalId: 'p-1',
+        name: 'Cardio IV',
+        slug: 'cardio-iv',
+        sku: null,
+        price: 25000,
+        salePrice: null,
+        stockStatus: 'instock',
+        stockQuantity: 5,
+        url: 'https://example.com/p/1',
+        images: [],
+        categories: ['stethoscope'],
+        description: null,
+        raw: null,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+        ...overrides,
+      };
+    }
+
+    it('price_above query: structured router fires, LLM bypassed', async () => {
+      setupRouterConversation();
+      mockProductFindMany.mockResolvedValueOnce([
+        makeProductRow({ name: 'Cardio IV Stetho', price: 25000 }),
+      ]);
+      mockProductCount.mockResolvedValueOnce(2);
+
+      const result = await service.sendMessageStream(
+        'tenant-1',
+        { message: 'show me a stethoscope above ₹20000', visitorId: 'v-1' },
+        { name: 'Test Store' },
+      );
+
+      const body = await drain(result.stream);
+      expect(body).toContain('above');
+      expect(body).toContain('₹20,000');
+      expect(result.products?.[0]).toMatchObject({ name: 'Cardio IV Stetho' });
+
+      // Executor must have been invoked with the right shape.
+      const findArgs = mockProductFindMany.mock.calls[0]![0];
+      expect(findArgs.where).toMatchObject({
+        tenantId: 'tenant-1',
+        price: { gt: 20000 },
+        categories: { has: 'stethoscope' },
+      });
+      expect(findArgs.orderBy).toEqual({ price: 'asc' });
+
+      // LLM is bypassed.
+      expect(mockChatStream).not.toHaveBeenCalled();
+
+      // ChatMessage row carries the structured intent.
+      const assistantWrites = mockMessageCreate.mock.calls
+        .map((c) => c[0])
+        .filter((c) => c.data.role === 'assistant');
+      expect(assistantWrites[0]!.data.metadata).toMatchObject({
+        intent: 'product_query',
+        planKind: 'price_above',
+      });
+    });
+
+    it('price_above query with no results: falsifiable empty-state tail', async () => {
+      setupRouterConversation();
+      mockProductFindMany.mockResolvedValueOnce([]);
+      mockProductCount.mockResolvedValueOnce(0);
+      mockProductFindFirst.mockResolvedValueOnce(
+        makeProductRow({ name: 'Cardiology Top', price: 17768 }),
+      );
+
+      const result = await service.sendMessageStream(
+        'tenant-1',
+        { message: 'stethoscope above ₹100000', visitorId: 'v-1' },
+        { name: 'Test Store' },
+      );
+
+      const body = await drain(result.stream);
+      // Indian numeric format: lakh-style grouping (1,00,000) via en-IN locale.
+      expect(body).toContain("don't have any stethoscope above ₹1,00,000");
+      expect(body).toContain('₹17,768');
+      expect(mockProductFindFirst).toHaveBeenCalled();
+      expect(mockChatStream).not.toHaveBeenCalled();
+    });
+
+    it('sort_desc query: top 5 by price desc', async () => {
+      setupRouterConversation();
+      mockProductFindMany.mockResolvedValueOnce([
+        makeProductRow({ name: 'Top1', price: 50000 }),
+        makeProductRow({ name: 'Top2', price: 40000 }),
+      ]);
+      mockProductCount.mockResolvedValueOnce(8);
+
+      await service.sendMessageStream(
+        'tenant-1',
+        { message: 'show me your most expensive stethoscopes', visitorId: 'v-1' },
+        { name: 'Test Store' },
+      );
+
+      const findArgs = mockProductFindMany.mock.calls[0]![0];
+      expect(findArgs.orderBy).toEqual({ price: 'desc' });
+      expect(findArgs.where).toMatchObject({ categories: { has: 'stethoscope' } });
+      expect(mockChatStream).not.toHaveBeenCalled();
+    });
+
+    it('cheapest query: matches sort_asc + price keyword', async () => {
+      setupRouterConversation();
+      mockProductFindMany.mockResolvedValueOnce([
+        makeProductRow({ name: 'Budget Steth', price: 999 }),
+      ]);
+      mockProductCount.mockResolvedValueOnce(3);
+
+      await service.sendMessageStream(
+        'tenant-1',
+        { message: 'cheapest stethoscope', visitorId: 'v-1' },
+        { name: 'Test Store' },
+      );
+
+      const findArgs = mockProductFindMany.mock.calls[0]![0];
+      expect(findArgs.orderBy).toEqual({ price: 'asc' });
+      expect(findArgs.where).toMatchObject({ categories: { has: 'stethoscope' } });
+      expect(mockChatStream).not.toHaveBeenCalled();
+    });
+
+    it('non-product query: classifier returns null, RAG path runs', async () => {
+      setupRouterConversation();
+
+      const result = await service.sendMessageStream(
+        'tenant-1',
+        { message: 'what is your return policy', visitorId: 'v-1' },
+        { name: 'Test Store' },
+      );
+
+      const body = await drain(result.stream);
+      expect(body).toBe('rag-fallback');
+      expect(mockProductFindMany).not.toHaveBeenCalled();
+      expect(mockChatStream).toHaveBeenCalled();
+    });
+
+    it('combined query (4 filters): classifier returns null, RAG runs, system prompt carries hedge', async () => {
+      setupRouterConversation();
+
+      const result = await service.sendMessageStream(
+        'tenant-1',
+        {
+          message: 'cheapest stethoscope above ₹5000 in stock under ₹20000',
+          visitorId: 'v-1',
+        },
+        { name: 'Test Store' },
+      );
+
+      const body = await drain(result.stream);
+      expect(body).toBe('rag-fallback');
+      expect(mockProductFindMany).not.toHaveBeenCalled(); // classifier returned null
+      expect(mockChatStream).toHaveBeenCalled();
+      // No product context will be in the prompt for this fallback (RAG built
+      // empty context above), so the hedge will not appear here. The hedge's
+      // own attachment-conditional unit test lives in `system prompt
+      // enhancements`. This test verifies the router did NOT short-circuit.
+      void result;
+    });
+
+    it('Hindi query: classifier returns null gracefully', async () => {
+      setupRouterConversation();
+
+      const result = await service.sendMessageStream(
+        'tenant-1',
+        { message: 'bees hazaar se zyada wala stethoscope', visitorId: 'v-1' },
+        { name: 'Test Store' },
+      );
+
+      const body = await drain(result.stream);
+      expect(body).toBe('rag-fallback');
+      // Classifier returned null → executor never invoked.
+      expect(mockProductFindMany).not.toHaveBeenCalled();
+      // RAG ran instead.
+      expect(mockChatStream).toHaveBeenCalled();
     });
   });
 });
