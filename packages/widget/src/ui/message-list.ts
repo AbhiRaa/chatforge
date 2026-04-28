@@ -3,6 +3,7 @@ import type {
   ContactFormPayload,
   FeedbackRating,
   HandoffConfig,
+  ProductCard,
 } from '../types';
 import { renderMarkdown } from '../lib/markdown';
 import { createProductCardGrid } from './product-card';
@@ -39,7 +40,7 @@ export function createMessageList(
   element: HTMLElement;
   addMessage: (msg: ChatMessage) => void;
   updateStreamingMessage: (content: string) => void;
-  finishStreaming: (messageId?: string) => void;
+  finishStreaming: (messageId?: string, products?: ProductCard[]) => void;
   showTyping: () => void;
   hideTyping: () => void;
   showWelcome: (title: string, message: string) => void;
@@ -115,7 +116,7 @@ export function createMessageList(
     }
   }
 
-  function finishStreaming(messageId?: string) {
+  function finishStreaming(messageId?: string, products?: ProductCard[]) {
     // Cancel any pending rAF — we'll do the final render synchronously
     if (rafId !== null) {
       cancelAnimationFrame(rafId);
@@ -131,6 +132,16 @@ export function createMessageList(
 
       const wrapper = streamingBubble.parentElement;
       if (wrapper) {
+        // Product grid sits between the bubble and the timestamp so it
+        // mirrors `createMessageElement` (the history-replay layout).
+        if (products && products.length > 0) {
+          const { element: grid } = createProductCardGrid(
+            products,
+            'var(--cf-primary)',
+          );
+          wrapper.appendChild(grid);
+        }
+
         const time = document.createElement('div');
         time.className = 'cf-message-time';
         time.textContent = formatTime(Date.now());

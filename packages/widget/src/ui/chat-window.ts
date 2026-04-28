@@ -2,6 +2,7 @@ import type {
   ChatMessage,
   ContactFormPayload,
   HandoffConfig,
+  ProductCard,
   TenantWidgetConfig,
 } from '../types';
 import { createHeader } from './header';
@@ -24,7 +25,7 @@ export function createChatWindow(
   clearWelcome: () => void;
   clearQuickActions: () => void;
   updateStreamingMessage: (content: string) => void;
-  finishStreaming: (messageId?: string) => void;
+  finishStreaming: (messageId?: string, products?: ProductCard[]) => void;
   showTyping: () => void;
   hideTyping: () => void;
   disableInput: () => void;

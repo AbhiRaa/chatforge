@@ -4,6 +4,8 @@ import type {
   TenantWidgetConfig,
   ChatMessage,
   SSEChunk,
+  ServerProductPayload,
+  ProductCard,
   CustomerData,
   FeedbackRating,
   ContactFormValues,
@@ -27,6 +29,35 @@ import { getStyles } from './styles';
 import { createBubble } from './ui/bubble';
 import { createChatWindow } from './ui/chat-window';
 import { createProactiveTrigger } from './ui/proactive-trigger';
+
+/**
+ * Map a server-emitted product payload to the widget's `ProductCard`
+ * render shape. Server allows nullable `price`/`image` and a freeform
+ * `stockStatus` string; the renderer expects a non-null `price` and a
+ * narrow union for `stockStatus`. Tenant-agnostic — the wire payload
+ * carries no locale or currency assumptions.
+ */
+const KNOWN_STOCK_STATUSES = new Set(['in_stock', 'out_of_stock', 'on_backorder']);
+
+function normalizeServerProducts(payloads: ServerProductPayload[]): ProductCard[] {
+  return payloads.map((p) => {
+    const card: ProductCard = {
+      id: p.id,
+      name: p.name,
+      // Empty string is the renderer's safe fallback when the upstream
+      // catalog has no price — the card still renders, just without a
+      // value. Locale-formatting is the server's job, not the widget's.
+      price: p.price ?? '',
+      url: p.url,
+    };
+    if (p.image) card.image = p.image;
+    if (p.sourceUrl) card.sourceUrl = p.sourceUrl;
+    if (p.stockStatus && KNOWN_STOCK_STATUSES.has(p.stockStatus)) {
+      card.stockStatus = p.stockStatus as ProductCard['stockStatus'];
+    }
+    return card;
+  });
+}
 
 export class ChatWidget {
   private readonly shadow: ShadowRoot;
@@ -441,6 +472,11 @@ export class ChatWidget {
     this.abortController = new AbortController();
     let fullContent = '';
     let assistantMessageId: string | undefined;
+    // TODO-262-WIDGET-RENDER — capture the products SSE chunk emitted
+    // by chat.controller.ts:140-155. Both the structured-query router
+    // (TODO-262 Phase 2) and the embed-sort RAG path emit this same
+    // chunk before the token stream; one capture point fixes both.
+    let streamingProducts: ProductCard[] | undefined;
 
     try {
       await this.api.sendMessage(
@@ -451,6 +487,10 @@ export class ChatWidget {
           if (chunk.error) {
             this.chatWindow?.showError(chunk.error);
             return;
+          }
+
+          if (chunk.products && chunk.products.length > 0) {
+            streamingProducts = normalizeServerProducts(chunk.products);
           }
 
           if (chunk.token) {
@@ -504,9 +544,10 @@ export class ChatWidget {
           role: 'assistant',
           content: fullContent,
           timestamp: Date.now(),
+          ...(streamingProducts ? { products: streamingProducts } : {}),
         };
         this.state.messages.push(botMsg);
-        this.chatWindow?.finishStreaming(assistantMessageId);
+        this.chatWindow?.finishStreaming(assistantMessageId, streamingProducts);
 
         // increment unread if window is closed
         if (!this.state.open) {

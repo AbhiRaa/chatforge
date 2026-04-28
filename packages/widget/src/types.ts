@@ -120,6 +120,25 @@ export interface ContactFormPayload {
   metadata: ContactFormPromptMetadata;
 }
 
+/**
+ * Wire shape of a single product on the products SSE chunk. Mirrors the
+ * server's chat.controller.ts mapping; tenant-agnostic (price as plain
+ * string, no locale formatting). Distinct from the renderer's `ProductCard`
+ * because the wire allows nullable fields and stockStatus is a plain
+ * string from upstream WooCommerce — the widget normalizes when it
+ * attaches the grid.
+ */
+export interface ServerProductPayload {
+  id: string;
+  name: string;
+  price: string | null;
+  description?: string;
+  image: string | null;
+  url: string;
+  sourceUrl?: string;
+  stockStatus: string | null;
+}
+
 export interface SSEChunk {
   token?: string;
   done?: boolean;
@@ -129,6 +148,14 @@ export interface SSEChunk {
   needsHandoff?: boolean;
   /** Inline contact-form prompt emitted at handoff sites; widget renders a form bubble. */
   contactForm?: ContactFormPayload;
+  /**
+   * Product cards emitted before the token stream by both the deterministic
+   * structured-query router (TODO-262 Phase 2) and the embed-sort RAG path.
+   * Widget captures these and attaches them to the assistant bubble in
+   * finishStreaming. See chat.controller.ts:140-155 for the server
+   * emission.
+   */
+  products?: ServerProductPayload[];
   error?: string;
 }
 
