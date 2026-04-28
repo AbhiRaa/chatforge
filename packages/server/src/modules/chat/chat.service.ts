@@ -1342,7 +1342,6 @@ export class ChatService {
       conversation.id,
       conversation.metadata as Record<string, unknown> | null,
       input.message,
-      userMessageId,
       tenantConfig.orderTracking ?? null,
       tenantConfig.defaultCountryCode,
     );
@@ -1890,7 +1889,6 @@ export class ChatService {
     conversationId: string,
     conversationMetadata: Record<string, unknown> | null,
     message: string,
-    excludeMessageId: string,
     config: OrderTrackingConfig | null,
     countryCode?: string,
   ): Promise<SendMessageStreamResult | null> {
@@ -1925,25 +1923,23 @@ export class ChatService {
       return null;
     }
 
-    // Resolve credentials: prefer current-message extraction, otherwise look
-    // back at the last 2 visitor messages (excluding the just-persisted one).
-    let email = intent?.email ?? this.orderTrackingService.extractEmail(message);
-    let phone =
+    // Credentials must come from the CURRENT visitor message. The previous
+    // implementation looked back at the last 2 visitor messages whenever the
+    // current message had no credential — but that let stale credentials
+    // from a completed tracking flow poison a fresh tracking attempt. e.g.
+    // Turn 1 "track order 119060 phone 9742402528" → verified, Turn 3
+    // "track my order 119058" → lookback finds 9742402528 → trackOrderVerified
+    // hits the WC API, fails to match, returns 'unverified' instead of the
+    // correct 'needsCredential' (TODO-NEEDS-CRED-BRANCH).
+    //
+    // The split-message UX (visitor gives email then orderId in two turns)
+    // still works: when there's no current-message credential, the visitor
+    // gets the needsCredential prompt and the conversation enters
+    // pendingOrderTracking state. The next turn's credential then completes
+    // verification using the persisted orderId.
+    const email = intent?.email ?? this.orderTrackingService.extractEmail(message);
+    const phone =
       intent?.phone ?? this.orderTrackingService.extractPhone(message, orderId, countryCode);
-
-    if (!email && !phone) {
-      const recentVisitor = await db.chatMessage.findMany({
-        where: { conversationId, role: 'user', id: { not: excludeMessageId } },
-        orderBy: { createdAt: 'desc' },
-        take: 2,
-        select: { content: true },
-      });
-      for (const row of recentVisitor) {
-        if (!email) email = this.orderTrackingService.extractEmail(row.content);
-        if (!phone) phone = this.orderTrackingService.extractPhone(row.content, undefined, countryCode);
-        if (email && phone) break;
-      }
-    }
 
     const outcome = await this.orderTrackingService.trackOrderVerified(
       orderId,
