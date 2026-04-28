@@ -2389,5 +2389,91 @@ describe('ChatService', () => {
         expect(meta.products).toBeUndefined();
       });
     });
+
+    // -----------------------------------------------------------------
+    // TODO-262-REGRESSION-FIX — router fires now invoke the lead
+    // pipeline. Pre-fix, runProductQueryIntercept returned early and
+    // captureLeadIntel was unreachable for router turns.
+    // -----------------------------------------------------------------
+    describe('TODO-262-REGRESSION-FIX (lead pipeline reachable from router)', () => {
+      it('router fire with products invokes captureLeadIntel', async () => {
+        setupRouterConversation();
+        const captureSpy = vi
+          .spyOn(
+            service as unknown as { captureLeadIntel: (ctx: unknown) => Promise<void> },
+            'captureLeadIntel',
+          )
+          .mockResolvedValue(undefined);
+
+        mockProductFindMany.mockResolvedValueOnce([
+          makeProductRow({
+            externalId: 'p-cardio',
+            name: 'Cardio IV',
+            price: 25000,
+            stockStatus: 'in_stock',
+          }),
+        ]);
+        mockProductCount.mockResolvedValueOnce(1);
+
+        await service.sendMessageStream(
+          'tenant-1',
+          {
+            message: 'stethoscope above ₹20000',
+            visitorId: 'v-router-lead',
+            customerData: { id: 99, email: 'test@example.com' },
+          },
+          { name: 'Test Store', webhookUrl: 'https://hook.example.com/leads' },
+        );
+
+        expect(captureSpy).toHaveBeenCalledTimes(1);
+        const ctx = captureSpy.mock.calls[0]![0] as {
+          tenantId: string;
+          conversationId: string;
+          visitorId: string;
+          webhookUrl: string | undefined;
+          productResults: Array<{ id: string; stockStatus: string | null }>;
+        };
+        expect(ctx).toMatchObject({
+          tenantId: 'tenant-1',
+          visitorId: 'v-router-lead',
+          webhookUrl: 'https://hook.example.com/leads',
+        });
+        expect(ctx.productResults).toHaveLength(1);
+        expect(ctx.productResults[0]).toMatchObject({
+          id: 'p-cardio',
+          stockStatus: 'in_stock',
+        });
+
+        captureSpy.mockRestore();
+      });
+
+      it('router fire with zero results does NOT invoke captureLeadIntel', async () => {
+        setupRouterConversation();
+        const captureSpy = vi
+          .spyOn(
+            service as unknown as { captureLeadIntel: (ctx: unknown) => Promise<void> },
+            'captureLeadIntel',
+          )
+          .mockResolvedValue(undefined);
+
+        // Primary in-stock query returns 0; secondary unfiltered also 0.
+        mockProductFindMany.mockResolvedValueOnce([]);
+        mockProductCount.mockResolvedValueOnce(0);
+        mockProductFindMany.mockResolvedValueOnce([]);
+        mockProductCount.mockResolvedValueOnce(0);
+
+        await service.sendMessageStream(
+          'tenant-1',
+          { message: 'stethoscope above ₹100000', visitorId: 'v-1' },
+          { name: 'Test Store' },
+        );
+
+        // No productResults → no catalog evidence to AND against →
+        // skip the dispatch. Notify-me copy fires via the response
+        // text but consent-aware capture is TODO-RAG-QUALITY scope.
+        expect(captureSpy).not.toHaveBeenCalled();
+        captureSpy.mockRestore();
+      });
+    });
   });
 });

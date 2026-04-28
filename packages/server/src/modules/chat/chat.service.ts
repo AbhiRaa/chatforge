@@ -1522,10 +1522,20 @@ export class ChatService {
     // to order-tracking; runs before RAG/LLM so range/sort queries
     // get answered from the products table deterministically rather
     // than via embedding-similarity sampling.
+    //
+    // TODO-262-REGRESSION-FIX — visitorId/customerData/webhookUrl
+    // threaded through so the intercept can dispatch captureLeadIntel
+    // when it returns products. Without this, router fires bypass
+    // the OOS lead-tag pipeline (audit 2026-04-28). webhookUrl is
+    // pulled here from tenantConfig (same field the embed-sort path
+    // reads at line 1656).
     const productQueryResult = await this.runProductQueryIntercept(
       tenantId,
       conversation.id,
       input.message,
+      input.visitorId,
+      input.customerData,
+      tenantConfig.webhookUrl,
     );
     if (productQueryResult) return productQueryResult;
 
@@ -2252,6 +2262,9 @@ export class ChatService {
     tenantId: string,
     conversationId: string,
     message: string,
+    visitorId: string,
+    customerData: SendMessageInput['customerData'],
+    webhookUrl: string | undefined,
   ): Promise<SendMessageStreamResult | null> {
     const plan = classifyProductQuery(message);
     // intentSuspected is the broader keyword funnel ("stethoscope",
@@ -2374,6 +2387,42 @@ export class ChatService {
         } as unknown as import('@prisma/client').Prisma.InputJsonValue,
       },
     });
+
+    // TODO-262-REGRESSION-FIX — dispatch the lead pipeline for router
+    // fires that returned products. Pre-fix, the early return below
+    // bypassed captureLeadIntel entirely, so the OOS lead-tag flow
+    // (signal-emitter emitCatalogSignals → reducer AND-rule → tag
+    // out_of_stock) was unreachable for ~7% of real visitor traffic.
+    //
+    // Dispatched fire-and-forget through trackBackgroundWork so the
+    // SSE done event isn't delayed by the LLM extractor (~500ms p95);
+    // pattern matches the embed-sort dispatch at chat.service.ts:1828.
+    //
+    // Empty-result fires (products.length === 0) skip the dispatch:
+    // there's no productResults for emitCatalogSignals to AND against.
+    // The notify-me-prompt path (commit 4 of TODO-OOS-DEFAULT-FILTER)
+    // also runs the secondary unfiltered query, which CAN return OOS
+    // matches — but those are detected via the `hadOosMatches` flag
+    // and surface as the notify-me copy without populating
+    // `productResults` here. Wiring those into the lead pipeline as
+    // catalog-signal evidence stays in TODO-RAG-QUALITY scope per
+    // the consent-aware capture deferral.
+    if (products.length > 0) {
+      const isExitIntent = detectExitIntent(message);
+      this.trackBackgroundWork(
+        'lead-capture-router',
+        this.captureLeadIntel({
+          tenantId,
+          conversationId,
+          visitorId,
+          customerData,
+          webhookUrl,
+          productResults: products as ProductSearchResult[],
+          fullContent: responseText,
+          isExitIntent,
+        }),
+      );
+    }
 
     async function* singleResponse(): AsyncIterable<string> {
       yield responseText;
