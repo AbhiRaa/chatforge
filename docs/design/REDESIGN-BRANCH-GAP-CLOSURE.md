@@ -5681,6 +5681,402 @@ All of these are available on any Brevo plan (Starter and up). Implementation is
 
 ---
 
+# Priority 6 — Production deployment + multi-tenant security hardening
+
+This section captures work shipped or scoped during the test-prod
+bringup for tenant #1 (Surgical Shoppe) on Hostinger KVM 2 Mumbai.
+The earlier priorities focused on dashboard honesty and integration
+breadth; this section reflects the next-stage concerns that surface
+when an actual customer's data is on the line.
+
+---
+
+## DEPLOY-001 — Test-prod readiness audit
+
+[x] Shipped 2026-04-23 — commits f16f442, c49be86, 905e3f2
+
+Comprehensive readiness audit before first test-prod deploy. Output:
+`docs/deployment/READINESS-AUDIT.md` (373 lines). Identified 6
+BLOCKER-severity issues that had to be resolved before going live.
+All blockers closed in the DEPLOY-BUNDLE commits below.
+
+Files touched: docs/deployment/READINESS-AUDIT.md
+
+---
+
+## DEPLOY-BUNDLE — Test-prod HTTP-only deploy
+
+[x] Shipped 2026-04-24 — commits 5728969, 2532951, b6acfbb, eb75698,
+60de664, 759e7dc, 84d531c
+
+HTTP-only test-prod deploy at http://91.108.104.175/. Caddy reverse
+proxy in front of dockerized server + postgres (pgvector) + redis.
+Bootstrap script provisions VPS, fetches creds from .env, runs
+prisma migrate, starts services, creates admin tenant. Tester URL
+http://91.108.104.175/dev.html (mixed-content blocks real-site
+embedding — accepted for test-prod scope).
+
+Files touched: docker-compose.prod.yml, caddy/Caddyfile,
+scripts/bootstrap-vps.sh, scripts/deploy.sh, scripts/entrypoint.sh,
+docs/deployment/TEST-PROD-HTTP-RUNBOOK.md, packages/widget/dev.html
+
+Four hotfixes discovered and applied during initial bringup
+(consolidated into the bundle):
+1. pgvector image tag `pgvector:pg16-alpine` doesn't exist on
+   Docker Hub → switched to `pgvector:pg16`
+2. entrypoint.sh `cd /app/packages/server` persisted into the
+   `exec "$@"` call, causing MODULE_NOT_FOUND on a relative path
+   resolved twice → wrapped the prisma migrate in a subshell
+3. bootstrap-vps.sh IP detection returned an IPv6 address
+   (2a02:4780:12:3833::1) on the Hostinger KVM → curl -4
+4. widget crashed on HTTP origin because crypto.randomUUID is only
+   available in secure contexts → polyfill inlined in dev.html
+
+(Hotfixes 1-3 were rolled into TODO-ORDERLOOKUP-AUTHZ commits later
+when the file diff happened to overlap. Hotfix 4 is in-place; see
+TODO-261 follow-up for moving the polyfill into source.)
+
+---
+
+## DEPLOY-POSTMORTEM — Test-prod first-deploy retrospective
+
+[x] Shipped 2026-04-24 — file `docs/deployment/post-mortems/2026-04-24-test-prod.md`
+
+13 issues grouped by root cause:
+- A: infra/code mismatch (pgvector tag, entrypoint cd, IPv6 detection)
+- B: runtime assumptions (crypto.randomUUID secure-context)
+- C: secrets hygiene
+- D: tooling friction
+
+Three patterns identified for prevention:
+- dev/prod environment divergence
+- bootstrap-validates-downstream chains
+- Docker ecosystem assumption failures
+
+Pre-deploy checklist for next environment included.
+
+---
+
+## TODO-260 — Nimbuspost order-tracking knowledge doc
+
+[x] Shipped 2026-04-24 — tenant-side dashboard paste only (no commit)
+
+Surgical Shoppe uses Nimbuspost for order tracking via
+https://skytechmedical.oder.live/track. User added a knowledge doc
+to the Surgical Shoppe dashboard explaining how customers should
+track their orders (order ID + mobile number).
+
+This sync triggered the bot to start returning REAL order data via
+the existing pre-LLM intercept (NOT hallucinated — pulled live from
+WooCommerce). That triggered the security investigation under
+TODO-ORDERLOOKUP-AUTHZ below.
+
+---
+
+## TODO-ORDERLOOKUP-AUTHZ — Identity-verified order tracking + intercept consistency fix
+
+[x] Shipped 2026-04-25 — 10 commits: deb2e0c, eabceb3, 6854dc9,
+10fca16, 4e833c6, 2fc10c6, 4996c9c, c2f6946, 9fc81c1, e2f39e2
+
+**CRITICAL security blocker** identified during TODO-260 followup
+investigation. Two findings closed in one unified Phase 2 fix:
+
+**Finding 1 (security):** Order-tracking intercept at
+chat.service.ts:1322-1355 → order-tracking.service.ts:46-69 →
+woocommerce.adapter.ts:273 had ZERO authorization check. Sequential
+WooCommerce order IDs (e.g., 118946 → 118947) plus the permissive
+detectOrderIntent regex Pattern #3 `/\b(\d{4,})\b/` made full
+catalog enumeration trivial. Any visitor sending "track order
+118946" got items, prices, totals, payment method back.
+
+**Finding 2 (correctness):** The intercept fired inconsistently
+within a single conversation. Root cause (Hypothesis A): bootstrap
+script create-admin.ts didn't set Tenant.platform, so it stayed at
+the schema default `CUSTOM`, so chat.controller.ts:72 gate
+`tenant.platform === 'WOOCOMMERCE' && wc?.consumerKey` was always
+false on test-prod, so tenantConfig.orderTracking was always
+undefined, so the intercept silently skipped. Pre-existing
+"successful" lookups from earlier sessions came from a previous
+DB state before a `prisma migrate reset`.
+
+**Adjudicated decisions for Phase 2:**
+- Q1: Either email or phone (visitor's choice). Industry norm.
+- Q2: Plain "couldn't verify" copy + optional handoff button (not
+  auto-summoned).
+- Q3: Drop the platform check from chat.controller.ts:72 entirely.
+  Credentials-only gate.
+- Q4: Audit script all-tenants default with `--tenant-slug` filter.
+  Report-only, no destructive actions.
+- Q5: Hardcoded prompt-for-credential message in OrderTrackingService.
+  Code-driven, not RAG-driven.
+- Q6: Delete the unused fuzzy `getOrdersByEmail`. Footgun name.
+
+**Scope additions during Phase 2:**
+- Lead-capture suppression on intercept paths (LLM-bypass mechanism
+  ensures buildSystemPrompt's lead-capture variants don't contaminate
+  intercept responses)
+- Pattern #1 regex fix for the natural-language "is" separator
+  (e.g., "my order id IS 118946")
+
+**Surprises:**
+- Cross-module import cycle from adding toE164 to OrderTrackingService
+  → extracted toE164 + DEFAULT_COUNTRY_CODE to new leaf module
+  `lib/phone.ts` (commit 1)
+- Phone/orderId ambiguity: 10-digit Indian mobile order IDs look
+  identical to phone numbers → extractPhone now takes excludeOrderId
+  argument (commit 2)
+- Pre-existing intercept rows lack branch metadata → audit script
+  labels them legacy_miss / legacy_exposure heuristically (commit 7)
+- Prisma `InputJsonValue` doesn't accept `Record<string, unknown>`
+  → cast at the call site
+
+**Files touched:**
+- packages/server/src/lib/phone.ts (NEW)
+- packages/server/src/modules/integration/order-tracking.service.ts
+- packages/server/src/modules/integration/woocommerce.adapter.ts
+- packages/server/src/modules/chat/chat.service.ts
+- packages/server/src/modules/chat/chat.controller.ts
+- packages/server/src/modules/chat/lead-intel.validators.ts
+  (re-exports from lib/phone.ts)
+- packages/server/src/scripts/create-admin.ts
+- packages/server/src/scripts/audit-order-tracking-exposure.ts (NEW)
+- packages/server/src/modules/chat/__tests__/chat.service.test.ts
+- packages/server/src/modules/integration/__tests__/order-tracking.test.ts
+- packages/server/src/modules/integration/__tests__/woocommerce.adapter.test.ts
+
+**Test count:** 1318 passing (+10 net new). All 6 verified-intercept
+branches covered + Hypothesis A regression + existence-leak guard
+explicitly tested (asserts response body does NOT contain the order
+ID and does NOT contain "not found" for the nonexistent-order case).
+
+**Manual smoke test on test-prod (verified 2026-04-25/26):**
+- `track order 119060 email bhargavrkumitha2005@gmail.com` →
+  formatted order details ✓
+- `track order 119060 phone 9742402528` → formatted order details ✓
+- `track order 119060 email wrong@example.com` → fail-closed copy ✓
+- `track order 119060 phone 9999999999` → identical fail-closed ✓
+- `track order 999999999 phone 9742402528` → identical fail-closed
+  (existence-leak guard verified) ✓
+- `track my order 119058` (no credential) → **broken**, falls through
+  to fail-closed instead of needsCredential prompt. Logged as
+  TODO-NEEDS-CRED-BRANCH below.
+- `My phone is 9842888616` (continuation) → **broken**, lead-capture
+  catches the phone instead of completing verification. Same
+  TODO-NEEDS-CRED-BRANCH.
+
+**Audit script run on test-prod 2026-04-26:** 17 rows total. 4
+legacy_exposure rows from pre-fix self-tests (visitor
+a4d3de904b7bd48f7ed3a9ec36168452, all yours, orders 118946 / 118953
+/ 12345 / 118994). No external traffic enumerated orders during
+the exposure window. Zero customer notification needed.
+
+**Follow-ups logged (NOT closed in this PR):**
+- TODO-CACHE-INVALIDATION — tenant-resolver Redis 5-min TTL gap
+- TODO-261 — widget crypto.randomUUID polyfill in source not just dev.html
+- WC API per-tenant rate-limit fairness under enumeration probing
+- Tenant-side knowledge-doc copy update (diff in commit e2f39e2,
+  user pastes manually into dashboard)
+- TODO-NEEDS-CRED-BRANCH (this hotfix)
+- TODO-ORDERREGEX-VERB — bare-verb regex form like "Track 119057"
+  doesn't match Pattern #1
+
+---
+
+## TODO-RAG-QUALITY — RAG quality + answer rigidity audit
+
+[ ] Not started — partial coverage from TODO-ORDERLOOKUP-AUTHZ
+
+Notion: 34d00b0f-8219-8145-9120-d376b1457b0d
+
+Discovered 2026-04-24 during test-prod self-test. Bot answer quality
+is inconsistent in ways that suggest systemic issues with retrieval,
+grounding, and prompt rigidity. Symptoms:
+
+1. **Same-query non-determinism** — visitor sent "My order id is
+   118998" → first reply was generic deflection. Re-sent identical
+   query → got knowledge-doc-grounded response.
+2. **"Knowledge gap detected" badge fires inconsistently** — appears
+   even when the relevant doc is in the corpus.
+3. **Lead-capture leaking into transactional support flows.**
+   PARTIALLY ADDRESSED in TODO-ORDERLOOKUP-AUTHZ via LLM-bypass on
+   the order-tracking intercept paths. **Still open** for returns,
+   refunds, complaints, shipping flows that go through RAG/LLM.
+4. **Inconsistent capability framing** — bot says "I can't track
+   orders" then in next turn helps track an order via the knowledge
+   doc.
+5. **Citation deduplication** — same source ID rendered twice when
+   two adjacent chunks share a source.
+
+**Investigation scope (Phase 1, not yet started):**
+- Audit retrieval threshold (cosine floor + top-K)
+- Audit chunk size + overlap
+- Audit system prompt anchoring (does buildSystemPrompt explicitly
+  say "ground answer in context if directly relevant"?)
+- Audit "knowledge gap detected" threshold logic
+- Generalize lead-capture intent gating to all transactional support
+  flows (orders done; returns/refunds/complaints/shipping pending)
+- Test deterministic retrieval: send same query 5x, verify same
+  chunks every time
+- Quality-pass on Surgical Shoppe's actual knowledge corpus
+
+**Gating:** Not blocking. Can run in parallel with TODO-262.
+
+---
+
+## TODO-262 — Query router for structured product queries
+
+[ ] Phase 1 done, Phase 2 prompt ready — Notion 34e00b0f-8219-8135-8344-f5780b8baa78
+
+Discovered 2026-04-25. Bot consistently returns wrong answers to
+range/sort/aggregate product queries. Visitor: "show me a stethoscope
+above ₹20000" → bot: "no stethoscopes above ₹20K, max is ₹17,768"
+(false — Cardiology IV variants exist above ₹20K). Smoking-gun:
+every response cited exactly 3 documents.
+
+**Phase 1 root cause confirmed (file:line evidence):**
+- ProductSearchService.searchProducts at productSearch.service.ts:33-109
+  is called from chat.service.ts:1373 with hardcoded limit=3
+- Internally fetches topK=9 chunks by cosine similarity, joins to
+  products table by externalId, then sorts at line 107-108 by
+  EMBEDDING SCORE (not price). Final result is the 3 most-similar
+  products, not the 3 satisfying any filter.
+- Embedding for "stethoscope above ₹20000" is dominated by
+  "stethoscope" semantics; "above 20000" is ~3 tokens out of 1536
+  dimensions and barely affects ranking.
+- System prompt at chat.service.ts:404-413 says "Recommend the most
+  relevant products from the product context below... up to 3 best
+  matches" — frames the slice as authoritative.
+
+**Adjudicated for Phase 2:**
+- Q1: Always route, no inline-catalog
+- Q2: Canonical English numeric forms only (defer twenty-thousand,
+  Hindi/Hinglish to TODO-262-FOLLOWUP)
+- Q3: English-only first ship, log Hindi misses for telemetry
+- Q4: Trust existing sync alerting (no per-query staleness check)
+- Q5: Cap at 2 simultaneous filters
+
+**Phase 2 scope additions:**
+- Fix `hasProductIntent` keyword gap — add "expensive", "cheap",
+  "cheapest", "priciest", "highest priced", "lowest priced",
+  "budget", "premium", "top of the line"
+- Replace embed-sort productSearch.service.ts:107-108 via clean
+  replacement (deprecate old service)
+
+Phase 2 prompt is ready and should be run AFTER this hotfix
+(TODO-NEEDS-CRED-BRANCH + TODO-IOS-INPUT-ZOOM) lands and is verified.
+
+**Gating:** Post-this-hotfix. Then ships.
+
+---
+
+## TODO-263 — WooCommerce API surface expansion
+
+[ ] Not started — Notion 34e00b0f-8219-81f4-83bc-e613f66a04b2
+
+Discovered 2026-04-25 during a Postman collection audit (202 endpoints
+across 13 resource folders; bot uses ~5%).
+
+**Worth wiring (high value, low/medium risk):**
+- Product variations: `GET /products/{id}/variations`
+- Reviews/ratings: `GET /products/reviews?product=<id>&status=approved`
+- Coupon validation: `GET /coupons?code=<code>` (whitelist featured/
+  public coupons only — leaking unannounced codes is the risk)
+- Order history for verified customer: `GET /orders?customer=<id>`
+- Shipping zones / methods: `GET /shipping/zones`
+- Categories listing: `GET /products/categories`
+- Live stock check: `GET /products?stock_status=instock&category=<id>`
+
+**Skip:**
+- POST /orders (order creation) — needs payment integration; handoff
+  to checkout instead
+- POST /customers (account creation) — privacy/consent issue
+- POST refunds — bot should never drive refunds; handoff to support
+- All admin endpoints (settings, taxes, webhooks management)
+
+**Defer:**
+- Webhook subscription (`POST /webhooks`) — could replace polling
+  sync for real-time updates. Cross-cutting infra change; future
+  sprint.
+- Reports (`GET /reports/sales`, `top_sellers`) — sync nightly into
+  tenant config, not per-message.
+
+**Gating:** Post-TODO-ORDERLOOKUP-AUTHZ ✅, post-TODO-262, post-
+TODO-RAG-QUALITY. Each capability is its own code path + authz check
++ system prompt fragment + tests; do not bundle. Ship 1-3 most-
+impactful first (variations, reviews, coupons probably), evaluate.
+
+---
+
+## TODO-NEEDS-CRED-BRANCH — needsCredential branch not firing in live chat
+
+[ ] In progress (this prompt) — Notion 34e00b0f-8219-813c-9a27-c4d221f0486c
+
+Discovered 2026-04-26 during TODO-ORDERLOOKUP-AUTHZ smoke testing.
+Visitor sends `track my order 119058` (no credential). Expected:
+bot prompts for email/phone (needsCredential branch). Actual: bot
+returns the fail-closed copy as if a wrong credential was supplied.
+
+Audit script confirms the intercept fires AND classifies as
+branch:'unverified' — should be branch:'needs_credential'. The
+verification path is being entered with empty credentials and
+rejected because empty doesn't match anything.
+
+**Severity:** UX-blocking, NOT a security regression. No data leak
+in either branch — just confusing copy. Probably 30-50% of natural
+visitor tracking queries hit this.
+
+Hotfix scope (this prompt, sections below).
+
+---
+
+## TODO-IOS-INPUT-ZOOM — iOS Safari auto-zooms on chat input tap
+
+[ ] In progress (this prompt) — Notion 34e00b0f-8219-8184-946f-ccc44a26974c
+
+Discovered 2026-04-26 during mobile testing. iOS Safari auto-zooms
+on input focus when computed font-size < 16px. Documented WebKit
+behavior. Fix: input font-size >= 16px.
+
+Hotfix scope (this prompt, last section).
+
+---
+
+## TODO-ORDERREGEX-VERB — Bare-verb form "Track <num>" misses Pattern #1
+
+[ ] Backlog — Notion logged
+
+Discovered 2026-04-26 during smoke testing. `Track 119057 email <e>`
+doesn't fire the intercept (Pattern #1 requires "order|tracking",
+not bare "track"). Falls through to RAG/LLM with knowledge doc
+citations. NOT a security regression — just a UX gap.
+
+Fix: modify Pattern #1 to accept "track(?:ing)?" as well as "order".
+One-liner.
+
+---
+
+## TODO-CACHE-INVALIDATION — Tenant-resolver Redis cache 5-min TTL gap
+
+[ ] Backlog
+
+tenant-resolver.ts:76 caches the tenant row for 300s; cache is
+invalidated only on softDelete. Platform/config updates via
+PATCH /tenants/:id are stale for up to 5 minutes. Was an amplifier
+for the original Hypothesis A symptom; less critical after the
+credentials-only gate landed in TODO-ORDERLOOKUP-AUTHZ. Still real.
+
+---
+
+## TODO-261 — Widget crypto.randomUUID polyfill into source
+
+[ ] Backlog
+
+The polyfill is currently inlined into packages/widget/dev.html as
+a deploy hotfix. It should live in the widget source so it's part
+of the bundled artifact, not a copy in the test-prod HTML host.
+
+---
+
 # Execution order recommendation
 
 ## Week 1 — Trust and white-label (foundation for any external use)
