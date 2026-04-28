@@ -132,17 +132,29 @@ describe('classifyProductQuery — TODO-262 Phase 2 router', () => {
   });
 
   describe('sort_desc — superlatives', () => {
+    // TODO-262-REGRESSION-FIX — 'premium' dropped from SORT_DESC_TOKENS
+    // (it collided with product names like "Premium 3M Littmann ..."
+    // — see audit 2026-04-28). Existing alternatives still match.
     it.each([
       'show me your most expensive stethoscope',
       'priciest oximeter',
       'highest priced thermometer',
       'top of the line equipment',
-      'something premium',
     ])('classifies "%s" as sort_desc', (input) => {
       expect(classifyProductQuery(input)).toMatchObject({
         kind: 'sort_desc',
         sortBy: 'price',
       });
+    });
+
+    it('TODO-262-REGRESSION-FIX: bare "premium" no longer triggers sort_desc', () => {
+      // The visitor saying "something premium" now falls through to
+      // RAG / embed-sort. That's the right call — a one-word adjective
+      // isn't enough signal to commit to a deterministic sort. The
+      // few visitors who genuinely mean it can phrase as "most
+      // expensive" / "top of the line".
+      expect(classifyProductQuery('something premium')).toBeNull();
+      expect(classifyProductQuery('I want premium quality')).toBeNull();
     });
 
     it('captures categoryHint', () => {
@@ -187,6 +199,16 @@ describe('classifyProductQuery — TODO-262 Phase 2 router', () => {
         kind: 'in_stock',
         categoryHint: 'oximeter',
       });
+    });
+
+    it('TODO-262-REGRESSION-FIX: bare "available" no longer triggers in_stock', () => {
+      // Bare 'available' was matching too widely: "is the support
+      // team available?", "is this available?", "I want to know when
+      // this is available", restock-notification phrasings, etc.
+      // Two-word forms ('in stock', 'available now') stay precise.
+      expect(classifyProductQuery('I want to know when this is available')).toBeNull();
+      expect(classifyProductQuery('is the support team available')).toBeNull();
+      expect(classifyProductQuery('what stethoscopes are available')).toBeNull();
     });
   });
 

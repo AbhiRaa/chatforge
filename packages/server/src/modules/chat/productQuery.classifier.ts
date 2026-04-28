@@ -36,9 +36,20 @@ export type ProductQueryPlan =
 
 const ABOVE_TOKENS = ['above', 'more than', 'over', 'greater than', 'higher than'];
 const BELOW_TOKENS = ['below', 'less than', 'under', 'cheaper than', 'lower than'];
-const SORT_DESC_TOKENS = ['most expensive', 'priciest', 'highest priced', 'top of the line', 'premium'];
+// TODO-262-REGRESSION-FIX — `'premium'` was dropped 2026-04-29.
+// Surgicalshoppe has ~30 product names containing the word "Premium"
+// (e.g. "Premium 3M Littmann Classic III Stethoscope 5960").
+// `indexOf` substring matching against `'premium'` was hitting those
+// product names and routing them to sort_desc. Visitors who genuinely
+// mean "show me premium options" can phrase as "most expensive" /
+// "top of the line" / "highest priced" — already in this set.
+const SORT_DESC_TOKENS = ['most expensive', 'priciest', 'highest priced', 'top of the line'];
 const SORT_ASC_TOKENS = ['cheapest', 'lowest priced', 'budget'];
-const IN_STOCK_TOKENS = ['in stock', 'available now', 'available'];
+// TODO-262-REGRESSION-FIX — bare `'available'` dropped 2026-04-29.
+// Matched too broadly: "is the support team available?" / "I want to
+// know when this is available" / restock-notification phrasings.
+// Two-word forms `'in stock'` and `'available now'` are precise.
+const IN_STOCK_TOKENS = ['in stock', 'available now'];
 
 const NOUN_HINTS = [
   'stethoscope', 'oximeter', 'thermometer', 'sphygmomanometer',
