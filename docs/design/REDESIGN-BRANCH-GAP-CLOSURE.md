@@ -5988,6 +5988,114 @@ directly below.
 
 ---
 
+## TODO-262-WIDGET-RENDER — Widget didn't consume products SSE chunk
+
+[x] Shipped 2026-04-28
+
+**Commits (4):**
+- `e63b7a6` feat(widget): consume products SSE chunk and attach to streaming bubble
+- `5b795f0` test(chat): assert SSE products wire format matches widget contract
+- `08362ed` test(widget): integration tests for SSE products → rendered cards
+- `_this_`   docs(tracker): TODO-262-WIDGET-RENDER closeout + log HISTORY-REPLAY follow-up
+
+**Symptom (test-prod, 2026-04-28):** structured-router responses
+("show me a stethoscope above ₹20000") rendered the text reply but
+not product cards. Server telemetry showed `productCount: 4` but
+the widget surface stayed empty.
+
+**Root cause (Phase 1 read-only investigation):** the server has
+emitted a `data: { products: [...] }` SSE frame from
+chat.controller.ts:140-155 for some time — for both the
+deterministic structured-query router (TODO-262 Phase 2) AND the
+embed-sort RAG path. The widget's `SSEChunk` type
+(packages/widget/src/types.ts) didn't declare a `products` field,
+and `widget.ts:onChunk` had no handler. The frame parsed
+successfully into a generic JSON object, then was silently
+dropped. The streaming flow's assistant `botMsg` was constructed
+without a `products` field at widget.ts:502-507; history-replay
+(line 402-407) and `/api/chat/history` (chat.service.ts:1809-1823)
+also never carried products. The `cf-product-card` grid render
+code in `message-list.ts:316-319` was unreachable for chat traffic.
+
+**Adjacency reach:** the embed-sort path
+("I need a stethoscope for cardiology") shared the same wire
+contract and was silently broken with the same bug. It looked
+"working" because the LLM weaved product names into the markdown
+reply text. Commit 1 fixes both paths — one widget-side capture
+point, no protocol invention. Smoke scenario for embed-sort added
+to the integration suite in commit 3 to prevent regression.
+
+**Fix shape:**
+- types.ts: `SSEChunk.products?: ServerProductPayload[]` declared.
+- widget.ts: `onChunk` captures `chunk.products`,
+  `normalizeServerProducts` maps wire payload to renderer
+  `ProductCard` shape (null price → '', stockStatus filtered to
+  known union).
+- message-list.ts: `finishStreaming(messageId, products?)` appends
+  the grid between bubble and timestamp, mirroring the
+  history-replay layout in `createMessageElement`.
+- Two server tests now enforce the wire format
+  (chat.controller.test.ts) so a future change of either side
+  immediately fails. Eight widget tests cover streaming + empty +
+  multi-card + embed-sort + normalizer.
+
+**Tenant-generality (per-commit audit):** the SSE products payload
+is tenant-agnostic on the wire (price as string, no locale
+formatting). Widget normalizer introduces no INR/IN/en-IN
+hardcoding. Existing `formatPrice` ₹/en-IN coupling in
+chat.service.ts:1011 stays flagged under
+TODO-MULTI-TENANT-HARDENING — out of scope for this fix.
+
+**Bundle:** 59.66 → 60.09 KB (16.45 → 16.61 gzip).
+**Tests:** 1290 server (+2), 119 widget (+8). Build green.
+
+**Known gap, deferred:** see TODO-262-WIDGET-RENDER-HISTORY-REPLAY
+directly below.
+
+---
+
+## TODO-262-WIDGET-RENDER-HISTORY-REPLAY — products lost on session restore
+
+[ ] Backlog — severity Low
+
+Discovered 2026-04-28 during TODO-262-WIDGET-RENDER closeout.
+
+**Symptom:** after the widget reloads (refresh, reopen, etc.) and
+calls `/api/chat/history` to restore the conversation, the
+recovered assistant messages render text only — the product grid
+that appeared during the original streaming response does not
+re-appear. The structured-router and embed-sort fixes from
+TODO-262-WIDGET-RENDER only cover the live-streaming flow.
+
+**Why low severity:**
+- Visitors rarely refresh mid-product-browse on a widget chat.
+- Underlying data exists. The analytics worker already writes
+  `productRecommendations: string[]` to ChatMessage.metadata at
+  chat.service.ts:1641-1643. So the product-id list per message
+  is preserved server-side; we just don't surface it on replay.
+
+**Two-part gap:**
+1. `chat.service.ts:1809-1823 getHistory` selects `id, role,
+   content, createdAt, metadata` only. Need to either:
+   - Hydrate from `metadata.productRecommendations` (the ids) by
+     joining against the `products` table at history-fetch time, OR
+   - Persist the products payload directly on the assistant
+     ChatMessage row (e.g., `metadata.products: [...]`) at
+     send-time so replay is a single-table read.
+   Either approach is straightforward; the trade is +1 join per
+   replay vs. +1 column write per send.
+2. `widget.ts:402-407` recovery loop builds a `ChatMessage`
+   without a `products` field. Once history-fetch carries products,
+   wire it through to the local cache and `addMessage(msg)` will
+   render the grid (the render code at `message-list.ts:316-319`
+   already handles it).
+
+**Gating:** Backlog. Pick up when there's evidence visitors are
+hitting the gap (e.g., a support ticket like "I lost my product
+list when I refreshed"). Not blocking.
+
+---
+
 ## TODO-262-FOLLOWUP — Hindi/Hinglish + natural-language number forms
 
 [ ] Backlog
