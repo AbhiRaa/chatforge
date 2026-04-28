@@ -16,7 +16,8 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import baseline from './fixtures/visitor-query-baseline.json' with { type: 'json' };
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { classifyProductQuery, type ProductQueryPlan } from '../productQuery.classifier.js';
 import { OrderTrackingService } from '../../integration/order-tracking.service.js';
 
@@ -26,6 +27,14 @@ interface BaselineEntry {
   expectedPlan: Partial<ProductQueryPlan> | null;
   rationale: string;
 }
+
+// Load fixture via readFileSync + JSON.parse (matches the
+// golden-set pattern at lead/__tests__/golden-set.test.ts:241-266
+// and avoids the composite-project file-list constraint that bites
+// `import x from './*.json'` inside src/).
+const baseline = JSON.parse(
+  readFileSync(join(__dirname, 'fixtures', 'visitor-query-baseline.json'), 'utf-8'),
+) as BaselineEntry[];
 
 const orderTracking = new OrderTrackingService();
 
@@ -53,10 +62,10 @@ function classifyRoute(query: string): {
 
 describe('visitor-query-baseline (regression guard)', () => {
   it('fixture is non-empty', () => {
-    expect((baseline as BaselineEntry[]).length).toBeGreaterThan(20);
+    expect(baseline.length).toBeGreaterThan(20);
   });
 
-  for (const entry of baseline as BaselineEntry[]) {
+  for (const entry of baseline) {
     const label = entry.query.length > 60 ? `${entry.query.slice(0, 60)}…` : entry.query;
     it(`routes "${label}" → ${entry.expectedRoute}`, () => {
       const { route, plan } = classifyRoute(entry.query);
