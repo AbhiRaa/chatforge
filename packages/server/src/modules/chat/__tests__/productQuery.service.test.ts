@@ -134,15 +134,31 @@ describe('executeProductQuery — TODO-262 Phase 2', () => {
       });
     });
 
-    it('honors inStockOnly via stockStatus=instock', async () => {
+    it('TODO-OOS-DEFAULT-FILTER: defaults to in_stock filter without opts', async () => {
       await executeProductQuery(
         'tenant-1',
-        { kind: 'price_above', priceMin: 5000, inStockOnly: true },
+        { kind: 'price_above', priceMin: 5000 },
         5,
         mockDb as unknown as PrismaClient,
       );
       const args = mockDb.product.findMany.mock.calls[0]![0];
-      expect(args.where).toMatchObject({ stockStatus: 'instock' });
+      // The pre-hotfix default returned OOS rows. Now the default
+      // is in-stock-only. Underscored value matches actual sync data
+      // ('in_stock'); the pre-hotfix code used 'instock' (no
+      // underscore) which never matched anything — latent bug.
+      expect(args.where).toMatchObject({ stockStatus: 'in_stock' });
+    });
+
+    it('TODO-OOS-DEFAULT-FILTER: includeOutOfStock=true drops the stockStatus filter', async () => {
+      await executeProductQuery(
+        'tenant-1',
+        { kind: 'price_above', priceMin: 5000 },
+        5,
+        mockDb as unknown as PrismaClient,
+        { includeOutOfStock: true },
+      );
+      const args = mockDb.product.findMany.mock.calls[0]![0];
+      expect(args.where.stockStatus).toBeUndefined();
     });
   });
 
@@ -224,17 +240,20 @@ describe('executeProductQuery — TODO-262 Phase 2', () => {
   });
 
   describe('in_stock', () => {
-    it('filters by stockStatus=instock', async () => {
+    it('filters by stockStatus=in_stock (always; ignores includeOutOfStock for this kind)', async () => {
       await executeProductQuery(
         'tenant-1',
         { kind: 'in_stock', categoryHint: 'oximeter' },
         5,
         mockDb as unknown as PrismaClient,
+        // Even with includeOutOfStock=true, kind='in_stock' is
+        // explicit visitor intent that overrides the override.
+        { includeOutOfStock: true },
       );
       const args = mockDb.product.findMany.mock.calls[0]![0];
       expect(args.where).toMatchObject({
         tenantId: 'tenant-1',
-        stockStatus: 'instock',
+        stockStatus: 'in_stock',
       });
       expect(args.where.OR).toEqual(
         expect.arrayContaining([{ categories: { has: 'oximeter' } }]),

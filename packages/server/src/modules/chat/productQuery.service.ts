@@ -77,17 +77,26 @@ function buildCategoryMatchClause(categoryHint: string): Prisma.ProductWhereInpu
   };
 }
 
+/**
+ * TODO-OOS-DEFAULT-FILTER — apply stockStatus='in_stock' to the
+ * where clause when the caller has not opted into OOS results.
+ * The pre-hotfix code passed an unused `inStockOnly` flag and used
+ * the WC-native string 'instock' (no underscore), which never
+ * matched the synced data ('in_stock'). Fixing both at once.
+ */
+const STOCK_IN = 'in_stock' as const;
+
 function buildBaseWhere(
   tenantId: string,
   categoryHint: string | undefined,
-  inStockOnly: boolean | undefined,
+  includeOutOfStock: boolean,
 ): Prisma.ProductWhereInput {
   const where: Prisma.ProductWhereInput = { tenantId };
   if (categoryHint) {
     Object.assign(where, buildCategoryMatchClause(categoryHint));
   }
-  if (inStockOnly) {
-    where.stockStatus = 'instock';
+  if (!includeOutOfStock) {
+    where.stockStatus = STOCK_IN;
   }
   return where;
 }
@@ -96,17 +105,29 @@ function buildBaseWhere(
  * Execute a `ProductQueryPlan` against the products table for a
  * specific tenant. Returns up to `limit` rows and the unfiltered
  * total count so the response formatter can say "Showing N of total".
+ *
+ * @param options.includeOutOfStock TODO-OOS-DEFAULT-FILTER —
+ *   default false. When false, every plan kind filters
+ *   `stockStatus: 'in_stock'`. Set true for explicit "show me
+ *   everything" intent (not currently surfaced by the classifier;
+ *   reserved for future "show me all stethoscopes" extension).
+ *   `plan.inStockOnly` is now informational (counts as a filter
+ *   signal in the classifier's cap-of-2) and does not change the
+ *   query — in-stock is the default.
  */
 export async function executeProductQuery(
   tenantId: string,
   plan: ProductQueryPlan,
   limit = 5,
   db: PrismaClient = getDatabase(),
+  options: { includeOutOfStock?: boolean } = {},
 ): Promise<ProductQueryExecutionResult> {
+  const includeOutOfStock = options.includeOutOfStock === true;
+
   switch (plan.kind) {
     case 'price_above': {
       const where: Prisma.ProductWhereInput = {
-        ...buildBaseWhere(tenantId, plan.categoryHint, plan.inStockOnly),
+        ...buildBaseWhere(tenantId, plan.categoryHint, includeOutOfStock),
         price: { gt: plan.priceMin },
       };
       const [rows, total] = await Promise.all([
@@ -117,7 +138,7 @@ export async function executeProductQuery(
     }
     case 'price_below': {
       const where: Prisma.ProductWhereInput = {
-        ...buildBaseWhere(tenantId, plan.categoryHint, plan.inStockOnly),
+        ...buildBaseWhere(tenantId, plan.categoryHint, includeOutOfStock),
         price: { lt: plan.priceMax },
       };
       const [rows, total] = await Promise.all([
@@ -128,7 +149,7 @@ export async function executeProductQuery(
     }
     case 'price_between': {
       const where: Prisma.ProductWhereInput = {
-        ...buildBaseWhere(tenantId, plan.categoryHint, plan.inStockOnly),
+        ...buildBaseWhere(tenantId, plan.categoryHint, includeOutOfStock),
         price: { gte: plan.priceMin, lte: plan.priceMax },
       };
       const [rows, total] = await Promise.all([
@@ -138,7 +159,7 @@ export async function executeProductQuery(
       return { products: rows.map(toResult), totalCount: total };
     }
     case 'sort_desc': {
-      const where = buildBaseWhere(tenantId, plan.categoryHint, undefined);
+      const where = buildBaseWhere(tenantId, plan.categoryHint, includeOutOfStock);
       const orderBy: Prisma.ProductOrderByWithRelationInput =
         plan.sortBy === 'sale_price' ? { salePrice: 'desc' } : { price: 'desc' };
       const [rows, total] = await Promise.all([
@@ -148,7 +169,7 @@ export async function executeProductQuery(
       return { products: rows.map(toResult), totalCount: total };
     }
     case 'sort_asc': {
-      const where = buildBaseWhere(tenantId, plan.categoryHint, undefined);
+      const where = buildBaseWhere(tenantId, plan.categoryHint, includeOutOfStock);
       const orderBy: Prisma.ProductOrderByWithRelationInput =
         plan.sortBy === 'sale_price' ? { salePrice: 'asc' } : { price: 'asc' };
       const [rows, total] = await Promise.all([
@@ -158,9 +179,8 @@ export async function executeProductQuery(
       return { products: rows.map(toResult), totalCount: total };
     }
     case 'in_stock': {
-      const where: Prisma.ProductWhereInput = {
-        ...buildBaseWhere(tenantId, plan.categoryHint, true),
-      };
+      // 'in_stock' kind always filters in_stock regardless of opts.
+      const where = buildBaseWhere(tenantId, plan.categoryHint, false);
       const [rows, total] = await Promise.all([
         db.product.findMany({ where, orderBy: { name: 'asc' }, take: limit }),
         db.product.count({ where }),
