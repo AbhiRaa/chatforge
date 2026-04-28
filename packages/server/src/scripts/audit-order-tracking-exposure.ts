@@ -76,6 +76,16 @@ async function main(): Promise<void> {
 
     process.stderr.write(`Found ${rows.length} order-tracking message rows\n`);
 
+    // Branch values (post TODO-NEEDS-CRED-BRANCH commit 4):
+    //   'verified'         — fired, credential matched, formatted order returned
+    //   'needs_credential' — fired, no credential, prompt-for-credential copy returned
+    //   'not_found'        — fired, credential supplied, order does not exist (fail-closed)
+    //   'mismatch'         — fired, credential supplied, order exists but credential wrong (fail-closed)
+    //   'unverified'       — fired, pre-commit-4 collapsed shape (rows written between
+    //                        TODO-ORDERLOOKUP-AUTHZ commit 6854dc9 and this script update)
+    //   'needsCredential'  — fired, pre-commit-4 camelCase shape
+    //   'legacy_miss'      — pre-authz row, content matches old miss prefix
+    //   'legacy_exposure'  — pre-authz row, content is the formatted order (the leak)
     process.stdout.write(
       'tenantSlug,conversationId,messageId,visitorId,createdAt,orderId,branch,contentLength\n',
     );
@@ -83,11 +93,8 @@ async function main(): Promise<void> {
     for (const row of rows) {
       const meta = (row.metadata ?? {}) as { orderId?: unknown; branch?: unknown };
       const orderId = typeof meta.orderId === 'string' ? meta.orderId : '';
-      // Pre-commit-3 rows do not carry a branch; mark them 'legacy_unverified'
-      // since the prior intercept ran every lookup without authz and stored
-      // the formatted response on success or an "I couldn't find order #X"
-      // line on miss. Distinguish by checking whether the content matches
-      // the old miss prefix.
+      // Pre-authz rows do not carry a branch; mark them 'legacy_*' so the
+      // CSV cleanly partitions exposure events from post-fix rows.
       let branch: string;
       if (typeof meta.branch === 'string') {
         branch = meta.branch;

@@ -1948,6 +1948,17 @@ export class ChatService {
       countryCode,
     );
 
+    // Derive a snake_case branch label for audit + telemetry. Five terminal
+    // values: 'verified' | 'needs_credential' | 'not_found' | 'mismatch'.
+    // (The two skip-branches 'no_intent' / 'no_config' are emitted in the
+    // earlier guard above.)
+    const auditBranch: 'verified' | 'needs_credential' | 'not_found' | 'mismatch' =
+      outcome.kind === 'verified'
+        ? 'verified'
+        : outcome.kind === 'needsCredential'
+          ? 'needs_credential'
+          : outcome.reason; // 'not_found' | 'mismatch'
+
     logger.info(
       {
         tenantId,
@@ -1956,7 +1967,7 @@ export class ChatService {
         hasConfig: true,
         orderId,
         fired: true,
-        branch: outcome.kind,
+        branch: auditBranch,
         verified: outcome.kind === 'verified',
         // Don't log credential values; presence-only telemetry suffices.
         hadEmail: !!email,
@@ -1974,15 +1985,17 @@ export class ChatService {
 
     if (outcome.kind === 'verified') {
       content = outcome.result.formattedResponse;
-      metadata = { intent: 'order_tracking', branch: 'verified', orderId };
+      metadata = { intent: 'order_tracking', branch: auditBranch, orderId };
       // Clear any pending state on success.
     } else if (outcome.kind === 'unverified') {
+      // 'not_found' and 'mismatch' BOTH render the identical fail-closed
+      // copy (existence-leak guard); they only differ in audit metadata.
       content = ORDER_TRACKING_FAILCLOSED_MESSAGE;
-      metadata = { intent: 'order_tracking', branch: 'unverified', orderId };
+      metadata = { intent: 'order_tracking', branch: auditBranch, orderId };
       needsHandoff = true;
     } else {
       content = ORDER_TRACKING_NEEDS_CREDENTIAL_MESSAGE;
-      metadata = { intent: 'order_tracking', branch: 'needsCredential', orderId };
+      metadata = { intent: 'order_tracking', branch: auditBranch, orderId };
       promptForCredential = true;
       nextPendingState = {
         pendingOrderTracking: { orderId, askedAt: new Date().toISOString() },

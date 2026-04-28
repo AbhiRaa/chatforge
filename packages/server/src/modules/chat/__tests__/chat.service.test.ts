@@ -1620,13 +1620,16 @@ describe('ChatService', () => {
       expect(credentials).toMatchObject({ phone: '+919811009907' });
     });
 
-    it('mismatch credential: fail-closed copy + needsHandoff, no LLM call', async () => {
+    it('mismatch credential: fail-closed copy + needsHandoff + branch:mismatch metadata, no LLM call', async () => {
       setupConversation();
       mockDetectOrderIntent.mockReturnValueOnce({
         orderId: '12345',
         phone: '+919999999999',
       });
-      mockTrackOrderVerified.mockResolvedValueOnce({ kind: 'unverified' });
+      mockTrackOrderVerified.mockResolvedValueOnce({
+        kind: 'unverified',
+        reason: 'mismatch',
+      });
 
       const result = await service.sendMessageStream(
         'tenant-1',
@@ -1638,17 +1641,31 @@ describe('ChatService', () => {
       expect(body).toContain("couldn't verify those details");
       expect(result.needsHandoff).toBe(true);
       expect(mockChatStream).not.toHaveBeenCalled();
+
+      // Audit-only differentiation: metadata.branch is 'mismatch', not 'not_found'.
+      const assistantWrites = mockMessageCreate.mock.calls
+        .map((c) => c[0] as { data: { metadata?: Record<string, unknown> } })
+        .filter((c) => (c.data.metadata as { intent?: string } | undefined)?.intent === 'order_tracking');
+      expect(assistantWrites.at(-1)?.data.metadata).toMatchObject({
+        intent: 'order_tracking',
+        branch: 'mismatch',
+        orderId: '12345',
+      });
     });
 
-    it('order does not exist: identical fail-closed copy as mismatch (leak guard)', async () => {
+    it('order does not exist: identical fail-closed copy as mismatch + branch:not_found metadata (leak guard)', async () => {
       setupConversation();
       mockDetectOrderIntent.mockReturnValueOnce({
         orderId: '999999999',
         phone: '+911234567890',
       });
       // The service collapses order-not-found and credential-mismatch to the
-      // same `unverified` outcome — the chat layer must NOT distinguish them.
-      mockTrackOrderVerified.mockResolvedValueOnce({ kind: 'unverified' });
+      // same USER-FACING copy — the chat layer must NOT distinguish them
+      // visibly. They DO differ in audit metadata for telemetry.
+      mockTrackOrderVerified.mockResolvedValueOnce({
+        kind: 'unverified',
+        reason: 'not_found',
+      });
 
       const result = await service.sendMessageStream(
         'tenant-1',
@@ -1661,6 +1678,15 @@ describe('ChatService', () => {
       expect(body).not.toContain('999999999');
       expect(body).not.toContain('not found');
       expect(result.needsHandoff).toBe(true);
+
+      const assistantWrites = mockMessageCreate.mock.calls
+        .map((c) => c[0] as { data: { metadata?: Record<string, unknown> } })
+        .filter((c) => (c.data.metadata as { intent?: string } | undefined)?.intent === 'order_tracking');
+      expect(assistantWrites.at(-1)?.data.metadata).toMatchObject({
+        intent: 'order_tracking',
+        branch: 'not_found',
+        orderId: '999999999',
+      });
     });
 
     it('order ID with no credential: prompt-for-credential branch + persisted pending state', async () => {

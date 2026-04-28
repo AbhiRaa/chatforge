@@ -76,15 +76,17 @@ export interface OrderIntent {
  * - `verified` — at least one supplied credential (email OR phone) matched
  *   the stored order; the formatted response is ready to render.
  * - `unverified` — the order does not exist OR none of the supplied
- *   credentials matched. Both cases collapse to the same outcome so the
- *   intercept can return the same generic copy and not leak order existence.
+ *   credentials matched. Both cases collapse to the same USER-FACING copy
+ *   (existence-leak guard), but the `reason` field differentiates them
+ *   internally for audit + telemetry. Callers MUST NOT branch the response
+ *   on `reason`.
  * - `needsCredential` — no credential was supplied. The intercept persists
  *   the orderId on the conversation so a follow-up message can complete
  *   verification.
  */
 export type VerifiedTrackingOutcome =
   | { kind: 'verified'; result: OrderTrackingResult }
-  | { kind: 'unverified' }
+  | { kind: 'unverified'; reason: 'not_found' | 'mismatch' }
   | { kind: 'needsCredential'; orderId: string };
 
 export class OrderTrackingService {
@@ -177,7 +179,17 @@ export class OrderTrackingService {
       if (result) return { kind: 'verified', result };
     }
 
-    return { kind: 'unverified' };
+    // Verification failed. Probe order existence so the unverified outcome
+    // can be classified as 'not_found' vs 'mismatch' for AUDIT only — the
+    // user-facing copy still collapses both into the same fail-closed
+    // message. One extra GET on a fail path; the WC rate budget tolerates
+    // it and most failed lookups won't be hot.
+    const wc = new WooCommerceAdapter(config.woocommerce);
+    const order = await wc.getOrder(orderId);
+    return {
+      kind: 'unverified',
+      reason: order ? 'mismatch' : 'not_found',
+    };
   }
 
   private async attachTrackingAndFormat(
