@@ -1,0 +1,175 @@
+/**
+ * TODO-262 Phase 2 — structured product query executor.
+ *
+ * Translates a `ProductQueryPlan` (from productQuery.classifier) into
+ * a tenant-scoped Prisma findMany against the canonical `products`
+ * table. Sort + filter happen at the database, not in-memory and not
+ * by embedding similarity. Powered by the (tenant_id, price)
+ * compound index added in commit 2.
+ *
+ * Output shape `ProductQueryResult` mirrors the public-facing fields
+ * of `ProductSearchResult` from productSearch.service so the existing
+ * SSE products chunk + product card rendering work unchanged.
+ *
+ * `getCatalogStat` is the empty-result fallback helper: when a
+ * "stethoscope above ₹100000" query returns no rows, the response
+ * formatter calls this to source a falsifiable tail like "Our most
+ * expensive in this category is ₹17,768."
+ */
+
+import type { Prisma, PrismaClient, Product } from '@prisma/client';
+
+import { getDatabase } from '../../config/database.js';
+import type { ProductQueryPlan } from './productQuery.classifier.js';
+
+export interface ProductQueryResult {
+  id: string;
+  name: string;
+  price: number | null;
+  description: string;
+  images: string[];
+  sourceUrl: string | null;
+  stockStatus: string | null;
+  score: number;
+}
+
+export interface ProductQueryExecutionResult {
+  products: ProductQueryResult[];
+  totalCount: number;
+}
+
+function toResult(product: Product): ProductQueryResult {
+  return {
+    id: product.externalId,
+    name: product.name,
+    price: product.price != null ? Number(product.price) : null,
+    description: product.description ?? '',
+    images: product.images,
+    sourceUrl: product.url ?? null,
+    stockStatus: product.stockStatus ?? null,
+    // Score is a placeholder for downstream rendering parity with the
+    // RAG-driven ProductSearchResult shape. Structured queries rank by
+    // price, not similarity, so 1.0 conveys "exact filter match".
+    score: 1,
+  };
+}
+
+function buildBaseWhere(
+  tenantId: string,
+  categoryHint: string | undefined,
+  inStockOnly: boolean | undefined,
+): Prisma.ProductWhereInput {
+  const where: Prisma.ProductWhereInput = { tenantId };
+  if (categoryHint) {
+    where.categories = { has: categoryHint };
+  }
+  if (inStockOnly) {
+    where.stockStatus = 'instock';
+  }
+  return where;
+}
+
+/**
+ * Execute a `ProductQueryPlan` against the products table for a
+ * specific tenant. Returns up to `limit` rows and the unfiltered
+ * total count so the response formatter can say "Showing N of total".
+ */
+export async function executeProductQuery(
+  tenantId: string,
+  plan: ProductQueryPlan,
+  limit = 5,
+  db: PrismaClient = getDatabase(),
+): Promise<ProductQueryExecutionResult> {
+  switch (plan.kind) {
+    case 'price_above': {
+      const where: Prisma.ProductWhereInput = {
+        ...buildBaseWhere(tenantId, plan.categoryHint, plan.inStockOnly),
+        price: { gt: plan.priceMin },
+      };
+      const [rows, total] = await Promise.all([
+        db.product.findMany({ where, orderBy: { price: 'asc' }, take: limit }),
+        db.product.count({ where }),
+      ]);
+      return { products: rows.map(toResult), totalCount: total };
+    }
+    case 'price_below': {
+      const where: Prisma.ProductWhereInput = {
+        ...buildBaseWhere(tenantId, plan.categoryHint, plan.inStockOnly),
+        price: { lt: plan.priceMax },
+      };
+      const [rows, total] = await Promise.all([
+        db.product.findMany({ where, orderBy: { price: 'desc' }, take: limit }),
+        db.product.count({ where }),
+      ]);
+      return { products: rows.map(toResult), totalCount: total };
+    }
+    case 'price_between': {
+      const where: Prisma.ProductWhereInput = {
+        ...buildBaseWhere(tenantId, plan.categoryHint, plan.inStockOnly),
+        price: { gte: plan.priceMin, lte: plan.priceMax },
+      };
+      const [rows, total] = await Promise.all([
+        db.product.findMany({ where, orderBy: { price: 'asc' }, take: limit }),
+        db.product.count({ where }),
+      ]);
+      return { products: rows.map(toResult), totalCount: total };
+    }
+    case 'sort_desc': {
+      const where = buildBaseWhere(tenantId, plan.categoryHint, undefined);
+      const orderBy: Prisma.ProductOrderByWithRelationInput =
+        plan.sortBy === 'sale_price' ? { salePrice: 'desc' } : { price: 'desc' };
+      const [rows, total] = await Promise.all([
+        db.product.findMany({ where, orderBy, take: limit }),
+        db.product.count({ where }),
+      ]);
+      return { products: rows.map(toResult), totalCount: total };
+    }
+    case 'sort_asc': {
+      const where = buildBaseWhere(tenantId, plan.categoryHint, undefined);
+      const orderBy: Prisma.ProductOrderByWithRelationInput =
+        plan.sortBy === 'sale_price' ? { salePrice: 'asc' } : { price: 'asc' };
+      const [rows, total] = await Promise.all([
+        db.product.findMany({ where, orderBy, take: limit }),
+        db.product.count({ where }),
+      ]);
+      return { products: rows.map(toResult), totalCount: total };
+    }
+    case 'in_stock': {
+      const where: Prisma.ProductWhereInput = {
+        ...buildBaseWhere(tenantId, plan.categoryHint, true),
+      };
+      const [rows, total] = await Promise.all([
+        db.product.findMany({ where, orderBy: { name: 'asc' }, take: limit }),
+        db.product.count({ where }),
+      ]);
+      return { products: rows.map(toResult), totalCount: total };
+    }
+  }
+}
+
+/**
+ * Empty-result fallback helper. Pulls the single highest- or
+ * lowest-priced product in the supplied (optional) category so the
+ * formatter can produce a falsifiable claim like "Our most expensive
+ * stethoscope is ₹17,768." rather than the LLM-style "we don't have
+ * any" non-answer.
+ */
+export async function getCatalogStat(
+  tenantId: string,
+  query: { kind: 'max_price' | 'min_price'; categoryHint?: string },
+  db: PrismaClient = getDatabase(),
+): Promise<{ topProduct: Product | null; price: number | null }> {
+  const where: Prisma.ProductWhereInput = { tenantId, price: { not: null } };
+  if (query.categoryHint) {
+    where.categories = { has: query.categoryHint };
+  }
+  const orderBy: Prisma.ProductOrderByWithRelationInput =
+    query.kind === 'max_price' ? { price: 'desc' } : { price: 'asc' };
+
+  const product = await db.product.findFirst({ where, orderBy });
+  if (!product) return { topProduct: null, price: null };
+  return {
+    topProduct: product,
+    price: product.price != null ? Number(product.price) : null,
+  };
+}
