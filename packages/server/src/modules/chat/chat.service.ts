@@ -1008,6 +1008,53 @@ function formatPrice(value: number | null | undefined): string {
   return `₹${Math.round(value).toLocaleString('en-IN')}`;
 }
 
+/**
+ * TODO-DASHBOARD-CONVERSATION-CARDS — snapshot the rendered product
+ * card payload so the dashboard's conversation-detail view can render
+ * the same cards the visitor saw, even if the catalog changes later.
+ *
+ * Shape mirrors the SSE wire produced by chat.controller.ts:143-152
+ * (id/name/price-as-string/description/image/url/sourceUrl/stockStatus)
+ * so the dashboard reads metadata.products directly without re-mapping.
+ *
+ * Tenant-agnostic: price is the raw number stringified (no locale
+ * formatting), exactly as the wire payload sends it. The dashboard
+ * formats client-side using the same rules as the visitor's widget.
+ */
+interface ProductMetadataPayload {
+  id: string;
+  name: string;
+  price: string | null;
+  description: string;
+  image: string | null;
+  url: string;
+  sourceUrl: string;
+  stockStatus: string | null;
+}
+
+function serializeProductsForMetadata(
+  products: Array<{
+    id: string;
+    name: string;
+    price: number | null;
+    description: string;
+    images: string[];
+    sourceUrl: string | null;
+    stockStatus: string | null;
+  }>,
+): ProductMetadataPayload[] {
+  return products.map((p) => ({
+    id: p.id,
+    name: p.name,
+    price: p.price != null ? String(p.price) : null,
+    description: p.description,
+    image: p.images[0] ?? null,
+    url: p.sourceUrl ?? '',
+    sourceUrl: p.sourceUrl ?? '',
+    stockStatus: p.stockStatus,
+  }));
+}
+
 interface ProductQueryFormatInput {
   plan: ProductQueryPlan;
   products: ProductQueryResult[];
@@ -1669,7 +1716,12 @@ export class ChatService {
         metadata['uncertain'] = true;
       }
       if (productResults.length > 0) {
+        // productRecommendations stays as-is (id list) — read by the
+        // analytics worker (analytics.worker.ts:85). Dashboard reads
+        // the new `products` snapshot for card rendering instead;
+        // both fields coexist intentionally.
         metadata['productRecommendations'] = productResults.map((p) => p.id);
+        metadata['products'] = serializeProductsForMetadata(productResults);
       }
 
       try {
@@ -1679,7 +1731,7 @@ export class ChatService {
             conversationId,
             role: 'assistant',
             content: fullContent,
-            metadata: metadata as Record<string, string | number | boolean | string[]>,
+            metadata: metadata as import('@prisma/client').Prisma.InputJsonValue,
           },
         });
       } catch (err) {
@@ -2311,7 +2363,15 @@ export class ChatService {
           ...(hadOosMatches && products.length === 0
             ? { oosNotifyOffered: true }
             : {}),
-        } as Record<string, string | number | boolean>,
+          // TODO-DASHBOARD-CONVERSATION-CARDS — snapshot the cards
+          // the visitor saw so the admin's conversation-detail view
+          // can re-render them. Same wire shape as the SSE products
+          // chunk (chat.controller.ts:143-152). Empty array omitted
+          // to keep the metadata column lean on no-result fires.
+          ...(products.length > 0
+            ? { products: serializeProductsForMetadata(products) }
+            : {}),
+        } as unknown as import('@prisma/client').Prisma.InputJsonValue,
       },
     });
 

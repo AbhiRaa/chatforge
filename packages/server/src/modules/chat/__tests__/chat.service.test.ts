@@ -2324,5 +2324,70 @@ describe('ChatService', () => {
         expect(mockProductFindMany).toHaveBeenCalledTimes(1);
       });
     });
+
+    // ---------------------------------------------------------------
+    // TODO-DASHBOARD-CONVERSATION-CARDS — assert that the assistant
+    // ChatMessage row carries a snapshot of the cards on
+    // metadata.products so the dashboard can render them later.
+    // ---------------------------------------------------------------
+    describe('TODO-DASHBOARD-CONVERSATION-CARDS', () => {
+      it('router fire snapshots metadata.products on the assistant ChatMessage', async () => {
+        setupRouterConversation();
+        mockProductFindMany.mockResolvedValueOnce([
+          makeProductRow({
+            externalId: 'p-cardio',
+            name: 'Cardio IV',
+            price: 25000,
+            url: 'https://shop.example.com/p/cardio',
+            images: ['https://cdn/img.jpg'],
+            stockStatus: 'in_stock',
+          }),
+        ]);
+        mockProductCount.mockResolvedValueOnce(1);
+
+        await service.sendMessageStream(
+          'tenant-1',
+          { message: 'stethoscope above ₹20000', visitorId: 'v-1' },
+          { name: 'Test Store' },
+        );
+
+        const assistantWrites = mockMessageCreate.mock.calls
+          .map((c) => c[0])
+          .filter((c) => c.data.role === 'assistant');
+        const meta = assistantWrites[0]!.data.metadata as {
+          products: Array<Record<string, unknown>>;
+        };
+        expect(meta.products).toHaveLength(1);
+        expect(meta.products[0]).toMatchObject({
+          id: 'p-cardio',
+          name: 'Cardio IV',
+          price: '25000', // string on the wire
+          image: 'https://cdn/img.jpg',
+          url: 'https://shop.example.com/p/cardio',
+          sourceUrl: 'https://shop.example.com/p/cardio',
+          stockStatus: 'in_stock',
+        });
+      });
+
+      it('router fire with zero results: metadata.products absent', async () => {
+        setupRouterConversation();
+        mockProductFindMany.mockResolvedValueOnce([]);
+        mockProductCount.mockResolvedValueOnce(0);
+        mockProductFindMany.mockResolvedValueOnce([]);
+        mockProductCount.mockResolvedValueOnce(0);
+
+        await service.sendMessageStream(
+          'tenant-1',
+          { message: 'stethoscope above ₹100000', visitorId: 'v-1' },
+          { name: 'Test Store' },
+        );
+
+        const assistantWrites = mockMessageCreate.mock.calls
+          .map((c) => c[0])
+          .filter((c) => c.data.role === 'assistant');
+        const meta = assistantWrites[0]!.data.metadata as Record<string, unknown>;
+        expect(meta.products).toBeUndefined();
+      });
+    });
   });
 });
