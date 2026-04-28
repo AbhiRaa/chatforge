@@ -430,7 +430,7 @@ const FIELD_LABELS: Record<ContactFormField, string> = {
   phone: 'Phone',
 };
 
-function TranscriptBubble({ msg }: { msg: Message }) {
+export function TranscriptBubble({ msg }: { msg: Message }) {
   const meta = msg.metadata ?? {};
   // Structured contact-form rows get dedicated treatment: the prompt row
   // renders as a "Contact form sent" card (with state chip) and the
