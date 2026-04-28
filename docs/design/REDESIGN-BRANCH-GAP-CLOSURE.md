@@ -2462,12 +2462,14 @@ revisiting if real probe traffic shows up in the audit script output.
 ---
 
 ## TODO-262 — Query router for structured product queries
-Status: [in progress]
+Status: [x] Phase 2 shipped 2026-04-26 — see entry under Priority 6
 Priority: HIGH
 Discovered: 2026-04-25 test-prod tenant #1 self-test
-Scope: Phase 1 investigation only. Confirm hypothesis: RAG returns
+Scope: Phase 1 investigation. Confirmed hypothesis: RAG returns
   top-K embedding results, can't satisfy range/sort/aggregate
-  queries. Recommend query-router architecture.
+  queries. Recommended query-router architecture (Phase 2 shipped
+  in 9 commits — see Priority 6 section for full closeout, commits,
+  and TODO-262-FOLLOWUP for deferred Hindi/Hinglish work).
 
 ---
 
@@ -5921,11 +5923,106 @@ grounding, and prompt rigidity. Symptoms:
 
 **Gating:** Not blocking. Can run in parallel with TODO-262.
 
+**Note (2026-04-26):** the structured-query-routing portion of the
+broader RAG quality issue is now closed by TODO-262 Phase 2. The
+remaining open items here are retrieval threshold tuning, citation
+grounding deduplication, "knowledge gap detected" badge consistency,
+and the broader lead-capture intent collision (returns / refunds /
+complaints / shipping). The deterministic order-tracking and
+product-query intercepts cover only their narrow lanes.
+
 ---
 
 ## TODO-262 — Query router for structured product queries
 
-[ ] Phase 2 in progress — Notion 34e00b0f-8219-8135-8344-f5780b8baa78
+[x] Shipped 2026-04-26 — Notion 34e00b0f-8219-8135-8344-f5780b8baa78
+
+**Commits (Phase 2, 9 commits):**
+- `d0f0d24` docs(tracker): mark TODO-262 Phase 2 in progress
+- `8241e27` fix(chat): add price-comparative keywords to detectProductIntent
+- `382b87b` feat(prisma): add @@index([tenantId, price]) on Product
+- `924b1ad` feat(chat): productQuery classifier — regex-based ProductQueryPlan extraction
+- `f90282c` feat(chat): productQuery executor — Prisma queries from a plan
+- `4ce58d0` feat(chat): integrate productQuery router into sendMessageStream
+- `bd33777` chore(prompt): add partial-slice hedge to product recommendations
+- `515f8b9` chore(chat): tag product_query.router boundary log with intentSuspected
+- `3940bfe` test(chat): integration suite for product-query router path
+- `_this_` docs(tracker): stamp TODO-262 + log TODO-262-FOLLOWUP
+
+**What shipped:**
+- Pre-LLM intent router classifies range/sort/in-stock product
+  queries from canonical English forms (`above`, `under`,
+  `between..and`, `most expensive`, `cheapest`, `in stock`,
+  `priciest`, `lowest priced`, `budget`, `premium`,
+  `top of the line`, `highest priced`).
+- Numeric forms in scope: `20000`, `20,000`, `₹20000`,
+  `₹20,000`, `Rs 20000`, `Rs. 20K`, `20K`, `20k`. Out of scope:
+  natural-language ("twenty thousand"), Hindi/Hinglish — both
+  fall through to RAG with the system-prompt hedge as safety net.
+- `executeProductQuery` runs tenant-scoped Prisma findMany +
+  count against the `products` table, sorted by the actual
+  filter (price asc/desc, salePrice). Compound index
+  `(tenant_id, price)` shipped in commit 2 backs the sort.
+- Empty-result fallback uses `getCatalogStat` to source a
+  falsifiable tail ("Our most expensive in this category is
+  ₹17,768") rather than a generic "we don't have any."
+- LLM bypassed entirely on classifier-fire. ChatMessage row
+  carries `metadata.intent='product_query'` + `planKind`.
+- Filter cap of 2 enforced by classifier; queries with 3+ filters
+  return null and fall through to RAG. The system-prompt hedge
+  (commit 6) prevents the LLM from asserting categorical absence
+  based on the 3-product RAG slice.
+- Boundary log `product_query.router.evaluated` emitted on every
+  chat turn with `classifierMatched`, `intentSuspected`, plan
+  kind, filterCount, fallbackToRag, productCount — surfaces
+  Hindi/Hinglish miss volume for TODO-262-FOLLOWUP without a
+  separate audit pass.
+
+**Test count delta:** 1215 → 1288 server tests (+73, of which 49
+classifier unit tests, 13 executor unit tests, 7 integration tests,
+2 detectProductIntent keyword tests, 2 system-prompt hedge tests).
+Widget suite unchanged at 111.
+
+**Known limitations / deferred:** see TODO-262-FOLLOWUP entry
+directly below.
+
+---
+
+## TODO-262-FOLLOWUP — Hindi/Hinglish + natural-language number forms
+
+[ ] Backlog
+
+Defer items from TODO-262 Phase 2:
+- Hindi/Hinglish range queries (bees hazaar, paanch hazaar se zyada).
+- Natural-language numbers (twenty thousand, twenty K, one lakh).
+- Bare-noun price queries that lack a noun adjacent to the filter
+  (the classifier captures `categoryHint` from a small whitelist of
+  medical-equipment nouns; queries like "anything above ₹20K" emit
+  a plan with no `categoryHint` and are still answered correctly,
+  but variation in nouns may need expansion as the catalog grows).
+
+Telemetry from TODO-262 Phase 2 commit 7 captures classifier
+misses in production logs:
+```
+{ classifierMatched: false, intentSuspected: true, fallbackToRag: true }
+```
+After 1-2 weeks of test-prod traffic, review the volume of these
+rows (split by tenant). If significant Hindi traffic, prioritize
+this follow-up.
+
+Implementation options:
+- Extend regex with Hindi numeral patterns + Hinglish trigger
+  words (bees, paanch, tees hazaar, lakh).
+- LLM-based classifier fallback. The existing
+  `lib/llm/anthropic.provider.ts:97 completeStructured` Zod-schema
+  path could host a pre-LLM Claude-haiku-4.5 router that returns
+  a `ProductQueryPlan` shape directly — pay one extra LLM hop on
+  classifier-misses to recover the long tail without growing the
+  regex.
+
+**Gating:** Backlog. Re-evaluate after telemetry review.
+
+---
 
 Discovered 2026-04-25. Bot consistently returns wrong answers to
 range/sort/aggregate product queries. Visitor: "show me a stethoscope
