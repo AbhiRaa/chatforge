@@ -91,25 +91,18 @@ describe('createProductCard', () => {
     expect(element.querySelector('img')).toBeNull();
   });
 
-  it('Add to Cart links to sourceUrl when available', () => {
-    const product = makeProduct({
-      url: 'https://shop.example.com/products/gloves',
-      sourceUrl: 'https://shop.example.com/cart?add=123',
-    });
+  // TODO-CARD-ADD-TO-CART — the 'Add to Cart' anchor was removed.
+  // The previous tests (Add-to-Cart-links-to-sourceUrl, fallback,
+  // out-of-stock-disables-Add-to-Cart) are deleted; their semantics
+  // are replaced by the single-CTA invariant asserted below.
+  it('renders only a single View Details CTA per card', () => {
+    const product = makeProduct();
     const { element } = createProductCard(product, '#009688');
 
-    const atcLink = element.querySelector('.cf-product-atc') as HTMLAnchorElement;
-    expect(atcLink.href).toBe('https://shop.example.com/cart?add=123');
-    expect(atcLink.target).toBe('_blank');
-    expect(atcLink.textContent).toBe('Add to Cart');
-  });
-
-  it('Add to Cart falls back to product url when sourceUrl is missing', () => {
-    const product = makeProduct({ sourceUrl: undefined });
-    const { element } = createProductCard(product, '#009688');
-
-    const atcLink = element.querySelector('.cf-product-atc') as HTMLAnchorElement;
-    expect(atcLink.href).toBe('https://shop.example.com/products/surgical-gloves');
+    expect(element.querySelector('.cf-product-atc')).toBeNull();
+    const ctas = element.querySelectorAll('.cf-product-actions a');
+    expect(ctas.length).toBe(1);
+    expect((ctas[0] as HTMLAnchorElement).className).toBe('cf-product-view');
   });
 
   it('View Details links to product url', () => {
@@ -132,7 +125,7 @@ describe('createProductCard', () => {
     expect(badge.classList.contains('cf-product-stock-in')).toBe(true);
   });
 
-  it('shows out-of-stock badge and disables Add to Cart', () => {
+  it('shows out-of-stock badge (CTA stays uniform; OOS signal lives on the badge)', () => {
     const product = makeProduct({ stockStatus: 'out_of_stock' });
     const { element } = createProductCard(product, '#009688');
 
@@ -140,11 +133,13 @@ describe('createProductCard', () => {
     expect(badge.textContent).toBe('Out of Stock');
     expect(badge.classList.contains('cf-product-stock-out')).toBe(true);
 
-    const atcLink = element.querySelector('.cf-product-atc') as HTMLAnchorElement;
-    expect(atcLink.textContent).toBe('Unavailable');
-    expect(atcLink.classList.contains('cf-product-atc-disabled')).toBe(true);
-    expect(atcLink.getAttribute('aria-disabled')).toBe('true');
-    expect(atcLink.hasAttribute('href')).toBe(false);
+    // No 'Unavailable' / disabled CTA after TODO-CARD-ADD-TO-CART —
+    // OOS items still have a working View Details link to the
+    // product page (visitor can read more, request notification on
+    // the shop page, etc.).
+    const viewLink = element.querySelector('.cf-product-view') as HTMLAnchorElement;
+    expect(viewLink.textContent).toBe('View Details');
+    expect(viewLink.hasAttribute('href')).toBe(true);
   });
 
   it('shows backorder badge', () => {
@@ -179,17 +174,6 @@ describe('createProductCard', () => {
     expect(element.querySelector('.cf-product-price-sale')).toBeNull();
   });
 
-  it('does not set href for javascript: URLs on Add to Cart', () => {
-    const product = makeProduct({
-      url: 'javascript:alert(1)',
-      sourceUrl: 'javascript:alert(2)',
-    });
-    const { element } = createProductCard(product, '#009688');
-
-    const atcLink = element.querySelector('.cf-product-atc') as HTMLAnchorElement;
-    expect(atcLink.hasAttribute('href')).toBe(false);
-  });
-
   it('does not set href for data: URLs on View Details', () => {
     const product = makeProduct({
       url: 'data:text/html,<script>alert(1)</script>',
@@ -200,15 +184,11 @@ describe('createProductCard', () => {
     expect(viewLink.hasAttribute('href')).toBe(false);
   });
 
-  it('sets href for valid https URLs', () => {
+  it('sets href for valid https URLs on View Details', () => {
     const product = makeProduct({
       url: 'https://shop.example.com/products/gloves',
-      sourceUrl: 'https://shop.example.com/cart?add=123',
     });
     const { element } = createProductCard(product, '#009688');
-
-    const atcLink = element.querySelector('.cf-product-atc') as HTMLAnchorElement;
-    expect(atcLink.href).toBe('https://shop.example.com/cart?add=123');
 
     const viewLink = element.querySelector('.cf-product-view') as HTMLAnchorElement;
     expect(viewLink.href).toBe('https://shop.example.com/products/gloves');

@@ -208,15 +208,15 @@ describe('Product search widget integration', () => {
       expect(viewLink.rel).toBe('noopener noreferrer');
     });
 
-    it('Add to Cart link points to sourceUrl when available', () => {
-      const product = makeProduct({
-        url: 'https://shop.example.com/product/123',
-        sourceUrl: 'https://shop.example.com/cart?add=123',
-      });
+    // TODO-CARD-ADD-TO-CART — Add to Cart anchor was removed.
+    // Single CTA per card (View Details). OOS state still indicated
+    // via the stock badge.
+    it('renders only View Details CTA — no Add to Cart anchor', () => {
+      const product = makeProduct();
       const { element } = createProductCard(product, '#009688');
 
-      const atcLink = element.querySelector('.cf-product-atc') as HTMLAnchorElement;
-      expect(atcLink.href).toBe('https://shop.example.com/cart?add=123');
+      expect(element.querySelector('.cf-product-atc')).toBeNull();
+      expect(element.querySelector('.cf-product-view')).not.toBeNull();
     });
 
     it('displays in-stock badge for available products', () => {
@@ -228,7 +228,7 @@ describe('Product search widget integration', () => {
       expect(badge.classList.contains('cf-product-stock-in')).toBe(true);
     });
 
-    it('displays out-of-stock badge and disables Add to Cart', () => {
+    it('displays out-of-stock badge (CTA stays uniform — OOS lives on the badge)', () => {
       const product = makeProduct({ stockStatus: 'out_of_stock' });
       const { element } = createProductCard(product, '#009688');
 
@@ -236,10 +236,11 @@ describe('Product search widget integration', () => {
       expect(badge.textContent).toBe('Out of Stock');
       expect(badge.classList.contains('cf-product-stock-out')).toBe(true);
 
-      const atcLink = element.querySelector('.cf-product-atc') as HTMLAnchorElement;
-      expect(atcLink.textContent).toBe('Unavailable');
-      expect(atcLink.getAttribute('aria-disabled')).toBe('true');
-      expect(atcLink.hasAttribute('href')).toBe(false);
+      // View Details still active for OOS items — visitor can read
+      // more, request notification, etc. on the shop page.
+      const viewLink = element.querySelector('.cf-product-view') as HTMLAnchorElement;
+      expect(viewLink.hasAttribute('href')).toBe(true);
+      expect(viewLink.textContent).toBe('View Details');
     });
 
     it('renders product data end-to-end from message through to the DOM', () => {
@@ -283,16 +284,18 @@ describe('Product search widget integration', () => {
   // 4. Tenant theming
   // -----------------------------------------------------------------------
   describe('tenant theming', () => {
-    it('applies primary color as CSS variable on Add to Cart button', () => {
+    it('applies primary color as CSS variable on View Details button', () => {
+      // Tenant theming continues to flow through --cf-btn-color on
+      // the (now sole) CTA. Renamed from the Add-to-Cart-era test
+      // (TODO-CARD-ADD-TO-CART).
       const product = makeProduct();
       const { element } = createProductCard(product, '#E91E63');
 
-      const atcBtn = element.querySelector('.cf-product-atc') as HTMLElement;
-      expect(atcBtn.style.getPropertyValue('--cf-btn-color')).toBe('#E91E63');
+      const viewBtn = element.querySelector('.cf-product-view') as HTMLElement;
+      expect(viewBtn.style.getPropertyValue('--cf-btn-color')).toBe('#E91E63');
     });
 
     it('message list uses var(--cf-primary) as default color for product grid', () => {
-      // When rendered via message list, it calls createProductCardGrid with 'var(--cf-primary)'
       const products = [makeProduct()];
       const msg = makeMessage({ products });
 
@@ -300,8 +303,8 @@ describe('Product search widget integration', () => {
       document.body.appendChild(messageList.element);
       messageList.addMessage(msg);
 
-      const atcBtn = messageList.element.querySelector('.cf-product-atc') as HTMLElement;
-      expect(atcBtn.style.getPropertyValue('--cf-btn-color')).toBe('var(--cf-primary)');
+      const viewBtn = messageList.element.querySelector('.cf-product-view') as HTMLElement;
+      expect(viewBtn.style.getPropertyValue('--cf-btn-color')).toBe('var(--cf-primary)');
     });
 
     it('different tenants can have different primary colors applied', () => {
@@ -310,8 +313,8 @@ describe('Product search widget integration', () => {
       const tenantA = createProductCard(product, '#009688');
       const tenantB = createProductCard(product, '#FF5722');
 
-      const btnA = tenantA.element.querySelector('.cf-product-atc') as HTMLElement;
-      const btnB = tenantB.element.querySelector('.cf-product-atc') as HTMLElement;
+      const btnA = tenantA.element.querySelector('.cf-product-view') as HTMLElement;
+      const btnB = tenantB.element.querySelector('.cf-product-view') as HTMLElement;
 
       expect(btnA.style.getPropertyValue('--cf-btn-color')).toBe('#009688');
       expect(btnB.style.getPropertyValue('--cf-btn-color')).toBe('#FF5722');

@@ -543,7 +543,11 @@ export function getStyles(): string {
   margin-top: 4px;
 }
 
-.cf-product-atc {
+/* Single CTA per card. Was previously a small text link sitting
+   beneath an 'Add to Cart' button (TODO-CARD-ADD-TO-CART). Now
+   it's the primary action and styled as such — filled button,
+   text-inverse color. */
+.cf-product-view {
   display: block;
   padding: 6px 0;
   text-align: center;
@@ -554,33 +558,10 @@ export function getStyles(): string {
   border-radius: 6px;
   text-decoration: none;
   transition: opacity var(--cf-transition);
-  cursor: pointer;
-}
-
-.cf-product-atc:hover {
-  opacity: 0.9;
-}
-
-.cf-product-atc-disabled {
-  background: var(--cf-border);
-  color: var(--cf-text-secondary);
-  cursor: not-allowed;
-  pointer-events: none;
-}
-
-.cf-product-view {
-  display: block;
-  padding: 4px 0;
-  text-align: center;
-  font-size: 11px;
-  font-weight: 500;
-  color: var(--cf-primary);
-  text-decoration: none;
-  transition: opacity var(--cf-transition);
 }
 
 .cf-product-view:hover {
-  text-decoration: underline;
+  opacity: 0.9;
 }
 
 @media (max-width: 767px) {

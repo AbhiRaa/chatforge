@@ -77,29 +77,13 @@ export function createProductCard(
     body.appendChild(badge);
   }
 
-  // Actions
+  // Actions — single 'View Details' CTA. The earlier 'Add to Cart'
+  // anchor was removed (TODO-CARD-ADD-TO-CART) because both buttons
+  // resolved to the same product permalink, making the dual-CTA
+  // misleading. OOS state is already conveyed by the stock badge
+  // above; no separate disabled-CTA signal needed.
   const actions = document.createElement('div');
   actions.className = 'cf-product-actions';
-
-  const cartUrl = product.sourceUrl ?? product.url;
-  const addToCart = document.createElement('a');
-  addToCart.className = 'cf-product-atc';
-  if (/^https?:\/\//i.test(cartUrl)) {
-    addToCart.href = cartUrl;
-  }
-  addToCart.target = '_blank';
-  addToCart.rel = 'noopener noreferrer';
-  addToCart.textContent = 'Add to Cart';
-  addToCart.style.setProperty('--cf-btn-color', primaryColor);
-
-  if (product.stockStatus === 'out_of_stock') {
-    addToCart.classList.add('cf-product-atc-disabled');
-    addToCart.textContent = 'Unavailable';
-    addToCart.removeAttribute('href');
-    addToCart.setAttribute('aria-disabled', 'true');
-  }
-
-  actions.appendChild(addToCart);
 
   const viewLink = document.createElement('a');
   viewLink.className = 'cf-product-view';
@@ -109,6 +93,7 @@ export function createProductCard(
   viewLink.target = '_blank';
   viewLink.rel = 'noopener noreferrer';
   viewLink.textContent = 'View Details';
+  viewLink.style.setProperty('--cf-btn-color', primaryColor);
   actions.appendChild(viewLink);
 
   body.appendChild(actions);
