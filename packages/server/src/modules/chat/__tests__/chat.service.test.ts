@@ -1390,6 +1390,35 @@ describe('ChatService', () => {
       expect(prompt).toContain('Rahul');
     });
 
+    it('includes the partial-slice hedge in product recommendations (TODO-262)', async () => {
+      const { buildSystemPrompt } = await import('../chat.service.js');
+
+      const prompt = buildSystemPrompt({
+        tenantName: 'Test',
+        context: 'context',
+        productContext: '1. Stethoscope Pro — ₹8000',
+      });
+
+      // The hedge is the safety net for classifier misses. The bot must
+      // never assert categorical absence based on the 3-product slice.
+      expect(prompt).toContain('Product Recommendations');
+      expect(prompt).toContain('NOT the full catalog');
+      expect(prompt).toContain('NEVER say "we don\'t have X"');
+      expect(prompt).toContain('Let me check our catalog for that');
+    });
+
+    it('omits the partial-slice hedge when no product context is supplied', async () => {
+      const { buildSystemPrompt } = await import('../chat.service.js');
+
+      const prompt = buildSystemPrompt({
+        tenantName: 'Test',
+        context: 'context',
+      });
+
+      expect(prompt).not.toContain('Product Recommendations');
+      expect(prompt).not.toContain('Let me check our catalog');
+    });
+
     it('suppresses lead capture sections when leadCaptureAsked is true', async () => {
       const { buildSystemPrompt } = await import('../chat.service.js');
 

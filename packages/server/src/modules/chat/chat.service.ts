@@ -435,7 +435,17 @@ function buildSystemPrompt(options: SystemPromptOptions): string {
       `- Recommend the most relevant products from the product context below.\n` +
       `- For each product, mention: name, key features, price (note: prices are exclusive of GST unless stated), and availability.\n` +
       `- If multiple products match, recommend up to 3 best matches with a brief comparison.\n` +
-      `- Product cards will be shown separately — focus on helpful comparison and advice in your text.\n\n` +
+      `- Product cards will be shown separately — focus on helpful comparison and advice in your text.\n` +
+      // TODO-262 Phase 2 — partial-slice hedge. The structured product
+      // query router (productQuery.classifier.ts) catches range/sort/
+      // in-stock queries before this prompt is built. Anything that
+      // reaches the LLM is a fall-through, which means the product
+      // context is at most 3 semantically-relevant matches — NOT the
+      // full catalog. Without this hedge the model will assert
+      // categorical absence ("no stethoscopes above ₹20K") based on
+      // the slice. Safety net for classifier misses (English typos,
+      // Hindi queries, ambiguous phrasing).
+      `- The product context shows up to 3 semantically-relevant matches, NOT the full catalog. NEVER say "we don't have X" or "the most expensive is X" or "no products above ₹X" based on this slice. If the customer asks about price ranges, sorting, or absence ("do you have anything above/below ₹X", "what's the cheapest", "do you have any X in stock"), say: "Let me check our catalog for that — one moment" instead of asserting from this slice.\n\n` +
       `Product Matches:\n${productContext}\n\n`;
   }
 
