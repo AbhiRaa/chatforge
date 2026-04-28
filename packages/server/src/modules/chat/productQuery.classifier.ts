@@ -108,6 +108,65 @@ function indexOfFirst(message: string, tokens: readonly string[]): { token: stri
 }
 
 /**
+ * TODO-262-REGRESSION-FIX — specific-product-reference guard.
+ *
+ * Returns true when the message looks like the visitor is naming a
+ * specific product (model number, demonstrative + capitalized noun
+ * phrase, or a long capitalized run). These messages are best
+ * answered by the embed-sort vector match, not by a structured-
+ * filter plan that would average over the catalog. Conservative —
+ * prefer false negatives over false positives so genuinely
+ * structured queries aren't blocked.
+ *
+ * Heuristics are language-agnostic at the regex level (digits +
+ * Latin-script capitalization). Non-capitalized scripts (Hindi
+ * Devanagari, etc.) will not trip the guard and continue to fall
+ * through to RAG via the existing classifier-null path.
+ */
+function looksLikeSpecificProductReference(message: string): boolean {
+  // Skip the model-number heuristic when the message has explicit
+  // range context — "above Rs 20000" / "under 10000" / "between
+  // 5K and 20K" — because then the digits ARE meant to be prices,
+  // and "Rs 20000" would otherwise look like a Capitalized+digits
+  // model-number shape.
+  const hasRangeContext = /\b(?:above|over|under|below|between|from|more than|less than|greater than|cheaper than|higher than|lower than|to)\b/i.test(
+    message,
+  );
+
+  // 1. Model-number adjacent to a Capitalized word, e.g. "Stethoscope
+  //    5960", "Classic III 6155". A bare 4+ digit run on its own is
+  //    NOT enough — prices share the digit shape. The adjacency
+  //    requirement separates SKUs from monetary values, and the
+  //    range-context guard above prevents Rs/INR + digits from
+  //    counting as a model-number adjacency.
+  if (!hasRangeContext) {
+    if (/[A-Z][A-Za-z0-9]+\s+\d{4,}\b/.test(message)) return true;
+    if (/\b\d{4,}\s+[A-Z][A-Za-z0-9]+/.test(message)) return true;
+  }
+
+  // 2. Specific-product demonstrative ("this"/"the"/"that") followed
+  //    within 5 words by 2+ consecutive Capitalized tokens.
+  //    Catches "I want this Premium 3M Littmann ..." even after
+  //    'premium' was dropped from SORT_DESC_TOKENS — the demonstra-
+  //    tive + caps signal is what actually marks specificity.
+  if (
+    /\b(?:this|the|that)\s+(?:\S+\s+){0,5}[A-Z][A-Za-z0-9]+\s+[A-Z][A-Za-z0-9]+/.test(message)
+  ) {
+    return true;
+  }
+
+  // 3. Long capitalized run: 3+ consecutive Capitalized or
+  //    digit-containing tokens separated by spaces/hyphens. Catches
+  //    standalone product references like "3M Littmann Classic III"
+  //    or "Cardiology IV Stethoscope - Navy Rainbow".
+  if (/[A-Z][A-Za-z0-9]+(?:[\s\-]+[A-Z][A-Za-z0-9]+){2,}/.test(message)) {
+    return true;
+  }
+
+  return false;
+}
+
+/**
  * Classify a visitor message into a structured `ProductQueryPlan`,
  * or return null to fall through to RAG. Cap at 2 simultaneous
  * filter signals — anything denser is ambiguous enough that the
@@ -116,6 +175,14 @@ function indexOfFirst(message: string, tokens: readonly string[]): { token: stri
  */
 export function classifyProductQuery(message: string): ProductQueryPlan | null {
   if (!message) return null;
+
+  // TODO-262-REGRESSION-FIX — pre-filter specific-product references
+  // (model numbers, demonstrative + caps, long caps run). The
+  // structured-filter plan would average over the catalog; the
+  // visitor wants this exact product, which the embed-sort vector
+  // match handles correctly when reached.
+  if (looksLikeSpecificProductReference(message)) return null;
+
   const lower = message.toLowerCase();
 
   // "between X and Y" / "from X to Y" — handle first because it has

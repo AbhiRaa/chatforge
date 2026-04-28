@@ -270,4 +270,89 @@ describe('classifyProductQuery — TODO-262 Phase 2 router', () => {
       expect(classifyProductQuery('stethoscope')).toBeNull();
     });
   });
+
+  // -------------------------------------------------------------------
+  // TODO-262-REGRESSION-FIX — specific-product-reference guard.
+  // Catches messages naming a specific product (model number adjacent
+  // to caps, demonstrative + caps, long caps run). These fall through
+  // to embed-sort vector match instead of being averaged over the
+  // catalog by a structured-filter plan.
+  // -------------------------------------------------------------------
+  describe('specific-product-reference guard', () => {
+    it('model number adjacent to a capitalized word → null', () => {
+      // The user's reported phrasings (audit 2026-04-28).
+      expect(
+        classifyProductQuery(
+          'I want to buy this Premium 3M Littmann Classic III Stethoscope – Plum Mirror Chestpiece, Pink Stem 5960, can you please check',
+        ),
+      ).toBeNull();
+      expect(
+        classifyProductQuery(
+          'I want this Premium 3M Littmann Classic III Stethoscope – Plum Mirror Chestpiece, Pink Stem 5960',
+        ),
+      ).toBeNull();
+      expect(
+        classifyProductQuery(
+          'Describe Premium 3M Littmann Classic III Stethoscope – Plum Mirror Chestpiece, Pink Stem 5960',
+        ),
+      ).toBeNull();
+    });
+
+    it('demonstrative + capitalized noun phrase → null', () => {
+      expect(classifyProductQuery('I want this Premium 3M Littmann')).toBeNull();
+      expect(classifyProductQuery('tell me about the Cardiology IV Stethoscope')).toBeNull();
+      expect(classifyProductQuery('explain that Omron NE Nebulizer')).toBeNull();
+    });
+
+    it('long capitalized run → null', () => {
+      expect(classifyProductQuery('3M Littmann Classic III')).toBeNull();
+      expect(classifyProductQuery('Cardiology IV Stethoscope Navy')).toBeNull();
+    });
+
+    it('legitimate range queries still match (digit guard does not over-fire)', () => {
+      // 4+ digit runs in price contexts must NOT trip the model-
+      // number guard — adjacency to a capitalized word is the
+      // separator. Bare digits in a range query stay structured.
+      expect(classifyProductQuery('stethoscope above 20000')).toMatchObject({
+        kind: 'price_above',
+        priceMin: 20000,
+      });
+      expect(classifyProductQuery('stethoscope above ₹20000')).toMatchObject({
+        kind: 'price_above',
+        priceMin: 20000,
+      });
+      expect(classifyProductQuery('between 5000 and 10000')).toMatchObject({
+        kind: 'price_between',
+      });
+      expect(classifyProductQuery('stethoscope under 10000')).toMatchObject({
+        kind: 'price_below',
+      });
+    });
+
+    it('bare model-number-only queries fall through too', () => {
+      // No structured filter to apply; embed-sort handles it.
+      // (A bare "5960" has 4+ digits but no capital adjacency, so
+      // the guard wouldn't trip on it — the regular classifier
+      // returns null because no signal tokens match.)
+      expect(classifyProductQuery('5960')).toBeNull();
+      expect(classifyProductQuery('what about 5960')).toBeNull();
+    });
+
+    it('uppercase brand + digit (3M, 5960) is caught', () => {
+      // "3M" by itself has only 2 alphanumerics so it can't satisfy
+      // the long-caps-run heuristic. But "3M Littmann Classic III"
+      // is 4 caps tokens → caught.
+      expect(classifyProductQuery('3M Littmann Classic')).toBeNull();
+      expect(classifyProductQuery('Show me 3M Littmann Classic')).toBeNull();
+    });
+
+    it('lowercase product mentions still pass through to existing classifier', () => {
+      // "littmann" lowercased — guard heuristics need uppercase, so
+      // this falls through to the regular classifier which itself
+      // returns null (no signal tokens). Same end result, different
+      // path. Documents the language-agnostic fallback.
+      expect(classifyProductQuery('littman stethoscope')).toBeNull();
+      expect(classifyProductQuery('show me some littmann')).toBeNull();
+    });
+  });
 });
