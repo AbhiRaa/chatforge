@@ -2053,8 +2053,10 @@ describe('ChatService', () => {
       expect(findArgs.where).toMatchObject({
         tenantId: 'tenant-1',
         price: { gt: 20000 },
-        categories: { has: 'stethoscope' },
       });
+      expect(findArgs.where.OR).toEqual(
+        expect.arrayContaining([{ categories: { has: 'stethoscope' } }]),
+      );
       expect(findArgs.orderBy).toEqual({ price: 'asc' });
 
       // LLM is bypassed.
@@ -2108,7 +2110,9 @@ describe('ChatService', () => {
 
       const findArgs = mockProductFindMany.mock.calls[0]![0];
       expect(findArgs.orderBy).toEqual({ price: 'desc' });
-      expect(findArgs.where).toMatchObject({ categories: { has: 'stethoscope' } });
+      expect(findArgs.where.OR).toEqual(
+        expect.arrayContaining([{ categories: { has: 'stethoscope' } }]),
+      );
       expect(mockChatStream).not.toHaveBeenCalled();
     });
 
@@ -2127,7 +2131,9 @@ describe('ChatService', () => {
 
       const findArgs = mockProductFindMany.mock.calls[0]![0];
       expect(findArgs.orderBy).toEqual({ price: 'asc' });
-      expect(findArgs.where).toMatchObject({ categories: { has: 'stethoscope' } });
+      expect(findArgs.where.OR).toEqual(
+        expect.arrayContaining([{ categories: { has: 'stethoscope' } }]),
+      );
       expect(mockChatStream).not.toHaveBeenCalled();
     });
 

@@ -54,6 +54,29 @@ function toResult(product: Product): ProductQueryResult {
   };
 }
 
+/**
+ * Match `categoryHint` against either:
+ *  - exact lowercase array entry in `categories` (sync may eventually
+ *    populate normalized tags), OR
+ *  - case-insensitive substring of `name` or `description`.
+ *
+ * Real-world WooCommerce categories are titlecase and prefixed
+ * ("3M Littmann Stethoscope", not "stethoscope"). A pure
+ * `categories: { has: 'stethoscope' }` filter returns zero rows on
+ * the surgicalshoppe catalog. The OR over name/description recovers
+ * the obvious matches without requiring a one-shot category-tagging
+ * sync.
+ */
+function buildCategoryMatchClause(categoryHint: string): Prisma.ProductWhereInput {
+  return {
+    OR: [
+      { categories: { has: categoryHint } },
+      { name: { contains: categoryHint, mode: 'insensitive' } },
+      { description: { contains: categoryHint, mode: 'insensitive' } },
+    ],
+  };
+}
+
 function buildBaseWhere(
   tenantId: string,
   categoryHint: string | undefined,
@@ -61,7 +84,7 @@ function buildBaseWhere(
 ): Prisma.ProductWhereInput {
   const where: Prisma.ProductWhereInput = { tenantId };
   if (categoryHint) {
-    where.categories = { has: categoryHint };
+    Object.assign(where, buildCategoryMatchClause(categoryHint));
   }
   if (inStockOnly) {
     where.stockStatus = 'instock';
@@ -161,7 +184,7 @@ export async function getCatalogStat(
 ): Promise<{ topProduct: Product | null; price: number | null }> {
   const where: Prisma.ProductWhereInput = { tenantId, price: { not: null } };
   if (query.categoryHint) {
-    where.categories = { has: query.categoryHint };
+    Object.assign(where, buildCategoryMatchClause(query.categoryHint));
   }
   const orderBy: Prisma.ProductOrderByWithRelationInput =
     query.kind === 'max_price' ? { price: 'desc' } : { price: 'asc' };

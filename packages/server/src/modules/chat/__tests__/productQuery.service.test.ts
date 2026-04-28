@@ -113,8 +113,17 @@ describe('executeProductQuery — TODO-262 Phase 2', () => {
       expect(args.where).toMatchObject({
         tenantId: 'tenant-1',
         price: { gt: 20000 },
-        categories: { has: 'stethoscope' },
       });
+      // categoryHint expands to an OR over categories[has], name[contains],
+      // description[contains] so titlecase WooCommerce taxonomies still
+      // resolve to the right rows. See buildCategoryMatchClause docstring.
+      expect(args.where.OR).toEqual(
+        expect.arrayContaining([
+          { categories: { has: 'stethoscope' } },
+          { name: { contains: 'stethoscope', mode: 'insensitive' } },
+          { description: { contains: 'stethoscope', mode: 'insensitive' } },
+        ]),
+      );
       expect(args.orderBy).toEqual({ price: 'asc' });
       expect(args.take).toBe(5);
       expect(result.totalCount).toBe(3);
@@ -149,8 +158,10 @@ describe('executeProductQuery — TODO-262 Phase 2', () => {
       expect(args.where).toMatchObject({
         tenantId: 'tenant-1',
         price: { lt: 5000 },
-        categories: { has: 'thermometer' },
       });
+      expect(args.where.OR).toEqual(
+        expect.arrayContaining([{ categories: { has: 'thermometer' } }]),
+      );
       expect(args.orderBy).toEqual({ price: 'desc' });
     });
   });
@@ -182,7 +193,9 @@ describe('executeProductQuery — TODO-262 Phase 2', () => {
       );
       const args = mockDb.product.findMany.mock.calls[0]![0];
       expect(args.orderBy).toEqual({ price: 'desc' });
-      expect(args.where).toMatchObject({ categories: { has: 'stethoscope' } });
+      expect(args.where.OR).toEqual(
+        expect.arrayContaining([{ categories: { has: 'stethoscope' } }]),
+      );
     });
 
     it('orders by salePrice desc when sortBy=sale_price', async () => {
@@ -222,8 +235,10 @@ describe('executeProductQuery — TODO-262 Phase 2', () => {
       expect(args.where).toMatchObject({
         tenantId: 'tenant-1',
         stockStatus: 'instock',
-        categories: { has: 'oximeter' },
       });
+      expect(args.where.OR).toEqual(
+        expect.arrayContaining([{ categories: { has: 'oximeter' } }]),
+      );
     });
   });
 
@@ -286,8 +301,10 @@ describe('getCatalogStat — TODO-262 Phase 2', () => {
     expect(args.where).toMatchObject({
       tenantId: 'tenant-1',
       price: { not: null },
-      categories: { has: 'stethoscope' },
     });
+    expect(args.where.OR).toEqual(
+      expect.arrayContaining([{ categories: { has: 'stethoscope' } }]),
+    );
     expect(args.orderBy).toEqual({ price: 'desc' });
     expect(stat.price).toBe(17768);
     expect(stat.topProduct?.name).toBe('Top Cardio');
