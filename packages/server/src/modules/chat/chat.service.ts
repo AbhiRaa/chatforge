@@ -1014,16 +1014,29 @@ interface ProductQueryFormatInput {
   totalCount: number;
   /** Falsifiable empty-state tail; only consulted when products.length === 0 */
   catalogStat?: { topProduct: string | null; price: number | null };
+  /**
+   * TODO-OOS-DEFAULT-FILTER — true when the primary in-stock-only
+   * query returned 0 rows but a secondary unfiltered query found
+   * matches that are out of stock. Surfaces a notify-me-when-back-
+   * in-stock prompt instead of the generic empty-state copy.
+   */
+  hadOosMatches?: boolean;
 }
 
+const NOTIFY_ME_TAIL =
+  ' Would you like us to notify you when one becomes available? Just share your email or phone.';
+
 function formatProductQueryResponse(input: ProductQueryFormatInput): string {
-  const { plan, products, totalCount, catalogStat } = input;
+  const { plan, products, totalCount, catalogStat, hadOosMatches } = input;
   const category = ('categoryHint' in plan && plan.categoryHint) || 'products';
   const showing = products.length > 0 ? `Showing ${products.length} of ${totalCount}.` : '';
 
   switch (plan.kind) {
     case 'price_above':
       if (products.length === 0) {
+        if (hadOosMatches) {
+          return `We don't have any ${category} above ${formatPrice(plan.priceMin)} in stock right now.${NOTIFY_ME_TAIL}`;
+        }
         const tail = catalogStat?.price != null
           ? ` Our most expensive in this category is ${formatPrice(catalogStat.price)}.`
           : '';
@@ -1033,6 +1046,9 @@ function formatProductQueryResponse(input: ProductQueryFormatInput): string {
 
     case 'price_below':
       if (products.length === 0) {
+        if (hadOosMatches) {
+          return `We don't have any ${category} under ${formatPrice(plan.priceMax)} in stock right now.${NOTIFY_ME_TAIL}`;
+        }
         const tail = catalogStat?.price != null
           ? ` Our cheapest in this category is ${formatPrice(catalogStat.price)}.`
           : '';
@@ -1042,24 +1058,38 @@ function formatProductQueryResponse(input: ProductQueryFormatInput): string {
 
     case 'price_between':
       if (products.length === 0) {
+        if (hadOosMatches) {
+          return `We don't have any ${category} between ${formatPrice(plan.priceMin)} and ${formatPrice(plan.priceMax)} in stock right now.${NOTIFY_ME_TAIL}`;
+        }
         return `We currently don't have any ${category} between ${formatPrice(plan.priceMin)} and ${formatPrice(plan.priceMax)}.`;
       }
       return `Here are our ${category} between ${formatPrice(plan.priceMin)} and ${formatPrice(plan.priceMax)} (sorted by price). ${showing}`.trim();
 
     case 'sort_desc':
       if (products.length === 0) {
+        if (hadOosMatches) {
+          return `We don't have any ${category} in stock right now.${NOTIFY_ME_TAIL}`;
+        }
         return `We don't have any ${category} listed with a price right now.`;
       }
       return `Our most expensive ${category}, sorted high-to-low: ${showing}`.trim();
 
     case 'sort_asc':
       if (products.length === 0) {
+        if (hadOosMatches) {
+          return `We don't have any ${category} in stock right now.${NOTIFY_ME_TAIL}`;
+        }
         return `We don't have any ${category} listed with a price right now.`;
       }
       return `Our most affordable ${category}, sorted low-to-high: ${showing}`.trim();
 
     case 'in_stock':
       if (products.length === 0) {
+        // 'in_stock' kind is explicit in-stock intent; if 0 results,
+        // it's the same shape — notify-me when OOS matches exist.
+        if (hadOosMatches) {
+          return `No ${category} are in stock at the moment.${NOTIFY_ME_TAIL}`;
+        }
         return `No ${category} are in stock at the moment.`;
       }
       return `Here are ${category} in stock right now: ${showing}`.trim();
@@ -2201,8 +2231,29 @@ export class ChatService {
     const db = getDatabase();
     const { products, totalCount } = await executeProductQuery(tenantId, plan);
 
+    // TODO-OOS-DEFAULT-FILTER — when the in-stock-only primary query
+    // returns 0 rows, run a secondary unfiltered query to detect
+    // whether OOS matches exist. If yes, the response surfaces a
+    // notify-me-when-back-in-stock prompt. Only one extra Prisma
+    // call per zero-result router fire; skipped on hit-paths.
+    let hadOosMatches = false;
+    if (products.length === 0) {
+      const { products: allProducts } = await executeProductQuery(
+        tenantId,
+        plan,
+        1,
+        db,
+        { includeOutOfStock: true },
+      );
+      hadOosMatches = allProducts.length > 0;
+    }
+
     let catalogStat: { topProduct: string | null; price: number | null } | undefined;
-    if (products.length === 0 && (plan.kind === 'price_above' || plan.kind === 'price_below')) {
+    if (
+      products.length === 0 &&
+      !hadOosMatches &&
+      (plan.kind === 'price_above' || plan.kind === 'price_below')
+    ) {
       const stat = await getCatalogStat(tenantId, {
         kind: plan.kind === 'price_above' ? 'max_price' : 'min_price',
         ...(plan.categoryHint ? { categoryHint: plan.categoryHint } : {}),
@@ -2218,6 +2269,7 @@ export class ChatService {
       products,
       totalCount,
       ...(catalogStat ? { catalogStat } : {}),
+      ...(hadOosMatches ? { hadOosMatches: true } : {}),
     });
 
     logger.info(
@@ -2251,6 +2303,14 @@ export class ChatService {
           planKind: plan.kind,
           productCount: products.length,
           totalCount,
+          // TODO-OOS-DEFAULT-FILTER — flag rows where the bot offered
+          // notify-me. Lets the lead-capture layer downstream tag a
+          // following email/phone reply as `consent: 'oos_notify'`
+          // (full consent-aware wiring deferred to TODO-RAG-QUALITY
+          // per the 30-min scope-limit budget — see commit message).
+          ...(hadOosMatches && products.length === 0
+            ? { oosNotifyOffered: true }
+            : {}),
         } as Record<string, string | number | boolean>,
       },
     });
