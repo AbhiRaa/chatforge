@@ -2382,7 +2382,18 @@ export class ChatService {
           // chunk (chat.controller.ts:143-152). Empty array omitted
           // to keep the metadata column lean on no-result fires.
           ...(products.length > 0
-            ? { products: serializeProductsForMetadata(products) }
+            ? {
+                products: serializeProductsForMetadata(products),
+                // TODO-262-REGRESSION-FIX — also emit the legacy
+                // metadata.productRecommendations id list. The
+                // analytics worker (analytics.worker.ts:85) reads
+                // this field to track "which products did the bot
+                // recommend"; pre-fix, router fires were silently
+                // missing from that metric since the field was only
+                // written by the embed-sort path
+                // (chat.service.ts:1671).
+                productRecommendations: products.map((p) => p.id),
+              }
             : {}),
         } as unknown as import('@prisma/client').Prisma.InputJsonValue,
       },

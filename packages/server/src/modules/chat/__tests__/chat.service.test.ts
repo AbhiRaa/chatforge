@@ -2447,6 +2447,33 @@ describe('ChatService', () => {
         captureSpy.mockRestore();
       });
 
+      it('router fire writes legacy metadata.productRecommendations alongside the snapshot', async () => {
+        // TODO-262-REGRESSION-FIX commit 5 — analytics worker reads
+        // the legacy field; pre-fix it was missing for router fires.
+        setupRouterConversation();
+        mockProductFindMany.mockResolvedValueOnce([
+          makeProductRow({ externalId: 'p-a', stockStatus: 'in_stock' }),
+          makeProductRow({ externalId: 'p-b', stockStatus: 'in_stock' }),
+        ]);
+        mockProductCount.mockResolvedValueOnce(2);
+
+        await service.sendMessageStream(
+          'tenant-1',
+          { message: 'stethoscope above ₹20000', visitorId: 'v-1' },
+          { name: 'Test Store' },
+        );
+
+        const assistantWrites = mockMessageCreate.mock.calls
+          .map((c) => c[0])
+          .filter((c) => c.data.role === 'assistant');
+        const meta = assistantWrites[0]!.data.metadata as {
+          products: Array<unknown>;
+          productRecommendations: string[];
+        };
+        expect(meta.productRecommendations).toEqual(['p-a', 'p-b']);
+        expect(meta.products).toHaveLength(2);
+      });
+
       it('router fire with zero results does NOT invoke captureLeadIntel', async () => {
         setupRouterConversation();
         const captureSpy = vi
