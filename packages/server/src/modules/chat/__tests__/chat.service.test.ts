@@ -1968,6 +1968,46 @@ describe('ChatService', () => {
         orderId: '119058',
       });
     });
+
+    // ------------------------------------------------------------------
+    // TODO-ORDER-TRACKING-LEAD-BYPASS-EXPLICIT — order-tracking is a
+    // transactional lane. Lead capture is reserved for product
+    // discovery / OOS notify-me. Future PRs that try to add
+    // captureLeadIntel here will fail this test and force explicit
+    // architectural reasoning before the bypass is removed.
+    // ------------------------------------------------------------------
+    it('order-tracking intercept does NOT invoke captureLeadIntel (regression guard)', async () => {
+      setupConversation();
+      const captureSpy = vi
+        .spyOn(
+          service as unknown as { captureLeadIntel: (ctx: unknown) => Promise<void> },
+          'captureLeadIntel',
+        )
+        .mockResolvedValue(undefined);
+
+      mockDetectOrderIntent.mockReturnValueOnce({
+        orderId: '12345',
+        email: 'foo@example.com',
+      });
+      mockTrackOrderVerified.mockResolvedValueOnce({
+        kind: 'verified',
+        result: {
+          order: { orderNumber: '12345' },
+          tracking: null,
+          formattedResponse: '**Order #12345**\nStatus: Delivered',
+        },
+      });
+
+      await service.sendMessageStream(
+        'tenant-1',
+        { message: 'order 12345 email foo@example.com', visitorId: 'v-1' },
+        orderTrackingTenantConfig,
+      );
+
+      // Bypass is deliberate; this is the regression guard.
+      expect(captureSpy).not.toHaveBeenCalled();
+      captureSpy.mockRestore();
+    });
   });
 
   // -----------------------------------------------------------------------

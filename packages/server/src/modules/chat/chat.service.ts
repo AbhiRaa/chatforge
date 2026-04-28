@@ -2238,6 +2238,17 @@ export class ChatService {
       yield content;
     }
 
+    // TODO-ORDER-TRACKING-LEAD-BYPASS-EXPLICIT — order-tracking
+    // deliberately does NOT invoke captureLeadIntel. This is a
+    // transactional lane (visitor asking about an existing order),
+    // not a re-engagement signal. Lead capture is reserved for
+    // product discovery and OOS notify-me flows where the bot's
+    // response could plausibly extend a sales conversation. Adding
+    // it here would inflate the lead pipeline with already-converted
+    // customers and dilute the score breakdown. Audit 2026-04-28
+    // architectural rationale; regression guard test in
+    // chat.service.test.ts asserts captureLeadIntel is NOT spied
+    // on this branch.
     return {
       conversationId,
       assistantMessageId: orderAssistantMessageId,
