@@ -17,6 +17,15 @@ import {
   ORDER_TRACKING_NEEDS_CREDENTIAL_MESSAGE,
 } from '../integration/order-tracking.service.js';
 import type { ProductSearchResult } from './productSearch.service.js';
+import {
+  classifyProductQuery,
+  type ProductQueryPlan,
+} from './productQuery.classifier.js';
+import {
+  executeProductQuery,
+  getCatalogStat,
+  type ProductQueryResult,
+} from './productQuery.service.js';
 import type { SendMessageInput } from './chat.schema.js';
 import { UsageService } from '../usage/usage.service.js';
 import { BotScheduleService } from '../bot-schedule/bot-schedule.service.js';
@@ -977,6 +986,76 @@ function detectLanguage(message: string): DetectedLanguage {
   return 'English';
 }
 
+/**
+ * TODO-262 Phase 2 — formats a structured product query response.
+ *
+ * Phase 2 currency is hardcoded to ₹ (Surgical Shoppe is INR-only).
+ * TODO-262-FOLLOWUP: read currency from tenant.config.locale.currency
+ * once a non-INR tenant lands.
+ */
+function formatPrice(value: number | null | undefined): string {
+  if (value == null) return '—';
+  return `₹${Math.round(value).toLocaleString('en-IN')}`;
+}
+
+interface ProductQueryFormatInput {
+  plan: ProductQueryPlan;
+  products: ProductQueryResult[];
+  totalCount: number;
+  /** Falsifiable empty-state tail; only consulted when products.length === 0 */
+  catalogStat?: { topProduct: string | null; price: number | null };
+}
+
+function formatProductQueryResponse(input: ProductQueryFormatInput): string {
+  const { plan, products, totalCount, catalogStat } = input;
+  const category = ('categoryHint' in plan && plan.categoryHint) || 'products';
+  const showing = products.length > 0 ? `Showing ${products.length} of ${totalCount}.` : '';
+
+  switch (plan.kind) {
+    case 'price_above':
+      if (products.length === 0) {
+        const tail = catalogStat?.price != null
+          ? ` Our most expensive in this category is ${formatPrice(catalogStat.price)}.`
+          : '';
+        return `We currently don't have any ${category} above ${formatPrice(plan.priceMin)}.${tail}`;
+      }
+      return `Here are our ${category} above ${formatPrice(plan.priceMin)} (sorted by price). ${showing}`.trim();
+
+    case 'price_below':
+      if (products.length === 0) {
+        const tail = catalogStat?.price != null
+          ? ` Our cheapest in this category is ${formatPrice(catalogStat.price)}.`
+          : '';
+        return `We currently don't have any ${category} under ${formatPrice(plan.priceMax)}.${tail}`;
+      }
+      return `Here are our ${category} under ${formatPrice(plan.priceMax)} (sorted high-to-low). ${showing}`.trim();
+
+    case 'price_between':
+      if (products.length === 0) {
+        return `We currently don't have any ${category} between ${formatPrice(plan.priceMin)} and ${formatPrice(plan.priceMax)}.`;
+      }
+      return `Here are our ${category} between ${formatPrice(plan.priceMin)} and ${formatPrice(plan.priceMax)} (sorted by price). ${showing}`.trim();
+
+    case 'sort_desc':
+      if (products.length === 0) {
+        return `We don't have any ${category} listed with a price right now.`;
+      }
+      return `Our most expensive ${category}, sorted high-to-low: ${showing}`.trim();
+
+    case 'sort_asc':
+      if (products.length === 0) {
+        return `We don't have any ${category} listed with a price right now.`;
+      }
+      return `Our most affordable ${category}, sorted low-to-high: ${showing}`.trim();
+
+    case 'in_stock':
+      if (products.length === 0) {
+        return `No ${category} are in stock at the moment.`;
+      }
+      return `Here are ${category} in stock right now: ${showing}`.trim();
+  }
+}
+
 // Export detection functions for testing
 export {
   detectExitIntent,
@@ -988,6 +1067,7 @@ export {
   isValidNameOrOrg,
   buildSystemPrompt,
   formatCurrentContext,
+  formatProductQueryResponse,
   DEFAULT_TIMEZONE,
 };
 
@@ -1350,6 +1430,17 @@ export class ChatService {
       tenantConfig.defaultCountryCode,
     );
     if (interceptResult) return interceptResult;
+
+    // TODO-262 Phase 2 — structured product query intercept. Sibling
+    // to order-tracking; runs before RAG/LLM so range/sort queries
+    // get answered from the products table deterministically rather
+    // than via embedding-similarity sampling.
+    const productQueryResult = await this.runProductQueryIntercept(
+      tenantId,
+      conversation.id,
+      input.message,
+    );
+    if (productQueryResult) return productQueryResult;
 
     const [history, failedAttempts] = await Promise.all([
       this.getConversationHistory(conversation.id),
@@ -2051,6 +2142,117 @@ export class ChatService {
       stream: singleResponse(),
       ...(needsHandoff ? { needsHandoff: true } : {}),
       ...(promptForCredential ? { promptForCredential: true } : {}),
+    };
+  }
+
+  /**
+   * TODO-262 Phase 2 — structured product query intercept. Runs after
+   * the order-tracking intercept and before RAG. Detects range / sort /
+   * in-stock product queries and serves them deterministically from
+   * the canonical `products` table, bypassing the LLM. Returns null
+   * when the message is not a structured product query.
+   *
+   * Boundary log emitted on every chat turn (whether the router fires
+   * or skips) so we can size the Hindi/Hinglish miss volume for
+   * TODO-262-FOLLOWUP without requiring a separate audit pass.
+   */
+  private async runProductQueryIntercept(
+    tenantId: string,
+    conversationId: string,
+    message: string,
+  ): Promise<SendMessageStreamResult | null> {
+    const plan = classifyProductQuery(message);
+
+    if (!plan) {
+      // Skip log: the router was given a chance and declined. The
+      // detectProductIntent funnel above is broader (keywords like
+      // "stethoscope", "buy", "price"), so a skip here when product
+      // intent was suspected is the signal we want to track for
+      // TODO-262-FOLLOWUP. The caller still has to compute that;
+      // this row just records router state.
+      logger.info(
+        {
+          tenantId,
+          conversationId,
+          intent: 'product_query',
+          classifierMatched: false,
+          plan: null,
+          filterCount: 0,
+          fallbackToRag: true,
+          productCount: 0,
+        },
+        'product_query.router.evaluated',
+      );
+      return null;
+    }
+
+    const db = getDatabase();
+    const { products, totalCount } = await executeProductQuery(tenantId, plan);
+
+    let catalogStat: { topProduct: string | null; price: number | null } | undefined;
+    if (products.length === 0 && (plan.kind === 'price_above' || plan.kind === 'price_below')) {
+      const stat = await getCatalogStat(tenantId, {
+        kind: plan.kind === 'price_above' ? 'max_price' : 'min_price',
+        ...(plan.categoryHint ? { categoryHint: plan.categoryHint } : {}),
+      });
+      catalogStat = {
+        topProduct: stat.topProduct?.name ?? null,
+        price: stat.price,
+      };
+    }
+
+    const responseText = formatProductQueryResponse({
+      plan,
+      products,
+      totalCount,
+      ...(catalogStat ? { catalogStat } : {}),
+    });
+
+    logger.info(
+      {
+        tenantId,
+        conversationId,
+        intent: 'product_query',
+        classifierMatched: true,
+        plan: { kind: plan.kind },
+        filterCount:
+          (plan.kind === 'price_between' ? 1 : 0) +
+          (plan.kind === 'price_above' || plan.kind === 'price_below' || plan.kind === 'sort_desc' || plan.kind === 'sort_asc' || plan.kind === 'in_stock' ? 1 : 0) +
+          ('inStockOnly' in plan && plan.inStockOnly ? 1 : 0),
+        fallbackToRag: false,
+        productCount: products.length,
+        totalCount,
+      },
+      'product_query.router.evaluated',
+    );
+
+    const productQueryAssistantMessageId = generateId();
+    await db.chatMessage.create({
+      data: {
+        id: productQueryAssistantMessageId,
+        conversationId,
+        role: 'assistant',
+        content: responseText,
+        metadata: {
+          intent: 'product_query',
+          planKind: plan.kind,
+          productCount: products.length,
+          totalCount,
+        } as Record<string, string | number | boolean>,
+      },
+    });
+
+    async function* singleResponse(): AsyncIterable<string> {
+      yield responseText;
+    }
+
+    return {
+      conversationId,
+      assistantMessageId: productQueryAssistantMessageId,
+      stream: singleResponse(),
+      // Surface products so the widget renders cards alongside the
+      // text response. The shape matches ProductSearchResult.
+      ...(products.length > 0 ? { products: products as ProductSearchResult[] } : {}),
     };
   }
 
