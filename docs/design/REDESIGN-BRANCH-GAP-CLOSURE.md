@@ -5925,7 +5925,7 @@ grounding, and prompt rigidity. Symptoms:
 
 ## TODO-262 — Query router for structured product queries
 
-[ ] Phase 1 done, Phase 2 prompt ready — Notion 34e00b0f-8219-8135-8344-f5780b8baa78
+[ ] Phase 2 in progress — Notion 34e00b0f-8219-8135-8344-f5780b8baa78
 
 Discovered 2026-04-25. Bot consistently returns wrong answers to
 range/sort/aggregate product queries. Visitor: "show me a stethoscope
