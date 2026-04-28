@@ -695,6 +695,17 @@ export function getStyles(): string {
   color: var(--cf-text-secondary);
 }
 
+/* iOS Safari auto-zooms on input focus when computed font-size < 16px.
+   Documented WebKit behavior with no JS-side mitigation. The desktop
+   composer keeps 14px for compact rendering; mobile gets 16px to defeat
+   the zoom. Do NOT use viewport meta maximum-scale=1 — it disables
+   pinch-zoom for low-vision users and Apple progressively ignores it. */
+@media (max-width: 767px) {
+  .cf-input {
+    font-size: 16px;
+  }
+}
+
 .cf-send-btn {
   width: 40px;
   height: 40px;
