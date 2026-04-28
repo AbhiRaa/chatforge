@@ -6096,6 +6096,67 @@ list when I refreshed"). Not blocking.
 
 ---
 
+## TODO-262-WIDGET-RENDER-TELEMETRY — closed-loop verification of card render
+
+[ ] Backlog — severity Low
+
+Discovered 2026-04-28 during TODO-262-WIDGET-RENDER closeout.
+
+**Motivation:** TODO-262-WIDGET-RENDER shipped a fix for cards not
+rendering, but verification today is manual (DevTools spot-check on
+the 8 smoke scenarios). Server telemetry (`product_query.router.
+evaluated` with `productCount: N`) confirms "the router emitted N
+products" but cannot confirm "the widget actually rendered N
+cards." A regression like the original bug — silently dropping the
+SSE chunk — would only be caught the next time someone visually
+verifies, which is a slow loop.
+
+**Closed-loop signal: a render beacon from the widget.** When
+`finishStreaming` attaches a non-empty product grid, fire a tiny
+beacon (e.g., `POST /api/chat/render-event` or piggyback on the
+existing visit-beacon endpoint) with:
+```
+{ tenantId, conversationId, messageId, source: 'router'|'rag',
+  productCount, timestamp }
+```
+Server aggregates per tenant. The verification query becomes:
+```
+COUNT(product_query.router.evaluated WHERE productCount>0)
+  vs.
+COUNT(render_event WHERE source='router')
+```
+A diverging ratio is the bug-recurrence signal.
+
+**Trade-offs:**
+- One extra POST per assistant message that includes products.
+  Negligible — already 1+ requests per turn for the SSE stream.
+- Privacy-safe (no message content, just ids + counts). Should be
+  consistent with existing visit-beacon pattern.
+- Sampled or full-traffic? Full is fine at current volume; revisit
+  if a tenant exceeds 1,000 product-query turns/day.
+
+**Implementation sketch (~3 commits):**
+1. `feat(chat): /api/chat/render-event endpoint + persistence` —
+   tenant-scoped, rate-limited. Probably a new `RenderEvent`
+   Prisma model with the fields above + `(tenantId, createdAt)`
+   index.
+2. `feat(widget): emit render-event beacon from finishStreaming` —
+   wired alongside the existing visit-beacon. Source classification
+   inferred from a new optional field on the SSE products chunk
+   (`source: 'router' | 'rag'`) to avoid widget-side guessing.
+3. `feat(admin): add render-success-rate panel to dashboard` —
+   per-tenant ratio over the last 7d, plus a "diverging ratio"
+   alert threshold.
+
+**Slot alongside TODO-RAG-QUALITY work** (per user direction
+2026-04-28). That sprint touches retrieval + LLM grounding +
+analytics, which is where adding a render-success metric fits
+naturally — same prioritization window, similar dashboard surface.
+
+**Gating:** Backlog. Pick up when TODO-RAG-QUALITY work starts.
+
+---
+
 ## TODO-262-FOLLOWUP — Hindi/Hinglish + natural-language number forms
 
 [ ] Backlog
