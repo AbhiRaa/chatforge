@@ -2191,5 +2191,138 @@ describe('ChatService', () => {
       // RAG ran instead.
       expect(mockChatStream).toHaveBeenCalled();
     });
+
+    // ---------------------------------------------------------------
+    // TODO-OOS-DEFAULT-FILTER — 5 integration tests covering the
+    // in-stock-default + notify-me-when-back-in-stock path. Mocks
+    // sequence findMany calls so the primary in-stock query and the
+    // secondary unfiltered query return different result sets.
+    // ---------------------------------------------------------------
+    describe('TODO-OOS-DEFAULT-FILTER', () => {
+      it('default in-stock filter is applied to the primary query', async () => {
+        setupRouterConversation();
+        mockProductFindMany.mockResolvedValueOnce([
+          makeProductRow({ name: 'Cardio IV', price: 25000, stockStatus: 'in_stock' }),
+        ]);
+        mockProductCount.mockResolvedValueOnce(1);
+
+        await service.sendMessageStream(
+          'tenant-1',
+          { message: 'show me a stethoscope above ₹20000', visitorId: 'v-1' },
+          { name: 'Test Store' },
+        );
+
+        const args = mockProductFindMany.mock.calls[0]![0];
+        // Primary query carries the in-stock filter by default.
+        expect(args.where.stockStatus).toBe('in_stock');
+      });
+
+      it('zero in-stock + N OOS matches: notify-me copy fires + oosNotifyOffered metadata', async () => {
+        setupRouterConversation();
+        // Primary in-stock query returns 0.
+        mockProductFindMany.mockResolvedValueOnce([]);
+        mockProductCount.mockResolvedValueOnce(0);
+        // Secondary unfiltered query (limit=1) returns 1 OOS match.
+        mockProductFindMany.mockResolvedValueOnce([
+          makeProductRow({ name: 'OOS Cardio', stockStatus: 'out_of_stock', price: 22000 }),
+        ]);
+        mockProductCount.mockResolvedValueOnce(1);
+
+        const result = await service.sendMessageStream(
+          'tenant-1',
+          { message: 'stethoscope above ₹20000', visitorId: 'v-1' },
+          { name: 'Test Store' },
+        );
+
+        const body = await drain(result.stream);
+        expect(body).toContain("don't have any stethoscope above ₹20,000 in stock right now");
+        expect(body).toContain('Would you like us to notify you');
+        // Should NOT have the falsifiable catalog-stat tail when
+        // hadOosMatches is true — those are mutually exclusive copy.
+        expect(body).not.toContain('Our most expensive in this category is');
+
+        // ChatMessage row tags oosNotifyOffered=true so dashboard +
+        // future consent-aware lead capture can find these turns.
+        const assistantWrites = mockMessageCreate.mock.calls
+          .map((c) => c[0])
+          .filter((c) => c.data.role === 'assistant');
+        expect(assistantWrites[0]!.data.metadata).toMatchObject({
+          intent: 'product_query',
+          oosNotifyOffered: true,
+        });
+
+        expect(mockChatStream).not.toHaveBeenCalled();
+      });
+
+      it('zero in-stock + zero OOS: falsifiable empty-state (no notify-me prompt)', async () => {
+        setupRouterConversation();
+        // Primary in-stock query: 0
+        mockProductFindMany.mockResolvedValueOnce([]);
+        mockProductCount.mockResolvedValueOnce(0);
+        // Secondary unfiltered query: also 0
+        mockProductFindMany.mockResolvedValueOnce([]);
+        mockProductCount.mockResolvedValueOnce(0);
+        // getCatalogStat findFirst returns the highest-priced
+        // stethoscope so the falsifiable tail can fire.
+        mockProductFindFirst.mockResolvedValueOnce(
+          makeProductRow({ name: 'Top Cardio', price: 17768 }),
+        );
+
+        const result = await service.sendMessageStream(
+          'tenant-1',
+          { message: 'stethoscope above ₹100000', visitorId: 'v-1' },
+          { name: 'Test Store' },
+        );
+
+        const body = await drain(result.stream);
+        expect(body).toContain("Our most expensive in this category is");
+        expect(body).not.toContain('Would you like us to notify you');
+
+        const assistantWrites = mockMessageCreate.mock.calls
+          .map((c) => c[0])
+          .filter((c) => c.data.role === 'assistant');
+        expect(assistantWrites[0]!.data.metadata.oosNotifyOffered).toBeUndefined();
+      });
+
+      it('notify-me copy uses kind-specific phrasing for sort_desc', async () => {
+        setupRouterConversation();
+        mockProductFindMany.mockResolvedValueOnce([]);
+        mockProductCount.mockResolvedValueOnce(0);
+        mockProductFindMany.mockResolvedValueOnce([
+          makeProductRow({ stockStatus: 'out_of_stock' }),
+        ]);
+        mockProductCount.mockResolvedValueOnce(1);
+
+        const result = await service.sendMessageStream(
+          'tenant-1',
+          { message: 'show me your most expensive stethoscope', visitorId: 'v-1' },
+          { name: 'Test Store' },
+        );
+
+        const body = await drain(result.stream);
+        expect(body).toContain("don't have any stethoscope in stock right now");
+        expect(body).toContain('Would you like us to notify you');
+      });
+
+      it('non-empty primary result: no secondary call, no notify-me copy', async () => {
+        setupRouterConversation();
+        mockProductFindMany.mockResolvedValueOnce([
+          makeProductRow({ name: 'Cardio IV', price: 25000, stockStatus: 'in_stock' }),
+        ]);
+        mockProductCount.mockResolvedValueOnce(1);
+
+        const result = await service.sendMessageStream(
+          'tenant-1',
+          { message: 'stethoscope above ₹20000', visitorId: 'v-1' },
+          { name: 'Test Store' },
+        );
+
+        const body = await drain(result.stream);
+        expect(body).not.toContain('Would you like us to notify you');
+        // Secondary query should NOT have been issued — only one
+        // findMany call total.
+        expect(mockProductFindMany).toHaveBeenCalledTimes(1);
+      });
+    });
   });
 });
