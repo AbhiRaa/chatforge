@@ -5938,6 +5938,17 @@ complaints / shipping). One pattern, one sprint. The deterministic
 order-tracking and product-query intercepts cover only their narrow
 lanes.
 
+**Note (2026-04-29):** TODO-262-REGRESSION-FIX restored the existing
+generic `out_of_stock` lead-tag pipeline for router fires — the
+embed-sort path's `captureLeadIntel` dispatch is now also invoked
+from `runProductQueryIntercept` when products are returned. The
+notify-me-secondary-query products (zero-in-stock + N-OOS path)
+are NOT yet fed into `emitCatalogSignals` because that requires
+the consent-aware branch deferred above. Nothing is regressed —
+the OOS lead tag works for any router fire that returned in-stock
+or mixed results; it's the empty-in-stock-but-OOS-exists fallback
+that still needs the consent-aware wiring.
+
 ---
 
 ## TODO-262 — Query router for structured product queries
@@ -6088,7 +6099,67 @@ stock badge.
 
 ## TODO-262-REGRESSION-FIX — Close two regressions from the TODO-262 router
 
-[ ] In progress (this hotfix) — Notion 35000b0f-8219-819c-9773-da41b219dd15
+[x] Shipped 2026-04-29 — Notion 35000b0f-8219-819c-9773-da41b219dd15
+
+**Commits (9):**
+- `c272c46` docs(tracker): log TODO-262-REGRESSION-FIX in progress
+- `d9b4d0b` fix(chat): tighten productQuery classifier tokens
+- `520f087` fix(chat): proper-noun / model-number guard in productQuery classifier
+- `e8e8f6a` feat(chat): wire captureLeadIntel into runProductQueryIntercept
+- `7b779f6` fix(chat): write legacy productRecommendations metadata for router fires
+- `3b09a4d` chore(chat): make order-tracking lead-capture bypass explicit
+- `361a6bb` feat(chat): baseline-replay fixture for visitor query routing
+- `efd6191` test(chat): baseline-replay regression guard for visitor query routing
+- `_this_`   docs(tracker): stamp TODO-262-REGRESSION-FIX shipped
+
+**What shipped:**
+- Classifier tightening: `'premium'` removed from `SORT_DESC_TOKENS`
+  (collided with product names like "Premium 3M Littmann …"); bare
+  `'available'` removed from `IN_STOCK_TOKENS` (matched any incidental
+  use of the word). Two-word forms `'in stock'` / `'available now'`
+  stay precise.
+- Specific-product-reference guard at the top of
+  `classifyProductQuery`: model-number adjacency (suppressed when
+  range context present), demonstrative + caps phrase, long caps
+  run. Falls through to embed-sort for these, which already handles
+  specific products correctly via vector match.
+- Lead pipeline reachable from router fires: `runProductQueryIntercept`
+  now dispatches `captureLeadIntel` via `trackBackgroundWork` when
+  it returns products. Closes the OOS lead-tag gap (audit Bonus #2).
+  Empty-result fires skip the dispatch — there's no `productResults`
+  for the catalog half of the AND-rule to evaluate against.
+- Legacy `metadata.productRecommendations` field also written for
+  router fires (analytics-worker compatibility — audit Bonus #5).
+- Order-tracking lead-capture bypass made explicit + regression
+  guard test (TODO-ORDER-TRACKING-LEAD-BYPASS-EXPLICIT bundled).
+- Behavior-preservation mechanism: 45-entry hand-curated visitor-
+  query baseline fixture + 46-test executor. Future routing
+  changes that flip a query's route fail here and force explicit
+  rationale before they can land.
+
+**Test count delta:** 1310 → 1356 server tests (+46 baseline executor
++ 7 classifier guard tests + 4 OOS/regression integration tests).
+Widget unchanged at 117. Dashboard unchanged at 86.
+
+**Out of scope, deferred:**
+- TODO-PRODUCT-LOOKUP-RIGOR (Notion 35000b0f-8219-8199-9e86-fae75ffecc77)
+  — proper SKU/exact-name search path. Embed-sort vector match is
+  good enough at current scale; revisit when measurable.
+- Consent-aware OOS-notify capture (`Lead.consent='oos_notify'`)
+  stays in TODO-RAG-QUALITY scope per the original 30-min budget.
+
+---
+
+## TODO-ORDER-TRACKING-LEAD-BYPASS-EXPLICIT — Document the bypass
+
+[x] Shipped 2026-04-29 — Notion 35000b0f-8219-81af-8769-ee93a70f39b9
+
+Bundled with TODO-262-REGRESSION-FIX (commit `3b09a4d`). Order-
+tracking is a transactional lane, not re-engagement; lead capture
+is reserved for product discovery and OOS notify-me flows. Comment
++ regression guard test (`it('order-tracking intercept does NOT
+invoke captureLeadIntel')`) prevent a future PR from quietly adding
+lead capture here without explicit reasoning.
 
 Audit 2026-04-28 found two regressions caused by TODO-262 commit
 `4ce58d0` (router intercept):
