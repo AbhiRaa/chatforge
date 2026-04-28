@@ -2172,20 +2172,22 @@ export class ChatService {
     message: string,
   ): Promise<SendMessageStreamResult | null> {
     const plan = classifyProductQuery(message);
+    // intentSuspected is the broader keyword funnel ("stethoscope",
+    // "expensive", "cheap"…). When detectProductIntent fires AND
+    // classifyProductQuery returns null, the row is a candidate for
+    // TODO-262-FOLLOWUP (Hindi/Hinglish, natural-language numbers,
+    // edge phrasings). Logged as a flag so log-aggregation can size
+    // the miss volume without a separate audit pass.
+    const intentSuspected = detectProductIntent(message);
 
     if (!plan) {
-      // Skip log: the router was given a chance and declined. The
-      // detectProductIntent funnel above is broader (keywords like
-      // "stethoscope", "buy", "price"), so a skip here when product
-      // intent was suspected is the signal we want to track for
-      // TODO-262-FOLLOWUP. The caller still has to compute that;
-      // this row just records router state.
       logger.info(
         {
           tenantId,
           conversationId,
           intent: 'product_query',
           classifierMatched: false,
+          intentSuspected,
           plan: null,
           filterCount: 0,
           fallbackToRag: true,
@@ -2224,6 +2226,7 @@ export class ChatService {
         conversationId,
         intent: 'product_query',
         classifierMatched: true,
+        intentSuspected,
         plan: { kind: plan.kind },
         filterCount:
           (plan.kind === 'price_between' ? 1 : 0) +
