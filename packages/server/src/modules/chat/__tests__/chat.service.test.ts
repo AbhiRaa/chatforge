@@ -1048,6 +1048,32 @@ describe('ChatService', () => {
       expect(detectBulkInquiry(['I want 3 units'])).toBe(false); // <10 doesn't match
     });
 
+    it('detectProductIntent fires on price-comparative keywords', async () => {
+      const { detectProductIntent } = await import('../chat.service.js');
+
+      // TODO-262 Phase 2: superlative/comparative price terms must trigger
+      // product intent so the structured-query router gets the chance to fire
+      // (router classifier is the gate beyond this; intent detection is just
+      // the broader funnel for telemetry + RAG fallback).
+      expect(detectProductIntent('show me the most expensive stethoscope')).toBe(true);
+      expect(detectProductIntent('do you have anything cheap')).toBe(true);
+      expect(detectProductIntent('cheapest oximeter please')).toBe(true);
+      expect(detectProductIntent('what is the priciest model')).toBe(true);
+      expect(detectProductIntent('I want the highest priced one')).toBe(true);
+      expect(detectProductIntent('lowest priced thermometer')).toBe(true);
+      expect(detectProductIntent('looking for budget options')).toBe(true);
+      expect(detectProductIntent('something premium')).toBe(true);
+      expect(detectProductIntent('top of the line equipment')).toBe(true);
+    });
+
+    it('detectProductIntent ignores non-product messages', async () => {
+      const { detectProductIntent } = await import('../chat.service.js');
+
+      expect(detectProductIntent('hello there')).toBe(false);
+      expect(detectProductIntent('what are your office hours')).toBe(false);
+      expect(detectProductIntent('thank you')).toBe(false);
+    });
+
     it('scanConversationMessagesForLeadData extracts data across messages', async () => {
       const { scanConversationMessagesForLeadData } = await import('../chat.service.js');
 

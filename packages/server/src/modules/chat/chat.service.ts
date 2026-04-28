@@ -580,6 +580,9 @@ function detectProductIntent(message: string): boolean {
     'stethoscope', 'equipment', 'product', 'show me',
     'available', 'stock', 'compare', 'alternative',
     'which one', 'what do you have', 'options for',
+    'expensive', 'cheap', 'cheapest', 'priciest',
+    'highest priced', 'lowest priced', 'budget', 'premium',
+    'top of the line',
   ];
   return productKeywords.some((kw) => lower.includes(kw));
 }
@@ -979,6 +982,7 @@ export {
   detectExitIntent,
   detectBulkInquiry,
   detectHandoffRequest,
+  detectProductIntent,
   detectOutOfStockContext,
   scanConversationMessagesForLeadData,
   isValidNameOrOrg,
