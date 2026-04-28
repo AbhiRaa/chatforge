@@ -155,19 +155,25 @@ export class OrderTrackingService {
     config: OrderTrackingConfig,
     countryCode?: string,
   ): Promise<VerifiedTrackingOutcome> {
-    const hasEmail = !!credentials.email && credentials.email.length > 0;
-    const hasPhone = !!credentials.phone && credentials.phone.length > 0;
+    // Trim before measuring length so a whitespace-only string ('   ') is
+    // treated as no credential. Without this, a stray space-padded value
+    // from a malformed call site would skip the needsCredential branch and
+    // hit the verification path with garbage input.
+    const email =
+      typeof credentials.email === 'string' ? credentials.email.trim() : '';
+    const phone =
+      typeof credentials.phone === 'string' ? credentials.phone.trim() : '';
 
-    if (!hasEmail && !hasPhone) {
+    if (email.length === 0 && phone.length === 0) {
       return { kind: 'needsCredential', orderId };
     }
 
-    if (hasEmail) {
-      const result = await this.trackOrderByEmail(orderId, credentials.email!, config);
+    if (email.length > 0) {
+      const result = await this.trackOrderByEmail(orderId, email, config);
       if (result) return { kind: 'verified', result };
     }
-    if (hasPhone) {
-      const result = await this.trackOrderByPhone(orderId, credentials.phone!, config, countryCode);
+    if (phone.length > 0) {
+      const result = await this.trackOrderByPhone(orderId, phone, config, countryCode);
       if (result) return { kind: 'verified', result };
     }
 

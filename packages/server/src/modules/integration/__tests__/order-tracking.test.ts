@@ -209,4 +209,46 @@ describe('OrderTrackingService', () => {
       expect(result!.formattedResponse).toContain('In Transit');
     });
   });
+
+  describe('trackOrderVerified empty-credential contract', () => {
+    // Locks in the needsCredential branch: with no usable credential the
+    // service MUST short-circuit before any WooCommerce call. Regression
+    // guard for TODO-NEEDS-CRED-BRANCH where stale credentials from prior
+    // turns were leaking in via the chat-service lookback.
+    it('returns needsCredential when credentials object is empty', async () => {
+      const outcome = await service.trackOrderVerified('118946', {}, TEST_CONFIG);
+      expect(outcome).toEqual({ kind: 'needsCredential', orderId: '118946' });
+      expect(fetchSpy).not.toHaveBeenCalled();
+    });
+
+    it('returns needsCredential when both credentials are undefined', async () => {
+      const outcome = await service.trackOrderVerified(
+        '118946',
+        { email: undefined, phone: undefined },
+        TEST_CONFIG,
+      );
+      expect(outcome).toEqual({ kind: 'needsCredential', orderId: '118946' });
+      expect(fetchSpy).not.toHaveBeenCalled();
+    });
+
+    it('returns needsCredential when both credentials are empty strings', async () => {
+      const outcome = await service.trackOrderVerified(
+        '118946',
+        { email: '', phone: '' },
+        TEST_CONFIG,
+      );
+      expect(outcome).toEqual({ kind: 'needsCredential', orderId: '118946' });
+      expect(fetchSpy).not.toHaveBeenCalled();
+    });
+
+    it('returns needsCredential when both credentials are whitespace-only', async () => {
+      const outcome = await service.trackOrderVerified(
+        '118946',
+        { email: '   ', phone: '\t\n' },
+        TEST_CONFIG,
+      );
+      expect(outcome).toEqual({ kind: 'needsCredential', orderId: '118946' });
+      expect(fetchSpy).not.toHaveBeenCalled();
+    });
+  });
 });
