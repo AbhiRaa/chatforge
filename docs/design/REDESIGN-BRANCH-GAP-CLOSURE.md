@@ -5988,6 +5988,80 @@ directly below.
 
 ---
 
+## TODO-CARD-ADD-TO-CART — Remove misleading 'Add to Cart' button
+
+[ ] In progress (this hotfix) — Notion 35000b0f-8219-8145-b6ed-ca415c938740
+
+Audit (TODO-CARD-ADD-TO-CART-AUDIT) confirmed both buttons on the
+widget product card resolve to the same product permalink because
+chat.controller.ts:143-152 populates `url` and `sourceUrl` from a
+single source field. The "Add to Cart" CTA does no cart action;
+it's a visual duplicate of "View Details".
+
+**User decision:** REMOVE the Add to Cart button entirely. View
+Details remains as the single CTA. Honest UX. Not wiring the
+button to a real WooCommerce `add-to-cart=<id>` URL — that's
+deferred work and outside this hotfix.
+
+**Bundled with:** TODO-OOS-DEFAULT-FILTER + TODO-DASHBOARD-
+CONVERSATION-CARDS (shared deploy cycle, overlapping product-card
+code paths).
+
+---
+
+## TODO-OOS-DEFAULT-FILTER — Default product-discovery to in-stock only
+
+[ ] In progress (this hotfix) — Notion 35000b0f-8219-815d-8b2f-ef25f7998f7e
+
+The structured product query router (TODO-262 Phase 2) and the
+embed-sort RAG path both return out-of-stock products by default.
+For a tester-distributable widget this surfaces unfulfillable
+options. Default `inStockOnly=true` on both paths; explicit
+`includeOutOfStock` opt-in for "show me everything" intent.
+
+When a router/RAG query has 0 in-stock matches but N OOS matches,
+respond with a notify-me-when-back-in-stock prompt instead of
+the generic empty-state copy. Visitor reply with email/phone gets
+captured as a lead with `consent: 'oos_notify'` metadata
+(consent-aware capture, distinct from the silent generic
+lead-capture path).
+
+**Scope limit:** if full consent-metadata wiring exceeds the
+30-min budget, the prompt copy ships in this hotfix and the
+follow-up wiring defers to TODO-RAG-QUALITY. Documented at the
+relevant commit.
+
+---
+
+## TODO-DASHBOARD-CONVERSATION-CARDS — Mirror product cards in admin view
+
+[ ] In progress (this hotfix) — Notion 35000b0f-8219-8159-ba28-f306df7c1dd1
+
+Admin reviewing a conversation (especially after handoff) sees
+the bot's text reply but not the product cards the visitor saw.
+For accurate handoff context the admin needs to see exactly what
+was shown.
+
+**Storage shape:** `metadata.productRecommendations` stores only
+WC product IDs (e.g. `["11810", "12034"]`) for the embed-sort
+path; the structured-router path stores no product data at all.
+Hotfix snapshots a full rendered payload as
+`metadata.products: [{id, name, price, image, url, sourceUrl,
+stockStatus}, ...]` at write time on both paths so the dashboard
+read path is a single-table query and snapshot-stable (admin sees
+what was shown, even if the catalog changes later).
+
+Dashboard ProductCardGrid React component is read-only — NO View
+Details, NO Add to Cart. Admin context is review, not transact.
+
+The visitor-side history-replay gap (TODO-262-WIDGET-RENDER-
+HISTORY-REPLAY) shares the same root cause and is fixed implicitly
+via the new `metadata.products` field — but actually wiring the
+widget recovery loop to read it is a separate consumer; out of
+this hotfix's scope.
+
+---
+
 ## TODO-262-WIDGET-RENDER — Widget didn't consume products SSE chunk
 
 [x] Shipped 2026-04-28
