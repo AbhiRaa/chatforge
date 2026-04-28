@@ -5927,9 +5927,16 @@ grounding, and prompt rigidity. Symptoms:
 broader RAG quality issue is now closed by TODO-262 Phase 2. The
 remaining open items here are retrieval threshold tuning, citation
 grounding deduplication, "knowledge gap detected" badge consistency,
-and the broader lead-capture intent collision (returns / refunds /
-complaints / shipping). The deterministic order-tracking and
-product-query intercepts cover only their narrow lanes.
+and the broader lead-capture intent collision.
+
+**Note (2026-04-28):** TODO-OOS-DEFAULT-FILTER ships with a partial
+notify-me prompt path — visible copy + `metadata.oosNotifyOffered`
+flag — but defers consent-aware Lead capture to this TODO. Adding
+`Lead.consent='oos_notify'` is a sibling of the broader transactional-
+flow consent gating already pending here (returns / refunds /
+complaints / shipping). One pattern, one sprint. The deterministic
+order-tracking and product-query intercepts cover only their narrow
+lanes.
 
 ---
 
@@ -5990,7 +5997,15 @@ directly below.
 
 ## TODO-CARD-ADD-TO-CART — Remove misleading 'Add to Cart' button
 
-[ ] In progress (this hotfix) — Notion 35000b0f-8219-8145-b6ed-ca415c938740
+[x] Shipped 2026-04-28 — Notion 35000b0f-8219-8145-b6ed-ca415c938740
+
+**Commits:**
+- `eb403d9` docs(tracker): log three card-related hotfixes in progress
+- `1bf2719` fix(widget): remove misleading Add to Cart button from product cards
+
+Audit (TODO-CARD-ADD-TO-CART-AUDIT) confirmed both buttons resolved
+to the same product permalink. Removed; View Details promoted to
+the single primary CTA. Bundle 60.09 → 59.48 KB (16.61 → 16.58 gzip).
 
 Audit (TODO-CARD-ADD-TO-CART-AUDIT) confirmed both buttons on the
 widget product card resolve to the same product permalink because
@@ -6011,54 +6026,63 @@ code paths).
 
 ## TODO-OOS-DEFAULT-FILTER — Default product-discovery to in-stock only
 
-[ ] In progress (this hotfix) — Notion 35000b0f-8219-815d-8b2f-ef25f7998f7e
+[x] Shipped 2026-04-28 — Notion 35000b0f-8219-815d-8b2f-ef25f7998f7e
 
-The structured product query router (TODO-262 Phase 2) and the
-embed-sort RAG path both return out-of-stock products by default.
-For a tester-distributable widget this surfaces unfulfillable
-options. Default `inStockOnly=true` on both paths; explicit
-`includeOutOfStock` opt-in for "show me everything" intent.
+**Commits:**
+- `824d444` fix(chat): default product queries to in-stock-only on both paths
+- `288381c` feat(chat): notify-me copy when 0 in-stock + N OOS results
+- `ed74093` test(chat): integration coverage for in-stock default + notify-me path
 
-When a router/RAG query has 0 in-stock matches but N OOS matches,
-respond with a notify-me-when-back-in-stock prompt instead of
-the generic empty-state copy. Visitor reply with email/phone gets
-captured as a lead with `consent: 'oos_notify'` metadata
-(consent-aware capture, distinct from the silent generic
-lead-capture path).
+Default behavior of both product-discovery paths (structured-router
+and embed-sort) now excludes OOS rows; explicit opt-in via
+`includeOutOfStock=true`. Latent bug fixed in passing: pre-hotfix
+code used `'instock'` (no underscore) which never matched the synced
+data (`'in_stock'`); the original `plan.inStockOnly` flag was
+effectively a no-op against real catalogs.
 
-**Scope limit:** if full consent-metadata wiring exceeds the
-30-min budget, the prompt copy ships in this hotfix and the
-follow-up wiring defers to TODO-RAG-QUALITY. Documented at the
-relevant commit.
+When the in-stock-only primary query returns 0 rows but a secondary
+unfiltered query finds OOS matches, surface a notify-me prompt:
+"Would you like us to notify you when one becomes available? Just
+share your email or phone." `metadata.oosNotifyOffered: true` flags
+the row so the dashboard can spot-check.
+
+**Consent-aware lead capture deferred to TODO-RAG-QUALITY** per
+the 30-min scope limit. Touching lead-intel.extractor.ts +
+lead.service.ts + Lead schema + webhook adapter exceeds the
+budget. The prompt copy fires today; a future commit will read
+the next-turn visitor reply, branch on `oosNotifyOffered`, and
+persist `Lead.consent='oos_notify'`.
 
 ---
 
 ## TODO-DASHBOARD-CONVERSATION-CARDS — Mirror product cards in admin view
 
-[ ] In progress (this hotfix) — Notion 35000b0f-8219-8159-ba28-f306df7c1dd1
+[x] Shipped 2026-04-28 — Notion 35000b0f-8219-8159-ba28-f306df7c1dd1
 
-Admin reviewing a conversation (especially after handoff) sees
-the bot's text reply but not the product cards the visitor saw.
-For accurate handoff context the admin needs to see exactly what
-was shown.
+**Commits:**
+- `d76c4fb` feat(chat): snapshot metadata.products on assistant message at write time
+- `bedf0f2` feat(dashboard): render product cards in conversation-detail view
+- `3e80902` test(dashboard): integration coverage for conversation-detail product cards
 
-**Storage shape:** `metadata.productRecommendations` stores only
-WC product IDs (e.g. `["11810", "12034"]`) for the embed-sort
-path; the structured-router path stores no product data at all.
-Hotfix snapshots a full rendered payload as
-`metadata.products: [{id, name, price, image, url, sourceUrl,
-stockStatus}, ...]` at write time on both paths so the dashboard
-read path is a single-table query and snapshot-stable (admin sees
-what was shown, even if the catalog changes later).
+Admin reviewing a conversation (especially after handoff) now sees
+the same product cards the visitor saw. Storage shape is the
+already-rendered SSE wire payload snapshotted onto
+`metadata.products` at write time, so the dashboard read is a
+single-table query and snapshot-stable.
 
-Dashboard ProductCardGrid React component is read-only — NO View
-Details, NO Add to Cart. Admin context is review, not transact.
+`DashboardProductCardGrid` (packages/dashboard/src/components/
+ProductCardGrid.tsx) is read-only — NO View Details, NO Add to
+Cart links in admin context. Image (or placeholder), name, price,
+stock badge.
 
-The visitor-side history-replay gap (TODO-262-WIDGET-RENDER-
-HISTORY-REPLAY) shares the same root cause and is fixed implicitly
-via the new `metadata.products` field — but actually wiring the
-widget recovery loop to read it is a separate consumer; out of
-this hotfix's scope.
+**Data plumbing notes:**
+- `metadata.productRecommendations` (id list) stays for analytics-
+  worker compatibility. Coexists with the new `metadata.products`
+  snapshot.
+- Bundle: dashboard 597.45 → 598.89 KB (+1.4KB).
+- TODO-262-WIDGET-RENDER-HISTORY-REPLAY (visitor-side replay) is
+  unblocked by this snapshot but intentionally not wired — separate
+  consumer, separate work.
 
 ---
 
