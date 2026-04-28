@@ -10,6 +10,7 @@ import {
   ProgressBar,
   useToast,
 } from '../components/ui/index.js';
+import { DashboardProductCardGrid } from '../components/ProductCardGrid.js';
 import { formatDuration } from '../lib/format.js';
 import { useAuth } from '../hooks/use-auth.js';
 import { canWrite } from '../lib/role-helpers.js';
@@ -42,6 +43,22 @@ interface MessageMetadata {
     productId?: string;
     name?: string;
     title?: string;
+  }>;
+  /**
+   * TODO-DASHBOARD-CONVERSATION-CARDS — snapshot of the cards the
+   * visitor saw (server writes this at chat.service.ts when the
+   * router or embed-sort path returns products). Shape matches the
+   * SSE wire produced by chat.controller.ts:143-152.
+   */
+  products?: Array<{
+    id: string;
+    name: string;
+    price: string | null;
+    description?: string;
+    image: string | null;
+    url: string;
+    sourceUrl?: string;
+    stockStatus: string | null;
   }>;
   uncertain?: boolean;
   confidence?: number;
@@ -461,6 +478,15 @@ function TranscriptBubble({ msg }: { msg: Message }) {
         >
           {msg.content}
         </div>
+        {/*
+          TODO-DASHBOARD-CONVERSATION-CARDS — render the snapshotted
+          cards the visitor saw. Read-only: no View Details / Add to
+          Cart links in admin context. Component handles empty array
+          internally.
+        */}
+        {isAssistant && Array.isArray(meta.products) && meta.products.length > 0 && (
+          <DashboardProductCardGrid products={meta.products} />
+        )}
         {sources.length > 0 && (
           <div className="text-[11px] mono text-fg-subtle mt-1.5 flex gap-2 flex-wrap">
             {sources.slice(0, 3).map((s, i) => {
