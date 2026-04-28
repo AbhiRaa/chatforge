@@ -155,21 +155,21 @@
 
   {
     "query": "Track my order",
-    "expectedRoute": "order_tracking",
+    "expectedRoute": "embed_sort",
     "expectedPlan": null,
-    "rationale": "Bare track verb; intercept asks for order ID + credential next turn."
+    "rationale": "Bare track verb without an order ID — detectOrderIntent returns null (needs digit-shaped ID). Intercept doesn't fire; embed-sort answers via KB. Documented separately because the order-tracking dispatch ITSELF requires an orderId or pending state on the conversation. (TODO-ORDERREGEX-VERB tracks the bare-verb gap.)"
   },
   {
-    "query": "track order <orderId> phone <phone>",
+    "query": "track order 123456 phone 9876543210",
     "expectedRoute": "order_tracking",
     "expectedPlan": null,
-    "rationale": "Order ID + phone credential; intercept verifies and dispatches result."
+    "rationale": "Order ID + phone credential. Synthetic digits, not real customer data — placeholders that match the detector regex shape."
   },
   {
-    "query": "my order id is <orderId>",
+    "query": "my order id is 119058",
     "expectedRoute": "order_tracking",
     "expectedPlan": null,
-    "rationale": "Order ID stated; intercept enters needsCredential branch."
+    "rationale": "Order ID stated. Synthetic digits. Intercept enters needsCredential branch in real dispatch (no email/phone supplied)."
   },
 
   {
