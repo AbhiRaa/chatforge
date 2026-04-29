@@ -1167,7 +1167,17 @@ export class ChatService {
   private readonly leadReducer: LeadReducer;
   private readonly leadIntelExtractor: LeadIntelExtractor;
   private productSearchService: {
-    searchProducts(tenantId: string, query: string, limit?: number): Promise<ProductSearchResult[]>;
+    searchProducts(
+      tenantId: string,
+      query: string,
+      limit?: number,
+      // TODO-OOS-CATALOG-SIGNAL — option needed by the lead-pipeline
+      // OOS lookup (chat.service.ts:lookupOosProductsForSignals).
+      // The underlying productSearch.service.ts already supports it
+      // (added in TODO-OOS-DEFAULT-FILTER commit 824d444); only the
+      // typed surface here was missing.
+      options?: { includeOutOfStock?: boolean },
+    ): Promise<ProductSearchResult[]>;
   } | null = null;
 
   /**
@@ -1234,7 +1244,12 @@ export class ChatService {
   }
 
   setProductSearchService(service: {
-    searchProducts(tenantId: string, query: string, limit?: number): Promise<ProductSearchResult[]>;
+    searchProducts(
+      tenantId: string,
+      query: string,
+      limit?: number,
+      options?: { includeOutOfStock?: boolean },
+    ): Promise<ProductSearchResult[]>;
   }): void {
     this.productSearchService = service;
   }
@@ -2476,6 +2491,66 @@ export class ChatService {
   }
 
   /**
+   * TODO-OOS-CATALOG-SIGNAL — vector-match OOS lookup for the
+   * lead-pipeline catalog half.
+   *
+   * `searchProducts({ includeOutOfStock: false })` (the default,
+   * TODO-OOS-DEFAULT-FILTER commit 824d444) strips OOS rows at the
+   * SQL layer so visitor-facing product cards only show in-stock
+   * items. Side effect: `productResults` reaching `captureLeadIntel`
+   * never contains OOS rows; `emitCatalogSignals` filters internally
+   * for OOS stockStatus and emits zero signals; the AND-rule's
+   * catalog half stays empty; `out_of_stock` lead tag never fires
+   * even when the visitor explicitly asked about an OOS product.
+   *
+   * This helper re-runs the SAME vector search with
+   * `{ includeOutOfStock: true }` against the visitor's last user
+   * message, filters to OOS / on_backorder rows, and dedupes against
+   * existing `productResults` ids. The caller passes the union to
+   * `emitCatalogSignals` so the catalog half can fire when the
+   * visitor's product of interest is genuinely OOS.
+   *
+   * Returns `[]` when:
+   *  - `query` is empty
+   *  - productSearchService isn't configured
+   *  - the search returns no products at all
+   *  - all returned products are in-stock (already covered by the
+   *    visitor-facing path; nothing to augment)
+   *
+   * Never throws; failures are logged and treated as empty result —
+   * the lead pipeline must continue regardless.
+   */
+  private async lookupOosProductsForSignals(
+    tenantId: string,
+    query: string,
+    existingProductIds: Set<string>,
+  ): Promise<ProductSearchResult[]> {
+    if (!query || !query.trim()) return [];
+    if (!this.productSearchService) return [];
+
+    try {
+      const candidates = await this.productSearchService.searchProducts(
+        tenantId,
+        query,
+        5,
+        { includeOutOfStock: true },
+      );
+      const oosOnly = candidates.filter(
+        (p) =>
+          (p.stockStatus === 'out_of_stock' || p.stockStatus === 'on_backorder') &&
+          !existingProductIds.has(p.id),
+      );
+      return oosOnly;
+    } catch (err) {
+      logger.warn(
+        { err, tenantId },
+        'lookupOosProductsForSignals failed — treating as empty',
+      );
+      return [];
+    }
+  }
+
+  /**
    * Extract lead intel + capture a Lead row. Runs fire-and-forget after the
    * chat stream ends so the SSE `done` event is not delayed by the LLM
    * extractor call (~500ms p95) or the Lead table write.
@@ -2592,6 +2667,28 @@ export class ChatService {
         ? intel.intent.outOfStockAsk
         : detectOutOfStockContext(productResults, fullContent).length > 0;
 
+      // TODO-OOS-CATALOG-SIGNAL — augment a pipeline-internal copy
+      // of productResults with vector-matched OOS rows when the
+      // visitor's user message references a specific OOS product.
+      // Visitor-facing `productResults` stays in-stock-only (cards
+      // shouldn't surface OOS items); only `productResultsForSignals`
+      // sees the augmentation, and only emitCatalogSignals reads it.
+      // Skipped entirely when there's no OOS intent — no need to
+      // pay the embedding cost on every turn.
+      let productResultsForSignals = productResults;
+      if (hasOosIntent) {
+        const lastUserMessage = userMessages.at(-1)?.content ?? '';
+        const existingIds = new Set(productResults.map((p) => p.id));
+        const oosCandidates = await this.lookupOosProductsForSignals(
+          tenantId,
+          lastUserMessage,
+          existingIds,
+        );
+        if (oosCandidates.length > 0) {
+          productResultsForSignals = [...productResults, ...oosCandidates];
+        }
+      }
+
       // Retroactive handoff flag — if the extractor says the user asked for a
       // human but the pre-stream regex didn't catch it, flag the conversation
       // so admin UI surfaces the needs-human badge on the next turn.
@@ -2630,7 +2727,10 @@ export class ChatService {
           logger.warn({ err, conversationId }, 'emitRegexSignals failed'),
         ),
         emitCatalogSignals(emitCtx, {
-          productResults: productResults.map((p) => ({
+          // TODO-OOS-CATALOG-SIGNAL — pipeline-internal copy that
+          // includes vector-matched OOS rows when the visitor asked
+          // about a specific OOS product. See lookupOosProductsForSignals.
+          productResults: productResultsForSignals.map((p) => ({
             id: p.id,
             name: p.name,
             stockStatus: p.stockStatus ?? null,
