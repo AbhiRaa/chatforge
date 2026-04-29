@@ -6161,6 +6161,49 @@ is reserved for product discovery and OOS notify-me flows. Comment
 invoke captureLeadIntel')`) prevent a future PR from quietly adding
 lead capture here without explicit reasoning.
 
+---
+
+## TODO-OOS-CATALOG-SIGNAL — Restore AND-rule catalog-half for OOS leads
+
+[ ] In progress (this hotfix) — Notion 35100b0f-8219-8131-b8e8-cccaa9ab2734
+
+Diagnosis 2026-04-29: the abcdef@gmail.com test conversation
+fired `intent_oos` from `llm` (confidence 0.4) and `meta`
+(confidence 0.8) sources, but ZERO rows from `catalog` source.
+The reducer AND-rule at `lead-reducer.ts:346-361` requires both
+halves; with the catalog half empty, `oosIntent = false`, no
+`out_of_stock` tag applied.
+
+**Why the catalog half is empty.** TODO-OOS-DEFAULT-FILTER (commit
+`824d444`, 2026-04-28) added `stockStatus: 'in_stock'` to the
+`findMany` WHERE clause in both `searchProducts` (productSearch.
+service.ts:90-96) and `executeProductQuery` (productQuery.service.
+ts). `productResults` arriving at `captureLeadIntel` therefore
+never contains OOS rows. `emitCatalogSignals` filters those rows
+internally for OOS stockStatus and emits zero signals.
+
+**Fix shape.** Vector-match-based OOS lookup pre-`emitCatalogSignals`
+in `captureLeadIntel`. Re-runs the existing `searchProducts` API
+with `{ includeOutOfStock: true }` against the visitor's last user
+message, filters to OOS rows, dedupes against existing `productResults`,
+and produces a separate `productResultsForSignals` array passed to
+`emitCatalogSignals`. Visitor-facing `productResults` stays
+in-stock-only; the augmentation is pipeline-internal.
+
+**Why vector match, not productInterests-ILIKE.** The LLM extractor
+is explicitly instructed (lead-intel.extractor.ts:75-77) to normalize
+productInterests to "lowercase singular form" with examples like
+"pulse oximeter", "wheelchair", "BP monitor". An ILIKE on those
+generic forms against ~520 surgicalshoppe OOS rows would surface
+arbitrary OOS items unrelated to what the visitor asked about,
+risking false-positive `out_of_stock` tags. Vector similarity
+already nails specific named products (Phase 1 audit confirmed),
+costs one extra embedding call inside the fire-and-forget
+`captureLeadIntel`, and the `includeOutOfStock` option already
+exists in productSearch.service.ts.
+
+---
+
 Audit 2026-04-28 found two regressions caused by TODO-262 commit
 `4ce58d0` (router intercept):
 
