@@ -5949,6 +5949,18 @@ the OOS lead tag works for any router fire that returned in-stock
 or mixed results; it's the empty-in-stock-but-OOS-exists fallback
 that still needs the consent-aware wiring.
 
+**Note (2026-04-29, later):** TODO-OOS-CATALOG-SIGNAL closed the
+deeper gap. Even when productResults DID reach captureLeadIntel
+non-empty, every row was in-stock (TODO-OOS-DEFAULT-FILTER strips
+OOS at the SQL layer), so emitCatalogSignals's catalog-half emitted
+zero signals and the AND-rule blocked the tag. Fix: re-run vector
+search with includeOutOfStock=true against the visitor's last
+user message; augment a pipeline-only productResultsForSignals
+array. Visitor-facing productResults stays in-stock-only.
+Consent-aware `oos_notify` metadata + dedicated webhook payload
+remains in TODO-RAG-QUALITY scope (different lead.consent column,
+different webhook shape).
+
 ---
 
 ## TODO-262 — Query router for structured product queries
@@ -6165,7 +6177,60 @@ lead capture here without explicit reasoning.
 
 ## TODO-OOS-CATALOG-SIGNAL — Restore AND-rule catalog-half for OOS leads
 
-[ ] In progress (this hotfix) — Notion 35100b0f-8219-8131-b8e8-cccaa9ab2734
+[x] Shipped 2026-04-29 — Notion 35100b0f-8219-8131-b8e8-cccaa9ab2734
+
+**Commits:**
+- `a19096d` docs(tracker): log TODO-OOS-CATALOG-SIGNAL in progress
+- `6608b76` feat(chat): vector-match OOS lookup restores catalog-half of AND-rule
+- `7f19b79` test(chat): unit tests for lookupOosProductsForSignals helper
+- `_this_`   docs(tracker): stamp TODO-OOS-CATALOG-SIGNAL shipped
+
+**What shipped:**
+- New private method `lookupOosProductsForSignals(tenantId, query,
+  existingIds)` on `ChatService`. Re-runs the existing
+  `searchProducts` API with `{ includeOutOfStock: true }` against
+  the visitor's last user message; filters to `out_of_stock` /
+  `on_backorder` rows; dedupes against existing `productResults`
+  ids; gracefully returns `[]` on empty query, missing dep, or
+  thrown error.
+- `captureLeadIntel` forks `productResults` into two:
+  `productResults` (visitor-facing, in-stock-only — unchanged) and
+  `productResultsForSignals` (pipeline-only, augmented with OOS
+  rows when `hasOosIntent === true`). The augmented array is
+  passed to `emitCatalogSignals`. Lookup runs ONLY when
+  `hasOosIntent` fires; no embedding cost on the hot path.
+- `productSearchService` typed surface widened to expose the
+  options parameter (the underlying `productSearch.service.ts`
+  already supported it).
+
+**Diverged from the Notion prompt's productInterests-ILIKE
+proposal.** The LLM extractor's system prompt at lead-intel.
+extractor.ts:75-77 normalizes `productInterests` to "lowercase
+singular form" (examples: "pulse oximeter", "wheelchair", "BP
+monitor"). An ILIKE on those generic forms against ~520
+surgicalshoppe OOS rows would surface arbitrary OOS items
+unrelated to what the visitor asked about, false-positive
+`out_of_stock` tagging legitimate in-stock variant inquiries.
+Vector similarity already nails specific named products (Phase 1
+audit confirmed pre-TODO-OOS-DEFAULT-FILTER). Same shape change
+at chat.service.ts:2632; different (more reliable) lookup query.
+
+**Test coverage:**
+- 3 helper unit tests (filter / dedupe / fallback). The wire-up
+  test (assert lookup is invoked from captureLeadIntel when
+  hasOosIntent fires) was attempted and dropped — vitest mock
+  timing for the fire-and-forget background-work drain didn't
+  reliably observe the spy. Production wire-up is small and
+  direct; verified by post-deploy smoke test on test-prod.
+
+**Test count delta:** 1356 → 1359 server (+3). Widget unchanged
+at 117. Dashboard unchanged at 86.
+
+**Cross-link:** TODO-RAG-QUALITY notes still pending the
+consent-aware oos_notify capture (`Lead.consent='oos_notify'`
+metadata + dedicated webhook payload). The basic `out_of_stock`
+tag flow is restored for visitor-named OOS products that vector-
+match against the catalog.
 
 Diagnosis 2026-04-29: the abcdef@gmail.com test conversation
 fired `intent_oos` from `llm` (confidence 0.4) and `meta`
