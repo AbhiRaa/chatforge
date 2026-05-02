@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChevronLeft } from 'lucide-react';
@@ -148,6 +148,13 @@ export function ConversationDetailPage() {
   const { user } = useAuth();
   const queryClient = useQueryClient();
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const transcriptRef = useRef<HTMLDivElement | null>(null);
+  // Sticky-bottom scroll: when the user is reading at the bottom, new messages
+  // pin them there; if they've scrolled up to read history, leave them put.
+  // 80px slack absorbs sub-pixel rounding + the bottom padding inside the list.
+  const isAtBottomRef = useRef(true);
+  const hasInitialScrolledRef = useRef(false);
+  const lastConversationIdRef = useRef<string | undefined>(undefined);
 
   const canReply = canWrite(user?.role);
 
@@ -174,6 +181,9 @@ export function ConversationDetailPage() {
     onSuccess: (result, content) => {
       setReply('');
       setSendError(null);
+      // Admin just acted — they expect to see their reply, even if they
+      // had scrolled up. Force the next layout effect to scroll.
+      isAtBottomRef.current = true;
       // Optimistic append: insert the new assistant message into the
       // cached conversation so the admin sees it immediately, without
       // waiting for the next 10s poll.
@@ -199,6 +209,30 @@ export function ConversationDetailPage() {
       toast.error(message);
     },
   });
+
+  // useLayoutEffect (not useEffect) so the scroll happens before paint —
+  // otherwise the user sees a flash of the transcript at the top before it
+  // jumps to the bottom on first render.
+  const messageCount = data?.messages.length ?? 0;
+  useLayoutEffect(() => {
+    if (lastConversationIdRef.current !== id) {
+      hasInitialScrolledRef.current = false;
+      isAtBottomRef.current = true;
+      lastConversationIdRef.current = id;
+    }
+    const el = transcriptRef.current;
+    if (!el) return;
+    if (!hasInitialScrolledRef.current || isAtBottomRef.current) {
+      el.scrollTop = el.scrollHeight;
+      hasInitialScrolledRef.current = true;
+    }
+  }, [id, messageCount]);
+
+  function handleTranscriptScroll() {
+    const el = transcriptRef.current;
+    if (!el) return;
+    isAtBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+  }
 
   function handleSend() {
     const content = reply.trim();
@@ -341,7 +375,11 @@ export function ConversationDetailPage() {
             </div>
           </div>
 
-          <div className="p-5 space-y-4 overflow-y-auto flex-1 min-h-0">
+          <div
+            ref={transcriptRef}
+            onScroll={handleTranscriptScroll}
+            className="p-5 space-y-4 overflow-y-auto flex-1 min-h-0"
+          >
             {visible.length === 0 ? (
               <div className="text-center text-[13px] text-fg-subtle py-8">
                 No messages yet.
