@@ -48,39 +48,44 @@ const variantStyles: Record<
     iconBg: string;
     border: string;
     progress: string;
+    action: string;
     role: 'status' | 'alert';
   }
 > = {
   success: {
     icon: CheckCircle2,
-    iconColor: 'text-green-600',
-    iconBg: 'bg-green-100',
-    border: 'border-l-green-500',
-    progress: 'bg-green-500',
+    iconColor: 'text-success',
+    iconBg: 'bg-success-weak',
+    border: 'border-l-success',
+    progress: 'bg-success',
+    action: 'text-success',
     role: 'status',
   },
   error: {
     icon: AlertCircle,
-    iconColor: 'text-red-600',
-    iconBg: 'bg-red-100',
-    border: 'border-l-red-500',
-    progress: 'bg-red-500',
+    iconColor: 'text-danger',
+    iconBg: 'bg-danger-weak',
+    border: 'border-l-danger',
+    progress: 'bg-danger',
+    action: 'text-danger',
     role: 'alert',
   },
   warning: {
     icon: AlertTriangle,
-    iconColor: 'text-amber-600',
-    iconBg: 'bg-amber-100',
-    border: 'border-l-amber-500',
-    progress: 'bg-amber-500',
+    iconColor: 'text-warning',
+    iconBg: 'bg-warning-weak',
+    border: 'border-l-warning',
+    progress: 'bg-warning',
+    action: 'text-warning',
     role: 'alert',
   },
   info: {
     icon: Info,
-    iconColor: 'text-blue-600',
-    iconBg: 'bg-blue-100',
-    border: 'border-l-blue-500',
-    progress: 'bg-blue-500',
+    iconColor: 'text-info',
+    iconBg: 'bg-info-weak',
+    border: 'border-l-info',
+    progress: 'bg-info',
+    action: 'text-info',
     role: 'status',
   },
 };
@@ -193,7 +198,7 @@ function ToastItem({ toast, onDismiss }: { toast: Toast; onDismiss: () => void }
       onMouseLeave={() => setPaused(false)}
       onFocus={() => setPaused(true)}
       onBlur={() => setPaused(false)}
-      className={`pointer-events-auto relative bg-white rounded-lg shadow-lg border border-gray-200 border-l-4 ${style.border} min-w-[320px] max-w-[400px] overflow-hidden ${
+      className={`pointer-events-auto relative bg-bg-elev rounded-xl border border-line border-l-4 ${style.border} cf-toast-shadow min-w-[320px] max-w-[400px] overflow-hidden ${
         exiting ? 'animate-slide-out' : 'animate-slide-in'
       }`}
     >
@@ -203,16 +208,16 @@ function ToastItem({ toast, onDismiss }: { toast: Toast; onDismiss: () => void }
         }`}
       >
         <div
-          className={`w-7 h-7 rounded-full ${style.iconBg} flex items-center justify-center shrink-0`}
+          className={`w-8 h-8 rounded-lg ${style.iconBg} flex items-center justify-center shrink-0`}
         >
-          <Icon size={14} className={style.iconColor} aria-hidden="true" />
+          <Icon size={16} className={style.iconColor} aria-hidden="true" />
         </div>
         <div className="flex-1 min-w-0">
           {toast.title && (
-            <p className="text-sm font-semibold text-gray-900 leading-tight">{toast.title}</p>
+            <p className="text-sm font-semibold text-fg leading-tight">{toast.title}</p>
           )}
           <p
-            className={`text-sm text-gray-700 leading-snug ${
+            className={`text-sm text-fg-muted leading-snug ${
               toast.title ? 'mt-0.5' : ''
             } whitespace-pre-wrap break-words`}
           >
@@ -225,7 +230,7 @@ function ToastItem({ toast, onDismiss }: { toast: Toast; onDismiss: () => void }
                 toast.action!.onClick();
                 beginExit();
               }}
-              className={`mt-2 text-sm font-medium ${style.iconColor} hover:underline`}
+              className={`mt-2 text-sm font-medium ${style.action} hover:underline underline-offset-2`}
             >
               {toast.action.label}
             </button>
@@ -235,7 +240,7 @@ function ToastItem({ toast, onDismiss }: { toast: Toast; onDismiss: () => void }
           type="button"
           onClick={beginExit}
           aria-label="Dismiss notification"
-          className={`p-1 rounded-md text-gray-400 hover:text-gray-700 hover:bg-gray-100 transition-colors shrink-0 ${
+          className={`p-1 rounded-md text-fg-subtle hover:text-fg hover:bg-bg-sunken transition-colors shrink-0 ${
             toast.title || toast.action ? '-mt-0.5' : ''
           }`}
         >
@@ -243,7 +248,7 @@ function ToastItem({ toast, onDismiss }: { toast: Toast; onDismiss: () => void }
         </button>
       </div>
       <div
-        className={`absolute bottom-0 left-0 right-0 h-0.5 ${style.progress} animate-toast-progress`}
+        className={`absolute bottom-0 left-0 right-0 h-0.5 ${style.progress} opacity-60 animate-toast-progress`}
         style={{
           animationDuration: `${toast.duration}ms`,
           animationPlayState: paused || exiting ? 'paused' : 'running',
