@@ -163,6 +163,6 @@ function createPoweredByFooter(): HTMLElement {
   // explicitly opted in via `showPoweredBy: true`. The flame glyph is
   // sized in em so it tracks the footer text exactly.
   el.innerHTML =
-    '<span class="cf-flame" aria-hidden></span>Powered by <a href="https://chatforge.io" target="_blank" rel="noopener noreferrer">ChatForge</a>';
+    '<span class="cf-flame" aria-hidden></span>Powered by <span class="cf-brand">ChatForge</span>';
   return el;
 }

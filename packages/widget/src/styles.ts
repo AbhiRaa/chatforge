@@ -970,14 +970,8 @@ export function getStyles(): string {
   flex-shrink: 0;
 }
 
-.cf-powered-by a {
-  color: inherit;
-  text-decoration: none;
+.cf-powered-by .cf-brand {
   font-weight: 500;
-}
-
-.cf-powered-by a:hover {
-  text-decoration: underline;
 }
 
 /* Flame glyph — mirrors the dashboard's FlameMark. em-scaled so it
