@@ -51,16 +51,37 @@ services:
       # the same named volumes read-only and serves them.
       - widget-dist:/srv/widget
       - dashboard-dist:/srv/dashboard
+    logging: &default-logging
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "5"
 
   caddy:
     image: caddy:2-alpine
     ports:
+      # 80 stays open so Caddy can serve ACME HTTP-01 challenges and
+      # auto-redirect bare HTTP to HTTPS for any configured tenant
+      # domain. 443 carries real traffic; 443/udp enables HTTP/3.
       - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      # Per-tenant domain pinning. Empty values fall back to the
+      # internal-only sentinel ports declared in the Caddyfile so
+      # local-dev / IP-mode runs still validate. Add TENANT_2,
+      # TENANT_3 here as new tenants onboard — no code change.
+      CADDY_DOMAIN_CHAT_TENANT_1: ${CADDY_DOMAIN_CHAT_TENANT_1:-}
+      CADDY_DOMAIN_DASHBOARD_TENANT_1: ${CADDY_DOMAIN_DASHBOARD_TENANT_1:-}
+      ACME_EMAIL: ${ACME_EMAIL:-}
     restart: unless-stopped
     volumes:
       - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
       - widget-dist:/srv/widget:ro
       - dashboard-dist:/srv/dashboard:ro
+      # Named volumes — Let's Encrypt account state + issued certs
+      # live here and must persist across container restarts to
+      # avoid hitting ACME rate limits on every redeploy.
       - caddy-data:/data
       - caddy-config:/config
     depends_on:
@@ -68,6 +89,7 @@ services:
         condition: service_started
     networks:
       - chatforge-net
+    logging: *default-logging
 
   postgres:
     image: pgvector/pgvector:pg16
@@ -88,6 +110,7 @@ services:
     restart: unless-stopped
     networks:
       - chatforge-net
+    logging: *default-logging
 
   redis:
     image: redis:7-alpine
@@ -104,6 +127,7 @@ services:
     restart: unless-stopped
     networks:
       - chatforge-net
+    logging: *default-logging
 
 volumes:
   pgdata:
