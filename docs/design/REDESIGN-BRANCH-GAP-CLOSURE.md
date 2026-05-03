@@ -5761,10 +5761,11 @@ Pre-deploy checklist for next environment included.
 
 ## TODO-PROD-DEPLOY-HTTPS-MULTI-TENANT — Domain-based HTTPS deploy for multi-tenant production
 
-[ ] In progress (this hotfix, 2026-05-03)
+[x] Shipped 2026-05-03 — commits `92959a2`, `a034e66`, `6c1b307`,
+`ddb2874`, plus this close-out.
 
-Pre-launch infrastructure work. The existing deploy track (24 Apr,
-DEPLOY-BUNDLE) is HTTP/IP-only at `91.108.104.175`. To open the
+Pre-launch infrastructure work. The prior deploy track (24 Apr,
+DEPLOY-BUNDLE) was HTTP/IP-only at `91.108.104.175`. To open the
 chat to real visitors on `chat.surgicalshoppe.co.in` we need:
 
 - Caddy with `auto_https` + Let's Encrypt, port 443 exposed, ufw 443
@@ -5787,14 +5788,53 @@ docker-compose runs without DNS / TLS. Domain mode is opt-in via
 `--domain-chat` / `--acme-email`. Wipe mode is opt-in via `--wipe`
 and requires interactive `WIPE` confirmation.
 
-Files to touch: `caddy/Caddyfile`, `docker-compose.prod.yml`,
+Files touched: `caddy/Caddyfile`, `docker-compose.prod.yml`,
 `scripts/bootstrap-vps.sh`, `.env.production.domain.example` (new),
-`packages/server/src/scripts/onboard-tenant.ts` (new).
+`packages/server/src/scripts/onboard-tenant.{ts,parser.ts}` (new),
+`packages/server/src/scripts/__tests__/onboard-tenant.test.ts` (new).
+
+What shipped, in order:
+
+- `92959a2` — tracker stub.
+- `a034e66` — multi-tenant Caddyfile with `(chat_routes)` and
+  `(dashboard_routes)` snippets driven by `${CADDY_DOMAIN_*}` env
+  vars. Adding tenant #2 is two new env vars + two `import` lines
+  + `caddy reload` — no rebuild. Empty env vars fall back to
+  internal-only sentinel ports so the same file validates in
+  domain, single-domain, and IP modes (verified with
+  `caddy validate`). docker-compose.prod.yml exposes 443 + 443/udp
+  and pipes the new env vars through; all four services get
+  json-file logging with `max-size: 50m`, `max-file: 5`.
+- `6c1b307` — `scripts/bootstrap-vps.sh` learns three new flags:
+  `--domain-chat` / `--domain-dashboard` / `--acme-email` for
+  HTTPS bringup, `--wipe` for destructive cleanup of any prior
+  install (with interactive `WIPE` confirmation and a final
+  pg_dump archived to `/root/chatforge-pre-wipe-*`), and
+  `--vps-ip` to skip ifconfig.me detection. Both modes install
+  `/etc/cron.d/chatforge-pg-backup` — daily pg_dump with 14-day
+  retention. The no-flags path is preserved verbatim. Plus a new
+  `.env.production.domain.example` template documenting the
+  multi-tenant env shape.
+- `ddb2874` — `scripts/onboard-tenant.ts` + parser + 8-test unit
+  suite. Single-command tenant provisioning: tenant + admin user
+  + publishable/secret keys via OnboardingService, then encrypted
+  WC creds + branded widget config via TenantService.update,
+  then origin allowlist on the publishable key, then optional
+  product-sync trigger. Idempotent on slug.
 
 Cross-link: TODO-MULTI-TENANT-HARDENING covers the in-app schema
-work (first-class config models, locale, currency) that's
-post-launch. This hotfix is strictly the deploy-infrastructure
-piece needed for tenant #1 to go live tomorrow.
+work (first-class config models, per-tenant locale, currency
+abstraction) that's post-launch. This hotfix is strictly the
+deploy-infrastructure piece needed for tenant #1 to go live.
+
+Multi-tenant pattern, in plain English: every tenant chat surface
+is a `${CADDY_DOMAIN_CHAT_TENANT_N}` site block in `caddy/Caddyfile`
+that imports the shared `(chat_routes)` snippet. To onboard tenant
+#2: pick TENANT_2, add `CADDY_DOMAIN_CHAT_TENANT_2` /
+`CADDY_DOMAIN_DASHBOARD_TENANT_2` to `.env`, append two `import`
+lines in the Caddyfile, run `docker compose exec caddy caddy reload`,
+then run `node packages/server/dist/scripts/onboard-tenant.js`
+with the new tenant's flags. No application redeploy.
 
 ---
 
