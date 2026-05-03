@@ -6236,8 +6236,9 @@ match against the catalog.
 
 ## TODO-RAG-QUALITY (pre-launch slice) — System-prompt grounding rules
 
-[ ] In progress (this hotfix) — Notion TODO-RAG-NAMED-PRODUCT-HALLUCINATION
-inside the broader TODO-RAG-QUALITY (narrowed pre-launch scope)
+[x] Shipped 2026-05-03 — commits `83e46fa` / `5363f65` / `06c76c3`
+/ `_this_`. Notion TODO-RAG-NAMED-PRODUCT-HALLUCINATION inside the
+broader TODO-RAG-QUALITY (narrowed pre-launch scope)
 
 Pre-live-launch protective fix. Prevents the LLM from merging
 RAG-cited document chunks (general descriptions, historical
@@ -6286,7 +6287,78 @@ consent-aware OOS notify-me capture (`Lead.consent='oos_notify'`)
 all remain in TODO-RAG-QUALITY's full scope for post-launch.
 
 **Commits:**
-- `_this_` docs(tracker): log TODO-RAG-QUALITY pre-launch slice in progress
+- `83e46fa` docs(tracker): log TODO-RAG-QUALITY pre-launch slice in progress
+- `5363f65` feat(chat): system-prompt grounding rules block
+  hallucinated price/stock claims for absent products
+- `06c76c3` test(chat): grounding section is present, positioned,
+  and tenant-general
+- `_this_`   docs(tracker): stamp TODO-RAG-QUALITY pre-launch slice shipped
+
+**What shipped (single ~37-line block in
+`buildSystemPrompt`, chat.service.ts:451-481, plus 4 prompt-shape
+tests in chat.service.test.ts):**
+
+A new `## Factual-claim grounding` section emitted on every
+prompt build (always present, regardless of whether
+`productContext` is set). Three tightly-coupled rules:
+
+1. **Source-of-truth boundary.** Two-source framing names
+   STRUCTURED PRODUCT RESULTS as authoritative for current price
+   / stock / availability / URL, and KNOWLEDGE DOCUMENTS (cited
+   `[cited: ...]` retrieval chunks) as authoritative for feature
+   descriptions, intended use, brand info, comparisons, materials,
+   certifications. NEVER trust knowledge documents for current
+   price or stock.
+2. **Factual-claim grounding.** When the visitor names a specific
+   product (name / model / SKU / URL) that IS in the structured
+   product results, the LLM may state price and stock confidently
+   from the structured row. When that exact product IS NOT in the
+   structured product results, four hard prohibitions: no stock
+   claim, no price claim, no "available / currently selling"
+   wording, no quoting from general knowledge or KB citations.
+3. **Absent-product fallback.** Three concrete acceptable
+   responses listed verbatim ("I don't have that specific variant
+   in my current results — let me check availability for you" /
+   "I'm not finding that exact variant right now. Here are
+   similar in-stock options:" / "That specific model isn't in my
+   current results. The closest available options are:") so the
+   LLM has a positive alternative to fall back on, not just a
+   prohibition list.
+
+**Insertion point.** Sits inside `buildSystemPrompt` immediately
+after the existing TODO-262 Phase 2 partial-slice hedge (which
+hedges absence claims about a CATEGORY based on a 3-row slice)
+and before `## When You Don't Know`. The two rules nest cleanly:
+the partial-slice hedge prevents the LLM from extrapolating from
+the slice to the catalog; the new grounding rule prevents the
+LLM from extrapolating from KB citations to a named product's
+current state. Always emitted (even when there is no
+productContext) so an empty productResults still binds the LLM
+to the rule when a visitor names a specific product and the
+search returned nothing.
+
+**Tenant-generality.** The block contains no surgicalshoppe /
+no Littmann / no stethoscope / no INR / no ₹ / no en-IN coupling.
+Asserted by the `grounding section is tenant-general` test which
+extracts the section with `tenantName: 'Surgical Shoppe'` and
+greps for forbidden substrings.
+
+**Test count delta:** 1359 → 1363 server (+4). Widget unchanged
+at 117. Dashboard unchanged at 86.
+
+**Cross-link — broader TODO-RAG-QUALITY remaining (post-launch):**
+- Retrieval threshold tuning (similarity score floor below which
+  no chunks are returned, removing the "irrelevant chunk"
+  ingredient from the merge-hallucination recipe).
+- Citation cross-validation at retrieval time (reject KB chunks
+  whose `productId` is not in the productResults set when the
+  visitor query has a specific-named-product intent).
+- Per-document-type prompt differences (PRODUCT chunks vs POLICY
+  chunks treated differently — POLICY can be authoritative for
+  shipping / return / payment, PRODUCT chunks need stricter
+  grounding).
+- Consent-aware OOS notify-me capture (`Lead.consent='oos_notify'`
+  metadata column + dedicated webhook payload).
 
 Diagnosis 2026-04-29: the abcdef@gmail.com test conversation
 fired `intent_oos` from `llm` (confidence 0.4) and `meta`
