@@ -1031,6 +1031,70 @@ describe('ChatService', () => {
     });
   });
 
+  // TODO-RAG-QUALITY (pre-launch slice). Verifies the
+  // Factual-claim grounding section that prevents the LLM from
+  // merging RAG-cited KB chunks (general descriptions, historical
+  // prices) with structured productResults to fabricate price/stock
+  // claims for products absent from productResults.
+  describe('factual-claim grounding (system prompt)', () => {
+    it('includes Factual-claim grounding section', async () => {
+      const { buildSystemPrompt } = await import('../chat.service.js');
+      const prompt = buildSystemPrompt({
+        tenantName: 'Acme',
+        context: 'irrelevant context',
+        productContext: '- Widget A | $10 | in_stock',
+      });
+      expect(prompt).toContain('Factual-claim grounding');
+      expect(prompt).toContain('STRUCTURED PRODUCT RESULTS');
+      expect(prompt).toContain('KNOWLEDGE DOCUMENTS');
+    });
+
+    it('positions grounding section after partial-slice hedge', async () => {
+      const { buildSystemPrompt } = await import('../chat.service.js');
+      const prompt = buildSystemPrompt({
+        tenantName: 'Acme',
+        context: 'irrelevant context',
+        productContext: '- Widget A | $10 | in_stock',
+      });
+      // The partial-slice hedge text is uniquely anchored on "up to 3
+      // semantically-relevant matches".
+      const hedgeIndex = prompt.indexOf('semantically-relevant matches');
+      const groundingIndex = prompt.indexOf('Factual-claim grounding');
+      expect(hedgeIndex).toBeGreaterThan(-1);
+      expect(groundingIndex).toBeGreaterThan(hedgeIndex);
+    });
+
+    it('grounding section is tenant-general (no tenant-specific phrasing, currency, or category)', async () => {
+      const { buildSystemPrompt } = await import('../chat.service.js');
+      const prompt = buildSystemPrompt({
+        tenantName: 'Surgical Shoppe',
+        context: 'irrelevant context',
+        productContext: '- Widget A | $10 | in_stock',
+      });
+      const start = prompt.indexOf('## Factual-claim grounding');
+      // Section ends at the next `## ` heading.
+      const end = prompt.indexOf('\n## ', start + 4);
+      expect(start).toBeGreaterThan(-1);
+      const section = prompt.substring(start, end > -1 ? end : prompt.length);
+
+      expect(section).not.toMatch(/surgical/i);
+      expect(section).not.toMatch(/littmann|stethoscope/i);
+      expect(section).not.toMatch(/INR|₹|en-IN/);
+    });
+
+    it('emits grounding section even when there is no productContext', async () => {
+      const { buildSystemPrompt } = await import('../chat.service.js');
+      const prompt = buildSystemPrompt({
+        tenantName: 'Acme',
+        context: 'irrelevant context',
+        // no productContext — visitor named a product but search
+        // returned nothing; rule must still bind the LLM
+      });
+      expect(prompt).toContain('Factual-claim grounding');
+      expect(prompt).toContain('STRUCTURED PRODUCT RESULTS');
+    });
+  });
+
   describe('detection functions', () => {
     it('detectExitIntent detects goodbye phrases', async () => {
       const { detectExitIntent } = await import('../chat.service.js');
