@@ -6232,6 +6232,62 @@ metadata + dedicated webhook payload). The basic `out_of_stock`
 tag flow is restored for visitor-named OOS products that vector-
 match against the catalog.
 
+---
+
+## TODO-RAG-QUALITY (pre-launch slice) — System-prompt grounding rules
+
+[ ] In progress (this hotfix) — Notion TODO-RAG-NAMED-PRODUCT-HALLUCINATION
+inside the broader TODO-RAG-QUALITY (narrowed pre-launch scope)
+
+Pre-live-launch protective fix. Prevents the LLM from merging
+RAG-cited document chunks (general descriptions, historical
+prices) with structured `productResults` (live current state) to
+produce hallucinated factual claims about a named product's
+current price or stock.
+
+**Failure mode (testdeep, 2026-04-29 turn 5):** visitor asked
+about "Premium 3M Littmann Classic III Stethoscope 5960"
+(actually OOS, NOT in `productResults`). Bot replied with a
+confident factual claim — quoted ₹10,000 and implied availability
+— by merging the named-product KB chunks for 5960 with sibling
+SKUs (5863/5864/5870) that DID appear in `productResults` at
+similar prices. For a real customer at checkout this surfaces as
+either a complaint or a conversion fail.
+
+**Why it exists structurally.** `buildSystemPrompt` already has
+the TODO-262 Phase 2 partial-slice hedge (commit `bd33777`)
+telling the LLM to hedge when the requested products aren't
+fully in `productResults`. It does NOT instruct the LLM to refuse
+factual-claim generation about products mentioned by name in the
+visitor message but absent from `productResults` entirely. RAG
+citations come from `KnowledgeChunk` rows that legitimately
+describe products in general (features, materials, intended use).
+The LLM treats those citations as authoritative for current price
+/ stock — which they are not. RAG describes the catalog
+conceptually; structured product data describes the live current
+state.
+
+**Fix shape — all system-prompt-level (~50 lines + tests).** Three
+related grounding rules added to `buildSystemPrompt` as a single
+coupled block:
+- **Factual-claim grounding** — stock/price claims for specific
+  named products MUST come from `productResults`. Never from RAG.
+- **Source-of-truth boundary** — explicit demarcation of what
+  knowledge documents are authoritative for vs what structured
+  data is authoritative for.
+- **Absent-product fallback** — concrete instructions for what to
+  say when a visitor names a product not in `productResults`.
+
+This is the system-prompt-level slice of the broader
+TODO-RAG-QUALITY work. Retrieval threshold tuning, similarity
+score gating, citation cross-validation at retrieval time,
+per-document-type prompt differences (PRODUCT vs POLICY), and
+consent-aware OOS notify-me capture (`Lead.consent='oos_notify'`)
+all remain in TODO-RAG-QUALITY's full scope for post-launch.
+
+**Commits:**
+- `_this_` docs(tracker): log TODO-RAG-QUALITY pre-launch slice in progress
+
 Diagnosis 2026-04-29: the abcdef@gmail.com test conversation
 fired `intent_oos` from `llm` (confidence 0.4) and `meta`
 (confidence 0.8) sources, but ZERO rows from `catalog` source.
