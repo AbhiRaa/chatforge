@@ -204,20 +204,34 @@ export class ChatWidget {
     );
     this.shadow.appendChild(this.chatWindow.element);
 
-    // Track the visual viewport so mobile .cf-window shrinks to fit
-    // above the on-screen keyboard. iOS Safari does NOT update 100dvh
-    // when the keyboard opens — visualViewport.height is the only
-    // accurate signal there. We write it to a CSS variable on the
-    // shadow host (custom properties inherit through the shadow root)
-    // and styles.ts consumes it via var(--cf-vv-height, 100dvh).
+    // Track the visual viewport so mobile .cf-window stays anchored to
+    // the visible slice on iOS Safari. Two signals:
+    //
+    // - `.height`  — keyboard-aware visible height. iOS does NOT update
+    //   100dvh on keyboard open (documented WebKit behavior); only
+    //   visualViewport.height reports it accurately.
+    // - `.offsetTop` — vertical offset of the visual viewport within the
+    //   layout viewport. iOS shifts this on input focus to bring the
+    //   focused element into view, *without* scrolling the document.
+    //   A position:fixed element anchored to layout viewport (top: 0)
+    //   would visually slide off-screen as offsetTop grows; anchoring
+    //   to top: var(--cf-vv-offset-top) keeps it glued to the visible
+    //   slice.
+    //
+    // Both events matter:
+    // - `resize` — keyboard open/close, URL bar collapse, rotation.
+    // - `scroll` — iOS internal visual-viewport translation on focus.
+    //   This is the event the prior listener missed.
     if (typeof window !== 'undefined' && 'visualViewport' in window && window.visualViewport) {
       const vv = window.visualViewport;
-      const updateVvHeight = (): void => {
+      const updateVv = (): void => {
         this.host.style.setProperty('--cf-vv-height', `${vv.height}px`);
+        this.host.style.setProperty('--cf-vv-offset-top', `${vv.offsetTop}px`);
       };
-      updateVvHeight(); // initial value covers keyboard-already-open mounts
-      vv.addEventListener('resize', updateVvHeight);
-      this.visualViewportHandler = updateVvHeight;
+      updateVv(); // initial value covers keyboard-already-open mounts
+      vv.addEventListener('resize', updateVv);
+      vv.addEventListener('scroll', updateVv);
+      this.visualViewportHandler = updateVv;
     }
 
     // attempt session recovery before showing proactive trigger
@@ -344,6 +358,7 @@ export class ChatWidget {
     }
     if (this.visualViewportHandler && typeof window !== 'undefined' && window.visualViewport) {
       window.visualViewport.removeEventListener('resize', this.visualViewportHandler);
+      window.visualViewport.removeEventListener('scroll', this.visualViewportHandler);
       this.visualViewportHandler = null;
     }
     // Restore page scroll if widget is being torn down while open.

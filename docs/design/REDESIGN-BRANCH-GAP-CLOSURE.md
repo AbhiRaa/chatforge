@@ -6953,7 +6953,54 @@ Hotfix scope (this prompt, sections below).
 
 ## TODO-IOS-BODY-SCROLL-LOCK — Refocus-induced page scroll + scroll-chaining on iOS Safari
 
-[x] Shipped 2026-05-04 — `packages/widget/src/widget.ts` lock/unlock helpers.
+[x] Body scroll lock shipped 2026-05-04 — `packages/widget/src/widget.ts`
+lock/unlock helpers (commit `4ea0d67`). **Insufficient on its own** —
+see follow-up below.
+[x] visualViewport offsetTop anchoring + touch-action carve-outs
+shipped 2026-05-04 — actual fix.
+
+### Why body scroll lock alone wasn't enough
+
+Body lock blocks user-initiated page scroll, but iOS Safari's
+focus-into-view doesn't scroll the document — it shifts the *visual*
+viewport relative to the layout viewport (`visualViewport.offsetTop >
+0`) without touching `window.scrollY`. Our widget was anchored to the
+layout viewport via `inset: 0`, so it stayed put while the visible
+slice of the layout viewport moved. From the user's perspective the
+widget appeared to slide off-screen on focus and the underlying host
+content (now also locked stationary by the body lock, making the
+mismatch *more* obvious) showed through.
+
+### Fix that actually works: anchor to visual viewport
+
+Two complementary moves:
+
+1. **Anchor `.cf-window` to the visual viewport.** Mobile rule changes
+   to `top: var(--cf-vv-offset-top, 0)` plus `inset: auto` to release
+   the prior `inset: 0` over-constraint. The visualViewport listener
+   in `widget.ts` now writes both `--cf-vv-offset-top` AND
+   `--cf-vv-height` (it previously wrote only height) and listens to
+   both `resize` AND `scroll` on the viewport — `scroll` is the event
+   iOS fires when shifting the visual viewport on input focus, which
+   the prior listener missed entirely.
+
+2. **`touch-action` belt-and-suspenders for scroll-chaining.** Mobile
+   `.cf-window` gets `touch-action: none` to block all pan/zoom
+   gestures from bleeding to the host page. `.cf-messages` and
+   `.cf-input` get `touch-action: pan-y` to re-enable legitimate
+   vertical scroll inside those containers. Together with the
+   pre-existing `overscroll-behavior: contain` on `.cf-messages`,
+   scroll is fully contained inside the widget.
+
+Body lock stays — different threat surface (user-initiated drag on
+non-scrollable widget regions can still try to scroll the page; lock
+is the cheapest defense).
+
+Files: `packages/widget/src/widget.ts:213-228` (extended listener),
+`widget.ts:262-266` (cleanup mirrors `scroll` removal),
+`packages/widget/src/styles.ts:1019-1077` (mobile media query
+rewrite). Bundle delta: +~890 bytes raw / +~330 bytes gzipped over
+the body-lock shipping baseline.
 
 Two related iOS Safari mobile UX bugs surfaced after the keyboard
 hotfix landed:

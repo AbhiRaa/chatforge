@@ -1018,33 +1018,46 @@ export function getStyles(): string {
 }
 
 /* ===== Mobile ===== */
-/* On-screen keyboard handling, in cascade order:
-   1. height: 100% — pre-iOS-15.4 / pre-Chrome-108 fallback. Doesn't
-      track keyboard; composer can be pushed offscreen.
-   2. height: 100dvh — Android Chrome and desktop. dvh tracks the
-      visual viewport on those engines, so the chat window shrinks
-      when the keyboard opens.
-   3. height: var(--cf-vv-height, 100dvh) — iOS Safari needs this.
-      WebKit's 100dvh does NOT respond to the on-screen keyboard
-      (documented behavior). widget.ts attaches a window.visualViewport
-      resize listener at mount time and writes the live height into
-      --cf-vv-height on the shadow host. The variable cascades through
-      the shadow root and overrides the dvh value above. When JS hasn't
-      run yet or visualViewport is unsupported, var() falls back to
-      100dvh — same as the layer above. See TODO-IOS-KEYBOARD-OFFSCREEN. */
+/* iOS Safari widget anchoring (TODO-IOS-BODY-SCROLL-LOCK et al.):
+ *
+ * position:fixed anchors to the layout viewport. iOS shifts the
+ * visual viewport on input focus (offsetTop > 0) without scrolling
+ * the document, so a layout-viewport-anchored fixed element appears
+ * to slide off-screen during keyboard transitions. Anchoring top:
+ * to var(--cf-vv-offset-top) keeps the widget glued to the visible
+ * slice. widget.ts listens to visualViewport resize AND scroll
+ * events and writes both --cf-vv-offset-top and --cf-vv-height
+ * to the shadow host (custom properties inherit through shadow DOM).
+ *
+ * Fallback chain via var():
+ * - --cf-vv-offset-top → 0 when JS hasn't run / visualViewport
+ *   unsupported. Same as the prior layout-viewport anchoring.
+ * - --cf-vv-height → 100dvh when unset. dvh tracks Android/desktop
+ *   keyboards correctly; only iOS needs the explicit JS path.
+ *
+ * inset:auto resets the prior inset:0 longhands so our explicit
+ * top/left and bottom:auto / right:auto aren't fighting an
+ * over-constraint.
+ *
+ * touch-action:none on .cf-window blocks panning/zooming gestures
+ * from leaking through to the host page. Children that legitimately
+ * need vertical pan (.cf-messages list scroll, .cf-input textarea
+ * overflow scroll) re-enable touch-action:pan-y below — together
+ * with overscroll-behavior:contain on .cf-messages this contains
+ * scroll fully inside the widget. */
 @media (max-width: 767px) {
   .cf-window {
-    inset: 0;
+    position: fixed;
+    inset: auto;
+    top: var(--cf-vv-offset-top, 0);
+    left: 0;
+    right: auto;
+    bottom: auto;
     width: 100%;
-    height: 100%;
-    max-height: 100%;
-    height: 100dvh;
-    max-height: 100dvh;
     height: var(--cf-vv-height, 100dvh);
     max-height: var(--cf-vv-height, 100dvh);
     border-radius: 0;
-    bottom: 0;
-    right: 0;
+    touch-action: none;
   }
 
   :host(.cf-left) .cf-window {
@@ -1059,6 +1072,10 @@ export function getStyles(): string {
     width: 22px;
     height: 22px;
   }
+
+  /* Re-enable vertical pan on the scrollable children of .cf-window. */
+  .cf-messages { touch-action: pan-y; }
+  .cf-input    { touch-action: pan-y; }
 }
 
 /* ===== RTL ===== */
