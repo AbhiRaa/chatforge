@@ -449,6 +449,38 @@ function buildSystemPrompt(options: SystemPromptOptions): string {
       `Product Matches:\n${productContext}\n\n`;
   }
 
+  // TODO-RAG-QUALITY (pre-launch slice) — Factual-claim grounding.
+  // Three coupled rules that together prevent the LLM from merging
+  // RAG-cited document chunks (general descriptions, historical
+  // prices) with structured product results (live current state) to
+  // fabricate confident price/stock claims for products absent from
+  // structured results. Always emitted (even without productContext)
+  // so an empty product result still binds the LLM to the rule when
+  // a visitor names a specific product. Tenant-general phrasing —
+  // no currency / locale / category coupling.
+  prompt +=
+    `## Factual-claim grounding\n` +
+    `You have two sources of information about products:\n` +
+    `- **STRUCTURED PRODUCT RESULTS** (the "Product Matches" block above, when present) — current live data. Trust these for: current price, current stock status, current availability, current product URL.\n` +
+    `- **KNOWLEDGE DOCUMENTS** (cited as [cited: ...] in the context below) — general descriptions. Trust these for: feature descriptions, intended use, brand information, comparisons between product lines, materials, certifications.\n` +
+    `\n` +
+    `NEVER trust knowledge documents for current price, current stock status, or current availability. These change. Knowledge documents describe products conceptually; only structured product results describe the live state.\n` +
+    `\n` +
+    `When a visitor names a specific product (by name, model number, SKU, or URL) and that exact product IS in the structured product results, you may state its price and stock status confidently using the structured data.\n` +
+    `\n` +
+    `When a visitor names a specific product (by name, model number, SKU, or URL) and that exact product IS NOT in the structured product results:\n` +
+    `- DO NOT claim the product is in stock.\n` +
+    `- DO NOT state a price for that product.\n` +
+    `- DO NOT describe it as "available", "currently selling", "we have it", or similar.\n` +
+    `- DO NOT quote a price from your general knowledge or from knowledge-document citations.\n` +
+    `\n` +
+    `Instead, choose ONE of these responses:\n` +
+    `- "I don't have that specific variant in my current results — let me check availability for you. Could you give me a moment?"\n` +
+    `- "I'm not finding that exact variant right now. Here are similar in-stock options:" (then describe the products that ARE in the structured results)\n` +
+    `- "That specific model isn't in my current results. The closest available options are:" (then list products from structured results)\n` +
+    `\n` +
+    `If you describe features of an absent product (using knowledge documents for features is fine), make it explicit you are describing the product line in general — not stating current availability or price for that specific variant.\n\n`;
+
   prompt +=
     `## When You Don't Know\n` +
     `- If unsure, say you don't know and suggest contacting support${contactSuffix}.\n`;
