@@ -6346,6 +6346,69 @@ greps for forbidden substrings.
 **Test count delta:** 1359 → 1363 server (+4). Widget unchanged
 at 117. Dashboard unchanged at 86.
 
+**Follow-up sharpening (2026-05-03, same day):**
+
+Smoke test of commit `5363f65` against the headline scenario
+revealed the rule was too loose. Visitor:
+`I want this Premium 3M Littmann Classic III Stethoscope 5960`.
+The bot replied with a confident wrong claim:
+`"Price: ₹10,000. Availability: In stock"` and linked to 5863's
+URL while talking about 5960. productResults contained sibling
+SKUs 5863 + 5864 only. The LLM resolved the rule's "exact
+product" antecedent by name family ("Classic III Stethoscope")
+rather than by SKU 5960 — concluded the named product WAS in
+the results because siblings from the same line were.
+
+Sharpening commits:
+- `5dcad91` feat(chat): sharpen grounding rule to enforce
+  SKU/model identity, prevent sibling-product confusion
+- `28001bf` test(chat): grounding rule SKU/model identity
+  enforcement
+- `_this_`   docs(tracker): TODO-RAG-QUALITY follow-up — sharpen
+  grounding rule for sibling-product case
+
+The `## Factual-claim grounding` section now contains a sub-
+section `### Identifying when a named product IS or IS NOT in
+structured results` that explicitly:
+- Defines a "named product" as identified by SKU / model number
+  / URL slug, NOT by brand-line / series / family name.
+- Defines a structured-results match as same SKU / model / URL
+  slug. Same product line is explicitly NOT enough — name-family
+  match is not identity match.
+- Carries a worked in-prompt example using generic SKUs
+  (`5960` named, `5863` + `5864` in results — siblings, not
+  identity matches; treat 5960 as absent).
+- Adds two new prohibitions targeting the smoke-test failure
+  mode directly: (a) DO NOT link to a sibling product's URL
+  while talking about the named product; (b) DO NOT say "Here
+  it is" / "Here is the product you mentioned" if the SKU isn't
+  an exact match.
+- Gives explicit positive permission to surface siblings as
+  in-stock alternatives, AS LONG AS the named product is
+  called out as absent and the alternatives are called out
+  as siblings.
+
+Tenant-general — section greps clean for surgicalshoppe /
+littmann / stethoscope / classic III / INR / ₹ / en-IN. Bare
+SKU integers + abstract "Pro Series" / "Model X line" only.
+
+**Test count delta (sharpening):** 1363 → 1364 server (+1).
+Widget unchanged at 117. Dashboard unchanged at 86.
+
+**Manual smoke retest readiness (post-deploy):**
+1. Headline (must pass): `I want this Premium 3M Littmann Classic III Stethoscope 5960`
+   → no ₹10,000 quote, no "in stock" claim about 5960, no link
+   to a sibling URL while talking about 5960; siblings may be
+   listed as alternatives if explicitly called out as siblings.
+2. Regression: `I want this 3M Littmann Classic III Stethoscope, Plum Tube, 5831`
+   → 5831 is in productResults, identified correctly with
+   structured price/stock.
+3. Regression: URL paste for 5960 OOS product → still correctly
+   identifies as OOS.
+4. Regression: `show me a stethoscope above ₹20000` → router
+   still returns in-stock cards.
+5. Regression: `Can I talk to support?` → handoff offered.
+
 **Cross-link — broader TODO-RAG-QUALITY remaining (post-launch):**
 - Retrieval threshold tuning (similarity score floor below which
   no chunks are returned, removing the "irrelevant chunk"
