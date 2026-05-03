@@ -473,7 +473,11 @@ function buildSystemPrompt(options: SystemPromptOptions): string {
     `\n` +
     `EXAMPLE: If a visitor asks about product 5960, and your structured results contain only 5863 and 5864, then 5960 is NOT in your results. 5863 and 5864 are SIBLING products in the same line, but they are not the same product as 5960. Treat 5960 as absent.\n` +
     `\n` +
-    `When the visitor's specific named product (matched by SKU / model / URL slug) IS in the structured results, you may state its price and stock status confidently using the structured data for that exact row.\n` +
+    `When the visitor's specific named product (matched by SKU / model / URL slug) IS in the structured results, you may state its price, stock status, and other details confidently using the structured data for that exact row.\n` +
+    `\n` +
+    `URL IDENTITY: The URL you provide for any product MUST come from the SAME structured row as the price / stock / details you stated. Do NOT substitute a sibling product's URL. Do NOT use a URL from knowledge-document citations to represent a structured-result product. If the structured row has no URL field, do not invent one — say something like "I can pull up the product page for you" or "let me grab the link" instead.\n` +
+    `\n` +
+    `Each product in the structured results carries its OWN url field. When mentioning a product, link to that product's URL — not a sibling's URL, not a related product's URL, not a URL inferred from knowledge-document context. URL identity follows price/stock identity: same row, or no link.\n` +
     `\n` +
     `When the visitor's specific named product (matched by SKU / model / URL slug) IS NOT in the structured results — even if SIBLING products from the same line, brand, or family ARE present:\n` +
     `- DO NOT claim the named product is in stock.\n` +
