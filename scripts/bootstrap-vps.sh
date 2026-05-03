@@ -31,6 +31,12 @@
 #
 #   --vps-ip <addr>: skip auto-detection (useful when running through
 #   a session that has trouble reaching ifconfig.me).
+#
+#   --skip-admin (any mode): don't run the create-admin step. Use this
+#   when the first tenant + admin user are going to be provisioned via
+#   `onboard-tenant.js` afterwards (which sets WC creds, branding, and
+#   a publishable key with origin allowlist all in one shot — strictly
+#   more complete than create-admin.js).
 
 set -euo pipefail
 
@@ -47,6 +53,7 @@ DOMAIN_DASHBOARD=""
 ACME_EMAIL=""
 VPS_IP_OVERRIDE=""
 WIPE=false
+SKIP_ADMIN=false
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -69,6 +76,10 @@ while [ $# -gt 0 ]; do
       ;;
     --wipe)
       WIPE=true
+      shift
+      ;;
+    --skip-admin)
+      SKIP_ADMIN=true
       shift
       ;;
     -h|--help)
@@ -237,13 +248,22 @@ read -r -p "GitHub repo name (e.g. chatforge): " GH_REPO
 read -r -s -p "GitHub Personal Access Token (ghp_... or github_pat_...): " GH_PAT
 echo
 read -r -p "OpenAI API key (sk-...): " OPENAI_KEY
-read -r -p "Admin email for first login: " ADMIN_EMAIL
-read -r -s -p "Admin password (min 8 chars): " ADMIN_PASSWORD
-echo
+# When --skip-admin is set, the admin user + tenant are provisioned
+# afterwards via packages/server/dist/scripts/onboard-tenant.js, so
+# bootstrap doesn't need email/password at all.
+if [ "$SKIP_ADMIN" = "false" ]; then
+  read -r -p "Admin email for first login: " ADMIN_EMAIL
+  read -r -s -p "Admin password (min 8 chars): " ADMIN_PASSWORD
+  echo
 
-if [ "${#ADMIN_PASSWORD}" -lt 8 ]; then
-  red "Admin password too short (< 8 chars)."
-  exit 1
+  if [ "${#ADMIN_PASSWORD}" -lt 8 ]; then
+    red "Admin password too short (< 8 chars)."
+    exit 1
+  fi
+else
+  yellow "--skip-admin set; skipping admin email/password prompts."
+  ADMIN_EMAIL=""
+  ADMIN_PASSWORD=""
 fi
 
 # ----- Step 5: Clone repo -----
@@ -457,14 +477,18 @@ if [ "$HEALTH_OK" -ne 1 ]; then
   exit 1
 fi
 
-blue "Creating first admin..."
-docker compose -f docker-compose.prod.yml exec -T \
-  -e ADMIN_EMAIL="$ADMIN_EMAIL" \
-  -e ADMIN_PASSWORD="$ADMIN_PASSWORD" \
-  -e ADMIN_TENANT_SLUG=surgicalshoppe \
-  -e ADMIN_TENANT_NAME='Surgical Shoppe' \
-  -e ADMIN_PLATFORM=WOOCOMMERCE \
-  server node packages/server/dist/scripts/create-admin.js
+if [ "$SKIP_ADMIN" = "false" ]; then
+  blue "Creating first admin..."
+  docker compose -f docker-compose.prod.yml exec -T \
+    -e ADMIN_EMAIL="$ADMIN_EMAIL" \
+    -e ADMIN_PASSWORD="$ADMIN_PASSWORD" \
+    -e ADMIN_TENANT_SLUG=surgicalshoppe \
+    -e ADMIN_TENANT_NAME='Surgical Shoppe' \
+    -e ADMIN_PLATFORM=WOOCOMMERCE \
+    server node packages/server/dist/scripts/create-admin.js
+else
+  yellow "--skip-admin set; expecting onboard-tenant.js to provision the first tenant."
+fi
 
 blue "=============================================="
 green " Deployment complete."
@@ -482,7 +506,11 @@ else
   green "  Tester URL:  http://${VPS_IP}/dev.html"
   green "  Health:      http://${VPS_IP}/healthz"
 fi
-green "  Admin login: ${ADMIN_EMAIL}"
+if [ "$SKIP_ADMIN" = "false" ]; then
+  green "  Admin login: ${ADMIN_EMAIL}"
+else
+  yellow "  Admin login: (run packages/server/dist/scripts/onboard-tenant.js to create)"
+fi
 blue "=============================================="
 blue "  Logs:    docker compose -f docker-compose.prod.yml logs -f server"
 blue "  Redeploy: cd /opt/chatforge && ./scripts/deploy.sh"
