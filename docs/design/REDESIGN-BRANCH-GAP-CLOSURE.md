@@ -6951,6 +6951,39 @@ Hotfix scope (this prompt, sections below).
 
 ---
 
+## TODO-IOS-KEYBOARD-OFFSCREEN — Mobile keyboard pushes chat composer below the visible viewport
+
+[x] Shipped 2026-05-03 — packages/widget/src/styles.ts mobile media query
+
+Discovered on iOS Safari right after the chat.abhira.dev launch. With
+the keyboard open on `https://surgicalshoppe.co.in`, the chat composer
+("Type a message..." + send button) was below the keyboard line —
+visitors had to scroll the chat window to see what they were typing.
+
+**Root cause:** mobile `.cf-window` was `height: 100%`. The keyboard
+shrinks the *visual* viewport but the *layout* viewport (what 100%
+resolves to for a fixed element) stays full-size. So the flex
+column's bottom row (composer) renders below the keyboard.
+
+**Fix:** add `height: 100dvh` and `max-height: 100dvh` to the mobile
+`.cf-window` rule. `dvh` (dynamic viewport height) tracks the visual
+viewport, so the chat window shrinks to "screen minus keyboard" and
+the composer stays in view. Older browsers (pre-iOS 15.4) fall back
+to the prior `height: 100%` declarations via the cascade and see the
+old behavior — acceptable degradation, the unfixable population is
+small.
+
+**Why CSS-only and not visualViewport JS:** dvh has been supported on
+iOS since 15.4 (Mar 2022) and Chrome since 108 (Nov 2022); virtually
+every active iPhone is on a fixed version. The JS fallback adds a
+resize listener + custom property dance for a vanishing fraction of
+users. CSS-only keeps the widget bundle leaner.
+
+Files: `packages/widget/src/styles.ts:1021-1051`. Bundle size delta:
++~30 bytes gzipped (one extra rule pair in the minified output).
+
+---
+
 ## TODO-IOS-INPUT-ZOOM — iOS Safari auto-zooms on chat input tap
 
 [ ] In progress (this prompt) — Notion 34e00b0f-8219-8184-946f-ccc44a26974c

@@ -1018,12 +1018,26 @@ export function getStyles(): string {
 }
 
 /* ===== Mobile ===== */
+/* iOS Safari + Android keyboard: when the on-screen keyboard opens,
+   the visual viewport shrinks but the *layout* viewport (what 100% of
+   a fixed element resolves to) stays full-size. Result with height:
+   100% — the chat composer at the bottom of the flex column gets
+   pushed below the keyboard and the user has to scroll to see what
+   they're typing.
+
+   100dvh (dynamic viewport height) is the platform fix: it tracks the
+   visual viewport, so the chat window shrinks to "screen minus
+   keyboard" and the composer stays in view. Supported iOS Safari
+   15.4+ (Mar 2022), Chrome 108+, Firefox 101+ — older browsers fall
+   back to 100% via the cascade and see the prior broken behavior. */
 @media (max-width: 767px) {
   .cf-window {
     inset: 0;
     width: 100%;
     height: 100%;
     max-height: 100%;
+    height: 100dvh;
+    max-height: 100dvh;
     border-radius: 0;
     bottom: 0;
     right: 0;
