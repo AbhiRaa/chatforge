@@ -1093,6 +1093,27 @@ describe('ChatService', () => {
       expect(prompt).toContain('Factual-claim grounding');
       expect(prompt).toContain('STRUCTURED PRODUCT RESULTS');
     });
+
+    // Smoke 2026-05-03 (against commit 5363f65) found the LLM
+    // resolved "exact product" by name family rather than by SKU,
+    // and confidently quoted a sibling product's price + URL for an
+    // absent named product. The sharpening commit (5dcad91) added
+    // explicit SKU / model / URL-slug identity language and a
+    // sibling-products example.
+    it('grounding rule includes SKU/model-number identity language', async () => {
+      const { buildSystemPrompt } = await import('../chat.service.js');
+      const prompt = buildSystemPrompt({
+        tenantName: 'Acme',
+        context: 'irrelevant context',
+        productContext: '- Widget A | $10 | in_stock',
+      });
+      expect(prompt).toMatch(/SKU|model number/i);
+      expect(prompt).toMatch(/sibling/i);
+      // Sibling-URL-substitution prohibition is the load-bearing
+      // anti-pattern from the smoke-test failure: bot linked to
+      // 5863's URL while talking about 5960.
+      expect(prompt).toMatch(/sibling product's URL|do not link to a sibling/i);
+    });
   });
 
   describe('detection functions', () => {
