@@ -80,6 +80,21 @@ export class ChatWidget {
   // keep in sync with window.visualViewport. See styles.ts mobile rule
   // and TODO-IOS-KEYBOARD-OFFSCREEN.
   private visualViewportHandler: (() => void) | null = null;
+  // Body scroll lock for mobile (TODO-IOS-BODY-SCROLL-LOCK). When the
+  // widget is open on a phone, locking body scroll prevents iOS Safari's
+  // focus-into-view routine from sliding the page (and our position:fixed
+  // widget) up when the composer is tapped, and prevents touch gestures
+  // on non-scrollable widget areas from leaking through to the underlying
+  // site. Null when no lock active.
+  private bodyLockState: {
+    scrollY: number;
+    prevPosition: string;
+    prevTop: string;
+    prevLeft: string;
+    prevRight: string;
+    prevWidth: string;
+    prevOverflow: string;
+  } | null = null;
   private persistentStream: PersistentStreamHandle | null = null;
   private persistentStreamConversationId: string | null = null;
   private lastSeenMessageIds: Set<string> = new Set();
@@ -233,6 +248,7 @@ export class ChatWidget {
     this.bubble?.setOpen(true);
     this.bubble?.setBadge(0);
     this.chatWindow?.show();
+    this.lockBodyScroll();
     this.dismissProactive();
     this.chatWindow?.focusInput();
   }
@@ -241,6 +257,64 @@ export class ChatWidget {
     this.state.open = false;
     this.bubble?.setOpen(false);
     this.chatWindow?.hide();
+    this.unlockBodyScroll();
+  }
+
+  /**
+   * On phones, freeze the host page's scroll while the widget is open. iOS
+   * Safari's focus-into-view runs against the document scrolling element,
+   * not against the widget's internal scroll containers, so without this
+   * lock a tap on the composer can slide the entire page (and our
+   * `position: fixed` widget along with it). Locking via
+   * `body { position: fixed; top: -scrollY }` removes the page's
+   * scrollable area entirely, which makes iOS's auto-scroll a no-op and
+   * also stops gestures on non-scrollable widget regions (header, input
+   * area, gaps) from leaking through to the underlying site.
+   *
+   * Desktop is left alone — the chat window is a small bottom-right card
+   * and users want the page behind it to scroll normally.
+   */
+  private lockBodyScroll(): void {
+    if (this.bodyLockState) return;
+    if (typeof window === 'undefined' || typeof document === 'undefined') return;
+    if (!window.matchMedia('(max-width: 767px)').matches) return;
+
+    const scrollY = window.scrollY || window.pageYOffset || 0;
+    const bodyStyle = document.body.style;
+    this.bodyLockState = {
+      scrollY,
+      prevPosition: bodyStyle.position,
+      prevTop: bodyStyle.top,
+      prevLeft: bodyStyle.left,
+      prevRight: bodyStyle.right,
+      prevWidth: bodyStyle.width,
+      prevOverflow: bodyStyle.overflow,
+    };
+    bodyStyle.position = 'fixed';
+    bodyStyle.top = `-${scrollY}px`;
+    bodyStyle.left = '0';
+    bodyStyle.right = '0';
+    bodyStyle.width = '100%';
+    bodyStyle.overflow = 'hidden';
+  }
+
+  private unlockBodyScroll(): void {
+    if (!this.bodyLockState) return;
+    if (typeof window === 'undefined' || typeof document === 'undefined') return;
+
+    const { scrollY, prevPosition, prevTop, prevLeft, prevRight, prevWidth, prevOverflow } =
+      this.bodyLockState;
+    const bodyStyle = document.body.style;
+    bodyStyle.position = prevPosition;
+    bodyStyle.top = prevTop;
+    bodyStyle.left = prevLeft;
+    bodyStyle.right = prevRight;
+    bodyStyle.width = prevWidth;
+    bodyStyle.overflow = prevOverflow;
+    this.bodyLockState = null;
+    // Restore exactly the offset we captured. Setting body.position back
+    // to its original value would otherwise snap the page back to scrollY=0.
+    window.scrollTo(0, scrollY);
   }
 
   async refreshConfig(): Promise<void> {
@@ -272,6 +346,8 @@ export class ChatWidget {
       window.visualViewport.removeEventListener('resize', this.visualViewportHandler);
       this.visualViewportHandler = null;
     }
+    // Restore page scroll if widget is being torn down while open.
+    this.unlockBodyScroll();
     this.persistentStream?.close();
     this.persistentStream = null;
     this.host.remove();

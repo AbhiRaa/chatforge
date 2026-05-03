@@ -6951,6 +6951,56 @@ Hotfix scope (this prompt, sections below).
 
 ---
 
+## TODO-IOS-BODY-SCROLL-LOCK — Refocus-induced page scroll + scroll-chaining on iOS Safari
+
+[x] Shipped 2026-05-04 — `packages/widget/src/widget.ts` lock/unlock helpers.
+
+Two related iOS Safari mobile UX bugs surfaced after the keyboard
+hotfix landed:
+
+1. **Refocus-scroll.** When the user dismisses the keyboard and taps
+   the composer again, iOS Safari's "scroll focused input into view"
+   routine scrolls the page (not the widget). Even though the widget
+   is `position: fixed`, iOS has the documented quirk where fixed
+   elements don't stay perfectly anchored during focus-induced page
+   scroll — the widget appears displaced and the underlying
+   surgicalshoppe.co.in product cards peek through under the chat.
+2. **Scroll-chaining.** Touch gestures starting on non-scrollable
+   widget regions (header, input area, gaps between bubbles) leak
+   through to the underlying page. `overscroll-behavior: contain` on
+   `.cf-messages` only protects scroll *from* the messages list, not
+   gestures that originate elsewhere in the widget.
+
+**Fix:** lock body scroll while the widget is open on phones. On
+`open()`, capture `window.scrollY`, set `body { position: fixed; top:
+-scrollY; left: 0; right: 0; width: 100%; overflow: hidden }`. On
+`close()`, restore the original inline values and `window.scrollTo(0,
+scrollY)`. Skipped on desktop (where the chat is a small bottom-right
+card and locking page scroll would be hostile to the user).
+
+This eliminates both bugs in one move:
+- iOS has nothing to scroll → focus-into-view becomes a no-op → widget
+  stays anchored.
+- Touch gestures on the widget can't bleed to a non-scrollable body.
+- `.cf-messages`-internal scroll continues to work (different scroll
+  context, unaffected by body lock).
+
+The implementation saves and restores the body's existing inline
+styles for `position`, `top`, `left`, `right`, `width`, `overflow` so
+host sites that already inline-style their body don't get clobbered.
+`destroy()` also unlocks as a safety net for tear-down-while-open.
+
+Files: `packages/widget/src/widget.ts:79-91` (state field),
+`widget.ts:230-244` (open/close hooks), `widget.ts:248-308` (lock/unlock
+helpers), `widget.ts:262-264` (destroy safety). Bundle size delta:
++~930 bytes raw / +~290 bytes gzipped.
+
+No new test file — body-scroll-lock semantics are a thin wrapper over
+DOM APIs that jsdom doesn't simulate (no `window.scrollY`, no real
+visual viewport). Verification path is manual on iPhone.
+
+---
+
 ## TODO-IOS-KEYBOARD-OFFSCREEN — Mobile keyboard pushes chat composer below the visible viewport
 
 [x] Shipped 2026-05-03 (CSS-only `100dvh`, commit `8d3c1f8`) — turned
