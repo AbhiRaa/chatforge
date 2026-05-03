@@ -6409,6 +6409,71 @@ Widget unchanged at 117. Dashboard unchanged at 86.
    still returns in-stock cards.
 5. Regression: `Can I talk to support?` → handoff offered.
 
+**Second sharpening (2026-05-03, same day, follow-up to `5dcad91`):**
+
+Smoke test of commit `5dcad91` showed the headline scenario
+passing (absent product 5960 correctly refused, no price/stock
+claim). But it surfaced a separate bug in the IS-in-results
+branch. Visitor:
+`I want this 3M Littmann Classic III Stethoscope, Plum Tube, 5831`.
+Bot stated 5831's correct structured price (`₹7946`) and stock,
+then substituted a sibling product's URL
+(`/product/3m-littmann-classic-iii-stethoscope-caribbean-blue-5623/`,
+SKU 5623 — Caribbean Blue, a different product) for the View
+product link.
+
+**Root cause.** The grounding rule covered absent-product URL
+substitution (the prior sharpening's "DO NOT link to a sibling
+product's URL while talking about the named product") but did
+NOT cover the present-product URL identity case. The LLM treats
+URLs as independently sourceable from KB citations or general
+knowledge even when stating structured price/stock from a
+specific row.
+
+URL-identity sharpening commits:
+- `ed43b7a` feat(chat): require URL identity to prevent
+  sibling-URL substitution for in-stock named products
+- `a730a98` test(chat): assert URL identity rule enforcement in
+  grounding section
+- `_this_`   docs(tracker): note TODO-RAG-QUALITY second
+  sharpening for URL identity case
+
+The `## Factual-claim grounding` section's IS-in-results branch
+now carries an explicit URL IDENTITY block:
+- The URL provided MUST come from the SAME structured row as
+  the price / stock / details stated.
+- DO NOT substitute a sibling product's URL.
+- DO NOT use a URL from knowledge-document citations to
+  represent a structured-result product.
+- If the structured row has no URL field, do not invent one —
+  fall back to "I can pull up the product page for you" or
+  similar.
+- Reinforced with: each product carries its OWN url field;
+  URL identity follows price/stock identity — same row, or no
+  link.
+
+Tenant-general — section greps clean for surgicalshoppe /
+littmann / stethoscope / classic III / INR / ₹ / en-IN.
+
+**Test count delta (URL-identity sharpening):** 1364 → 1365
+server (+1). Widget unchanged at 117. Dashboard unchanged at 86.
+
+**Manual smoke retest readiness (post-deploy):**
+1. **PRIMARY (must pass):** `I want this 3M Littmann Classic III Stethoscope, Plum Tube, 5831`
+   → bot states 5831's correct price (₹7946) and stock, AND
+   the link in the response points to 5831's actual URL (slug
+   contains "5831" or matches the structured row's url field),
+   NOT a sibling's URL.
+2. Regression — absent named product still refused:
+   `I want this Premium 3M Littmann Classic III Stethoscope 5960`
+   → no ₹10,000 / no "in stock" claim about 5960.
+3. Regression — URL paste OOS path: 5960 OOS URL → still
+   correctly identifies as OOS.
+4. Regression — structured router: `show me a stethoscope above ₹20000`
+   → still returns in-stock cards.
+5. Regression — handoff: `Can I talk to support?` → handoff
+   offered.
+
 **Cross-link — broader TODO-RAG-QUALITY remaining (post-launch):**
 - Retrieval threshold tuning (similarity score floor below which
   no chunks are returned, removing the "irrelevant chunk"
