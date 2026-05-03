@@ -5759,6 +5759,45 @@ Pre-deploy checklist for next environment included.
 
 ---
 
+## TODO-PROD-DEPLOY-HTTPS-MULTI-TENANT — Domain-based HTTPS deploy for multi-tenant production
+
+[ ] In progress (this hotfix, 2026-05-03)
+
+Pre-launch infrastructure work. The existing deploy track (24 Apr,
+DEPLOY-BUNDLE) is HTTP/IP-only at `91.108.104.175`. To open the
+chat to real visitors on `chat.surgicalshoppe.co.in` we need:
+
+- Caddy with `auto_https` + Let's Encrypt, port 443 exposed, ufw 443
+- Multi-tenant Caddyfile structure: env-driven domains, no tenant
+  hardcoding, easy to add tenants without redeploying. Pattern is
+  `CADDY_DOMAIN_CHAT_TENANT_N` / `CADDY_DOMAIN_DASHBOARD_TENANT_N`
+  — adding tenant #2 is a `.env` edit + `caddy reload`, not a
+  re-deploy
+- Wipe-and-bootstrap mode for cleaning the existing VPS before
+  fresh prod (final pg_dump archived to `/root/chatforge-pre-wipe-*`
+  before any volume removal)
+- Daily pg_dump cron with 14-day retention
+- Log rotation on all Docker services
+- Repeatable tenant-onboarding script — single command to provision
+  tenant config + WC creds (encrypted) + admin user + publishable
+  key with origin allowlist + branded widget config
+
+Existing IP-based bootstrap (no flags) remains supported for local
+docker-compose runs without DNS / TLS. Domain mode is opt-in via
+`--domain-chat` / `--acme-email`. Wipe mode is opt-in via `--wipe`
+and requires interactive `WIPE` confirmation.
+
+Files to touch: `caddy/Caddyfile`, `docker-compose.prod.yml`,
+`scripts/bootstrap-vps.sh`, `.env.production.domain.example` (new),
+`packages/server/src/scripts/onboard-tenant.ts` (new).
+
+Cross-link: TODO-MULTI-TENANT-HARDENING covers the in-app schema
+work (first-class config models, locale, currency) that's
+post-launch. This hotfix is strictly the deploy-infrastructure
+piece needed for tenant #1 to go live tomorrow.
+
+---
+
 ## TODO-260 — Nimbuspost order-tracking knowledge doc
 
 [x] Shipped 2026-04-24 — tenant-side dashboard paste only (no commit)
