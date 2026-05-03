@@ -6953,34 +6953,46 @@ Hotfix scope (this prompt, sections below).
 
 ## TODO-IOS-KEYBOARD-OFFSCREEN — Mobile keyboard pushes chat composer below the visible viewport
 
-[x] Shipped 2026-05-03 — packages/widget/src/styles.ts mobile media query
+[x] Shipped 2026-05-03 (CSS-only `100dvh`, commit `8d3c1f8`) — turned
+out insufficient; see follow-up below.
+[x] Re-shipped 2026-05-04 (JS `visualViewport` listener) — actual fix.
 
-Discovered on iOS Safari right after the chat.abhira.dev launch. With
-the keyboard open on `https://surgicalshoppe.co.in`, the chat composer
-("Type a message..." + send button) was below the keyboard line —
-visitors had to scroll the chat window to see what they were typing.
+### Original CSS-only attempt (insufficient on iOS)
 
-**Root cause:** mobile `.cf-window` was `height: 100%`. The keyboard
-shrinks the *visual* viewport but the *layout* viewport (what 100%
-resolves to for a fixed element) stays full-size. So the flex
-column's bottom row (composer) renders below the keyboard.
+First hotfix added `height: 100dvh` / `max-height: 100dvh` to mobile
+`.cf-window`. Worked on Android Chrome and desktop. **Did NOT work on
+iOS Safari**: WebKit's `100dvh` only tracks URL-bar collapse and
+orientation, not the on-screen keyboard. The composer stayed below
+the keyboard on iPhone even after deploy + cache clear.
 
-**Fix:** add `height: 100dvh` and `max-height: 100dvh` to the mobile
-`.cf-window` rule. `dvh` (dynamic viewport height) tracks the visual
-viewport, so the chat window shrinks to "screen minus keyboard" and
-the composer stays in view. Older browsers (pre-iOS 15.4) fall back
-to the prior `height: 100%` declarations via the cascade and see the
-old behavior — acceptable degradation, the unfixable population is
-small.
+### Real fix (JS listener + CSS variable)
 
-**Why CSS-only and not visualViewport JS:** dvh has been supported on
-iOS since 15.4 (Mar 2022) and Chrome since 108 (Nov 2022); virtually
-every active iPhone is on a fixed version. The JS fallback adds a
-resize listener + custom property dance for a vanishing fraction of
-users. CSS-only keeps the widget bundle leaner.
+`window.visualViewport` is the only API on iOS that reports the
+keyboard-aware visible height. `widget.ts` `mount()` now attaches a
+`resize` listener that writes `visualViewport.height` into a CSS
+custom property `--cf-vv-height` on the shadow host. `destroy()`
+cleans it up. The mobile `.cf-window` rule consumes it via
+`height: var(--cf-vv-height, 100dvh)` (and `max-height: ...`),
+falling back to `100dvh` when the variable isn't set or
+`visualViewport` is unsupported.
 
-Files: `packages/widget/src/styles.ts:1021-1051`. Bundle size delta:
-+~30 bytes gzipped (one extra rule pair in the minified output).
+Cascade order on the mobile rule, top to bottom:
+
+1. `height: 100%` — pre-iOS-15.4 / pre-Chrome-108 fallback.
+2. `height: 100dvh` — Android Chrome and desktop.
+3. `height: var(--cf-vv-height, 100dvh)` — iOS Safari with JS active.
+
+All three coexist intentionally; later declarations override earlier
+ones for browsers that understand them.
+
+Files: `packages/widget/src/widget.ts:78-83,189-204,251-254`,
+`packages/widget/src/styles.ts:1021-1057`. Bundle size delta from the
+prior hotfix: +~770 bytes raw / +~210 bytes gzipped (listener +
+property writes + one extra CSS rule).
+
+**No new test file.** `visualViewport` is awkward to mock in jsdom;
+verification path is manual on a real iPhone. Existing 117 widget
+tests still pass.
 
 ---
 

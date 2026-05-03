@@ -75,6 +75,11 @@ export class ChatWidget {
   private abortController: AbortController | null = null;
   private darkModeMq: MediaQueryList | null = null;
   private darkModeHandler: ((e: MediaQueryListEvent) => void) | null = null;
+  // iOS Safari ignores the on-screen keyboard when computing 100dvh, so
+  // mobile .cf-window has to read its height from a CSS variable that we
+  // keep in sync with window.visualViewport. See styles.ts mobile rule
+  // and TODO-IOS-KEYBOARD-OFFSCREEN.
+  private visualViewportHandler: (() => void) | null = null;
   private persistentStream: PersistentStreamHandle | null = null;
   private persistentStreamConversationId: string | null = null;
   private lastSeenMessageIds: Set<string> = new Set();
@@ -184,6 +189,22 @@ export class ChatWidget {
     );
     this.shadow.appendChild(this.chatWindow.element);
 
+    // Track the visual viewport so mobile .cf-window shrinks to fit
+    // above the on-screen keyboard. iOS Safari does NOT update 100dvh
+    // when the keyboard opens — visualViewport.height is the only
+    // accurate signal there. We write it to a CSS variable on the
+    // shadow host (custom properties inherit through the shadow root)
+    // and styles.ts consumes it via var(--cf-vv-height, 100dvh).
+    if (typeof window !== 'undefined' && 'visualViewport' in window && window.visualViewport) {
+      const vv = window.visualViewport;
+      const updateVvHeight = (): void => {
+        this.host.style.setProperty('--cf-vv-height', `${vv.height}px`);
+      };
+      updateVvHeight(); // initial value covers keyboard-already-open mounts
+      vv.addEventListener('resize', updateVvHeight);
+      this.visualViewportHandler = updateVvHeight;
+    }
+
     // attempt session recovery before showing proactive trigger
     await this.recoverSession();
 
@@ -246,6 +267,10 @@ export class ChatWidget {
     if (this.proactiveTimer) clearTimeout(this.proactiveTimer);
     if (this.darkModeMq && this.darkModeHandler) {
       this.darkModeMq.removeEventListener('change', this.darkModeHandler);
+    }
+    if (this.visualViewportHandler && typeof window !== 'undefined' && window.visualViewport) {
+      window.visualViewport.removeEventListener('resize', this.visualViewportHandler);
+      this.visualViewportHandler = null;
     }
     this.persistentStream?.close();
     this.persistentStream = null;

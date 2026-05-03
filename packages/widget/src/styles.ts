@@ -1018,18 +1018,20 @@ export function getStyles(): string {
 }
 
 /* ===== Mobile ===== */
-/* iOS Safari + Android keyboard: when the on-screen keyboard opens,
-   the visual viewport shrinks but the *layout* viewport (what 100% of
-   a fixed element resolves to) stays full-size. Result with height:
-   100% — the chat composer at the bottom of the flex column gets
-   pushed below the keyboard and the user has to scroll to see what
-   they're typing.
-
-   100dvh (dynamic viewport height) is the platform fix: it tracks the
-   visual viewport, so the chat window shrinks to "screen minus
-   keyboard" and the composer stays in view. Supported iOS Safari
-   15.4+ (Mar 2022), Chrome 108+, Firefox 101+ — older browsers fall
-   back to 100% via the cascade and see the prior broken behavior. */
+/* On-screen keyboard handling, in cascade order:
+   1. height: 100% — pre-iOS-15.4 / pre-Chrome-108 fallback. Doesn't
+      track keyboard; composer can be pushed offscreen.
+   2. height: 100dvh — Android Chrome and desktop. dvh tracks the
+      visual viewport on those engines, so the chat window shrinks
+      when the keyboard opens.
+   3. height: var(--cf-vv-height, 100dvh) — iOS Safari needs this.
+      WebKit's 100dvh does NOT respond to the on-screen keyboard
+      (documented behavior). widget.ts attaches a window.visualViewport
+      resize listener at mount time and writes the live height into
+      --cf-vv-height on the shadow host. The variable cascades through
+      the shadow root and overrides the dvh value above. When JS hasn't
+      run yet or visualViewport is unsupported, var() falls back to
+      100dvh — same as the layer above. See TODO-IOS-KEYBOARD-OFFSCREEN. */
 @media (max-width: 767px) {
   .cf-window {
     inset: 0;
@@ -1038,6 +1040,8 @@ export function getStyles(): string {
     max-height: 100%;
     height: 100dvh;
     max-height: 100dvh;
+    height: var(--cf-vv-height, 100dvh);
+    max-height: var(--cf-vv-height, 100dvh);
     border-radius: 0;
     bottom: 0;
     right: 0;
