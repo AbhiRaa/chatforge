@@ -67,13 +67,16 @@ services:
       - "443:443"
       - "443:443/udp"
     environment:
-      # Per-tenant domain pinning. Empty values fall back to the
-      # internal-only sentinel ports declared in the Caddyfile so
-      # local-dev / IP-mode runs still validate. Add TENANT_2,
-      # TENANT_3 here as new tenants onboard — no code change.
-      CADDY_DOMAIN_CHAT_TENANT_1: ${CADDY_DOMAIN_CHAT_TENANT_1:-}
-      CADDY_DOMAIN_DASHBOARD_TENANT_1: ${CADDY_DOMAIN_DASHBOARD_TENANT_1:-}
-      ACME_EMAIL: ${ACME_EMAIL:-}
+      # Per-tenant domain pinning. Empty/unset values resolve to
+      # internal-only sentinel ports here at compose substitution
+      # time — Caddy's own {$VAR:default} only fires when VAR is
+      # *unset*, not when it's the empty string, and bootstrap
+      # writes empty values for unused subdomain slots. ${VAR:-X}
+      # in compose covers both unset and empty. Add TENANT_2,
+      # TENANT_3, … here as new tenants onboard — no code change.
+      CADDY_DOMAIN_CHAT_TENANT_1: ${CADDY_DOMAIN_CHAT_TENANT_1:-:9001}
+      CADDY_DOMAIN_DASHBOARD_TENANT_1: ${CADDY_DOMAIN_DASHBOARD_TENANT_1:-:9002}
+      ACME_EMAIL: ${ACME_EMAIL:-admin@localhost}
     restart: unless-stopped
     volumes:
       - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
