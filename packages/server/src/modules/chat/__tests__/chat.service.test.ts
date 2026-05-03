@@ -1114,6 +1114,25 @@ describe('ChatService', () => {
       // 5863's URL while talking about 5960.
       expect(prompt).toMatch(/sibling product's URL|do not link to a sibling/i);
     });
+
+    // Smoke 2026-05-03 (against commit 5dcad91) found a residual
+    // bug in the in-stock-named-product path: bot stated 5831's
+    // correct structured price (₹7946) but linked to sibling 5623's
+    // URL. The URL-identity commit (ed43b7a) added an explicit
+    // same-row rule to the IS-in-results branch.
+    it('grounding rule includes URL identity enforcement', async () => {
+      const { buildSystemPrompt } = await import('../chat.service.js');
+      const prompt = buildSystemPrompt({
+        tenantName: 'Acme',
+        context: 'irrelevant context',
+        productContext: '- Widget A | $10 | in_stock',
+      });
+      // URL must come from the same structured row as price/stock.
+      expect(prompt).toMatch(/URL.*MUST come from the SAME structured row|same structured row as the price/i);
+      // Substitution prohibition is the load-bearing anti-pattern
+      // from the smoke-test failure.
+      expect(prompt).toMatch(/DO NOT substitute a sibling product's URL|sibling product.*URL/i);
+    });
   });
 
   describe('detection functions', () => {
