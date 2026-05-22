@@ -1090,3 +1090,464 @@ Print this out, tick as you go.
 - [ ] Tenant admin password shared via PM (not chat).
 - [ ] Live-site smoke after embed: chat bubble, OOS scenario green,
       lead row written.
+
+---
+
+## 13. VPS-to-VPS migration (data-preserving, no re-onboarding)
+
+Section 3 covers initial deployment to a fresh VPS. This section covers
+**migrating an existing production deployment** to a different VPS
+without re-onboarding tenants — same DNS endpoint, same secrets, same
+publishable API key already embedded in tenant websites.
+
+Reference run: 2026-05-22 Hostinger KVM2 (`91.108.104.175`) → Contabo
+Cloud VPS 10 (`37.60.250.122`), keeping `chat.abhira.dev` as the
+endpoint and Surgical Shoppe as the live tenant. Total time from
+preflight to live cutover: ~3 hours, of which ~5 min of customer-
+visible cert errors during DNS propagation.
+
+### 13.1 When to use this section
+
+- Cost / region / SLA change at the infra provider.
+- Hostinger → Contabo, Hetzner → DigitalOcean, etc.
+- **Same domain** (e.g. `chat.abhira.dev`) — keep the embed snippet
+  the tenant already pasted into their site.
+
+Not for: new tenant onboarding (use section 4), domain change without
+host change (different problem, separate doc).
+
+### 13.2 Critical preconditions — secret preservation
+
+The single hardest invariant: **the new VPS must reuse the original
+`ENCRYPTION_KEY` verbatim.** Every tenant's encrypted integration
+secret (e.g. WooCommerce `consumerSecret`) in the DB is AES-GCM-
+encrypted with this key. A new key on the new VPS = unreadable secrets
+after restore = WC integration silently broken.
+
+| Secret | Action | Why |
+|---|---|---|
+| `ENCRYPTION_KEY` | **PRESERVE** verbatim | All encrypted tenant config breaks otherwise |
+| `JWT_SECRET` | **PRESERVE** verbatim | Active dashboard sessions invalidate otherwise (low impact, but worth keeping) |
+| `POSTGRES_PASSWORD` | **PRESERVE** verbatim | Restored DB schema authentication |
+| `OPENAI_API_KEY` | preserve, rotate post-migration | Functionally interchangeable, but the migration chat history is a leak vector — rotate after stabilization |
+
+Before touching anything, verify every value above is in your password
+manager. If you can't recover them, the migration breaks irrecoverably
+once the old VPS is decommissioned.
+
+### 13.3 Phase D — five sequential stages, gated
+
+| Phase | What | Customer impact |
+|---|---|---|
+| D0 | Read-only baseline check on the **old** VPS — service health, secret presence, row counts, encrypted-secret canary, recent traffic | None |
+| D1 | OS prep on the **new** VPS — apt update, Docker, ufw 22/80/443, fail2ban | None |
+| D2 | Stage new VPS under a **temporary subdomain** (e.g. `chat-new.<host>`) using the multi-tenant Caddyfile pattern. Empty DB. | None |
+| D3 | Stream live pg_dump from old → restore on new in one SSH pipe; validate row counts + WC decryption | None |
+| D4 | DNS cutover — lower TTL, flip A record, watch Caddy provision new cert on new VPS | ~30s-5min customer-visible TLS errors during cert provisioning + DNS propagation window |
+| D5 | 48h hot fallback (old VPS stays up), then decommission | None |
+
+### 13.4 D0 — baseline check on the old VPS
+
+Capture row counts, encrypted-secret canary, and recent traffic so you
+have a baseline to compare against post-restore. The diagnostic
+script is at `scripts/migrate-baseline.sh` (created during the
+2026-05-22 run; works against any KVM/Contabo/etc Postgres container
+named `chatforge-postgres-1`).
+
+Run via SSH-pipe from your laptop:
+
+```bash
+cat scripts/migrate-baseline.sh | ssh root@<old-vps-ip> bash
+```
+
+Capture the printed row counts. After restore in D3.4 they must
+match exactly (modulo whatever traffic occurred during the dump
+window — typically 0 if you do it during quiet hours).
+
+**Critical canary** at the end of the script: the SQL that classifies
+the WC consumerSecret as `ENCRYPTED (ok)` (length 70-100) vs
+`CLEARTEXT (bug)`. Must be `ENCRYPTED (ok)` for a healthy migration.
+
+### 13.5 D1 — new VPS OS prep
+
+Same Docker / ufw / fail2ban set as section 3. Doable in a single SSH
+session:
+
+```bash
+ssh root@<new-vps-ip> 'set -e
+export DEBIAN_FRONTEND=noninteractive
+apt-get update -y -qq && apt-get upgrade -y -qq
+apt-get install -y -qq ca-certificates curl git ufw fail2ban openssl jq
+curl -fsSL https://get.docker.com | sh
+ufw --force reset
+ufw default deny incoming && ufw default allow outgoing
+ufw allow 22/tcp && ufw allow 80/tcp && ufw allow 443/tcp
+ufw --force enable
+systemctl enable --now fail2ban
+'
+```
+
+### 13.6 D2 — stage on temporary subdomain
+
+The trick: bring up a fully working ChatForge on the new VPS under a
+different domain so you can validate before any DNS cutover. Use the
+multi-tenant Caddyfile slot `CADDY_DOMAIN_CHAT_TENANT_2` from §7 —
+two domains in one Caddy config.
+
+1. **Add DNS record** at your DNS provider:
+   `chat-new.<host>` A → `<new-vps-ip>`, TTL 600.
+   Wait for propagation (`dig +short @1.1.1.1 chat-new.<host>` returns
+   the new IP).
+
+2. **Provision a GitHub deploy key** on the new VPS to avoid pasting a
+   PAT:
+   ```bash
+   ssh root@<new-vps-ip> 'ssh-keygen -t ed25519 -f ~/.ssh/id_ed25519 -N ""
+   cat ~/.ssh/id_ed25519.pub'
+   ```
+   Add the printed key as a read-only deploy key at
+   `https://github.com/<org>/<repo>/settings/keys/new`. Then on the new
+   VPS:
+   ```bash
+   cd /opt && git clone -b <branch> git@github.com:<org>/<repo>.git chatforge
+   ```
+
+3. **Write `.env`** on the new VPS using the OLD VPS's preserved
+   secrets and the TEMP domain:
+   ```
+   ENCRYPTION_KEY=<from old VPS PM>
+   JWT_SECRET=<from old VPS PM>
+   POSTGRES_PASSWORD=<from old VPS PM>
+   API_BASE_URL=https://chat-new.<host>
+   CORS_ORIGINS=https://chat-new.<host>,<all tenant site origins>
+   CADDY_DOMAIN_CHAT_TENANT_1=chat-new.<host>
+   VITE_API_URL=https://chat-new.<host>/api
+   # ... rest from .env.production.domain.example
+   ```
+
+4. **Install backup cron** identical to §3.3 (so the new VPS picks up
+   the same daily pg_dump schedule).
+
+5. **Build + start:**
+   ```bash
+   cd /opt/chatforge
+   set -a && . ./.env && set +a
+   docker compose -f docker-compose.prod.yml build --progress=plain
+   docker compose -f docker-compose.prod.yml up -d
+   ```
+
+6. **Wait for ACME** — Caddy logs `certificate obtained successfully`
+   within ~5-10s for `chat-new.<host>` (DNS already resolves, ACME
+   HTTP-01 / TLS-ALPN-01 succeeds immediately).
+
+7. **Healthcheck:**
+   ```bash
+   curl -fsS https://chat-new.<host>/healthz
+   ```
+
+End-state of D2: new VPS running ChatForge with **empty DB**, valid
+cert for the temp subdomain. Old VPS untouched.
+
+### 13.7 D3 — stream pg_dump from old VPS → restore on new VPS
+
+The clean pattern is a single SSH pipe through your laptop. No
+intermediate file on either VPS's disk (which means no cleanup, no
+race between the dump file and concurrent backups):
+
+```bash
+ssh root@<new-vps-ip> 'cd /opt/chatforge && docker compose -f docker-compose.prod.yml stop server'
+
+ssh root@<old-vps-ip> \
+  'docker exec chatforge-postgres-1 pg_dump -U chatforge -d chatforge --clean --if-exists --no-owner --no-acl | gzip' \
+  | ssh root@<new-vps-ip> 'gunzip | docker exec -i chatforge-postgres-1 psql -U chatforge -d chatforge -q'
+
+ssh root@<new-vps-ip> 'cd /opt/chatforge && docker compose -f docker-compose.prod.yml start server'
+```
+
+The `--clean --if-exists` flags make the dump idempotent — it drops
+each table before recreating, so the empty schema from D2.5 (created
+by `prisma migrate deploy` on first server boot) gets cleanly
+replaced.
+
+**Validate after restore:**
+
+```bash
+ssh root@<new-vps-ip> 'docker exec chatforge-postgres-1 psql -U chatforge -d chatforge -c "
+SELECT
+  (SELECT count(*) FROM tenants)             AS tenants,
+  (SELECT count(*) FROM users)               AS users,
+  (SELECT count(*) FROM products)            AS products,
+  (SELECT count(*) FROM knowledge_documents) AS kb_docs,
+  (SELECT count(*) FROM leads)               AS leads,
+  (SELECT count(*) FROM conversations)       AS conversations,
+  (SELECT count(*) FROM chat_messages)       AS chat_messages;
+"'
+```
+
+Must match D0.5 baseline exactly. Modulo new conversations that
+occurred between D0 and D3 — usually 0-3.
+
+**Re-run the WC encryption canary** from D0 (the script's SQL that
+classifies `consumerSecret` as `ENCRYPTED (ok)` vs `CLEARTEXT`). Must
+still be `ENCRYPTED (ok)` on the new VPS. If it isn't, the
+ENCRYPTION_KEY in the new `.env` doesn't match the one used to encrypt
+the data — STOP and fix before proceeding.
+
+**Smoke test** the temp subdomain by temporarily allowlisting
+`http://localhost:8080` on the publishable key + adding it to
+`CORS_ORIGINS` (same procedure as §5.1.1). Serve a local
+test-widget.html pointing at `https://chat-new.<host>/widget.js`, run
+the five scenarios from §5.1.3. Scenario 3 (live WC API call via
+order-tracking intercept) is the most important — it confirms the WC
+consumerSecret decrypted correctly AND the new VPS can reach the
+tenant's WooCommerce API.
+
+Revert the localhost allowlist after smoke passes.
+
+### 13.8 D4 — DNS cutover
+
+This is the customer-visible step. Plan the timing for a quiet
+traffic window (D0's recent-traffic query helps pick this).
+
+**D4.1 — prep the new VPS for both domains simultaneously.** Update
+`.env`, `caddy/Caddyfile`, and `docker-compose.prod.yml` on the new
+VPS to add the real domain as TENANT_1 alongside the temp as TENANT_2:
+
+`.env`:
+```
+CADDY_DOMAIN_CHAT_TENANT_1=chat.<host>
+CADDY_DOMAIN_CHAT_TENANT_2=chat-new.<host>
+API_BASE_URL=https://chat.<host>
+CORS_ORIGINS=https://chat.<host>,https://chat-new.<host>,<tenant origins>
+VITE_API_URL=https://chat.<host>/api
+VITE_EMBED_WIDGET_SRC=https://chat.<host>/widget.js
+VITE_EMBED_API_URL=https://chat.<host>
+EMAIL_FROM_ADDRESS=noreply@chat.<host>
+EMAIL_DOMAIN=chat.<host>
+```
+
+`caddy/Caddyfile` — uncomment the TENANT_2 import block:
+```caddy
+{$CADDY_DOMAIN_CHAT_TENANT_2::9003} {
+    import chat_routes
+}
+```
+**Important:** use multi-line block form, not the inline `{...} {
+import chat_routes }` form. Inline blocks break Caddy parsing after
+the substitution.
+
+`docker-compose.prod.yml` — add the env passthrough:
+```yaml
+CADDY_DOMAIN_CHAT_TENANT_2: ${CADDY_DOMAIN_CHAT_TENANT_2:-:9003}
+```
+
+**D4.2 — rebuild + recreate** the server image so VITE_* values get
+re-baked into the bundled dashboard. (For the widget bundle itself,
+this rebuild is technically unnecessary — widget.js derives its API
+base URL from `script.src` at runtime, NOT from `VITE_API_URL`, which
+is only used in the dashboard's "copy embed code" snippet. But
+rebuilding catches both.)
+
+```bash
+ssh root@<new-vps-ip> 'cd /opt/chatforge && set -a && . ./.env && set +a && \
+  docker compose -f docker-compose.prod.yml build --progress=plain server && \
+  docker compose -f docker-compose.prod.yml up -d --force-recreate --no-deps server caddy'
+```
+
+Caddy will start trying to provision a cert for the real domain.
+**Expect this to fail repeatedly with backoff** because DNS still
+points at the old VPS. That's fine — the temp subdomain keeps
+working, the old VPS still serves the real domain.
+
+**D4.3 — lower DNS TTL** on the real domain's A record to 60s (or the
+lowest your DNS provider offers; GoDaddy's floor is 600s). Wait
+**5-10 minutes** so any resolvers caching the old TTL expire.
+
+**D4.4 — flip the A record** value from the old VPS IP to the new VPS
+IP at your DNS provider. Note the cutover timestamp (UTC) for the
+post-migration log.
+
+**D4.5 — wait for DNS propagation.** Check via dig from your laptop:
+```bash
+dig +short @1.1.1.1 chat.<host>
+dig +short @8.8.8.8 chat.<host>
+```
+Should return the new VPS IP within 1-3 minutes for major public
+resolvers. Authoritative NS-direct query (`dig +short NS <host>`,
+then `dig @<that-ns> chat.<host>`) shows the change instantly.
+
+**D4.6 — break Caddy's ACME backoff.** After the prior failures in
+D4.2, Caddy is in extended exponential backoff and may take 30+
+minutes to retry on its own. Force a fresh attempt by restarting
+caddy:
+
+```bash
+ssh root@<new-vps-ip> 'docker compose -f /opt/chatforge/docker-compose.prod.yml restart caddy'
+```
+
+The HTTP-01 challenge succeeds in ~5-10s once DNS has propagated to
+Let's Encrypt's resolvers. Watch the logs:
+
+```bash
+ssh root@<new-vps-ip> 'docker compose -f /opt/chatforge/docker-compose.prod.yml logs caddy --since 2m | grep "certificate obtained"'
+```
+
+**D4.7 — validate from outside.** From your laptop (bypassing local
+DNS cache):
+
+```bash
+# Pin to new VPS, query for the real domain
+curl --resolve chat.<host>:443:<new-vps-ip> https://chat.<host>/healthz
+echo | openssl s_client -connect <new-vps-ip>:443 -servername chat.<host> | openssl x509 -noout -dates -subject -issuer
+```
+
+The cert's `notBefore` should be the cutover day. Subject CN matches
+the real domain.
+
+**D4.8 — live smoke** on the actual tenant site. Same 5 scenarios as
+§5.1.3, but performed against the live embedded widget.
+
+### 13.9 D5 — fallback retention + decommission
+
+Do NOT power off the old VPS immediately. Hold it as a hot fallback
+for at least 48 hours.
+
+**D5.1 — old VPS stays UP.** If anything breaks on the new VPS, flip
+the A record back to the old VPS IP. Back to known-good in ~30s once
+DNS propagates.
+
+**D5.2 — external monitoring (recommended before stopping watching).**
+UptimeRobot free tier, HTTPS check on `https://chat.<host>/healthz`,
+5-min interval, email alert. Set this up DURING the migration window
+so you're not blind during the 48h fallback period.
+
+**D5.3 — archive the cutover dumps.** Two snapshots, both saved
+off-VPS to your laptop:
+
+```bash
+# Old VPS's scheduled backup from cutover day — represents the
+# frozen-at-cutover state
+scp root@<old-vps-ip>:/var/backups/chatforge/chatforge-<YYYYMMDD>.sql.gz \
+  ~/chatforge-cutover-<old-vps>-<YYYYMMDD>.sql.gz
+
+# Fresh dump from the new VPS, ~24h after cutover — represents the
+# first day of post-cutover live data
+ssh root@<new-vps-ip> 'docker exec chatforge-postgres-1 pg_dump -U chatforge -d chatforge --clean --if-exists --no-owner --no-acl | gzip' \
+  > ~/chatforge-postcutover-<new-vps>-<YYYYMMDD>.sql.gz
+```
+
+These are insurance against both VPSes going away simultaneously
+(rare but worth ~50 MB of laptop disk).
+
+**D5.4 — remove the temp subdomain.** After 24h with no fallback
+needed:
+- Delete the `chat-new.<host>` A record at the DNS provider.
+- On the new VPS, remove `CADDY_DOMAIN_CHAT_TENANT_2=chat-new.<host>`
+  from `.env`, re-comment the TENANT_2 block in `caddy/Caddyfile`,
+  remove TENANT_2 from CORS_ORIGINS.
+- Recreate caddy: `docker compose up -d --force-recreate --no-deps
+  caddy`.
+
+**D5.5 — power off the old VPS.** After 48h with no UptimeRobot
+alerts:
+- Hostinger/Contabo/etc panel → power off (but don't delete yet).
+- Most providers retain the VPS image for 24-48h after power-off in
+  case of mistakes.
+
+**D5.6 — delete + cancel.** After another 24h:
+- Delete the old VPS in the provider's panel.
+- Cancel the subscription.
+- Update your CLAUDE.md / project memory with the new VPS IP.
+
+### 13.10 Pitfalls discovered during the 2026-05-22 run
+
+In addition to the §10 pitfalls that still apply to any deploy, the
+migration surfaced these:
+
+**13.10.1 — `--since 16d` (or any day-suffixed value) is invalid in
+`docker compose logs`.** The compose CLI accepts only `s/m/h/ns/us/ms`
+suffixes; `d` is silently rejected and produces empty output. Use
+hours: `--since 432h` for 18 days, `--since 720h` for 30 days. Caught
+in the post-launch audit; documented here so the migration baseline
+script doesn't repeat it.
+
+**13.10.2 — Caddy stays in ACME backoff after DNS flips.** The
+challenge fails repeatedly while DNS still points at the old VPS,
+and Caddy's exponential backoff grows beyond 5-10 minutes per retry.
+After DNS finally propagates, Caddy doesn't immediately know — the
+next scheduled retry could be far away. Forcing a fresh attempt:
+`docker compose restart caddy` rebuilds Caddy's internal state and
+triggers an immediate ACME try. This is the difference between a
+~30s cert provisioning window and a 30+ min one.
+
+**13.10.3 — Inline Caddyfile blocks break on substitution.** The
+shorthand `{$CADDY_DOMAIN_CHAT_TENANT_2::9003}      { import
+chat_routes }` parses cleanly but, once the env substitution
+expands, Caddy reports `unrecognized directive: :80` at the next
+block (the IP-fallback `:80 { ... }` further down). Use the
+multi-line form instead:
+```caddy
+{$CADDY_DOMAIN_CHAT_TENANT_2::9003} {
+    import chat_routes
+}
+```
+
+**13.10.4 — The widget bundle is domain-agnostic.** I expected to
+have to rebuild the server image after editing `VITE_*` in `.env` so
+the widget bundle would point at the real domain. Inspecting
+`packages/widget/src/index.ts:14`:
+
+```ts
+const apiUrl = script.dataset['apiUrl'] ?? deriveApiUrl(script.src);
+```
+
+The widget reads its API base from a `data-api-url` script attribute
+OR derives it from `script.src` at runtime. So `widget.js` makes API
+calls to the same origin it was loaded from — no domain is baked
+into the bundle. The `VITE_*` variables ARE used by the dashboard's
+"copy embed snippet" page (visible to admins, not customers), so a
+rebuild is still worth it; but the widget itself doesn't care.
+
+**13.10.5 — Local DNS cache lies.** During cutover validation, `dig
+@1.1.1.1` returned the new IP within ~4 min, but `curl` (using the
+system resolver) kept hitting the old VPS for another ~5 min because
+macOS's DNS cache hadn't refreshed. `--resolve` flag on curl, or
+`sudo dscacheutil -flushcache` (interactive password required), or
+just waiting it out. Worth knowing so you don't waste 10 min thinking
+the cutover broke.
+
+**13.10.6 — `docker exec ... psql -c "SELECT ... config->'x'->>'y'
+..."` quoting traps.** PostgreSQL JSON path operators use single
+quotes (`->'key'`), and inside a `docker exec` invocation the bash
+quoting gets ugly. Easier: pipe SQL from a heredoc through stdin:
+
+```bash
+cat <<'SQL' | ssh <vps> 'docker exec -i chatforge-postgres-1 psql -U chatforge -d chatforge'
+SELECT length(config->'woocommerce'->>'consumerSecret') FROM tenants WHERE slug='surgicalshoppe';
+SQL
+```
+
+No quote-escaping wars.
+
+### 13.11 Reference — 2026-05-22 timeline
+
+The Hostinger → Contabo run as a concrete data point:
+
+| Time (UTC) | Event |
+|---|---|
+| 09:00 | D0 baseline captured on KVM2, all checks green |
+| 09:30 | D1 OS prep done on Contabo, ufw/Docker/fail2ban active |
+| 10:00 | D2 staging up at `chat-new.abhira.dev`, cert provisioned in 5s, empty DB confirmed |
+| 10:30 | D3 pg_dump streamed KVM2 → Contabo in 40s, row counts matched, WC canary `ENCRYPTED (ok)`, 4-scenario smoke passed on chat-new |
+| 10:44:48 | D4.4 — DNS A record flipped at GoDaddy (`91.108.104.175` → `37.60.250.122`), TTL 600 |
+| 10:48:43 | DNS propagated to 1.1.1.1 and 8.8.8.8 (~4 min after flip) |
+| 11:10 | D4.6 — Caddy restart on Contabo to break ACME backoff; cert obtained ~10s after restart |
+| 11:15 | D4.8 — Live smoke on `surgicalshoppe.co.in`, all 5 scenarios passed |
+| 11:30 | UptimeRobot monitor configured |
+| 2026-05-23 | D5.3 — Both cutover dumps archived to laptop |
+| 2026-05-24 ~11:10 | D5.4 planned — chat-new cleanup, KVM2 power-off |
+| 2026-05-25 ~11:10 | D5.6 planned — KVM2 delete, Hostinger subscription cancel |
+
+Customer-visible disruption window: ~30s of TLS errors for users whose
+DNS resolved to Contabo during the ~25 min gap between flip and cert
+provisioning. Visitors with old DNS cached (most) saw zero impact.
