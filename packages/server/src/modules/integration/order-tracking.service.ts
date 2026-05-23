@@ -31,6 +31,21 @@ export const ORDER_TRACKING_NEEDS_CREDENTIAL_MESSAGE =
 export interface OrderTrackingConfig {
   woocommerce: WooCommerceConfig;
   shiprocket?: ShiprocketConfig;
+  /**
+   * Per-tenant order-status display labels, keyed by raw WC status slug
+   * (`send-for-engravi` → "Sent for Engraving"). Auto-discovered from the
+   * merchant's WooCommerce; see wc-status-labels.service.ts. When absent or
+   * missing a key, formatStatus() falls back to built-in defaults then a
+   * title-cased slug. WooCommerce-only by construction — the chat controller
+   * only populates OrderTrackingConfig when WC credentials are present.
+   */
+  statusLabels?: Record<string, string>;
+  /**
+   * ISO timestamp of the last successful label discovery. Read by the chat
+   * intercept's staleness gate (>24h → fire a background refresh). Not used
+   * by formatStatus().
+   */
+  statusLabelsUpdatedAt?: string;
 }
 
 export interface OrderTrackingResult {
@@ -204,7 +219,7 @@ export class OrderTrackingService {
     return {
       order,
       tracking,
-      formattedResponse: formatOrderResponse(order, tracking),
+      formattedResponse: formatOrderResponse(order, tracking, config.statusLabels),
     };
   }
 
@@ -288,11 +303,15 @@ export class OrderTrackingService {
   }
 }
 
-function formatOrderResponse(order: Order, tracking: ShipmentTracking | null): string {
+function formatOrderResponse(
+  order: Order,
+  tracking: ShipmentTracking | null,
+  statusLabels?: Record<string, string>,
+): string {
   const lines: string[] = [];
 
   lines.push(`**Order #${order.orderNumber}**`);
-  lines.push(`Status: ${formatStatus(order.status)}`);
+  lines.push(`Status: ${formatStatus(order, statusLabels)}`);
   lines.push(`Date: ${new Date(order.dateCreated).toLocaleDateString('en-IN')}`);
   lines.push('');
 
@@ -333,15 +352,52 @@ function formatOrderResponse(order: Order, tracking: ShipmentTracking | null): s
   return lines.join('\n');
 }
 
-function formatStatus(status: string): string {
-  const map: Record<string, string> = {
-    pending: 'Payment Pending',
-    processing: 'Processing',
-    'on-hold': 'On Hold',
-    completed: 'Delivered',
-    cancelled: 'Cancelled',
-    refunded: 'Refunded',
-    failed: 'Failed',
-  };
-  return map[status] ?? status;
+/**
+ * Built-in display labels for the standard WooCommerce statuses. Used as
+ * Tier 3 when the per-tenant discovered map (Tier 1/2) has no entry. Note
+ * `completed` → "Completed" (not "Delivered"): WC `completed` means the
+ * merchant marked the order done, which is not the same as carrier delivery,
+ * and asserting delivery we can't confirm misleads the customer.
+ */
+const BUILTIN_STATUS_LABELS: Record<string, string> = {
+  pending: 'Payment Pending',
+  processing: 'Processing',
+  'on-hold': 'On Hold',
+  completed: 'Completed',
+  cancelled: 'Cancelled',
+  refunded: 'Refunded',
+  failed: 'Failed',
+  trash: 'Cancelled',
+};
+
+/** "send-for-engravi" → "Send For Engravi"; last-resort readable fallback. */
+function titleCaseSlug(slug: string): string {
+  return slug
+    .split(/[-_\s]+/)
+    .filter(Boolean)
+    .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
+    .join(' ');
+}
+
+/**
+ * Resolve a WC status slug to a human-readable label. Resolution order:
+ *
+ *   Layer A — pending-but-paid override: an order with `status: 'pending'`
+ *             whose `datePaid` is set has been paid via a manual-capture
+ *             gateway (UPI) the merchant advances by hand. Surface
+ *             "Payment Received — Awaiting Processing" so we never tell a
+ *             paid customer their payment is pending. (See the WC date_paid
+ *             quirk documented on OrderSchema.datePaid.)
+ *   Tier 1/2 — per-tenant discovered labels from WC /reports/orders/totals.
+ *   Tier 3  — built-in defaults for standard statuses.
+ *   Fallback — title-cased slug for an as-yet-undiscovered custom status.
+ */
+function formatStatus(order: Order, statusLabels?: Record<string, string>): string {
+  const status = order.status;
+
+  if (status === 'pending' && order.datePaid) {
+    return 'Payment Received — Awaiting Processing';
+  }
+
+  return statusLabels?.[status] ?? BUILTIN_STATUS_LABELS[status] ?? titleCaseSlug(status);
 }

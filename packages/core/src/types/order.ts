@@ -41,16 +41,14 @@ export const OrderSchema = z.object({
   id: z.string(),
   sourceId: z.string(),
   orderNumber: z.string(),
-  status: z.enum([
-    'pending',
-    'processing',
-    'on-hold',
-    'completed',
-    'cancelled',
-    'refunded',
-    'failed',
-    'trash',
-  ]),
+  // Free-form string, NOT an enum. WooCommerce supports arbitrary custom
+  // order statuses per merchant (e.g. surgicalshoppe's `send-for-engravi`,
+  // `dispatched`, `cancel-request`). The prior z.enum forced a lossy
+  // `mapOrderStatus()` clobber in the WC adapter that downgraded every
+  // unknown status to 'pending' — telling paid customers their payment was
+  // pending. Status display is handled by the per-tenant status-label map;
+  // see order-tracking.service formatStatus().
+  status: z.string(),
   total: z.number(),
   subtotal: z.number(),
   tax: z.number().default(0),
@@ -66,6 +64,14 @@ export const OrderSchema = z.object({
   tracking: ShipmentTrackingSchema.optional(),
   dateCreated: z.string(),
   dateModified: z.string().optional(),
+  /**
+   * When payment was captured, per the WooCommerce `date_paid` field. Null
+   * for unpaid orders. Critical for the UPI/manual-gateway case: those
+   * orders keep `status: 'pending'` until an admin manually advances them,
+   * so `datePaid` being set is the truth signal that the customer HAS paid
+   * even while the status still reads pending.
+   */
+  datePaid: z.string().nullable().default(null),
   metadata: z.record(z.unknown()).default({}),
 });
 export type Order = z.infer<typeof OrderSchema>;

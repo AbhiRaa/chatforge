@@ -210,6 +210,80 @@ describe('OrderTrackingService', () => {
     });
   });
 
+  describe('status display (formatStatus)', () => {
+    const WC_ONLY = { woocommerce: TEST_CONFIG.woocommerce };
+
+    it('shows the per-tenant discovered label for a custom WC status', async () => {
+      // surgicalshoppe's `send-for-engravi` was the bug: the old adapter
+      // clobbered it to 'pending'. Now it passes through verbatim and the
+      // discovered statusLabels map renders the merchant's real name.
+      fetchSpy.mockResolvedValueOnce(
+        mockFetchResponse({ ...wcOrder, status: 'send-for-engravi' }),
+      );
+
+      const result = await service.trackOrder('5001', {
+        ...WC_ONLY,
+        statusLabels: { 'send-for-engravi': 'Sent for Engraving' },
+      });
+
+      expect(result!.formattedResponse).toContain('Status: Sent for Engraving');
+      expect(result!.formattedResponse).not.toContain('Payment Pending');
+    });
+
+    it('title-cases an undiscovered custom status as a readable fallback', async () => {
+      fetchSpy.mockResolvedValueOnce(
+        mockFetchResponse({ ...wcOrder, status: 'send-for-engravi' }),
+      );
+
+      const result = await service.trackOrder('5001', WC_ONLY);
+
+      // No statusLabels yet (discovery hasn't run) → readable title-case, not
+      // a raw slug and not a clobbered "Payment Pending".
+      expect(result!.formattedResponse).toContain('Status: Send For Engravi');
+    });
+
+    it('overrides pending→"Payment Received" when date_paid is set (UPI/manual gateway)', async () => {
+      // The core production incident: UPI orders stay status=pending after
+      // payment until an admin advances them, but date_paid IS set. Never tell
+      // a paid customer their payment is pending.
+      fetchSpy.mockResolvedValueOnce(
+        mockFetchResponse({
+          ...wcOrder,
+          status: 'pending',
+          date_paid: '2026-05-21T12:38:28',
+        }),
+      );
+
+      const result = await service.trackOrder('5001', WC_ONLY);
+
+      expect(result!.formattedResponse).toContain('Status: Payment Received — Awaiting Processing');
+      expect(result!.formattedResponse).not.toContain('Payment Pending');
+    });
+
+    it('keeps "Payment Pending" for a genuinely unpaid pending order', async () => {
+      fetchSpy.mockResolvedValueOnce(
+        mockFetchResponse({ ...wcOrder, status: 'pending', date_paid: null }),
+      );
+
+      const result = await service.trackOrder('5001', WC_ONLY);
+
+      expect(result!.formattedResponse).toContain('Status: Payment Pending');
+    });
+
+    it('renders standard statuses via built-in labels (completed → "Completed")', async () => {
+      // Regression guard for the old "Delivered" label — WC `completed` is a
+      // merchant action, not a confirmed carrier delivery.
+      fetchSpy.mockResolvedValueOnce(
+        mockFetchResponse({ ...wcOrder, status: 'completed' }),
+      );
+
+      const result = await service.trackOrder('5001', WC_ONLY);
+
+      expect(result!.formattedResponse).toContain('Status: Completed');
+      expect(result!.formattedResponse).not.toContain('Delivered');
+    });
+  });
+
   describe('trackOrderVerified empty-credential contract', () => {
     // Locks in the needsCredential branch: with no usable credential the
     // service MUST short-circuit before any WooCommerce call. Regression

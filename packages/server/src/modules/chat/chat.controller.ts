@@ -67,7 +67,13 @@ function extractTenantConfig(res: Response): { tenantId: string; tenantConfig: T
   };
 
   const wc = tenant.config.woocommerce as
-    | { url: string; consumerKey: string; consumerSecret: string }
+    | {
+        url: string;
+        consumerKey: string;
+        consumerSecret: string;
+        statusLabels?: Record<string, string>;
+        statusLabelsUpdatedAt?: string;
+      }
     | undefined;
 
   // Credential-only gate. The previous `tenant.platform === 'WOOCOMMERCE'`
@@ -90,6 +96,11 @@ function extractTenantConfig(res: Response): { tenantId: string; tenantConfig: T
       shiprocket: tenant.config.shiprocket as
         | { email: string; password: string }
         | undefined,
+      // Per-tenant discovered status labels (may be absent on first run —
+      // formatStatus() falls back to built-in defaults). The intercept fires
+      // a staleness-gated refresh so the map self-populates from WC.
+      statusLabels: wc.statusLabels,
+      statusLabelsUpdatedAt: wc.statusLabelsUpdatedAt,
     };
   }
 

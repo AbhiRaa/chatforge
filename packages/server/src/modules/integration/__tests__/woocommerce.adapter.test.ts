@@ -184,6 +184,45 @@ describe('WooCommerceAdapter', () => {
       const order = await adapter.getOrder('99999');
       expect(order).toBeNull();
     });
+
+    it('passes a custom status through verbatim (no clobber to pending)', async () => {
+      fetchSpy.mockResolvedValueOnce(
+        mockFetchResponse({ ...wcOrder, status: 'send-for-engravi' }),
+      );
+
+      const order = await adapter.getOrder('5001');
+      expect(order!.status).toBe('send-for-engravi');
+    });
+
+    it('maps date_paid onto datePaid', async () => {
+      fetchSpy.mockResolvedValueOnce(
+        mockFetchResponse({ ...wcOrder, status: 'pending', date_paid: '2026-05-21T12:38:28' }),
+      );
+
+      const order = await adapter.getOrder('5001');
+      expect(order!.status).toBe('pending');
+      expect(order!.datePaid).toBe('2026-05-21T12:38:28');
+    });
+  });
+
+  describe('getOrderStatuses', () => {
+    it('returns slug + display-name pairs from /reports/orders/totals', async () => {
+      fetchSpy.mockResolvedValueOnce(
+        mockFetchResponse([
+          { slug: 'pending', name: 'Pending payment', total: 12 },
+          { slug: 'send-for-engravi', name: 'Sent for Engraving', total: 46 },
+          { slug: 'completed', name: 'Completed', total: 20747 },
+        ]),
+      );
+
+      const statuses = await adapter.getOrderStatuses();
+
+      expect(statuses).toEqual([
+        { slug: 'pending', name: 'Pending payment' },
+        { slug: 'send-for-engravi', name: 'Sent for Engraving' },
+        { slug: 'completed', name: 'Completed' },
+      ]);
+    });
   });
 
   describe('error handling', () => {

@@ -3,6 +3,8 @@ import { HTTP_STATUS } from '@chatforge/core';
 import { getAuthUser } from '../../lib/request-context.js';
 import { TenantService } from './tenant.service.js';
 import { CreateTenantSchema, UpdateTenantSchema } from './tenant.schema.js';
+import { WcStatusLabelsService } from '../integration/wc-status-labels.service.js';
+import type { WooCommerceConfig } from '../integration/woocommerce.adapter.js';
 
 export class TenantController {
   constructor(private readonly tenantService: TenantService) {}
@@ -52,6 +54,15 @@ export class TenantController {
     }
 
     const tenant = await this.tenantService.update(id, input);
+
+    // When a PATCH touches WooCommerce credentials (connect / re-key), warm
+    // the per-tenant order-status label map from the merchant's own store so
+    // chat order-tracking reads their real status names (e.g. "Sent for
+    // Engraving") instead of a clobbered "Payment Pending". Fire-and-forget:
+    // never blocks the response, never throws (discover() swallows + logs).
+    // WC-only by construction — guarded on credential presence below.
+    maybeWarmWcStatusLabels(id, input, tenant);
+
     res.status(HTTP_STATUS.OK).json(tenant);
   }
 
@@ -115,6 +126,26 @@ export class TenantController {
         : { deletedAt: null, purgeAt: null },
     );
   }
+}
+
+/**
+ * Fire WC status-label discovery when (and only when) a tenant PATCH actually
+ * carried WooCommerce config AND the resulting tenant has both credentials.
+ * Reads the merged (encrypted) config off the returned row — the adapter
+ * decrypts consumerSecret itself, so passing ciphertext through is correct.
+ * Fully fire-and-forget; any failure is logged inside discover().
+ */
+function maybeWarmWcStatusLabels(
+  tenantId: string,
+  input: { config?: Record<string, unknown> },
+  tenant: { config: unknown },
+): void {
+  if (!input.config || !('woocommerce' in input.config)) return;
+  const woo = (tenant.config as Record<string, unknown> | null)?.['woocommerce'] as
+    | WooCommerceConfig
+    | undefined;
+  if (!woo?.consumerKey || !woo?.consumerSecret) return;
+  void new WcStatusLabelsService().discover(tenantId, woo);
 }
 
 /**

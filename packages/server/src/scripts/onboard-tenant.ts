@@ -2,6 +2,7 @@ import { OnboardingService } from '../modules/onboarding/onboarding.service.js';
 import { TenantService } from '../modules/tenant/tenant.service.js';
 import { ApiKeyService } from '../modules/api-key/api-key.service.js';
 import { triggerProductSync } from '../modules/integration/sync.worker.js';
+import { WcStatusLabelsService } from '../modules/integration/wc-status-labels.service.js';
 import { AppError } from '../lib/errors.js';
 
 import { HELP, parseOnboardArgs, type OnboardArgs } from './onboard-tenant.parser.js';
@@ -61,15 +62,27 @@ async function main(): Promise<void> {
   }
 
   const config: Record<string, unknown> = { ...widgetConfig };
+  let wcConfig: { url: string; consumerKey: string; consumerSecret: string } | null = null;
   if (args.platform === 'WOOCOMMERCE' && args.wcConsumerKey && args.wcConsumerSecret) {
-    config['woocommerce'] = {
+    wcConfig = {
       url: args.siteUrl,
       consumerKey: args.wcConsumerKey,
       consumerSecret: args.wcConsumerSecret,
     };
+    config['woocommerce'] = wcConfig;
   }
 
   await tenants.update(onboardResult.tenant.id, { config });
+
+  // Warm the order-status label map from the merchant's WooCommerce so the
+  // first customer order-tracking query reads real status names. Best-effort:
+  // if the store is unreachable at onboarding, the chat intercept's staleness
+  // gate re-attempts discovery on the first order query.
+  if (wcConfig) {
+    await new WcStatusLabelsService()
+      .discover(onboardResult.tenant.id, wcConfig)
+      .catch(() => {});
+  }
 
   // 2. Origin allowlist on the publishable key. An empty allowlist
   //    leaves the widget callable from any origin, so this is required.

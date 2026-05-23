@@ -153,7 +153,15 @@ interface WcOrder {
   line_items: WcLineItem[];
   date_created: string;
   date_modified: string;
+  date_paid: string | null;
   meta_data: Array<{ key: string; value: string }>;
+}
+
+/** One entry from GET /wp-json/wc/v3/reports/orders/totals. */
+interface WcOrderStatusTotal {
+  slug: string;
+  name: string;
+  total: number;
 }
 
 interface WcAddress {
@@ -280,6 +288,21 @@ export class WooCommerceAdapter implements PlatformAdapter {
       }
       throw error;
     }
+  }
+
+  /**
+   * Enumerate the merchant's registered order statuses with their admin
+   * display labels via GET /reports/orders/totals. Returns both built-in
+   * (pending, processing, …) and custom statuses (e.g. `send-for-engravi`
+   * → "Sent for Engraving"). Used to auto-populate the per-tenant status
+   * label map so the chat surfaces human-readable statuses without any
+   * hardcoded per-tenant mapping. Statuses with zero registered orders are
+   * still returned by WC, so a freshly-added custom status is discoverable
+   * before its first order.
+   */
+  async getOrderStatuses(): Promise<Array<{ slug: string; name: string }>> {
+    const response = await this.request<WcOrderStatusTotal[]>('/reports/orders/totals');
+    return response.data.map((s) => ({ slug: s.slug, name: s.name }));
   }
 
   /**
@@ -614,7 +637,11 @@ function mapOrder(wc: WcOrder): Order {
     id: String(wc.id),
     sourceId: String(wc.id),
     orderNumber: wc.number,
-    status: mapOrderStatus(wc.status),
+    // Pass the raw WC status through verbatim. Custom statuses
+    // (send-for-engravi, dispatched, …) are translated to display labels
+    // downstream in formatStatus() using the per-tenant label map; we no
+    // longer clobber unknowns to 'pending' (which lied to paid customers).
+    status: wc.status,
     total: parseFloat(wc.total) || 0,
     subtotal,
     tax: parseFloat(wc.total_tax) || 0,
@@ -638,26 +665,9 @@ function mapOrder(wc: WcOrder): Order {
     })),
     dateCreated: wc.date_created,
     dateModified: wc.date_modified,
+    datePaid: wc.date_paid ?? null,
     metadata: {},
   };
-}
-
-function mapOrderStatus(
-  status: string,
-): Order['status'] {
-  const valid = [
-    'pending',
-    'processing',
-    'on-hold',
-    'completed',
-    'cancelled',
-    'refunded',
-    'failed',
-    'trash',
-  ] as const;
-  return (valid as readonly string[]).includes(status)
-    ? (status as Order['status'])
-    : 'pending';
 }
 
 function mapAddress(wc: WcAddress): Order['billingAddress'] {

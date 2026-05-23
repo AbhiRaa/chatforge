@@ -25,6 +25,16 @@ export const WooCommerceConfigSchema = z
     url: z.string().url(),
     consumerKey: z.string().min(10),
     consumerSecret: z.string().min(10),
+    /**
+     * Per-tenant order-status display labels, keyed by WC status slug
+     * (e.g. `send-for-engravi` → "Sent for Engraving"). Auto-populated from
+     * the merchant's WooCommerce via GET /reports/orders/totals; see
+     * wc-status-labels.service.ts. Optional so the connect form (which only
+     * submits url + keys) still validates.
+     */
+    statusLabels: z.record(z.string()).optional(),
+    /** ISO timestamp of the last successful status-label discovery. Drives the 24h refresh. */
+    statusLabelsUpdatedAt: z.string().optional(),
   })
   .nullable();
 

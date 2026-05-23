@@ -16,6 +16,7 @@ import {
   ORDER_TRACKING_FAILCLOSED_MESSAGE,
   ORDER_TRACKING_NEEDS_CREDENTIAL_MESSAGE,
 } from '../integration/order-tracking.service.js';
+import { WcStatusLabelsService } from '../integration/wc-status-labels.service.js';
 import type { ProductSearchResult } from './productSearch.service.js';
 import {
   classifyProductQuery,
@@ -1207,6 +1208,7 @@ export class ChatService {
   private readonly llmProvider: LLMProvider;
   private readonly knowledgeService: KnowledgeService;
   private readonly orderTrackingService: OrderTrackingService;
+  private readonly wcStatusLabelsService: WcStatusLabelsService;
   private readonly usageService: UsageService;
   private readonly botScheduleService: BotScheduleService;
   private readonly leadReducer: LeadReducer;
@@ -1239,6 +1241,7 @@ export class ChatService {
     this.llmProvider = createLLMProvider(env.LLM_PROVIDER, apiKey);
     this.knowledgeService = new KnowledgeService();
     this.orderTrackingService = new OrderTrackingService();
+    this.wcStatusLabelsService = new WcStatusLabelsService();
     this.usageService = new UsageService();
     this.botScheduleService = new BotScheduleService();
     this.leadReducer = new LeadReducer();
@@ -2194,6 +2197,16 @@ export class ChatService {
     // gets the needsCredential prompt and the conversation enters
     // pendingOrderTracking state. The next turn's credential then completes
     // verification using the persisted orderId.
+    // A real order-tracking attempt is firing → opportunistically refresh the
+    // tenant's WC status-label map if it's stale (>24h) or never discovered.
+    // Fire-and-forget + staleness-gated, so it's a no-op on the hot path most
+    // of the time. WC-only by construction (config implies WC credentials).
+    this.wcStatusLabelsService.refreshIfStale({
+      tenantId,
+      woocommerce: config.woocommerce,
+      updatedAt: config.statusLabelsUpdatedAt,
+    });
+
     const email = intent?.email ?? this.orderTrackingService.extractEmail(message);
     const phone =
       intent?.phone ?? this.orderTrackingService.extractPhone(message, orderId, countryCode);
