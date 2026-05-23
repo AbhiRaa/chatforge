@@ -7251,7 +7251,17 @@ until the multi-tenant migration.
 Pattern B) — HARD GATE before tenant #2. Notion 34c00b0f-8219-81fc-bbeb-eefa78ad0cf1.
 
 Live courier tracking in the chat order-tracking reply. Commits `a7b51d6`
-(adapter), `cd73195` (tenant-isolation hardening), `bba829e` (config script).
+(adapter), `cd73195` (tenant-isolation hardening), `bba829e` (config script),
+`e9128fc` (rich order card + package-journey timeline UI).
+
+**Rich UI (e9128fc):** the reply is now a structured order-summary card + a
+visual package-journey timeline (every scan event, current step highlighted,
+location + IST timestamp). New `orderTracking` SSE chunk (display-ready, built
+from the same formatters as the markdown); full markdown still streams as the
+history record + old-widget fallback; new widgets render the card and suppress
+the text bubble. `ShipmentTracking.events[]` added; NimbusPost maps `history`,
+Shiprocket maps `shipment_track_activities`. Widget: createElement/textContent,
+`--cf-*` themed, dark-mode aware.
 
 - `ShippingProvider` interface (`trackByOrderId → ShipmentTracking`);
   `ShiprocketAdapter` already conforms, `NimbusPostAdapter` is new.
