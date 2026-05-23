@@ -178,8 +178,18 @@ export class NimbusPostAdapter implements ShippingProvider {
     // show; let the order summary's status line speak instead.
     if (!s.awb_number || s.status === 'new') return null;
 
-    const latest = s.history?.[0];
+    const history = s.history ?? [];
+    const latest = history[0];
     const isRto = !!s.rto_status && s.rto_status.toLowerCase() !== 'no';
+
+    // Full journey, most-recent first, with a readable message + ISO timestamp.
+    const events = history
+      .filter((h) => h.message)
+      .map((h) => ({
+        message: h.message!,
+        ...(h.location ? { location: h.location } : {}),
+        ...(h.event_time ? { timestamp: unixToIso(h.event_time) } : {}),
+      }));
 
     return {
       trackingNumber: isRto && s.rto_awb ? s.rto_awb : s.awb_number,
@@ -188,6 +198,7 @@ export class NimbusPostAdapter implements ShippingProvider {
       ...(s.edd ? { estimatedDelivery: formatNimbusDate(s.edd) } : {}),
       ...(latest?.location ? { currentLocation: latest.location } : {}),
       ...(latest?.event_time ? { lastUpdate: unixToIso(latest.event_time) } : {}),
+      events,
     };
   }
 }

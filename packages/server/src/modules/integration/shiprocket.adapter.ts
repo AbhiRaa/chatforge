@@ -97,7 +97,17 @@ export class ShiprocketAdapter {
     const track = body.tracking_data?.shipment_track?.[0];
     if (!track) return null;
 
-    const latestActivity = body.tracking_data.shipment_track_activities?.[0];
+    const activities = body.tracking_data.shipment_track_activities ?? [];
+    const latestActivity = activities[0];
+
+    // Full journey for the timeline, most-recent first (Shiprocket's order).
+    const events = activities
+      .filter((a) => a.activity)
+      .map((a) => ({
+        message: a.activity,
+        ...(a.location ? { location: a.location } : {}),
+        ...(a.date ? { timestamp: a.date } : {}),
+      }));
 
     return {
       trackingNumber: track.awb_code,
@@ -107,6 +117,7 @@ export class ShiprocketAdapter {
       trackingUrl: body.tracking_data.track_url || undefined,
       currentLocation: latestActivity?.location || undefined,
       lastUpdate: latestActivity?.date || undefined,
+      events,
     };
   }
 

@@ -576,6 +576,225 @@ export function getStyles(): string {
   }
 }
 
+/* ===== Order Tracking (card + package journey) ===== */
+.cf-order-track {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 6px;
+}
+
+.cf-order-card,
+.cf-track-card {
+  border: 1px solid var(--cf-border);
+  border-radius: 12px;
+  background: var(--cf-bg);
+  box-shadow: var(--cf-shadow-sm);
+  padding: 12px 14px;
+}
+
+.cf-order-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.cf-order-num {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--cf-text);
+}
+
+.cf-order-status {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--cf-primary-light);
+  white-space: nowrap;
+}
+
+.cf-order-date {
+  font-size: 11.5px;
+  color: var(--cf-text-secondary);
+  margin-top: 2px;
+}
+
+.cf-order-items {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--cf-border);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cf-order-item {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12.5px;
+  color: var(--cf-text);
+}
+
+.cf-order-item-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cf-order-item-amt {
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.cf-order-totals {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--cf-border);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.cf-order-total-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12.5px;
+  color: var(--cf-text-secondary);
+}
+
+.cf-order-total-row span:last-child {
+  color: var(--cf-text);
+}
+
+.cf-order-total-row.is-total {
+  margin-top: 4px;
+  padding-top: 6px;
+  border-top: 1px solid var(--cf-border);
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.cf-order-total-row.is-total span {
+  color: var(--cf-text);
+}
+
+.cf-order-pay {
+  margin-top: 10px;
+  font-size: 12px;
+  color: var(--cf-text-secondary);
+}
+
+.cf-order-pay.is-paid {
+  font-weight: 600;
+  color: #15803d;
+}
+
+:host(.cf-dark) .cf-order-pay.is-paid {
+  color: #86efac;
+}
+
+/* Shipment journey */
+.cf-track-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.cf-track-icon {
+  display: inline-flex;
+  width: 18px;
+  height: 18px;
+}
+
+.cf-track-icon svg {
+  width: 18px;
+  height: 18px;
+  fill: var(--cf-primary);
+}
+
+.cf-track-carrier {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--cf-text);
+}
+
+.cf-track-meta {
+  font-size: 11.5px;
+  color: var(--cf-text-secondary);
+  margin-top: 2px;
+}
+
+.cf-track-status {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--cf-text);
+  margin-top: 8px;
+}
+
+.cf-track-timeline {
+  margin-top: 12px;
+}
+
+.cf-track-event {
+  position: relative;
+  padding: 0 0 14px 20px;
+}
+
+.cf-track-event:last-child {
+  padding-bottom: 0;
+}
+
+/* Vertical connector line between dots */
+.cf-track-event::before {
+  content: '';
+  position: absolute;
+  left: 4px;
+  top: 4px;
+  bottom: 0;
+  width: 2px;
+  background: var(--cf-border);
+}
+
+.cf-track-event:last-child::before {
+  display: none;
+}
+
+.cf-track-dot {
+  position: absolute;
+  left: 0;
+  top: 2px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--cf-border);
+}
+
+.cf-track-event.is-current .cf-track-dot {
+  /* fill colour set inline to the tenant primary */
+  box-shadow: 0 0 0 3px var(--cf-primary-light);
+}
+
+.cf-track-event-msg {
+  font-size: 12.5px;
+  color: var(--cf-text-secondary);
+  line-height: 1.3;
+}
+
+.cf-track-event.is-current .cf-track-event-msg {
+  font-weight: 700;
+  color: var(--cf-text);
+}
+
+.cf-track-event-sub {
+  font-size: 11px;
+  color: var(--cf-text-secondary);
+  margin-top: 1px;
+}
+
 /* ===== Quick Actions ===== */
 .cf-quick-actions {
   display: flex;

@@ -13,6 +13,7 @@ import { KnowledgeService, type BuildContextResult } from '../knowledge/knowledg
 import {
   OrderTrackingService,
   type OrderTrackingConfig,
+  type OrderTrackingCardPayload,
   ORDER_TRACKING_FAILCLOSED_MESSAGE,
   ORDER_TRACKING_NEEDS_CREDENTIAL_MESSAGE,
 } from '../integration/order-tracking.service.js';
@@ -318,6 +319,14 @@ export interface SendMessageStreamResult {
    * visitor isn't blocked, they're being asked for one more piece of info).
    */
   promptForCredential?: boolean;
+  /**
+   * Structured order-tracking payload for the widget's rich card + package
+   * journey timeline. Set only on the verified order-tracking branch. The full
+   * markdown is still streamed as the message text (history record + fallback
+   * for older widgets); a widget that understands this chunk renders the card
+   * and suppresses the redundant text bubble.
+   */
+  orderTracking?: OrderTrackingCardPayload;
 }
 
 interface SystemPromptOptions {
@@ -2251,10 +2260,12 @@ export class ChatService {
     let metadata: Record<string, unknown>;
     let needsHandoff = false;
     let promptForCredential = false;
+    let orderTrackingCard: OrderTrackingCardPayload | null = null;
     let nextPendingState: { pendingOrderTracking?: { orderId: string; askedAt: string } } = {};
 
     if (outcome.kind === 'verified') {
       content = outcome.result.formattedResponse;
+      orderTrackingCard = outcome.result.card;
       metadata = { intent: 'order_tracking', branch: auditBranch, orderId };
       // Clear any pending state on success.
     } else if (outcome.kind === 'unverified') {
@@ -2328,6 +2339,7 @@ export class ChatService {
       stream: singleResponse(),
       ...(needsHandoff ? { needsHandoff: true } : {}),
       ...(promptForCredential ? { promptForCredential: true } : {}),
+      ...(orderTrackingCard ? { orderTracking: orderTrackingCard } : {}),
     };
   }
 

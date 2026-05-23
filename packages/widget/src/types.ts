@@ -59,6 +59,35 @@ export interface ChatMessage {
   content: string;
   timestamp: number;
   products?: ProductCard[];
+  orderTracking?: OrderTrackingCard;
+}
+
+/**
+ * Display-ready order-tracking payload for the rich order card + package
+ * journey timeline. All money/dates are pre-formatted server-side (see
+ * order-tracking.service `OrderTrackingCardPayload`); the widget only lays it
+ * out. Re-declared locally — the widget is a zero-dependency IIFE.
+ */
+export interface OrderTrackingCard {
+  orderNumber: string;
+  statusLabel: string;
+  orderedDate: string;
+  items: Array<{ name: string; quantity: number; total: string }>;
+  totals: {
+    itemsSubtotal: string;
+    shipping: string;
+    discount?: string;
+    taxLines: Array<{ label: string; amount: string }>;
+    orderTotal: string;
+  };
+  payment: { paid: boolean; label: string };
+  shipment?: {
+    carrier: string;
+    trackingNumber?: string;
+    status: string;
+    estimatedDelivery?: string;
+    events: Array<{ message: string; location?: string; timestamp?: string }>;
+  };
 }
 
 export interface ProductCard {
@@ -156,6 +185,12 @@ export interface SSEChunk {
    * emission.
    */
   products?: ServerProductPayload[];
+  /**
+   * Structured order-tracking card emitted before the token stream on the
+   * verified order-tracking branch. Widget renders the rich card + journey
+   * timeline and suppresses the redundant text bubble. See chat.controller.ts.
+   */
+  orderTracking?: OrderTrackingCard;
   error?: string;
 }
 

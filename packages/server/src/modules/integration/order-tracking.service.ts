@@ -60,6 +60,35 @@ export interface OrderTrackingResult {
   order: Order;
   tracking: ShipmentTracking | null;
   formattedResponse: string;
+  /** Structured payload for the widget's rich order card + journey timeline. */
+  card: OrderTrackingCardPayload;
+}
+
+/**
+ * Display-ready order-tracking payload for the widget card. All money/dates
+ * are pre-formatted server-side (same helpers as the markdown response) so the
+ * widget just lays it out and the two presentations never drift.
+ */
+export interface OrderTrackingCardPayload {
+  orderNumber: string;
+  statusLabel: string;
+  orderedDate: string;
+  items: Array<{ name: string; quantity: number; total: string }>;
+  totals: {
+    itemsSubtotal: string;
+    shipping: string;
+    discount?: string;
+    taxLines: Array<{ label: string; amount: string }>;
+    orderTotal: string;
+  };
+  payment: { paid: boolean; label: string };
+  shipment?: {
+    carrier: string;
+    trackingNumber?: string;
+    status: string;
+    estimatedDelivery?: string;
+    events: Array<{ message: string; location?: string; timestamp?: string }>;
+  };
 }
 
 // Order-ID extraction.
@@ -243,6 +272,7 @@ export class OrderTrackingService {
       order,
       tracking,
       formattedResponse: formatOrderResponse(order, tracking, config.statusLabels),
+      card: buildOrderTrackingCard(order, tracking, config.statusLabels),
     };
   }
 
@@ -416,21 +446,27 @@ function formatRate(rate: number): string {
  * to a single generic "Tax" line from the order total tax when WC didn't break
  * it out. Empty for tax-free orders.
  */
-function taxSummaryLines(order: Order): string[] {
+/** Tax-line label with the rate, de-duping when the WC label already shows it. */
+function taxLineLabel(t: Order['taxLines'][number]): string {
+  const label = t.label || 'Tax';
+  // Many stores already bake the rate into the WC tax-rate label ("GST (5%)").
+  // Only append the rate ourselves when the label doesn't already show a
+  // percentage — otherwise we'd render "GST (5%) (5%)".
+  const rate =
+    t.ratePercent != null && !label.includes('%') ? ` (${formatRate(t.ratePercent)}%)` : '';
+  return `${label}${rate}`;
+}
+
+/** Structured tax entries (label + formatted amount) shared by the card + markdown. */
+function taxEntries(order: Order): Array<{ label: string; amount: string }> {
   if (order.taxLines.length > 0) {
-    return order.taxLines.map((t) => {
-      const label = t.label || 'Tax';
-      // Many stores already bake the rate into the WC tax-rate label
-      // ("GST (5%)"). Only append the rate ourselves when the label doesn't
-      // already show a percentage — otherwise we'd render "GST (5%) (5%)".
-      const rate =
-        t.ratePercent != null && !label.includes('%')
-          ? ` (${formatRate(t.ratePercent)}%)`
-          : '';
-      return `${label}${rate}: ${formatINR(t.amount)}`;
-    });
+    return order.taxLines.map((t) => ({ label: taxLineLabel(t), amount: formatINR(t.amount) }));
   }
-  return order.tax > 0 ? [`Tax: ${formatINR(order.tax)}`] : [];
+  return order.tax > 0 ? [{ label: 'Tax', amount: formatINR(order.tax) }] : [];
+}
+
+function taxSummaryLines(order: Order): string[] {
+  return taxEntries(order).map((e) => `${e.label}: ${e.amount}`);
 }
 
 /** "21 May 2026" — unambiguous, vs the bare "21/5/2026". Falls back to the raw value if unparseable. */
@@ -468,18 +504,89 @@ function cleanPaymentMethod(title: string): string {
  * advances them, so `date_paid` being set is what tells us the money arrived.
  * When paid, mirrors WC's "Paid: ₹amount" with method + date appended.
  */
-function paymentSummary(order: Order): string {
+/** Paid/awaiting + a display value, shared by the card and the markdown line. */
+function paymentInfo(order: Order): { paid: boolean; value: string } {
   const method = cleanPaymentMethod(order.paymentMethod);
   if (order.datePaid) {
     const parts = [formatINR(order.total)];
     if (method) parts.push(method);
     parts.push(formatOrderDate(order.datePaid));
-    return `Paid: ${parts.join(' · ')}`;
+    return { paid: true, value: parts.join(' · ') };
   }
   if (order.status === 'pending') {
-    return method ? `Payment: Awaiting payment (${method})` : 'Payment: Awaiting payment';
+    return { paid: false, value: method ? `Awaiting payment (${method})` : 'Awaiting payment' };
   }
-  return method ? `Payment: ${method}` : '';
+  return { paid: false, value: method };
+}
+
+function paymentSummary(order: Order): string {
+  const { paid, value } = paymentInfo(order);
+  if (!value) return '';
+  return paid ? `Paid: ${value}` : `Payment: ${value}`;
+}
+
+/** "24 May, 8:05 am" in IST (tenant #1). TODO: per-tenant timezone (multi-tenant hardening). */
+function formatEventTime(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  const date = d.toLocaleDateString('en-IN', {
+    day: 'numeric',
+    month: 'short',
+    timeZone: 'Asia/Kolkata',
+  });
+  const time = d.toLocaleTimeString('en-IN', {
+    hour: 'numeric',
+    minute: '2-digit',
+    hour12: true,
+    timeZone: 'Asia/Kolkata',
+  });
+  return `${date}, ${time}`;
+}
+
+/** Build the structured card payload from the same order/tracking + formatters as the markdown. */
+function buildOrderTrackingCard(
+  order: Order,
+  tracking: ShipmentTracking | null,
+  statusLabels?: Record<string, string>,
+): OrderTrackingCardPayload {
+  const payment = paymentInfo(order);
+  const subtotal = order.subtotal > 0 ? order.subtotal : itemsSubtotal(order);
+
+  return {
+    orderNumber: order.orderNumber,
+    statusLabel: formatStatus(order, statusLabels),
+    orderedDate: formatOrderDate(order.dateCreated),
+    items: order.lineItems.map((i) => ({
+      name: i.name,
+      quantity: i.quantity,
+      total: formatINR(i.total),
+    })),
+    totals: {
+      itemsSubtotal: formatINR(subtotal),
+      shipping: order.shipping > 0 ? formatINR(order.shipping) : 'Free',
+      ...(order.discount > 0 ? { discount: `−${formatINR(order.discount)}` } : {}),
+      taxLines: taxEntries(order),
+      orderTotal: formatINR(order.total),
+    },
+    payment: { paid: payment.paid, label: payment.value },
+    ...(tracking
+      ? {
+          shipment: {
+            carrier: tracking.carrier,
+            ...(tracking.trackingNumber ? { trackingNumber: tracking.trackingNumber } : {}),
+            status: tracking.status,
+            ...(tracking.estimatedDelivery
+              ? { estimatedDelivery: tracking.estimatedDelivery }
+              : {}),
+            events: tracking.events.map((e) => ({
+              message: e.message,
+              ...(e.location ? { location: e.location } : {}),
+              ...(e.timestamp ? { timestamp: formatEventTime(e.timestamp) } : {}),
+            })),
+          },
+        }
+      : {}),
+  };
 }
 
 /**

@@ -409,6 +409,58 @@ describe('OrderTrackingService', () => {
       expect(result!.formattedResponse).toContain('Estimated delivery: 1 Jun 2026');
     });
 
+    it('builds a structured card payload with the shipment journey', async () => {
+      const npShipment = {
+        id: '900',
+        order_number: '5001',
+        awb_number: 'AWB999',
+        courier_name: 'Xpressbees',
+        status: 'in transit',
+        edd: '2026-06-01',
+      };
+      fetchSpy
+        .mockResolvedValueOnce(
+          mockFetchResponse({
+            ...wcOrder,
+            status: 'dispatched',
+            date_paid: '2026-05-21T12:38:28',
+            tax_lines: [{ label: 'GST (5%)', rate_percent: 5, tax_total: '100.00' }],
+          }),
+        )
+        .mockResolvedValueOnce(mockFetchResponse({ status: true, count: 1, data: [npShipment] }))
+        .mockResolvedValueOnce(
+          mockFetchResponse({
+            status: true,
+            data: {
+              ...npShipment,
+              history: [
+                { status_code: 'IT', location: 'Mumbai Hub, MH', event_time: '1779561306', message: 'In Transit' },
+                { status_code: 'PP', location: 'Delhi NCR', event_time: '1779534373', message: 'Picked Up' },
+              ],
+            },
+          }),
+        );
+
+      const result = await service.trackOrder('5001', {
+        woocommerce: TEST_CONFIG.woocommerce,
+        nimbuspost: { tenantId: 'card-t', apiKey: 'np_card_key_123456', baseUrl: 'https://ship.nimbuspost.test/api' },
+      });
+
+      const card = result!.card;
+      expect(card.orderNumber).toBe('5001');
+      expect(card.totals.orderTotal).toBe('₹1,250.00');
+      expect(card.totals.taxLines).toEqual([{ label: 'GST (5%)', amount: '₹100.00' }]);
+      expect(card.payment.paid).toBe(true);
+      expect(card.shipment?.carrier).toBe('Xpressbees');
+      expect(card.shipment?.trackingNumber).toBe('AWB999');
+      expect(card.shipment?.estimatedDelivery).toBe('1 Jun 2026');
+      expect(card.shipment?.events).toHaveLength(2);
+      // Most-recent first, with location + a formatted timestamp.
+      expect(card.shipment?.events[0]?.message).toBe('In Transit');
+      expect(card.shipment?.events[0]?.location).toBe('Mumbai Hub, MH');
+      expect(card.shipment?.events[0]?.timestamp).toBeTruthy();
+    });
+
     it('still returns the order summary when the courier lookup fails', async () => {
       fetchSpy
         .mockResolvedValueOnce(mockFetchResponse({ ...wcOrder, status: 'dispatched' })) // WC getOrder

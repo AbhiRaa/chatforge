@@ -26,6 +26,16 @@ export const OrderAddressSchema = z.object({
 });
 export type OrderAddress = z.infer<typeof OrderAddressSchema>;
 
+/** One scan/checkpoint in a shipment's journey (a courier tracking event). */
+export const TrackingEventSchema = z.object({
+  /** Human-readable event, e.g. "Out For Pickup", "In Transit". */
+  message: z.string(),
+  location: z.string().optional(),
+  /** ISO timestamp of the scan, when the courier provides it. */
+  timestamp: z.string().optional(),
+});
+export type TrackingEvent = z.infer<typeof TrackingEventSchema>;
+
 export const ShipmentTrackingSchema = z.object({
   trackingNumber: z.string(),
   carrier: z.string(),
@@ -34,6 +44,12 @@ export const ShipmentTrackingSchema = z.object({
   trackingUrl: z.string().url().optional(),
   currentLocation: z.string().optional(),
   lastUpdate: z.string().optional(),
+  /**
+   * Full scan history, most-recent first, for the package-journey timeline.
+   * Empty when the courier exposes only a current status. The latest event is
+   * also surfaced via currentLocation/lastUpdate for non-timeline consumers.
+   */
+  events: z.array(TrackingEventSchema).default([]),
 });
 export type ShipmentTracking = z.infer<typeof ShipmentTrackingSchema>;
 

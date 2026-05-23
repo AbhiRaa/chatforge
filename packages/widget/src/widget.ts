@@ -6,6 +6,7 @@ import type {
   SSEChunk,
   ServerProductPayload,
   ProductCard,
+  OrderTrackingCard,
   CustomerData,
   FeedbackRating,
   ContactFormValues,
@@ -593,6 +594,11 @@ export class ChatWidget {
     // (TODO-262 Phase 2) and the embed-sort RAG path emit this same
     // chunk before the token stream; one capture point fixes both.
     let streamingProducts: ProductCard[] | undefined;
+    // Verified order-tracking branch emits a structured card before tokens
+    // (SSE is ordered, so it's captured before the first token arrives). When
+    // present we suppress the live text bubble and render the rich card on
+    // finish — no flicker, no duplication.
+    let streamingOrderTracking: OrderTrackingCard | undefined;
 
     try {
       await this.api.sendMessage(
@@ -609,10 +615,18 @@ export class ChatWidget {
             streamingProducts = normalizeServerProducts(chunk.products);
           }
 
+          if (chunk.orderTracking) {
+            streamingOrderTracking = chunk.orderTracking;
+            this.chatWindow?.hideTyping();
+          }
+
           if (chunk.token) {
             fullContent += chunk.token;
             this.chatWindow?.hideTyping();
-            this.chatWindow?.updateStreamingMessage(fullContent);
+            // Suppress the streamed markdown text when a rich card will render.
+            if (!streamingOrderTracking) {
+              this.chatWindow?.updateStreamingMessage(fullContent);
+            }
           }
 
           if (chunk.contactForm) {
@@ -654,16 +668,17 @@ export class ChatWidget {
       );
 
       // finalize the streamed message
-      if (fullContent) {
+      if (fullContent || streamingOrderTracking) {
         const botMsg: ChatMessage = {
           id: assistantMessageId ?? crypto.randomUUID(),
           role: 'assistant',
           content: fullContent,
           timestamp: Date.now(),
           ...(streamingProducts ? { products: streamingProducts } : {}),
+          ...(streamingOrderTracking ? { orderTracking: streamingOrderTracking } : {}),
         };
         this.state.messages.push(botMsg);
-        this.chatWindow?.finishStreaming(assistantMessageId, streamingProducts);
+        this.chatWindow?.finishStreaming(assistantMessageId, streamingProducts, streamingOrderTracking);
 
         // increment unread if window is closed
         if (!this.state.open) {

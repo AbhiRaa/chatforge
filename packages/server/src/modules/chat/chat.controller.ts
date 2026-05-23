@@ -160,6 +160,14 @@ export class ChatController {
       const result = await this.chatService.sendMessageStream(tenantId, input, tenantConfig);
       const { conversationId, assistantMessageId, stream, products, needsHandoff, promptForCredential } = result;
 
+      // Structured order-tracking card (verified order-tracking branch). Emitted
+      // before the token stream — like products — so the widget can render the
+      // rich card + journey timeline and suppress the redundant text bubble. The
+      // full markdown still streams as tokens for history and older widgets.
+      if (result.orderTracking) {
+        res.write(`data: ${JSON.stringify({ orderTracking: result.orderTracking })}\n\n`);
+      }
+
       // Send product cards before text stream if available
       if (products && products.length > 0) {
         res.write(
