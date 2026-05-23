@@ -78,10 +78,7 @@ function DashboardProductCardItem({
           ◻
         </div>
       )}
-      <div
-        className="text-[12.5px] font-medium text-fg leading-snug line-clamp-2"
-        title={product.name}
-      >
+      <div className="text-[12.5px] font-medium text-fg leading-snug break-words">
         {product.name}
       </div>
       {product.price !== null && product.price !== '' && (

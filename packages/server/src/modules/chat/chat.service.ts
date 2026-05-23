@@ -2266,7 +2266,15 @@ export class ChatService {
     if (outcome.kind === 'verified') {
       content = outcome.result.formattedResponse;
       orderTrackingCard = outcome.result.card;
-      metadata = { intent: 'order_tracking', branch: auditBranch, orderId };
+      // Snapshot the card into metadata (like metadata.products) so the
+      // dashboard conversation-detail can render the same rich card the
+      // visitor saw, not just the markdown text.
+      metadata = {
+        intent: 'order_tracking',
+        branch: auditBranch,
+        orderId,
+        orderTracking: outcome.result.card,
+      };
       // Clear any pending state on success.
     } else if (outcome.kind === 'unverified') {
       // 'not_found' and 'mismatch' BOTH render the identical fail-closed

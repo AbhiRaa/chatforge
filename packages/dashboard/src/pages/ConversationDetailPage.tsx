@@ -11,6 +11,10 @@ import {
   useToast,
 } from '../components/ui/index.js';
 import { DashboardProductCardGrid } from '../components/ProductCardGrid.js';
+import {
+  DashboardOrderTrackingCard,
+  type DashboardOrderTracking,
+} from '../components/OrderTrackingCard.js';
 import { formatDuration } from '../lib/format.js';
 import { useAuth } from '../hooks/use-auth.js';
 import { canWrite } from '../lib/role-helpers.js';
@@ -60,6 +64,12 @@ interface MessageMetadata {
     sourceUrl?: string;
     stockStatus: string | null;
   }>;
+  /**
+   * Snapshot of the rich order-tracking card the visitor saw (server writes
+   * this on the verified order-tracking branch). Shape matches the widget's
+   * OrderTrackingCard / server OrderTrackingCardPayload.
+   */
+  orderTracking?: DashboardOrderTracking;
   uncertain?: boolean;
   confidence?: number;
   tokenEstimate?: number;
@@ -509,13 +519,20 @@ export function TranscriptBubble({ msg }: { msg: Message }) {
         <div className="text-[11.5px] text-fg-subtle mono mb-1">
           {isAssistant ? 'Assistant' : 'Visitor'} · {timeLabel}
         </div>
-        <div
-          className={`${isAssistant ? 'bubble-bot' : 'bubble-user'} rounded-lg rounded-tl-sm px-3.5 py-2.5 text-[13.5px] max-w-[70%] whitespace-pre-wrap ${
-            uncertain ? 'border-dashed' : ''
-          }`}
-        >
-          {msg.content}
-        </div>
+        {/* A snapshotted order-tracking card replaces the raw text bubble (the
+            card IS the message, same as the visitor's widget); otherwise the
+            normal content bubble renders. */}
+        {isAssistant && meta.orderTracking ? (
+          <DashboardOrderTrackingCard data={meta.orderTracking} />
+        ) : (
+          <div
+            className={`${isAssistant ? 'bubble-bot' : 'bubble-user'} rounded-lg rounded-tl-sm px-3.5 py-2.5 text-[13.5px] max-w-[70%] whitespace-pre-wrap ${
+              uncertain ? 'border-dashed' : ''
+            }`}
+          >
+            {msg.content}
+          </div>
+        )}
         {/*
           TODO-DASHBOARD-CONVERSATION-CARDS — render the snapshotted
           cards the visitor saw. Read-only: no View Details / Add to
