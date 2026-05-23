@@ -393,8 +393,15 @@ function formatRate(rate: number): string {
 function taxSummaryLines(order: Order): string[] {
   if (order.taxLines.length > 0) {
     return order.taxLines.map((t) => {
-      const rate = t.ratePercent != null ? ` (${formatRate(t.ratePercent)}%)` : '';
-      return `${t.label || 'Tax'}${rate}: ${formatINR(t.amount)}`;
+      const label = t.label || 'Tax';
+      // Many stores already bake the rate into the WC tax-rate label
+      // ("GST (5%)"). Only append the rate ourselves when the label doesn't
+      // already show a percentage — otherwise we'd render "GST (5%) (5%)".
+      const rate =
+        t.ratePercent != null && !label.includes('%')
+          ? ` (${formatRate(t.ratePercent)}%)`
+          : '';
+      return `${label}${rate}: ${formatINR(t.amount)}`;
     });
   }
   return order.tax > 0 ? [`Tax: ${formatINR(order.tax)}`] : [];

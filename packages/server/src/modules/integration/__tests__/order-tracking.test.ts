@@ -320,6 +320,22 @@ describe('OrderTrackingService', () => {
       expect(result!.formattedResponse).toContain('**Order Total: ₹1,250.00**');
     });
 
+    it('does not double-print the rate when the WC label already includes it', async () => {
+      // surgicalshoppe's tax-rate label is literally "GST (5%)"; appending the
+      // rate again produced "GST (5%) (5%)".
+      fetchSpy.mockResolvedValueOnce(
+        mockFetchResponse({
+          ...wcOrder,
+          tax_lines: [{ label: 'GST (5%)', rate_percent: 5, tax_total: '411.25' }],
+        }),
+      );
+
+      const result = await service.trackOrder('5001', WC_ONLY);
+
+      expect(result!.formattedResponse).toContain('GST (5%): ₹411.25');
+      expect(result!.formattedResponse).not.toContain('(5%) (5%)');
+    });
+
     it('shows "Shipping: Free" when there is no shipping charge', async () => {
       fetchSpy.mockResolvedValueOnce(mockFetchResponse(wcOrder)); // shipping_total 0.00
 
