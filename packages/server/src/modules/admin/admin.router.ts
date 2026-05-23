@@ -99,6 +99,16 @@ export function createAdminRouter(): Router {
     controller.getWebhookDeliveries(req, res).catch(next);
   });
 
+  // WooCommerce order-status label re-discovery. Admin+ because it touches the
+  // WC integration (same gate as credential ops).
+  router.post(
+    '/integrations/woocommerce/status-labels/refresh',
+    requireAdminOrAbove,
+    (req, res, next) => {
+      controller.refreshWooStatusLabels(req, res).catch(next);
+    },
+  );
+
   router.get('/leads', (req, res, next) => {
     controller.getLeads(req, res).catch(next);
   });

@@ -290,6 +290,12 @@ export class AdminController {
     res.status(HTTP_STATUS.OK).json(status);
   }
 
+  async refreshWooStatusLabels(req: Request, res: Response): Promise<void> {
+    const tenantId = getAuthUser(req).tenantId;
+    const result = await this.adminService.refreshWooStatusLabels(tenantId);
+    res.status(HTTP_STATUS.OK).json(result);
+  }
+
   async getWebhookDeliveries(req: Request, res: Response): Promise<void> {
     const tenantId = getAuthUser(req).tenantId;
     const hoursParam = req.query['hours'];

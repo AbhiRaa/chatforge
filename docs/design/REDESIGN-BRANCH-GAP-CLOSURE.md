@@ -7131,6 +7131,120 @@ credentials-only gate landed in TODO-ORDERLOOKUP-AUTHZ. Still real.
 
 ---
 
+## TODO-WC-CUSTOM-STATUS-MAPPING — Surface paid UPI orders correctly + map Surgical Shoppe's custom WC statuses
+
+[x] Stage 1 (backend) DONE 2026-05-24. [x] Stage 2 (dashboard UI) DONE 2026-05-24.
+Notion 36900b0f-8219-8176-9b26-eadfcaa7be76
+
+**Stage 1 implementation (2026-05-24) — auto-discovery, NOT a hardcoded
+map.** Rather than baking Surgical Shoppe's custom slugs into source (the
+original plan, which doesn't generalize), labels are discovered per-tenant
+from the merchant's own WooCommerce. Shipped:
+- `Order.status` relaxed from `z.enum([...])` to `z.string()`; `Order.datePaid`
+  added (`packages/core/src/types/order.ts`). The enum was forcing the lossy
+  clobber.
+- Deleted `mapOrderStatus()` in `woocommerce.adapter.ts` — `wc.status` now
+  passes through verbatim. Added `date_paid` → `datePaid` mapping and a new
+  `getOrderStatuses()` hitting `GET /reports/orders/totals` (returns every
+  registered status incl. customs, with display names).
+- `formatStatus(order, statusLabels?)` resolution ladder: **Layer A**
+  pending+datePaid → "Payment Received — Awaiting Processing"; **Tier 1/2**
+  per-tenant discovered `statusLabels`; **Tier 3** built-in defaults
+  (`completed` → "Completed", not "Delivered"); **fallback** title-cased slug.
+- New `WcStatusLabelsService` (`wc-status-labels.service.ts`): discovers +
+  persists labels to `tenant.config.woocommerce.statusLabels` +
+  `statusLabelsUpdatedAt`. Fired (a) staleness-gated >24h from the chat
+  order-tracking intercept, (b) on WC connect via `PATCH /tenants/:id`, (c) at
+  onboarding. All fire-and-forget, WC-credential-gated, never throw.
+- Schema: `WooCommerceConfigSchema` gains optional `statusLabels` +
+  `statusLabelsUpdatedAt`.
+- Tests: +5 order-tracking (custom-label, title-case fallback, UPI Layer A,
+  genuine pending, completed→Completed), +3 adapter (verbatim status,
+  datePaid, getOrderStatuses). Full server suite green (1381 pass).
+
+**Stage 2 implementation (2026-05-24) — dashboard UI.**
+- `IntegrationsPage.tsx` bifurcated into three bounded groups via a new
+  `GroupHeading` divider: **Store & catalog** (WooCommerce + status labels),
+  **More integrations** (planned/available grid), **Lead delivery** (webhook
+  URL + payload source + deliveries heatmap). Existing card order preserved;
+  no card markup changed — only wrapped + group dividers added.
+- New read-only `OrderStatusLabelsCard` under Store (visible only when WC
+  connected): a 2-column slug→label table, "last synced" caption, and an
+  admin-gated "Refresh from store" button. Uses existing tokens
+  (`cf-card`, `chip`, `btn btn-ghost`, `--line`, `--bg-sunken`, `mono`).
+- Backend: `POST /api/admin/integrations/woocommerce/status-labels/refresh`
+  (requireAdminOrAbove) → `AdminService.refreshWooStatusLabels` →
+  `WcStatusLabelsService.discoverOrThrow` (propagates store-unreachable as a
+  502 with a sanitized message). `discover()` stays the never-throw
+  fire-and-forget variant.
+- Cache: `WcStatusLabelsService` flushes the tenant's API-key Redis cache
+  (`TenantService.invalidateApiKeyCache`, promoted to public) after each
+  persist so the chat path sees new labels immediately, not after the 5-min
+  TTL (fixes a HIGH from tenant-isolation review).
+
+**Deliberately NOT done — editable label overrides.** Manual edits would be
+silently clobbered by the next auto-discovery (full-replace write). A proper
+override needs merge-preserving discovery (track manual vs discovered per
+slug). Deferred as a follow-up; the read-only + refresh surface is sufficient
+because discovery already returns WC's real display names (not truncated
+slugs).
+
+Original analysis below (retained for context):
+
+---
+
+[ ] (original status) In progress (this session, 2026-05-23) — Notion 36900b0f-8219-8176-9b26-eadfcaa7be76
+
+Reported 2026-05-23. Customer (order #119850) paid via UPI on 21 May
+at 12:38 IST; bot replied "Status: Payment Pending" two days later.
+WC dashboard at the same time showed "Sent for Engraving". Two-layer
+root cause, both real:
+
+**Layer A — UPI gateway quirk.** WC's `wc-upi` payment method keeps
+`status: pending` until admin manually transitions the order. Card
+payments auto-flip to `processing` on capture; UPI does not. During
+the manual-confirm gap, `date_paid` IS set in the API response but
+`status` is still `pending`. formatStatus() in
+`packages/server/src/modules/integration/order-tracking.service.ts`
+maps `pending` → "Payment Pending", telling a paid customer their
+payment failed.
+
+**Layer B — Custom statuses unmapped.** Surgical Shoppe has 5 custom
+WC statuses beyond the 7 standard ones (Cancel Request, Booked for
+Pick-up, Order Dispatched, Sent for Engraving, Draft). The plugin
+storing these truncates slugs at 16 chars. Confirmed via WC API:
+`Sent for Engraving` → slug `send-for-engravi`. formatStatus()'s
+hardcoded 7-entry map doesn't know these; falls through to
+`?? status` which renders the raw ugly slug.
+
+**Fix (single commit):**
+- Expose `datePaid: Date | null` on the `Order` domain type (from WC
+  API field `date_paid` — already in WC v3 response).
+- formatStatus accepts the Order object (not just status string) so
+  it can read date_paid.
+- If `status === 'pending'` AND `datePaid !== null` → "Payment Received
+  — Awaiting Processing" with a `Paid: <date>` line in the formatted
+  response.
+- Add Surgical Shoppe custom slugs to the map: `send-for-engravi`,
+  `order-dispatched`, `cancel-request`, `booked-for-pick-` (or
+  whatever Ankit's `SELECT DISTINCT post_status` reveals), `draft`.
+- Title-case fallback for unknown slugs (replace `-` with space, title-
+  case each word). Strictly better than raw slug. Catches any custom
+  status we don't yet know about.
+
+**Multi-tenant migration TODO (cross-link
+TODO-MULTI-TENANT-HARDENING):** the custom-status map is currently
+hardcoded inline. When tenant #2 onboards with their own custom WC
+statuses, this should move to
+`tenant.config.woocommerce.customStatusLabels: Record<string, string>`.
+Inline comment in formatStatus() marks the spot.
+
+**Tenant-generality:** Layer A is universal (every WC tenant with
+manual-confirm gateways benefits). Layer B is Surgical-Shoppe-specific
+until the multi-tenant migration.
+
+---
+
 ## TODO-261 — Widget crypto.randomUUID polyfill into source
 
 [ ] Backlog
