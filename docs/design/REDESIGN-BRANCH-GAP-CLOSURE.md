@@ -7245,6 +7245,41 @@ until the multi-tenant migration.
 
 ---
 
+## TODO-260 — Shipping integration (NimbusPost) — Phase 1 SHIPPED 2026-05-24
+
+[x] Phase 1 (pragmatic adapter) shipped + verified live. [ ] Phase 2 (full
+Pattern B) — HARD GATE before tenant #2. Notion 34c00b0f-8219-81fc-bbeb-eefa78ad0cf1.
+
+Live courier tracking in the chat order-tracking reply. Commits `a7b51d6`
+(adapter), `cd73195` (tenant-isolation hardening), `bba829e` (config script).
+
+- `ShippingProvider` interface (`trackByOrderId → ShipmentTracking`);
+  `ShiprocketAdapter` already conforms, `NimbusPostAdapter` is new.
+- NimbusPost (static `NP-API-KEY`, `ship.nimbuspost.com/api`). The WC order
+  carries **no AWB** (verified on a real dispatched order — only the order
+  number), so the bridge is the order number: page `GET /shipments`, match
+  `order_number` → shipment `id` → `GET /shipments/track/{id}` for AWB +
+  courier + status + scan history. No server-side filter works, so the
+  order→id map is cached **per tenantId** (NOT the API key — keying by key was
+  a CRITICAL cross-tenant-leak the reviewer caught). Cap 200 tenants; 5-min TTL;
+  no re-page on fresh miss. "new" (no movement) → no-tracking.
+- `attachTrackingAndFormat` selects the configured provider (NimbusPost over
+  Shiprocket), **fails soft** (courier error → order summary still returned),
+  shows the AWB, and suppresses dispatched-status guidance when a live shipment
+  block is present.
+- Creds in encrypted `tenant.config.shipping` (`{ provider, apiKey }`); apiKey
+  AES-encrypted via `encryptIntegrationSecrets`, decrypted only in-adapter,
+  set via `scripts/set-shipping-config.ts` until the Phase-2 dashboard card.
+- ⚠️ NimbusPost key was exposed in a working session → **rotate**, then re-run
+  `set-shipping-config`.
+
+**Phase 2 (pre tenant #2):** `ShippingIntegration` table (tenantId, provider
+enum, encrypted creds, enabled), provider-dropdown Integrations dashboard card,
+standalone "track AWB …" intent, both NimbusPost + Shiprocket. Do not onboard
+tenant #2 on the interim `tenant.config.shipping` shape.
+
+---
+
 ## TODO-261 — Widget crypto.randomUUID polyfill into source
 
 [ ] Backlog
