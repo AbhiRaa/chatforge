@@ -287,7 +287,7 @@ describe('OrderTrackingService', () => {
   describe('response formatting', () => {
     const WC_ONLY = { woocommerce: TEST_CONFIG.woocommerce };
 
-    it('condenses the verbose payment title and shows paid date from date_paid', async () => {
+    it('condenses the verbose payment title and shows a "Paid" line from date_paid', async () => {
       fetchSpy.mockResolvedValueOnce(
         mockFetchResponse({
           ...wcOrder,
@@ -298,8 +298,33 @@ describe('OrderTrackingService', () => {
 
       const result = await service.trackOrder('5001', WC_ONLY);
 
-      expect(result!.formattedResponse).toContain('Payment: Paid via UPI on 21 May 2026');
+      // "Paid: ₹1,250.00 · UPI · 21 May 2026"
+      expect(result!.formattedResponse).toContain('Paid: ₹1,250.00');
+      expect(result!.formattedResponse).toContain('UPI');
+      expect(result!.formattedResponse).toContain('21 May 2026');
       expect(result!.formattedResponse).not.toContain('QR Code With No Additional Charges');
+    });
+
+    it('renders GST with its label and rate from WC tax_lines', async () => {
+      fetchSpy.mockResolvedValueOnce(
+        mockFetchResponse({
+          ...wcOrder,
+          tax_lines: [{ label: 'GST', rate_percent: 5, tax_total: '469.40' }],
+        }),
+      );
+
+      const result = await service.trackOrder('5001', WC_ONLY);
+
+      expect(result!.formattedResponse).toContain('GST (5%): ₹469.40');
+      expect(result!.formattedResponse).toContain('Items Subtotal:');
+      expect(result!.formattedResponse).toContain('**Order Total: ₹1,250.00**');
+    });
+
+    it('shows "Shipping: Free" when there is no shipping charge', async () => {
+      fetchSpy.mockResolvedValueOnce(mockFetchResponse(wcOrder)); // shipping_total 0.00
+
+      const result = await service.trackOrder('5001', WC_ONLY);
+      expect(result!.formattedResponse).toContain('Shipping: Free');
     });
 
     it('shows "Awaiting payment" for an unpaid pending order', async () => {

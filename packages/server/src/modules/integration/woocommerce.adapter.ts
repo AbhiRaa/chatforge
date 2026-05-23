@@ -154,6 +154,11 @@ interface WcOrder {
   date_created: string;
   date_modified: string;
   date_paid: string | null;
+  tax_lines?: Array<{
+    label?: string;
+    rate_percent?: number | null;
+    tax_total?: string;
+  }>;
   meta_data: Array<{ key: string; value: string }>;
 }
 
@@ -645,6 +650,14 @@ function mapOrder(wc: WcOrder): Order {
     total: parseFloat(wc.total) || 0,
     subtotal,
     tax: parseFloat(wc.total_tax) || 0,
+    taxLines: (wc.tax_lines ?? [])
+      .map((t) => ({
+        label: t.label ?? 'Tax',
+        ratePercent: typeof t.rate_percent === 'number' ? t.rate_percent : null,
+        amount: parseFloat(String(t.tax_total ?? '0')) || 0,
+      }))
+      // Drop zero-amount tax lines WC sometimes returns for inactive rates.
+      .filter((t) => t.amount > 0),
     shipping: parseFloat(wc.shipping_total) || 0,
     discount: parseFloat(wc.discount_total) || 0,
     currency: wc.currency ?? 'INR',

@@ -333,21 +333,19 @@ function formatOrderResponse(
     }
   }
 
-  // ── Totals: show a breakdown only when there are charges beyond the
-  //    item subtotal, so simple orders stay uncluttered. ───────────────
+  // ── Totals: mirror the WooCommerce order summary the merchant sees
+  //    (Items Subtotal / Shipping / GST / Order Total / Paid). ──────────
   lines.push('');
-  if (order.shipping > 0 || order.tax > 0 || order.discount > 0) {
-    const subtotal = order.subtotal > 0 ? order.subtotal : itemsSubtotal(order);
-    if (subtotal > 0) lines.push(`Subtotal: ${formatINR(subtotal)}`);
-    if (order.discount > 0) lines.push(`Discount: −${formatINR(order.discount)}`);
-    if (order.shipping > 0) lines.push(`Shipping: ${formatINR(order.shipping)}`);
-    if (order.tax > 0) lines.push(`Tax: ${formatINR(order.tax)}`);
-  }
-  lines.push(`**Total: ${formatINR(order.total)}**`);
+  const subtotal = order.subtotal > 0 ? order.subtotal : itemsSubtotal(order);
+  lines.push(`Items Subtotal: ${formatINR(subtotal)}`);
+  if (order.discount > 0) lines.push(`Discount: −${formatINR(order.discount)}`);
+  lines.push(`Shipping: ${order.shipping > 0 ? formatINR(order.shipping) : 'Free'}`);
+  for (const taxLine of taxSummaryLines(order)) lines.push(taxLine);
+  lines.push(`**Order Total: ${formatINR(order.total)}**`);
 
   // ── Payment: derive paid/awaiting from date_paid (the truth signal for
   //    UPI/manual gateways), not the verbose gateway marketing title. ──
-  const payment = paymentLine(order);
+  const payment = paymentSummary(order);
   if (payment) lines.push(payment);
 
   // ── Shipment / tracking ─────────────────────────────────────────────
@@ -371,11 +369,35 @@ function formatOrderResponse(
   return lines.join('\n');
 }
 
-const INR_FORMAT = new Intl.NumberFormat('en-IN', { maximumFractionDigits: 2 });
+const INR_FORMAT = new Intl.NumberFormat('en-IN', {
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
 
-/** Indian-grouped rupee amount; decimals shown only when non-zero (₹8,636.25 / ₹8,225). */
+/** Indian-grouped rupee amount, invoice-style with 2 decimals (₹8,636.25). */
 function formatINR(amount: number): string {
   return `₹${INR_FORMAT.format(amount)}`;
+}
+
+/** "5" / "18.5" — render a tax rate without forcing trailing-zero decimals. */
+function formatRate(rate: number): string {
+  return String(rate);
+}
+
+/**
+ * Tax summary lines mirroring WooCommerce. Prefers the structured `tax_lines`
+ * (so we render "GST (5%)" with the merchant's own label + rate); falls back
+ * to a single generic "Tax" line from the order total tax when WC didn't break
+ * it out. Empty for tax-free orders.
+ */
+function taxSummaryLines(order: Order): string[] {
+  if (order.taxLines.length > 0) {
+    return order.taxLines.map((t) => {
+      const rate = t.ratePercent != null ? ` (${formatRate(t.ratePercent)}%)` : '';
+      return `${t.label || 'Tax'}${rate}: ${formatINR(t.amount)}`;
+    });
+  }
+  return order.tax > 0 ? [`Tax: ${formatINR(order.tax)}`] : [];
 }
 
 /** "21 May 2026" — unambiguous, vs the bare "21/5/2026". Falls back to the raw value if unparseable. */
@@ -408,15 +430,18 @@ function cleanPaymentMethod(title: string): string {
 }
 
 /**
- * Payment line built from `date_paid` (the reliable signal), not `status`:
+ * Payment summary built from `date_paid` (the reliable signal), not `status`:
  * UPI/manual-capture orders stay `pending` after payment until an admin
  * advances them, so `date_paid` being set is what tells us the money arrived.
+ * When paid, mirrors WC's "Paid: ₹amount" with method + date appended.
  */
-function paymentLine(order: Order): string {
+function paymentSummary(order: Order): string {
   const method = cleanPaymentMethod(order.paymentMethod);
-  const via = method ? ` via ${method}` : '';
   if (order.datePaid) {
-    return `Payment: Paid${via} on ${formatOrderDate(order.datePaid)}`;
+    const parts = [formatINR(order.total)];
+    if (method) parts.push(method);
+    parts.push(formatOrderDate(order.datePaid));
+    return `Paid: ${parts.join(' · ')}`;
   }
   if (order.status === 'pending') {
     return method ? `Payment: Awaiting payment (${method})` : 'Payment: Awaiting payment';

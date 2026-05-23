@@ -62,6 +62,21 @@ export const OrderSchema = z.object({
   shippingAddress: OrderAddressSchema.optional(),
   lineItems: z.array(OrderLineItemSchema).default([]),
   tracking: ShipmentTrackingSchema.optional(),
+  /**
+   * Tax breakdown as WooCommerce reports it (`tax_lines`), so the chat can
+   * mirror the merchant's order summary — e.g. "GST (5%)" rather than a bare
+   * "Tax". Empty when the store charges no tax. `ratePercent` is null when WC
+   * doesn't supply a rate.
+   */
+  taxLines: z
+    .array(
+      z.object({
+        label: z.string(),
+        ratePercent: z.number().nullable().default(null),
+        amount: z.number(),
+      }),
+    )
+    .default([]),
   dateCreated: z.string(),
   dateModified: z.string().optional(),
   /**
