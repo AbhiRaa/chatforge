@@ -310,28 +310,50 @@ function formatOrderResponse(
 ): string {
   const lines: string[] = [];
 
+  // ── Header: order number, human-readable status, order date ─────────
   lines.push(`**Order #${order.orderNumber}**`);
   lines.push(`Status: ${formatStatus(order, statusLabels)}`);
-  lines.push(`Date: ${new Date(order.dateCreated).toLocaleDateString('en-IN')}`);
-  lines.push('');
+  lines.push(`Ordered: ${formatOrderDate(order.dateCreated)}`);
 
-  if (order.lineItems.length > 0) {
-    lines.push('**Items:**');
-    for (const item of order.lineItems) {
-      lines.push(`- ${item.name} × ${item.quantity} — ₹${item.total}`);
-    }
+  // Status-aware next step so the customer knows what's actually happening.
+  const guidance = statusGuidance(order, tracking !== null);
+  if (guidance) {
     lines.push('');
+    lines.push(guidance);
   }
 
-  lines.push(`**Total:** ₹${order.total}`);
-
-  if (order.paymentMethod) {
-    lines.push(`Payment: ${order.paymentMethod}`);
+  // ── Items ───────────────────────────────────────────────────────────
+  if (order.lineItems.length > 0) {
+    lines.push('');
+    lines.push('**Items**');
+    for (const item of order.lineItems) {
+      // Drop the "× 1" noise; only annotate quantity when it's > 1.
+      const qty = item.quantity > 1 ? ` (×${item.quantity})` : '';
+      lines.push(`- ${item.name}${qty} — ${formatINR(item.total)}`);
+    }
   }
 
+  // ── Totals: show a breakdown only when there are charges beyond the
+  //    item subtotal, so simple orders stay uncluttered. ───────────────
+  lines.push('');
+  if (order.shipping > 0 || order.tax > 0 || order.discount > 0) {
+    const subtotal = order.subtotal > 0 ? order.subtotal : itemsSubtotal(order);
+    if (subtotal > 0) lines.push(`Subtotal: ${formatINR(subtotal)}`);
+    if (order.discount > 0) lines.push(`Discount: −${formatINR(order.discount)}`);
+    if (order.shipping > 0) lines.push(`Shipping: ${formatINR(order.shipping)}`);
+    if (order.tax > 0) lines.push(`Tax: ${formatINR(order.tax)}`);
+  }
+  lines.push(`**Total: ${formatINR(order.total)}**`);
+
+  // ── Payment: derive paid/awaiting from date_paid (the truth signal for
+  //    UPI/manual gateways), not the verbose gateway marketing title. ──
+  const payment = paymentLine(order);
+  if (payment) lines.push(payment);
+
+  // ── Shipment / tracking ─────────────────────────────────────────────
   if (tracking) {
     lines.push('');
-    lines.push('**Shipping Update:**');
+    lines.push('**Shipping Update**');
     lines.push(`Carrier: ${tracking.carrier}`);
     lines.push(`Status: ${tracking.status}`);
 
@@ -339,17 +361,97 @@ function formatOrderResponse(
       lines.push(`Location: ${tracking.currentLocation}`);
     }
     if (tracking.estimatedDelivery) {
-      lines.push(`Estimated Delivery: ${tracking.estimatedDelivery}`);
+      lines.push(`Estimated delivery: ${tracking.estimatedDelivery}`);
     }
     if (tracking.trackingUrl) {
-      lines.push(`Track here: ${tracking.trackingUrl}`);
+      lines.push(`[Track your shipment →](${tracking.trackingUrl})`);
     }
-  } else if (order.status === 'processing') {
-    lines.push('');
-    lines.push('Your order is being prepared for shipping. Tracking details will be available once shipped.');
   }
 
   return lines.join('\n');
+}
+
+const INR_FORMAT = new Intl.NumberFormat('en-IN', { maximumFractionDigits: 2 });
+
+/** Indian-grouped rupee amount; decimals shown only when non-zero (₹8,636.25 / ₹8,225). */
+function formatINR(amount: number): string {
+  return `₹${INR_FORMAT.format(amount)}`;
+}
+
+/** "21 May 2026" — unambiguous, vs the bare "21/5/2026". Falls back to the raw value if unparseable. */
+function formatOrderDate(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
+}
+
+function itemsSubtotal(order: Order): number {
+  return order.lineItems.reduce((sum, item) => sum + item.total, 0);
+}
+
+/**
+ * Condense a verbose WooCommerce `payment_method_title` (e.g. "Pay with UPI
+ * QR Code With No Additional Charges") to a short customer-friendly label.
+ * Falls back to the raw title only if it's already short, else omits it —
+ * gateway marketing copy isn't useful to a customer checking their order.
+ */
+function cleanPaymentMethod(title: string): string {
+  const t = title.toLowerCase().trim();
+  if (!t) return '';
+  if (t.includes('upi')) return 'UPI';
+  if (t.includes('cash on delivery') || /\bcod\b/.test(t)) return 'Cash on Delivery';
+  if (t.includes('net banking') || t.includes('netbanking')) return 'Net Banking';
+  if (t.includes('credit') || t.includes('debit') || t.includes('card')) return 'Card';
+  if (t.includes('razorpay')) return 'Razorpay';
+  if (t.includes('paypal')) return 'PayPal';
+  return title.length <= 24 ? title : '';
+}
+
+/**
+ * Payment line built from `date_paid` (the reliable signal), not `status`:
+ * UPI/manual-capture orders stay `pending` after payment until an admin
+ * advances them, so `date_paid` being set is what tells us the money arrived.
+ */
+function paymentLine(order: Order): string {
+  const method = cleanPaymentMethod(order.paymentMethod);
+  const via = method ? ` via ${method}` : '';
+  if (order.datePaid) {
+    return `Payment: Paid${via} on ${formatOrderDate(order.datePaid)}`;
+  }
+  if (order.status === 'pending') {
+    return method ? `Payment: Awaiting payment (${method})` : 'Payment: Awaiting payment';
+  }
+  return method ? `Payment: ${method}` : '';
+}
+
+/**
+ * One short, honest next-step line per status. Returns '' when there's nothing
+ * useful to add (e.g. an unknown custom status we won't invent claims about).
+ * `hasTracking` suppresses the "you'll get tracking once it ships" line when a
+ * live shipment is already attached.
+ */
+function statusGuidance(order: Order, hasTracking: boolean): string {
+  const s = order.status;
+  if (s === 'pending') {
+    return order.datePaid
+      ? "We've received your payment and are confirming your order."
+      : "We're waiting for your payment to be completed.";
+  }
+  if (s === 'processing') {
+    return hasTracking
+      ? ''
+      : "We're preparing your order for shipping — tracking details will appear here once it ships.";
+  }
+  if (s === 'on-hold') return 'This order is on hold. Our team may reach out to confirm a few details.';
+  if (s === 'completed') return 'This order is complete. Thank you for shopping with us!';
+  if (s === 'cancelled') return 'This order was cancelled. Let me know if you have any questions.';
+  if (s === 'refunded') return 'This order has been refunded.';
+  if (s === 'failed') return "This order's payment didn't go through.";
+  // Custom-status keyword heuristics — cover the common merchant additions.
+  if (/dispatch|ship/.test(s)) return 'Your order has been dispatched and is on its way.';
+  if (/engrav/.test(s)) return 'Your order is being personalised before dispatch.';
+  if (/pick/.test(s)) return 'Your order is booked for pickup.';
+  return '';
 }
 
 /**

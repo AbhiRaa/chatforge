@@ -185,7 +185,7 @@ describe('OrderTrackingService', () => {
       expect(result!.formattedResponse).toContain('Order #5001');
       expect(result!.formattedResponse).toContain('Processing');
       expect(result!.formattedResponse).toContain('Surgical Scissors');
-      expect(result!.formattedResponse).toContain('₹1250');
+      expect(result!.formattedResponse).toContain('₹1,250');
     });
 
     it('includes shipping update in formatted response when tracking is available', async () => {
@@ -281,6 +281,54 @@ describe('OrderTrackingService', () => {
 
       expect(result!.formattedResponse).toContain('Status: Completed');
       expect(result!.formattedResponse).not.toContain('Delivered');
+    });
+  });
+
+  describe('response formatting', () => {
+    const WC_ONLY = { woocommerce: TEST_CONFIG.woocommerce };
+
+    it('condenses the verbose payment title and shows paid date from date_paid', async () => {
+      fetchSpy.mockResolvedValueOnce(
+        mockFetchResponse({
+          ...wcOrder,
+          payment_method_title: 'Pay with UPI QR Code With No Additional Charges',
+          date_paid: '2026-05-21T12:38:28',
+        }),
+      );
+
+      const result = await service.trackOrder('5001', WC_ONLY);
+
+      expect(result!.formattedResponse).toContain('Payment: Paid via UPI on 21 May 2026');
+      expect(result!.formattedResponse).not.toContain('QR Code With No Additional Charges');
+    });
+
+    it('shows "Awaiting payment" for an unpaid pending order', async () => {
+      fetchSpy.mockResolvedValueOnce(
+        mockFetchResponse({ ...wcOrder, status: 'pending', date_paid: null }),
+      );
+
+      const result = await service.trackOrder('5001', WC_ONLY);
+      expect(result!.formattedResponse).toContain('Payment: Awaiting payment');
+    });
+
+    it('renders a cost breakdown when tax/shipping/discount are present', async () => {
+      fetchSpy.mockResolvedValueOnce(mockFetchResponse(wcOrder)); // fixture has ₹100 tax
+
+      const result = await service.trackOrder('5001', WC_ONLY);
+      expect(result!.formattedResponse).toContain('Subtotal:');
+      expect(result!.formattedResponse).toContain('Tax: ₹100');
+      expect(result!.formattedResponse).toContain('Total: ₹1,250');
+    });
+
+    it('uses an unambiguous order date and drops "× 1" for single-quantity items', async () => {
+      fetchSpy.mockResolvedValueOnce(mockFetchResponse(wcOrder));
+
+      const result = await service.trackOrder('5001', WC_ONLY);
+      expect(result!.formattedResponse).toContain('Ordered: 1 Apr 2026');
+      // Item 2 (gloves) has quantity 1 → no "(×1)" annotation.
+      expect(result!.formattedResponse).not.toContain('(×1)');
+      // Item 1 (scissors) has quantity 2 → annotated.
+      expect(result!.formattedResponse).toContain('(×2)');
     });
   });
 
