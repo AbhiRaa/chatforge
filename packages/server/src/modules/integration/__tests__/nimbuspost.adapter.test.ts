@@ -53,8 +53,8 @@ describe('NimbusPostAdapter', () => {
     __clearNimbusShipmentCache();
   });
 
-  function adapter(apiKey = 'np_test_key_1234567890') {
-    return new NimbusPostAdapter({ apiKey, baseUrl: BASE });
+  function adapter(apiKey = 'np_test_key_1234567890', tenantId = 'tenant-np-test') {
+    return new NimbusPostAdapter({ tenantId, apiKey, baseUrl: BASE });
   }
 
   it('resolves order number → shipment → live tracking', async () => {
@@ -112,10 +112,31 @@ describe('NimbusPostAdapter', () => {
     fetchSpy.mockResolvedValueOnce(listResponse([])); // empty list, lookup ends
 
     const encrypted = encrypt('np_real_secret_key_value');
-    await new NimbusPostAdapter({ apiKey: encrypted, baseUrl: BASE }).trackByOrderId('119904');
+    await new NimbusPostAdapter({ tenantId: 'tenant-enc', apiKey: encrypted, baseUrl: BASE }).trackByOrderId('119904');
 
     const headers = fetchSpy.mock.calls[0][1].headers as Record<string, string>;
     expect(headers['NP-API-KEY']).toBe('np_real_secret_key_value');
+  });
+
+  it('isolates the cache by tenantId even when two tenants share an API key', async () => {
+    const SHARED_KEY = 'shared_np_key_1234567890';
+
+    // Tenant A populates its cache.
+    fetchSpy
+      .mockResolvedValueOnce(listResponse([shipment({ order_number: '5001', id: 'A1' })]))
+      .mockResolvedValueOnce(trackResponse({ ...shipment({ order_number: '5001', id: 'A1' }), history: [] }));
+    await new NimbusPostAdapter({ tenantId: 'A', apiKey: SHARED_KEY, baseUrl: BASE }).trackByOrderId('5001');
+
+    // Tenant B with the SAME key must NOT read A's cache — it pages its own list.
+    fetchSpy
+      .mockResolvedValueOnce(listResponse([shipment({ order_number: '5001', id: 'B1' })]))
+      .mockResolvedValueOnce(trackResponse({ ...shipment({ order_number: '5001', id: 'B1' }), history: [] }));
+    const before = fetchSpy.mock.calls.length;
+    await new NimbusPostAdapter({ tenantId: 'B', apiKey: SHARED_KEY, baseUrl: BASE }).trackByOrderId('5001');
+    const after = fetchSpy.mock.calls.length;
+
+    expect(after - before).toBe(2); // B fetched its own list+track; it did not reuse A's cache
+    expect(fetchSpy.mock.calls[before][0]).toContain('/shipments?page=1');
   });
 
   it('pages the shipments list until the order is found', async () => {

@@ -25,6 +25,7 @@ import {
   FormResponseBodySchema,
 } from './chat.schema.js';
 import { ChatService, type TenantConfig } from './chat.service.js';
+import { ShippingConfigSchema } from '../tenant/tenant.schema.js';
 import type { ProductSearchService } from './productSearch.service.js';
 import { LeadService } from '../lead/lead.service.js';
 import { FeedbackService } from './feedback.service.js';
@@ -87,9 +88,10 @@ function extractTenantConfig(res: Response): { tenantId: string; tenantConfig: T
   // platform-specific paths like triggerSync but is no longer load-bearing
   // for chat-time order lookup.
   if (wc?.consumerKey && wc?.consumerSecret) {
-    const shipping = tenant.config.shipping as
-      | { provider?: string; apiKey?: string }
-      | undefined;
+    // Re-validate on read (not just on write) — a row mutated outside
+    // TenantService.update shouldn't reach the adapter unchecked.
+    const shippingParsed = ShippingConfigSchema.safeParse(tenant.config.shipping);
+    const shipping = shippingParsed.success ? shippingParsed.data : null;
 
     config.orderTracking = {
       woocommerce: {
@@ -99,9 +101,10 @@ function extractTenantConfig(res: Response): { tenantId: string; tenantConfig: T
       },
       // Logistics provider for live shipment tracking. NimbusPost (tenant #1)
       // is keyed off config.shipping; legacy Shiprocket stays on
-      // config.shiprocket. The adapter decrypts apiKey itself.
+      // config.shiprocket. Cache is keyed by tenantId; the adapter decrypts
+      // apiKey itself.
       ...(shipping?.provider === 'nimbuspost' && shipping.apiKey
-        ? { nimbuspost: { apiKey: shipping.apiKey } }
+        ? { nimbuspost: { tenantId, apiKey: shipping.apiKey } }
         : {}),
       shiprocket: tenant.config.shiprocket as
         | { email: string; password: string }

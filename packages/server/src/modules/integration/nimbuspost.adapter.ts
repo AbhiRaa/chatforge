@@ -1,10 +1,16 @@
+import pino from 'pino';
+
 import type { ShipmentTracking } from '@chatforge/core';
 
 import { decrypt, isEncrypted } from '../../lib/encryption.js';
 
 import type { ShippingProvider } from './shipping-provider.js';
 
+const logger = pino({ name: 'nimbuspost-adapter' });
+
 export interface NimbusPostConfig {
+  /** Tenant that owns this integration — the cache key, so one tenant's shipment map can never be served to another. */
+  tenantId: string;
   /** Static NimbusPost API key, sent as the `NP-API-KEY` header. May be AES-encrypted at rest. */
   apiKey: string;
   /** Override for tests. Defaults to the production NimbusPost base URL. */
@@ -48,12 +54,20 @@ const PAGE_SIZE = 50;
 // cap the scan so a lookup for a long-archived order can't fan out forever.
 const MAX_PAGES = 4;
 const MAP_CACHE_TTL_MS = 5 * 60 * 1000;
+// Bound the cache so a large tenant count can't grow it unbounded; evict the
+// oldest entry once full (entries are cheap to rebuild on the next lookup).
+const MAX_CACHED_TENANTS = 200;
 
 /**
- * Per-key cache of order_number → shipment id. NimbusPost exposes no
+ * Per-TENANT cache of order_number → shipment id. NimbusPost exposes no
  * server-side filter (search/order_number/awb params are all ignored), so we
  * page `/shipments` and match client-side; caching the map avoids re-paging on
- * every chat turn. Keyed by the (decrypted) API key, which is per-tenant.
+ * every chat turn.
+ *
+ * Keyed by tenantId — NOT the API key. Keying by the API key would let two
+ * tenants who happen to share a NimbusPost account (agency/reseller setups)
+ * cross-read each other's shipments out of one cache entry; tenantId keeps the
+ * partition hard regardless of credential reuse.
  */
 const shipmentMapCache = new Map<string, { at: number; map: Map<string, string> }>();
 
@@ -67,11 +81,18 @@ const shipmentMapCache = new Map<string, { at: number; map: Map<string, string> 
  * treated as "no tracking" so we don't show an empty shipment block.
  */
 export class NimbusPostAdapter implements ShippingProvider {
-  private readonly apiKey: string;
+  private readonly tenantId: string;
+  private readonly rawApiKey: string;
+  private resolvedApiKey: string | null = null;
   private readonly baseUrl: string;
 
   constructor(config: NimbusPostConfig) {
-    this.apiKey = isEncrypted(config.apiKey) ? decrypt(config.apiKey) : config.apiKey;
+    // Decryption is deferred to first use (see apiKey()) so a bad ciphertext
+    // surfaces inside the API call path — where attachTrackingAndFormat's
+    // try/catch turns it into graceful degradation — rather than throwing from
+    // the constructor (which runs outside that guard).
+    this.tenantId = config.tenantId;
+    this.rawApiKey = config.apiKey;
     this.baseUrl = (config.baseUrl ?? DEFAULT_BASE_URL).replace(/\/$/, '');
   }
 
@@ -85,16 +106,34 @@ export class NimbusPostAdapter implements ShippingProvider {
     return this.mapTracking(detail);
   }
 
+  /** Lazily decrypt the API key, logging (with tenantId) and rethrowing on failure. */
+  private apiKey(): string {
+    if (this.resolvedApiKey !== null) return this.resolvedApiKey;
+    try {
+      this.resolvedApiKey = isEncrypted(this.rawApiKey)
+        ? decrypt(this.rawApiKey)
+        : this.rawApiKey;
+    } catch (err) {
+      logger.error(
+        { tenantId: this.tenantId, err: err instanceof Error ? err.message : String(err) },
+        'nimbuspost.adapter.key_decrypt_failed',
+      );
+      throw err;
+    }
+    return this.resolvedApiKey;
+  }
+
   private headers(): Record<string, string> {
-    return { 'NP-API-KEY': this.apiKey };
+    return { 'NP-API-KEY': this.apiKey() };
   }
 
   private async findShipmentId(orderNumber: string): Promise<string | null> {
-    const cached = shipmentMapCache.get(this.apiKey);
+    const cached = shipmentMapCache.get(this.tenantId);
     if (cached && Date.now() - cached.at < MAP_CACHE_TTL_MS) {
-      const hit = cached.map.get(orderNumber);
-      if (hit) return hit;
-      // Fall through on a miss: the order may be newer than the cached page set.
+      // Trust the snapshot for the TTL window — don't re-page on a miss. A
+      // just-dispatched order surfaces within MAP_CACHE_TTL_MS; in exchange we
+      // never fan out a full page scan per missing-order lookup.
+      return cached.map.get(orderNumber) ?? null;
     }
 
     const map = new Map<string, string>();
@@ -115,7 +154,12 @@ export class NimbusPostAdapter implements ShippingProvider {
       if (items.length < PAGE_SIZE) break; // last page
     }
 
-    shipmentMapCache.set(this.apiKey, { at: Date.now(), map });
+    // Bound the cache: evict the oldest tenant entry before inserting a new one.
+    if (shipmentMapCache.size >= MAX_CACHED_TENANTS && !shipmentMapCache.has(this.tenantId)) {
+      const oldest = shipmentMapCache.keys().next().value;
+      if (oldest !== undefined) shipmentMapCache.delete(oldest);
+    }
+    shipmentMapCache.set(this.tenantId, { at: Date.now(), map });
     return map.get(orderNumber) ?? null;
   }
 

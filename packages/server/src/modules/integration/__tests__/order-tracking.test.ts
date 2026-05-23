@@ -398,7 +398,7 @@ describe('OrderTrackingService', () => {
 
       const result = await service.trackOrder('5001', {
         woocommerce: TEST_CONFIG.woocommerce,
-        nimbuspost: { apiKey: 'np_unique_key_for_ot_test_123', baseUrl: 'https://ship.nimbuspost.test/api' },
+        nimbuspost: { tenantId: 'ot-tenant-1', apiKey: 'np_unique_key_for_ot_test_123', baseUrl: 'https://ship.nimbuspost.test/api' },
       });
 
       expect(result!.formattedResponse).toContain('**Shipping Update**');
@@ -416,7 +416,7 @@ describe('OrderTrackingService', () => {
 
       const result = await service.trackOrder('5001', {
         woocommerce: TEST_CONFIG.woocommerce,
-        nimbuspost: { apiKey: 'np_unique_key_for_fail_test_456', baseUrl: 'https://ship.nimbuspost.test/api' },
+        nimbuspost: { tenantId: 'ot-tenant-2', apiKey: 'np_unique_key_for_fail_test_456', baseUrl: 'https://ship.nimbuspost.test/api' },
       });
 
       // Tracking failed soft → no shipment block, but the order summary stands.
