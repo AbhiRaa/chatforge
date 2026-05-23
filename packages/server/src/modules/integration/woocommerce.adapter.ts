@@ -192,6 +192,12 @@ interface WcLineItem {
   total: string;
   sku: string;
   image: { src: string } | null;
+  meta_data?: Array<{
+    key?: string;
+    value?: unknown;
+    display_key?: string;
+    display_value?: unknown;
+  }>;
 }
 
 const MAX_RETRIES = 3;
@@ -675,12 +681,37 @@ function mapOrder(wc: WcOrder): Order {
       total: parseFloat(item.total) || 0,
       sku: item.sku ?? '',
       image: item.image?.src,
+      options: mapLineItemOptions(item.meta_data),
     })),
     dateCreated: wc.date_created,
     dateModified: wc.date_modified,
     datePaid: wc.date_paid ?? null,
     metadata: {},
   };
+}
+
+/**
+ * Pull customer-visible add-on selections off a WC line item's meta_data —
+ * the product-addons plugin stores them with a `display_key`/`display_value`
+ * (e.g. "Free Personalized Engraving" → "ANIRUDDHA KABRA"). Skips internal
+ * meta (underscore-prefixed keys) and ones flagged hidden in the label, and
+ * caps the count so a misconfigured product can't flood the card.
+ */
+function mapLineItemOptions(
+  meta: WcLineItem['meta_data'],
+): Array<{ label: string; value: string }> {
+  if (!meta) return [];
+  const options: Array<{ label: string; value: string }> = [];
+  for (const m of meta) {
+    const label = typeof m.display_key === 'string' ? m.display_key.trim() : '';
+    const value =
+      m.display_value == null ? '' : String(m.display_value).replace(/<[^>]*>/g, '').trim();
+    if (!label || !value) continue;
+    if (label.startsWith('_') || /\[?hidden\]?/i.test(label)) continue;
+    options.push({ label, value });
+    if (options.length >= 6) break;
+  }
+  return options;
 }
 
 function mapAddress(wc: WcAddress): Order['billingAddress'] {

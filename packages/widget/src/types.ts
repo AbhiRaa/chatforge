@@ -72,7 +72,12 @@ export interface OrderTrackingCard {
   orderNumber: string;
   statusLabel: string;
   orderedDate: string;
-  items: Array<{ name: string; quantity: number; total: string }>;
+  items: Array<{
+    name: string;
+    quantity: number;
+    total: string;
+    options?: Array<{ label: string; value: string }>;
+  }>;
   totals: {
     itemsSubtotal: string;
     shipping: string;

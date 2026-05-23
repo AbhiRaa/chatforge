@@ -631,22 +631,39 @@ export function getStyles(): string {
 }
 
 .cf-order-item {
-  display: flex;
-  justify-content: space-between;
-  gap: 10px;
   font-size: 12.5px;
   color: var(--cf-text);
 }
 
+.cf-order-item-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+}
+
 .cf-order-item-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  /* Full product name — wrap rather than truncate. */
+  overflow-wrap: anywhere;
+  line-height: 1.35;
 }
 
 .cf-order-item-amt {
   font-weight: 600;
   white-space: nowrap;
+}
+
+.cf-order-item-opt {
+  font-size: 11.5px;
+  color: var(--cf-text-secondary);
+  margin-top: 2px;
+  padding-left: 10px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.cf-order-item-opt-k {
+  color: var(--cf-text-secondary);
 }
 
 .cf-order-totals {

@@ -194,6 +194,39 @@ describe('WooCommerceAdapter', () => {
       expect(order!.status).toBe('send-for-engravi');
     });
 
+    it('maps line-item display meta to options, excluding hidden/internal', async () => {
+      fetchSpy.mockResolvedValueOnce(
+        mockFetchResponse({
+          ...wcOrder,
+          line_items: [
+            {
+              ...wcOrder.line_items[0],
+              meta_data: [
+                {
+                  key: 'engraving-name',
+                  value: 'x',
+                  display_key: 'Free Personalized Engraving',
+                  display_value: 'ANIRUDDHA KABRA',
+                },
+                { key: '_reduced_stock', value: '2', display_key: '_reduced_stock', display_value: '2' },
+                {
+                  key: 'consent',
+                  value: 'yes',
+                  display_key: 'Engraving Consent[hidden]',
+                  display_value: 'yes',
+                },
+              ],
+            },
+          ],
+        }),
+      );
+
+      const order = await adapter.getOrder('5001');
+      expect(order!.lineItems[0]!.options).toEqual([
+        { label: 'Free Personalized Engraving', value: 'ANIRUDDHA KABRA' },
+      ]);
+    });
+
     it('maps date_paid onto datePaid', async () => {
       fetchSpy.mockResolvedValueOnce(
         mockFetchResponse({ ...wcOrder, status: 'pending', date_paid: '2026-05-21T12:38:28' }),

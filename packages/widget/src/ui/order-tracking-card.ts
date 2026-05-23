@@ -50,18 +50,36 @@ function buildOrderCard(data: OrderTrackingCard, primaryColor: string): HTMLElem
     const items = document.createElement('div');
     items.className = 'cf-order-items';
     for (const it of data.items) {
+      const item = document.createElement('div');
+      item.className = 'cf-order-item';
+
       const row = document.createElement('div');
-      row.className = 'cf-order-item';
+      row.className = 'cf-order-item-row';
       const name = document.createElement('span');
       name.className = 'cf-order-item-name';
       name.textContent = it.quantity > 1 ? `${it.name}  ×${it.quantity}` : it.name;
-      name.title = it.name;
       const amt = document.createElement('span');
       amt.className = 'cf-order-item-amt';
       amt.textContent = it.total;
       row.appendChild(name);
       row.appendChild(amt);
-      items.appendChild(row);
+      item.appendChild(row);
+
+      // Add-on selections (engraving personalisation, etc.) under the item.
+      if (it.options && it.options.length > 0) {
+        for (const opt of it.options) {
+          const o = document.createElement('div');
+          o.className = 'cf-order-item-opt';
+          const k = document.createElement('span');
+          k.className = 'cf-order-item-opt-k';
+          k.textContent = `${opt.label}: `;
+          o.appendChild(k);
+          o.appendChild(document.createTextNode(opt.value));
+          item.appendChild(o);
+        }
+      }
+
+      items.appendChild(item);
     }
     card.appendChild(items);
   }

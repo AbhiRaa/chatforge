@@ -9,6 +9,15 @@ export const OrderLineItemSchema = z.object({
   total: z.number(),
   sku: z.string().default(''),
   image: z.string().url().optional(),
+  /**
+   * Visible per-item add-on selections (WooCommerce line-item `meta_data` with
+   * a display label), e.g. engraving personalisation: "Free Personalized
+   * Engraving" → "ANIRUDDHA KABRA". Hidden/internal meta (underscore-prefixed
+   * or `[hidden]`) is excluded upstream. Empty for plain items.
+   */
+  options: z
+    .array(z.object({ label: z.string(), value: z.string() }))
+    .default([]),
 });
 export type OrderLineItem = z.infer<typeof OrderLineItemSchema>;
 

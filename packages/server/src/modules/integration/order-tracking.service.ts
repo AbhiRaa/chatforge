@@ -73,7 +73,12 @@ export interface OrderTrackingCardPayload {
   orderNumber: string;
   statusLabel: string;
   orderedDate: string;
-  items: Array<{ name: string; quantity: number; total: string }>;
+  items: Array<{
+    name: string;
+    quantity: number;
+    total: string;
+    options?: Array<{ label: string; value: string }>;
+  }>;
   totals: {
     itemsSubtotal: string;
     shipping: string;
@@ -383,6 +388,10 @@ function formatOrderResponse(
       // Drop the "× 1" noise; only annotate quantity when it's > 1.
       const qty = item.quantity > 1 ? ` (×${item.quantity})` : '';
       lines.push(`- ${item.name}${qty} — ${formatINR(item.total)}`);
+      // Add-on selections (e.g. engraving personalisation) as sub-bullets.
+      for (const opt of item.options) {
+        lines.push(`  - ${opt.label}: ${opt.value}`);
+      }
     }
   }
 
@@ -560,6 +569,7 @@ function buildOrderTrackingCard(
       name: i.name,
       quantity: i.quantity,
       total: formatINR(i.total),
+      ...(i.options.length > 0 ? { options: i.options } : {}),
     })),
     totals: {
       itemsSubtotal: formatINR(subtotal),
