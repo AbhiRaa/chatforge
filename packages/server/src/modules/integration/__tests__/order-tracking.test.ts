@@ -373,6 +373,58 @@ describe('OrderTrackingService', () => {
     });
   });
 
+  describe('live shipment tracking (NimbusPost)', () => {
+    it('attaches NimbusPost tracking to a dispatched order', async () => {
+      const npShipment = {
+        id: '900',
+        order_number: '5001',
+        awb_number: 'AWB999',
+        courier_name: 'Xpressbees',
+        status: 'in transit',
+        edd: '2026-06-01',
+      };
+      fetchSpy
+        .mockResolvedValueOnce(mockFetchResponse({ ...wcOrder, status: 'dispatched' })) // WC getOrder
+        .mockResolvedValueOnce(mockFetchResponse({ status: true, count: 1, data: [npShipment] })) // NP /shipments
+        .mockResolvedValueOnce(
+          mockFetchResponse({
+            status: true,
+            data: {
+              ...npShipment,
+              history: [{ location: 'Mumbai Hub, MH', event_time: '1779561306', message: 'In Transit' }],
+            },
+          }),
+        ); // NP /shipments/track/900
+
+      const result = await service.trackOrder('5001', {
+        woocommerce: TEST_CONFIG.woocommerce,
+        nimbuspost: { apiKey: 'np_unique_key_for_ot_test_123', baseUrl: 'https://ship.nimbuspost.test/api' },
+      });
+
+      expect(result!.formattedResponse).toContain('**Shipping Update**');
+      expect(result!.formattedResponse).toContain('Carrier: Xpressbees');
+      expect(result!.formattedResponse).toContain('Tracking #: AWB999');
+      expect(result!.formattedResponse).toContain('Status: In transit');
+      expect(result!.formattedResponse).toContain('Mumbai Hub, MH');
+      expect(result!.formattedResponse).toContain('Estimated delivery: 1 Jun 2026');
+    });
+
+    it('still returns the order summary when the courier lookup fails', async () => {
+      fetchSpy
+        .mockResolvedValueOnce(mockFetchResponse({ ...wcOrder, status: 'dispatched' })) // WC getOrder
+        .mockResolvedValueOnce(mockFetchError(500)); // NP /shipments errors
+
+      const result = await service.trackOrder('5001', {
+        woocommerce: TEST_CONFIG.woocommerce,
+        nimbuspost: { apiKey: 'np_unique_key_for_fail_test_456', baseUrl: 'https://ship.nimbuspost.test/api' },
+      });
+
+      // Tracking failed soft → no shipment block, but the order summary stands.
+      expect(result!.formattedResponse).toContain('Order #5001');
+      expect(result!.formattedResponse).not.toContain('Shipping Update');
+    });
+  });
+
   describe('trackOrderVerified empty-credential contract', () => {
     // Locks in the needsCredential branch: with no usable credential the
     // service MUST short-circuit before any WooCommerce call. Regression

@@ -12,6 +12,7 @@ import { workspaceDeletionScheduledTemplate } from '../email/templates/index.js'
 import {
   EmailConfigSchema,
   IntegrationsConfigSchema,
+  ShippingConfigSchema,
   WooCommerceConfigSchema,
   type CreateTenantInput,
   type UpdateTenantInput,
@@ -109,6 +110,14 @@ export class TenantService {
       if (!parsed.success) {
         const message = parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ');
         throw new AppError(`Invalid email config: ${message}`, 400, 'INVALID_EMAIL_CONFIG');
+      }
+    }
+
+    if (input.config && 'shipping' in input.config) {
+      const parsed = ShippingConfigSchema.safeParse(input.config['shipping']);
+      if (!parsed.success) {
+        const message = parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ');
+        throw new AppError(`Invalid shipping config: ${message}`, 400, 'INVALID_SHIPPING_CONFIG');
       }
     }
 
@@ -348,6 +357,14 @@ function encryptIntegrationSecrets(config: Record<string, unknown>): Record<stri
     const secret = woo['consumerSecret'];
     if (!isEncrypted(secret)) {
       result['woocommerce'] = { ...woo, consumerSecret: encrypt(secret) };
+    }
+  }
+
+  const shipping = result['shipping'];
+  if (isPlainObject(shipping) && typeof shipping['apiKey'] === 'string') {
+    const apiKey = shipping['apiKey'];
+    if (!isEncrypted(apiKey)) {
+      result['shipping'] = { ...shipping, apiKey: encrypt(apiKey) };
     }
   }
 

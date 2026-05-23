@@ -87,12 +87,22 @@ function extractTenantConfig(res: Response): { tenantId: string; tenantConfig: T
   // platform-specific paths like triggerSync but is no longer load-bearing
   // for chat-time order lookup.
   if (wc?.consumerKey && wc?.consumerSecret) {
+    const shipping = tenant.config.shipping as
+      | { provider?: string; apiKey?: string }
+      | undefined;
+
     config.orderTracking = {
       woocommerce: {
         url: wc.url ?? tenant.siteUrl ?? '',
         consumerKey: wc.consumerKey,
         consumerSecret: wc.consumerSecret,
       },
+      // Logistics provider for live shipment tracking. NimbusPost (tenant #1)
+      // is keyed off config.shipping; legacy Shiprocket stays on
+      // config.shiprocket. The adapter decrypts apiKey itself.
+      ...(shipping?.provider === 'nimbuspost' && shipping.apiKey
+        ? { nimbuspost: { apiKey: shipping.apiKey } }
+        : {}),
       shiprocket: tenant.config.shiprocket as
         | { email: string; password: string }
         | undefined,

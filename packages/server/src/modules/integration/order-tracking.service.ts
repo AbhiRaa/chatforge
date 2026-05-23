@@ -1,9 +1,15 @@
+import pino from 'pino';
+
 import type { Order, ShipmentTracking } from '@chatforge/core';
 
 import { toE164 } from '../../lib/phone.js';
 
+const logger = pino({ name: 'order-tracking' });
+
 import { WooCommerceAdapter, type WooCommerceConfig } from './woocommerce.adapter.js';
 import { ShiprocketAdapter, type ShiprocketConfig } from './shiprocket.adapter.js';
+import { NimbusPostAdapter, type NimbusPostConfig } from './nimbuspost.adapter.js';
+import type { ShippingProvider } from './shipping-provider.js';
 
 /**
  * Generic copy returned for any failure mode that could leak order existence:
@@ -30,6 +36,8 @@ export const ORDER_TRACKING_NEEDS_CREDENTIAL_MESSAGE =
 
 export interface OrderTrackingConfig {
   woocommerce: WooCommerceConfig;
+  /** NimbusPost logistics (tenant #1). Takes precedence over `shiprocket` when both are set. */
+  nimbuspost?: NimbusPostConfig;
   shiprocket?: ShiprocketConfig;
   /**
    * Per-tenant order-status display labels, keyed by raw WC status slug
@@ -211,10 +219,25 @@ export class OrderTrackingService {
     order: Order,
     config: OrderTrackingConfig,
   ): Promise<OrderTrackingResult> {
+    // Resolve the tenant's configured logistics provider. NimbusPost wins when
+    // both are set. Tracking is best-effort: a courier-API failure must NOT
+    // sink the whole order-tracking reply — we still return the order summary.
+    const provider: ShippingProvider | null = config.nimbuspost
+      ? new NimbusPostAdapter(config.nimbuspost)
+      : config.shiprocket
+        ? new ShiprocketAdapter(config.shiprocket)
+        : null;
+
     let tracking: ShipmentTracking | null = null;
-    if (config.shiprocket) {
-      const shiprocket = new ShiprocketAdapter(config.shiprocket);
-      tracking = await shiprocket.trackByOrderId(order.orderNumber);
+    if (provider) {
+      try {
+        tracking = await provider.trackByOrderId(order.orderNumber);
+      } catch (err) {
+        logger.warn(
+          { orderNumber: order.orderNumber, err: err instanceof Error ? err.message : String(err) },
+          'order_tracking.shipment_lookup_failed',
+        );
+      }
     }
     return {
       order,
@@ -353,6 +376,9 @@ function formatOrderResponse(
     lines.push('');
     lines.push('**Shipping Update**');
     lines.push(`Carrier: ${tracking.carrier}`);
+    if (tracking.trackingNumber) {
+      lines.push(`Tracking #: ${tracking.trackingNumber}`);
+    }
     lines.push(`Status: ${tracking.status}`);
 
     if (tracking.currentLocation) {
@@ -479,10 +505,11 @@ function statusGuidance(order: Order, hasTracking: boolean): string {
   if (s === 'cancelled') return 'This order was cancelled. Let me know if you have any questions.';
   if (s === 'refunded') return 'This order has been refunded.';
   if (s === 'failed') return "This order's payment didn't go through.";
-  // Custom-status keyword heuristics — cover the common merchant additions.
-  if (/dispatch|ship/.test(s)) return 'Your order has been dispatched and is on its way.';
   if (/engrav/.test(s)) return 'Your order is being personalised before dispatch.';
-  if (/pick/.test(s)) return 'Your order is booked for pickup.';
+  // Shipping-stage custom statuses — suppressed when a live shipment block is
+  // already shown below (it says it better, with courier + location).
+  if (!hasTracking && /dispatch|ship/.test(s)) return 'Your order has been dispatched and is on its way.';
+  if (!hasTracking && /pick/.test(s)) return 'Your order is booked for pickup.';
   return '';
 }
 

@@ -40,6 +40,22 @@ export const WooCommerceConfigSchema = z
 
 export type WooCommerceConfigInput = z.infer<typeof WooCommerceConfigSchema>;
 
+// -----------------------------------------------------------------------------
+// Shipping / logistics — per-tenant courier-aggregator integration used by the
+// chat order-tracking flow to surface live shipment status. The `apiKey` is
+// AES-encrypted at rest (see encryptIntegrationSecrets in tenant.service).
+// NimbusPost only for now; ShiprocketConfig stays on `config.shiprocket` for
+// back-compat. The full multi-provider model is TODO-260 Phase 2 (pre tenant#2).
+// -----------------------------------------------------------------------------
+export const ShippingConfigSchema = z
+  .object({
+    provider: z.literal('nimbuspost'),
+    apiKey: z.string().min(10),
+  })
+  .nullable();
+
+export type ShippingConfigInput = z.infer<typeof ShippingConfigSchema>;
+
 export const WidgetConfigSchema = z.object({
   tenantName: z.string().optional(),
   botName: z.string().max(60).optional(),
