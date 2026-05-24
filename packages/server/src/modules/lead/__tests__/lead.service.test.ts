@@ -194,7 +194,7 @@ describe('LeadService', () => {
 
     it('recomputes type on update as signals accumulate (warm → contact)', async () => {
       // Existing warm lead: 1 product interest (5pts). Add phone + oosWithContact
-      // + ×1 productInterest → 20+15+5 = 40pts → contact/normal.
+      // + ×1 productInterest → 20+20+5 = 45pts → contact/normal.
       mockLeadFindFirst.mockResolvedValue({
         id: 'existing-lead',
         email: null,
@@ -225,7 +225,7 @@ describe('LeadService', () => {
           data: expect.objectContaining({
             type: 'contact',
             priority: 'normal',
-            score: 40,
+            score: 45,
             phone: '+919013788696',
           }),
         }),

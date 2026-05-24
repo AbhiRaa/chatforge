@@ -34,7 +34,7 @@
     "phone": null,
     "organization": "MedStore Distributors",
     "type": "b2b",
-    "priority": "normal",
+    "priority": "high",
     "tags": [],
     "productInterests": ["glucometer", "oximeter", "stethoscope"],
     "scoreRange": [50, 50]

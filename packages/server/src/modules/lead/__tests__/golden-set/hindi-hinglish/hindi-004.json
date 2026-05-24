@@ -43,6 +43,6 @@
     "priority": "normal",
     "tags": ["out_of_stock"],
     "productInterests": ["glucometer"],
-    "scoreRange": [40, 40]
+    "scoreRange": [45, 45]
   }
 }

@@ -53,8 +53,8 @@ describe('computeScore', () => {
       expect(computeScore(baseInput({ quantity: 9 })).score).toBe(0);
     });
 
-    it('oosWithContact adds 15', () => {
-      expect(computeScore(baseInput({ oosWithContact: true })).score).toBe(15);
+    it('oosWithContact adds 20', () => {
+      expect(computeScore(baseInput({ oosWithContact: true })).score).toBe(20);
     });
 
     it('productInterest adds 5/each capped at 15', () => {
@@ -74,13 +74,13 @@ describe('computeScore', () => {
   });
 
   describe('multipliers', () => {
-    it('low confidence applies 0.7×', () => {
+    it('low confidence applies 0.85×', () => {
       const out = computeScore(
         baseInput({ email: 'a@b.com', phone: '+919', llmConfidence: 'low' }),
       );
       expect(out.breakdown.subtotal).toBe(35);
-      expect(out.breakdown.lowConfidenceMultiplier).toBe(0.7);
-      expect(out.score).toBe(Math.round(35 * 0.7));
+      expect(out.breakdown.lowConfidenceMultiplier).toBe(0.85);
+      expect(out.score).toBe(Math.round(35 * 0.85));
     });
 
     it('stale age >30 days applies 0.5×', () => {
@@ -95,7 +95,7 @@ describe('computeScore', () => {
       const out = computeScore(
         baseInput({ email: 'a@b.com', phone: '+919', llmConfidence: 'low', staleAgeDays: 45 }),
       );
-      expect(out.score).toBe(Math.round(35 * 0.7 * 0.5));
+      expect(out.score).toBe(Math.round(35 * 0.85 * 0.5));
     });
   });
 
@@ -110,23 +110,38 @@ describe('computeScore', () => {
       expect(out.score).toBe(40);
       expect(out.priority).toBe('normal');
     });
-    it('40-59 → normal (score=40 is boundary)', () => {
-      // phone+oos+productInterest(1) = 20+15+5 = 40 — the 5870 case
+    it('20-49 → normal', () => {
+      // phone+oos+productInterest(1) = 20+20+5 = 45 — the 5870 case
       const out = computeScore(
         baseInput({ phone: '+919013788696', oosWithContact: true, productInterestCount: 1 }),
       );
-      expect(out.score).toBe(40);
+      expect(out.score).toBe(45);
       expect(out.priority).toBe('normal');
       expect(out.type).toBe('contact');
     });
-    it('60-79 → high', () => {
+    it('50-69 → high (engaged + contactable)', () => {
+      // email+phone+productInterest(3) = 15+20+15 = 50
       const out = computeScore(
-        baseInput({ email: 'a@b.com', phone: '+91', organization: 'Acme', handoffRequested: true }),
+        baseInput({ email: 'a@b.com', phone: '+91', productInterestCount: 3 }),
       );
-      expect(out.score).toBe(75);
+      expect(out.score).toBe(50);
       expect(out.priority).toBe('high');
     });
-    it('80+ → urgent', () => {
+    it('70+ → urgent (multi-signal hot individual lead)', () => {
+      // full contact + handoff + product interest = 15+20+5+20+15 = 75
+      const out = computeScore(
+        baseInput({
+          email: 'a@b.com',
+          phone: '+91',
+          name: 'Dr X',
+          handoffRequested: true,
+          productInterestCount: 3,
+        }),
+      );
+      expect(out.score).toBe(75);
+      expect(out.priority).toBe('urgent');
+    });
+    it('70+ → urgent (B2B + customer)', () => {
       const out = computeScore(
         baseInput({
           email: 'a@b.com',
@@ -136,7 +151,7 @@ describe('computeScore', () => {
           bulkInquiry: true,
         }),
       );
-      expect(out.score).toBeGreaterThanOrEqual(80);
+      expect(out.score).toBeGreaterThanOrEqual(70);
       expect(out.priority).toBe('urgent');
     });
   });
@@ -163,7 +178,7 @@ describe('computeScore', () => {
   });
 
   describe('the 5870 regression case', () => {
-    it('phone + oos + 1 product interest scores 40 → contact/normal', () => {
+    it('phone + oos + 1 product interest scores 45 → contact/normal', () => {
       const out = computeScore(
         baseInput({
           phone: '+919013788696',
@@ -171,7 +186,7 @@ describe('computeScore', () => {
           productInterestCount: 1,
         }),
       );
-      expect(out.score).toBe(40);
+      expect(out.score).toBe(45);
       expect(out.type).toBe('contact');
       expect(out.priority).toBe('normal');
     });
@@ -185,7 +200,7 @@ describe('computeScore', () => {
       expect(out.breakdown.email).toBe(15);
       expect(out.breakdown.phone).toBe(20);
       expect(out.breakdown.subtotal).toBe(35);
-      expect(out.breakdown.lowConfidenceMultiplier).toBe(0.7);
+      expect(out.breakdown.lowConfidenceMultiplier).toBe(0.85);
       expect(out.breakdown.final).toBe(out.score);
     });
   });

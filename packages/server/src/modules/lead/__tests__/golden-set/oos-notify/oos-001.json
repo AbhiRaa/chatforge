@@ -38,10 +38,10 @@
     "email": "sneha.das@gmail.com",
     "phone": null,
     "organization": null,
-    "type": "warm",
+    "type": "contact",
     "priority": "normal",
     "tags": ["out_of_stock"],
     "productInterests": ["pulse oximeter"],
-    "scoreRange": [35, 35]
+    "scoreRange": [40, 40]
   }
 }

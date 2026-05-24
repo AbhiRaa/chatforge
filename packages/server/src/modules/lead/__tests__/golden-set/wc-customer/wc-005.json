@@ -49,6 +49,6 @@
     "priority": "urgent",
     "tags": ["out_of_stock"],
     "productInterests": ["nebulizer"],
-    "scoreRange": [85, 85]
+    "scoreRange": [90, 90]
   }
 }

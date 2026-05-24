@@ -39,7 +39,7 @@
     "phone": null,
     "organization": null,
     "type": "customer",
-    "priority": "normal",
+    "priority": "high",
     "tags": [],
     "productInterests": ["bp monitor"],
     "scoreRange": [50, 50]

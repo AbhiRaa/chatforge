@@ -80,7 +80,7 @@
     "phone": "+919810333444",
     "organization": "Fortis Gurgaon",
     "type": "b2b",
-    "priority": "high",
+    "priority": "urgent",
     "tags": ["bulk_inquiry"],
     "productInterests": ["wheelchair"],
     "scoreRange": [75, 75]

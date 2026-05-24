@@ -321,7 +321,7 @@ describe('LeadReducer', () => {
     expect(errorMock).toHaveBeenCalled();
   });
 
-  it('"5870 case" — phone + product + llm/catalog OOS yields contact lead, score 40, out_of_stock tag', async () => {
+  it('"5870 case" — phone + product + llm/catalog OOS yields contact lead, score 45, out_of_stock tag', async () => {
     mockLeadSignalFindMany.mockResolvedValue([
       sig({
         source: 'llm',
@@ -359,7 +359,7 @@ describe('LeadReducer', () => {
           productInterests: ['stethoscope'],
           tags: expect.arrayContaining(['out_of_stock']),
           type: 'contact',
-          score: 40,
+          score: 45,
         }),
       }),
     );
