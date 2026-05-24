@@ -25,10 +25,36 @@ export const WooCommerceConfigSchema = z
     url: z.string().url(),
     consumerKey: z.string().min(10),
     consumerSecret: z.string().min(10),
+    /**
+     * Per-tenant order-status display labels, keyed by WC status slug
+     * (e.g. `send-for-engravi` → "Sent for Engraving"). Auto-populated from
+     * the merchant's WooCommerce via GET /reports/orders/totals; see
+     * wc-status-labels.service.ts. Optional so the connect form (which only
+     * submits url + keys) still validates.
+     */
+    statusLabels: z.record(z.string()).optional(),
+    /** ISO timestamp of the last successful status-label discovery. Drives the 24h refresh. */
+    statusLabelsUpdatedAt: z.string().optional(),
   })
   .nullable();
 
 export type WooCommerceConfigInput = z.infer<typeof WooCommerceConfigSchema>;
+
+// -----------------------------------------------------------------------------
+// Shipping / logistics — per-tenant courier-aggregator integration used by the
+// chat order-tracking flow to surface live shipment status. The `apiKey` is
+// AES-encrypted at rest (see encryptIntegrationSecrets in tenant.service).
+// NimbusPost only for now; ShiprocketConfig stays on `config.shiprocket` for
+// back-compat. The full multi-provider model is TODO-260 Phase 2 (pre tenant#2).
+// -----------------------------------------------------------------------------
+export const ShippingConfigSchema = z
+  .object({
+    provider: z.literal('nimbuspost'),
+    apiKey: z.string().min(10),
+  })
+  .nullable();
+
+export type ShippingConfigInput = z.infer<typeof ShippingConfigSchema>;
 
 export const WidgetConfigSchema = z.object({
   tenantName: z.string().optional(),

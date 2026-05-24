@@ -543,7 +543,11 @@ export function getStyles(): string {
   margin-top: 4px;
 }
 
-.cf-product-atc {
+/* Single CTA per card. Was previously a small text link sitting
+   beneath an 'Add to Cart' button (TODO-CARD-ADD-TO-CART). Now
+   it's the primary action and styled as such — filled button,
+   text-inverse color. */
+.cf-product-view {
   display: block;
   padding: 6px 0;
   text-align: center;
@@ -554,33 +558,10 @@ export function getStyles(): string {
   border-radius: 6px;
   text-decoration: none;
   transition: opacity var(--cf-transition);
-  cursor: pointer;
-}
-
-.cf-product-atc:hover {
-  opacity: 0.9;
-}
-
-.cf-product-atc-disabled {
-  background: var(--cf-border);
-  color: var(--cf-text-secondary);
-  cursor: not-allowed;
-  pointer-events: none;
-}
-
-.cf-product-view {
-  display: block;
-  padding: 4px 0;
-  text-align: center;
-  font-size: 11px;
-  font-weight: 500;
-  color: var(--cf-primary);
-  text-decoration: none;
-  transition: opacity var(--cf-transition);
 }
 
 .cf-product-view:hover {
-  text-decoration: underline;
+  opacity: 0.9;
 }
 
 @media (max-width: 767px) {
@@ -593,6 +574,242 @@ export function getStyles(): string {
     flex: 0 0 auto;
     width: 100%;
   }
+}
+
+/* ===== Order Tracking (card + package journey) ===== */
+.cf-order-track {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 6px;
+}
+
+.cf-order-card,
+.cf-track-card {
+  border: 1px solid var(--cf-border);
+  border-radius: 12px;
+  background: var(--cf-bg);
+  box-shadow: var(--cf-shadow-sm);
+  padding: 12px 14px;
+}
+
+.cf-order-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.cf-order-num {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--cf-text);
+}
+
+.cf-order-status {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--cf-primary-light);
+  white-space: nowrap;
+}
+
+.cf-order-date {
+  font-size: 11.5px;
+  color: var(--cf-text-secondary);
+  margin-top: 2px;
+}
+
+.cf-order-items {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--cf-border);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cf-order-item {
+  font-size: 12.5px;
+  color: var(--cf-text);
+}
+
+.cf-order-item-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.cf-order-item-name {
+  /* Full product name — wrap rather than truncate. */
+  overflow-wrap: anywhere;
+  line-height: 1.35;
+}
+
+.cf-order-item-amt {
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.cf-order-item-opt {
+  font-size: 11.5px;
+  color: var(--cf-text-secondary);
+  margin-top: 2px;
+  padding-left: 10px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.cf-order-item-opt-k {
+  color: var(--cf-text-secondary);
+}
+
+.cf-order-totals {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--cf-border);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.cf-order-total-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12.5px;
+  color: var(--cf-text-secondary);
+}
+
+.cf-order-total-row span:last-child {
+  color: var(--cf-text);
+}
+
+.cf-order-total-row.is-total {
+  margin-top: 4px;
+  padding-top: 6px;
+  border-top: 1px solid var(--cf-border);
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.cf-order-total-row.is-total span {
+  color: var(--cf-text);
+}
+
+.cf-order-pay {
+  margin-top: 10px;
+  font-size: 12px;
+  color: var(--cf-text-secondary);
+}
+
+.cf-order-pay.is-paid {
+  font-weight: 600;
+  color: #15803d;
+}
+
+:host(.cf-dark) .cf-order-pay.is-paid {
+  color: #86efac;
+}
+
+/* Shipment journey */
+.cf-track-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.cf-track-icon {
+  display: inline-flex;
+  width: 18px;
+  height: 18px;
+}
+
+.cf-track-icon svg {
+  width: 18px;
+  height: 18px;
+  fill: var(--cf-primary);
+}
+
+.cf-track-carrier {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--cf-text);
+}
+
+.cf-track-meta {
+  font-size: 11.5px;
+  color: var(--cf-text-secondary);
+  margin-top: 2px;
+}
+
+.cf-track-status {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--cf-text);
+  margin-top: 8px;
+}
+
+.cf-track-timeline {
+  margin-top: 12px;
+}
+
+.cf-track-event {
+  position: relative;
+  padding: 0 0 14px 20px;
+}
+
+.cf-track-event:last-child {
+  padding-bottom: 0;
+}
+
+/* Vertical connector line between dots */
+.cf-track-event::before {
+  content: '';
+  position: absolute;
+  left: 4px;
+  top: 4px;
+  bottom: 0;
+  width: 2px;
+  background: var(--cf-border);
+}
+
+.cf-track-event:last-child::before {
+  display: none;
+}
+
+.cf-track-dot {
+  position: absolute;
+  left: 0;
+  top: 2px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--cf-border);
+}
+
+.cf-track-event.is-current .cf-track-dot {
+  /* fill colour set inline to the tenant primary */
+  box-shadow: 0 0 0 3px var(--cf-primary-light);
+}
+
+.cf-track-event-msg {
+  font-size: 12.5px;
+  color: var(--cf-text-secondary);
+  line-height: 1.3;
+}
+
+.cf-track-event.is-current .cf-track-event-msg {
+  font-weight: 700;
+  color: var(--cf-text);
+}
+
+.cf-track-event-sub {
+  font-size: 11px;
+  color: var(--cf-text-secondary);
+  margin-top: 1px;
 }
 
 /* ===== Quick Actions ===== */
@@ -693,6 +910,17 @@ export function getStyles(): string {
 
 .cf-input::placeholder {
   color: var(--cf-text-secondary);
+}
+
+/* iOS Safari auto-zooms on input focus when computed font-size < 16px.
+   Documented WebKit behavior with no JS-side mitigation. The desktop
+   composer keeps 14px for compact rendering; mobile gets 16px to defeat
+   the zoom. Do NOT use viewport meta maximum-scale=1 — it disables
+   pinch-zoom for low-vision users and Apple progressively ignores it. */
+@media (max-width: 767px) {
+  .cf-input {
+    font-size: 16px;
+  }
 }
 
 .cf-send-btn {
@@ -978,14 +1206,8 @@ export function getStyles(): string {
   flex-shrink: 0;
 }
 
-.cf-powered-by a {
-  color: inherit;
-  text-decoration: none;
+.cf-powered-by .cf-brand {
   font-weight: 500;
-}
-
-.cf-powered-by a:hover {
-  text-decoration: underline;
 }
 
 /* Flame glyph — mirrors the dashboard's FlameMark. em-scaled so it
@@ -1032,15 +1254,46 @@ export function getStyles(): string {
 }
 
 /* ===== Mobile ===== */
+/* iOS Safari widget anchoring (TODO-IOS-BODY-SCROLL-LOCK et al.):
+ *
+ * position:fixed anchors to the layout viewport. iOS shifts the
+ * visual viewport on input focus (offsetTop > 0) without scrolling
+ * the document, so a layout-viewport-anchored fixed element appears
+ * to slide off-screen during keyboard transitions. Anchoring top:
+ * to var(--cf-vv-offset-top) keeps the widget glued to the visible
+ * slice. widget.ts listens to visualViewport resize AND scroll
+ * events and writes both --cf-vv-offset-top and --cf-vv-height
+ * to the shadow host (custom properties inherit through shadow DOM).
+ *
+ * Fallback chain via var():
+ * - --cf-vv-offset-top → 0 when JS hasn't run / visualViewport
+ *   unsupported. Same as the prior layout-viewport anchoring.
+ * - --cf-vv-height → 100dvh when unset. dvh tracks Android/desktop
+ *   keyboards correctly; only iOS needs the explicit JS path.
+ *
+ * inset:auto resets the prior inset:0 longhands so our explicit
+ * top/left and bottom:auto / right:auto aren't fighting an
+ * over-constraint.
+ *
+ * touch-action:none on .cf-window blocks panning/zooming gestures
+ * from leaking through to the host page. Children that legitimately
+ * need vertical pan (.cf-messages list scroll, .cf-input textarea
+ * overflow scroll) re-enable touch-action:pan-y below — together
+ * with overscroll-behavior:contain on .cf-messages this contains
+ * scroll fully inside the widget. */
 @media (max-width: 767px) {
   .cf-window {
-    inset: 0;
+    position: fixed;
+    inset: auto;
+    top: var(--cf-vv-offset-top, 0);
+    left: 0;
+    right: auto;
+    bottom: auto;
     width: 100%;
-    height: 100%;
-    max-height: 100%;
+    height: var(--cf-vv-height, 100dvh);
+    max-height: var(--cf-vv-height, 100dvh);
     border-radius: 0;
-    bottom: 0;
-    right: 0;
+    touch-action: none;
   }
 
   :host(.cf-left) .cf-window {
@@ -1055,6 +1308,10 @@ export function getStyles(): string {
     width: 22px;
     height: 22px;
   }
+
+  /* Re-enable vertical pan on the scrollable children of .cf-window. */
+  .cf-messages { touch-action: pan-y; }
+  .cf-input    { touch-action: pan-y; }
 }
 
 /* ===== RTL ===== */

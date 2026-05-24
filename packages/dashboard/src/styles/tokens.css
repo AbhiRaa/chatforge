@@ -23,6 +23,8 @@
   --warning-weak:#fbf0de;
   --danger:      #a23030;
   --danger-weak: #f7e6e6;
+  --info:        #2e6cb8;
+  --info-weak:   #e6effa;
 }
 html.dark {
   --bg:          #0b0b0a;
@@ -42,6 +44,8 @@ html.dark {
   --warning-weak:#241b0f;
   --danger:      #e78686;
   --danger-weak: #231212;
+  --info:        #7eb0e7;
+  --info-weak:   #112030;
 }
 
 /* --- Base ---------------------------------------------------- */
@@ -480,6 +484,8 @@ html.dark .modal-scrim { background: rgba(0, 0, 0, 0.7); }
   --color-warning-weak: var(--warning-weak);
   --color-danger: var(--danger);
   --color-danger-weak: var(--danger-weak);
+  --color-info: var(--info);
+  --color-info-weak: var(--info-weak);
 
   --font-sans: 'Geist', ui-sans-serif, system-ui, sans-serif;
   --font-mono: 'Geist Mono', ui-monospace, SFMono-Regular, monospace;

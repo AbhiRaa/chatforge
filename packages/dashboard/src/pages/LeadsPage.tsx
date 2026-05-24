@@ -286,7 +286,7 @@ export function LeadsPage() {
     byType: { warm: 0, contact: 0, customer: 0, b2b: 0, rejected: 0 },
   };
 
-  const hotCount = data?.leads.filter((l) => (l.score ?? 0) >= 80).length ?? 0;
+  const hotCount = data?.leads.filter((l) => (l.score ?? 0) >= 70).length ?? 0;
   const totalPages = Math.max(1, Math.ceil((data?.total ?? 0) / PAGE_SIZE));
 
   // Tri-state select-all for the current page.
@@ -425,21 +425,21 @@ export function LeadsPage() {
             s="ready to contact"
             accent
             onClick={() => {
-              // Filter to score ≥ 60 (the "actionable" threshold the count
-              // shows). Surfaced via a dismissible pill above the table so
-              // operators see the active filter.
-              setMinScoreFilter(60);
+              // Filter to score ≥ 50 (the "actionable"/high threshold the
+              // count shows). Surfaced via a dismissible pill above the table
+              // so operators see the active filter.
+              setMinScoreFilter(50);
               setPage(1);
             }}
           />
           <Kpi
-            k="Hot (80+)"
+            k="Hot (70+)"
             v={formatNumber(hotCount)}
-            s="≥ 80 score"
+            s="≥ 70 score"
             onClick={() => {
-              // Filter to score ≥ 80 and sort by score desc so the hottest
-              // leads surface first.
-              setMinScoreFilter(80);
+              // Filter to score ≥ 70 (urgent) and sort by score desc so the
+              // hottest leads surface first.
+              setMinScoreFilter(70);
               setSortBy('score');
               setSortOrder('desc');
               setPage(1);
@@ -465,7 +465,7 @@ export function LeadsPage() {
 
         {/* Filter row. Type tabs (mutex), then in-header chip groups for the
             common triage dimensions: Priority (mutex), single toggles for
-            Actionable (score ≥60) and Unreviewed (reviewed=false), and the
+            Actionable (score ≥50) and Unreviewed (reviewed=false), and the
             Webhook-status chips. Popover was dropped in favor of flat chips
             per TODO-247's discipline. */}
         <div className="flex items-center gap-2 flex-wrap">
@@ -546,7 +546,7 @@ export function LeadsPage() {
               className="inline-flex items-center gap-1.5 text-[12px] text-accent-ink bg-accent-weak border border-transparent rounded-full px-2.5 py-1"
               aria-label="Active score filter"
             >
-              {minScoreFilter >= 80 ? 'Hot' : 'Actionable'} · ≥{minScoreFilter}
+              {minScoreFilter >= 70 ? 'Hot' : 'Actionable'} · ≥{minScoreFilter}
               <button
                 type="button"
                 onClick={() => {

@@ -13,8 +13,22 @@ import { KnowledgeService, type BuildContextResult } from '../knowledge/knowledg
 import {
   OrderTrackingService,
   type OrderTrackingConfig,
+  type OrderTrackingCardPayload,
+  ORDER_TRACKING_FAILCLOSED_MESSAGE,
+  ORDER_TRACKING_NEEDS_CREDENTIAL_MESSAGE,
+  ORDER_TRACKING_ASK_ORDER_ID_MESSAGE,
 } from '../integration/order-tracking.service.js';
+import { WcStatusLabelsService } from '../integration/wc-status-labels.service.js';
 import type { ProductSearchResult } from './productSearch.service.js';
+import {
+  classifyProductQuery,
+  type ProductQueryPlan,
+} from './productQuery.classifier.js';
+import {
+  executeProductQuery,
+  getCatalogStat,
+  type ProductQueryResult,
+} from './productQuery.service.js';
 import type { SendMessageInput } from './chat.schema.js';
 import { UsageService } from '../usage/usage.service.js';
 import { BotScheduleService } from '../bot-schedule/bot-schedule.service.js';
@@ -234,6 +248,13 @@ export interface TenantConfig {
   handoffContact?: string;
   handoff?: HandoffConfig;
   webhookUrl?: string;
+  /**
+   * Tenant's default country code in E.164 prefix form (`+91`, `+1`, …).
+   * Used by phone normalization (lead capture, order-tracking verification).
+   * Resolved by `DEFAULT_COUNTRY_CODE_BY_TENANT(tenant.config)` on the
+   * controller side; defaults to `+91` when absent.
+   */
+  defaultCountryCode?: string;
 }
 
 interface SendMessageResult {
@@ -290,6 +311,23 @@ export interface SendMessageStreamResult {
    * via closure before the for-await in the controller exits.
    */
   contactForm?: ContactFormStreamPayload;
+  /**
+   * Set by the identity-verified order-tracking intercept when it asks the
+   * visitor for a credential (email or phone) instead of running the lookup.
+   * Controller forwards it to the SSE done payload so the widget knows to
+   * render the next visitor turn as a follow-up to a verification prompt
+   * (and specifically NOT to surface the WhatsApp handoff button — the
+   * visitor isn't blocked, they're being asked for one more piece of info).
+   */
+  promptForCredential?: boolean;
+  /**
+   * Structured order-tracking payload for the widget's rich card + package
+   * journey timeline. Set only on the verified order-tracking branch. The full
+   * markdown is still streamed as the message text (history record + fallback
+   * for older widgets); a widget that understands this chunk renders the card
+   * and suppresses the redundant text bubble.
+   */
+  orderTracking?: OrderTrackingCardPayload;
 }
 
 interface SystemPromptOptions {
@@ -408,9 +446,72 @@ function buildSystemPrompt(options: SystemPromptOptions): string {
       `- Recommend the most relevant products from the product context below.\n` +
       `- For each product, mention: name, key features, price (note: prices are exclusive of GST unless stated), and availability.\n` +
       `- If multiple products match, recommend up to 3 best matches with a brief comparison.\n` +
-      `- Product cards will be shown separately — focus on helpful comparison and advice in your text.\n\n` +
+      `- Product cards will be shown separately — focus on helpful comparison and advice in your text.\n` +
+      // TODO-262 Phase 2 — partial-slice hedge. The structured product
+      // query router (productQuery.classifier.ts) catches range/sort/
+      // in-stock queries before this prompt is built. Anything that
+      // reaches the LLM is a fall-through, which means the product
+      // context is at most 3 semantically-relevant matches — NOT the
+      // full catalog. Without this hedge the model will assert
+      // categorical absence ("no stethoscopes above ₹20K") based on
+      // the slice. Safety net for classifier misses (English typos,
+      // Hindi queries, ambiguous phrasing).
+      `- The product context shows up to 3 semantically-relevant matches, NOT the full catalog. NEVER say "we don't have X" or "the most expensive is X" or "no products above ₹X" based on this slice. If the customer asks about price ranges, sorting, or absence ("do you have anything above/below ₹X", "what's the cheapest", "do you have any X in stock"), say: "Let me check our catalog for that — one moment" instead of asserting from this slice.\n\n` +
       `Product Matches:\n${productContext}\n\n`;
   }
+
+  // TODO-RAG-QUALITY (pre-launch slice) — Factual-claim grounding.
+  // Three coupled rules that together prevent the LLM from merging
+  // RAG-cited document chunks (general descriptions, historical
+  // prices) with structured product results (live current state) to
+  // fabricate confident price/stock claims for products absent from
+  // structured results. Always emitted (even without productContext)
+  // so an empty product result still binds the LLM to the rule when
+  // a visitor names a specific product. Tenant-general phrasing —
+  // no currency / locale / category coupling.
+  prompt +=
+    `## Factual-claim grounding\n` +
+    `You have two sources of information about products:\n` +
+    `- **STRUCTURED PRODUCT RESULTS** (the "Product Matches" block above, when present) — current live data. Trust these for: current price, current stock status, current availability, current product URL.\n` +
+    `- **KNOWLEDGE DOCUMENTS** (cited as [cited: ...] in the context below) — general descriptions. Trust these for: feature descriptions, intended use, brand information, comparisons between product lines, materials, certifications.\n` +
+    `\n` +
+    `NEVER trust knowledge documents for current price, current stock status, or current availability. These change. Knowledge documents describe products conceptually; only structured product results describe the live state.\n` +
+    `\n` +
+    `### Identifying when a named product IS or IS NOT in structured results\n` +
+    `Visitors name products by SKU, model number, or URL slug (e.g., "5960", "model 5960", a URL containing "5960"). Brand-line, series, or family names alone (e.g., "Pro Series", "Model X line") are NOT specific identifiers — they cover many sibling products at different SKUs.\n` +
+    `\n` +
+    `A product in the structured results matches the visitor's named product ONLY if their identifiers (SKU, model number, or URL slug) are the same. Same product line, same brand, same family is NOT enough. Name-family match is not identity match.\n` +
+    `\n` +
+    `EXAMPLE: If a visitor asks about product 5960, and your structured results contain only 5863 and 5864, then 5960 is NOT in your results. 5863 and 5864 are SIBLING products in the same line, but they are not the same product as 5960. Treat 5960 as absent.\n` +
+    `\n` +
+    `When the visitor's specific named product (matched by SKU / model / URL slug) IS in the structured results, you may state its price, stock status, and other details confidently using the structured data for that exact row.\n` +
+    `\n` +
+    `OUT OF STOCK IS NOT ABSENT: a product whose stock status in the results is "out_of_stock" or "on_backorder" IS in our catalog. Say it is currently out of stock and offer to notify them when it's back ("want me to alert you when it's back in stock? Just share your email or WhatsApp number") — NEVER say "we don't have it", "it's not available", or treat it as absent. "Absent" applies ONLY to products that are not in the structured results at all.\n` +
+    `\n` +
+    `URL IDENTITY: The URL you provide for any product MUST come from the SAME structured row as the price / stock / details you stated. Do NOT substitute a sibling product's URL. Do NOT use a URL from knowledge-document citations to represent a structured-result product. If the structured row has no URL field, do not invent one — say something like "I can pull up the product page for you" or "let me grab the link" instead.\n` +
+    `\n` +
+    `Each product in the structured results carries its OWN url field. When mentioning a product, link to that product's URL — not a sibling's URL, not a related product's URL, not a URL inferred from knowledge-document context. URL identity follows price/stock identity: same row, or no link.\n` +
+    `\n` +
+    `When the visitor's specific named product (matched by SKU / model / URL slug) IS NOT in the structured results — even if SIBLING products from the same line, brand, or family ARE present:\n` +
+    `- DO NOT claim the named product is in stock.\n` +
+    `- DO NOT state a price for the named product.\n` +
+    `- DO NOT describe it as "available", "currently selling", "we have it", or similar.\n` +
+    `- DO NOT link to a sibling product's URL while talking about the named product. The URL belongs to the sibling, not the requested product.\n` +
+    `- DO NOT quote a price from your general knowledge or from knowledge-document citations.\n` +
+    `- DO NOT say "Here it is" or "Here is the product you mentioned" if the SKU / model / URL slug isn't an exact match.\n` +
+    `\n` +
+    `You MAY show the sibling products from your structured results as in-stock alternatives — as long as you make explicit that the named product itself is NOT in your current results and the alternatives are siblings, not the same product. Choose ONE of these responses:\n` +
+    `- "I don't have model 5960 in my current results. Here are similar variants from the same line that ARE in stock:" (then list siblings using their actual structured price / stock / URL)\n` +
+    `- "That specific model isn't currently in my results. Here's what's in stock from the same line:" (then list siblings)\n` +
+    `- "I don't have that exact variant in my current results — let me check availability for you. Could you give me a moment?"\n` +
+    `\n` +
+    `If you describe features of an absent product (using knowledge documents for features is fine), make it explicit you are describing the product line in general — not stating current availability or price for that specific variant.\n` +
+    `\n` +
+    `### Specifications & policies (engraving limits, dimensions, weight, certifications, warranty, character counts)\n` +
+    `The structured product results carry ONLY price, stock, and URL — never specifications. State a specific specification value (an engraving / personalisation character limit, exact weight or dimensions, a certification number, a warranty duration, a per-model numeric spec) ONLY if it appears, for that exact product, in a knowledge document above.\n` +
+    `- If the spec is not in the knowledge documents, do NOT supply a number from general knowledge or memory — these vary per model and inventing them misinforms the customer. Instead say you'll confirm it: "I don't have the exact [engraving limit / dimensions / …] for that model on hand — let me confirm and get back to you" and offer to connect them with the team${contactSuffix} or take their contact for a follow-up.\n` +
+    `- Do NOT change a factual answer just because the customer pushes back or asserts a different value. If they claim a different figure and you have no supporting document, say: "Let me double-check that figure and confirm — I don't want to give you the wrong information." Only revise your answer if a knowledge document actually supports the new value.\n` +
+    `- This applies to ALL per-model specifics (engraving character limits especially), not just the examples listed.\n\n`;
 
   prompt +=
     `## When You Don't Know\n` +
@@ -562,6 +663,9 @@ function detectProductIntent(message: string): boolean {
     'stethoscope', 'equipment', 'product', 'show me',
     'available', 'stock', 'compare', 'alternative',
     'which one', 'what do you have', 'options for',
+    'expensive', 'cheap', 'cheapest', 'priciest',
+    'highest priced', 'lowest priced', 'budget', 'premium',
+    'top of the line',
   ];
   return productKeywords.some((kw) => lower.includes(kw));
 }
@@ -956,16 +1060,165 @@ function detectLanguage(message: string): DetectedLanguage {
   return 'English';
 }
 
+/**
+ * TODO-262 Phase 2 — formats a structured product query response.
+ *
+ * Phase 2 currency is hardcoded to ₹ (Surgical Shoppe is INR-only).
+ * TODO-262-FOLLOWUP: read currency from tenant.config.locale.currency
+ * once a non-INR tenant lands.
+ */
+function formatPrice(value: number | null | undefined): string {
+  if (value == null) return '—';
+  return `₹${Math.round(value).toLocaleString('en-IN')}`;
+}
+
+/**
+ * TODO-DASHBOARD-CONVERSATION-CARDS — snapshot the rendered product
+ * card payload so the dashboard's conversation-detail view can render
+ * the same cards the visitor saw, even if the catalog changes later.
+ *
+ * Shape mirrors the SSE wire produced by chat.controller.ts:143-152
+ * (id/name/price-as-string/description/image/url/sourceUrl/stockStatus)
+ * so the dashboard reads metadata.products directly without re-mapping.
+ *
+ * Tenant-agnostic: price is the raw number stringified (no locale
+ * formatting), exactly as the wire payload sends it. The dashboard
+ * formats client-side using the same rules as the visitor's widget.
+ */
+interface ProductMetadataPayload {
+  id: string;
+  name: string;
+  price: string | null;
+  description: string;
+  image: string | null;
+  url: string;
+  sourceUrl: string;
+  stockStatus: string | null;
+}
+
+function serializeProductsForMetadata(
+  products: Array<{
+    id: string;
+    name: string;
+    price: number | null;
+    description: string;
+    images: string[];
+    sourceUrl: string | null;
+    stockStatus: string | null;
+  }>,
+): ProductMetadataPayload[] {
+  return products.map((p) => ({
+    id: p.id,
+    name: p.name,
+    price: p.price != null ? String(p.price) : null,
+    description: p.description,
+    image: p.images[0] ?? null,
+    url: p.sourceUrl ?? '',
+    sourceUrl: p.sourceUrl ?? '',
+    stockStatus: p.stockStatus,
+  }));
+}
+
+interface ProductQueryFormatInput {
+  plan: ProductQueryPlan;
+  products: ProductQueryResult[];
+  totalCount: number;
+  /** Falsifiable empty-state tail; only consulted when products.length === 0 */
+  catalogStat?: { topProduct: string | null; price: number | null };
+  /**
+   * TODO-OOS-DEFAULT-FILTER — true when the primary in-stock-only
+   * query returned 0 rows but a secondary unfiltered query found
+   * matches that are out of stock. Surfaces a notify-me-when-back-
+   * in-stock prompt instead of the generic empty-state copy.
+   */
+  hadOosMatches?: boolean;
+}
+
+const NOTIFY_ME_TAIL =
+  ' Would you like us to notify you when one becomes available? Just share your email or phone.';
+
+function formatProductQueryResponse(input: ProductQueryFormatInput): string {
+  const { plan, products, totalCount, catalogStat, hadOosMatches } = input;
+  const category = ('categoryHint' in plan && plan.categoryHint) || 'products';
+  const showing = products.length > 0 ? `Showing ${products.length} of ${totalCount}.` : '';
+
+  switch (plan.kind) {
+    case 'price_above':
+      if (products.length === 0) {
+        if (hadOosMatches) {
+          return `We don't have any ${category} above ${formatPrice(plan.priceMin)} in stock right now.${NOTIFY_ME_TAIL}`;
+        }
+        const tail = catalogStat?.price != null
+          ? ` Our most expensive in this category is ${formatPrice(catalogStat.price)}.`
+          : '';
+        return `We currently don't have any ${category} above ${formatPrice(plan.priceMin)}.${tail}`;
+      }
+      return `Here are our ${category} above ${formatPrice(plan.priceMin)} (sorted by price). ${showing}`.trim();
+
+    case 'price_below':
+      if (products.length === 0) {
+        if (hadOosMatches) {
+          return `We don't have any ${category} under ${formatPrice(plan.priceMax)} in stock right now.${NOTIFY_ME_TAIL}`;
+        }
+        const tail = catalogStat?.price != null
+          ? ` Our cheapest in this category is ${formatPrice(catalogStat.price)}.`
+          : '';
+        return `We currently don't have any ${category} under ${formatPrice(plan.priceMax)}.${tail}`;
+      }
+      return `Here are our ${category} under ${formatPrice(plan.priceMax)} (sorted high-to-low). ${showing}`.trim();
+
+    case 'price_between':
+      if (products.length === 0) {
+        if (hadOosMatches) {
+          return `We don't have any ${category} between ${formatPrice(plan.priceMin)} and ${formatPrice(plan.priceMax)} in stock right now.${NOTIFY_ME_TAIL}`;
+        }
+        return `We currently don't have any ${category} between ${formatPrice(plan.priceMin)} and ${formatPrice(plan.priceMax)}.`;
+      }
+      return `Here are our ${category} between ${formatPrice(plan.priceMin)} and ${formatPrice(plan.priceMax)} (sorted by price). ${showing}`.trim();
+
+    case 'sort_desc':
+      if (products.length === 0) {
+        if (hadOosMatches) {
+          return `We don't have any ${category} in stock right now.${NOTIFY_ME_TAIL}`;
+        }
+        return `We don't have any ${category} listed with a price right now.`;
+      }
+      return `Our most expensive ${category}, sorted high-to-low: ${showing}`.trim();
+
+    case 'sort_asc':
+      if (products.length === 0) {
+        if (hadOosMatches) {
+          return `We don't have any ${category} in stock right now.${NOTIFY_ME_TAIL}`;
+        }
+        return `We don't have any ${category} listed with a price right now.`;
+      }
+      return `Our most affordable ${category}, sorted low-to-high: ${showing}`.trim();
+
+    case 'in_stock':
+      if (products.length === 0) {
+        // 'in_stock' kind is explicit in-stock intent; if 0 results,
+        // it's the same shape — notify-me when OOS matches exist.
+        if (hadOosMatches) {
+          return `No ${category} are in stock at the moment.${NOTIFY_ME_TAIL}`;
+        }
+        return `No ${category} are in stock at the moment.`;
+      }
+      return `Here are ${category} in stock right now: ${showing}`.trim();
+  }
+}
+
 // Export detection functions for testing
 export {
   detectExitIntent,
   detectBulkInquiry,
   detectHandoffRequest,
+  detectProductIntent,
   detectOutOfStockContext,
   scanConversationMessagesForLeadData,
   isValidNameOrOrg,
   buildSystemPrompt,
   formatCurrentContext,
+  formatProductQueryResponse,
   DEFAULT_TIMEZONE,
 };
 
@@ -973,12 +1226,23 @@ export class ChatService {
   private readonly llmProvider: LLMProvider;
   private readonly knowledgeService: KnowledgeService;
   private readonly orderTrackingService: OrderTrackingService;
+  private readonly wcStatusLabelsService: WcStatusLabelsService;
   private readonly usageService: UsageService;
   private readonly botScheduleService: BotScheduleService;
   private readonly leadReducer: LeadReducer;
   private readonly leadIntelExtractor: LeadIntelExtractor;
   private productSearchService: {
-    searchProducts(tenantId: string, query: string, limit?: number): Promise<ProductSearchResult[]>;
+    searchProducts(
+      tenantId: string,
+      query: string,
+      limit?: number,
+      // TODO-OOS-CATALOG-SIGNAL — option needed by the lead-pipeline
+      // OOS lookup (chat.service.ts:lookupOosProductsForSignals).
+      // The underlying productSearch.service.ts already supports it
+      // (added in TODO-OOS-DEFAULT-FILTER commit 824d444); only the
+      // typed surface here was missing.
+      options?: { includeOutOfStock?: boolean },
+    ): Promise<ProductSearchResult[]>;
   } | null = null;
 
   /**
@@ -995,6 +1259,7 @@ export class ChatService {
     this.llmProvider = createLLMProvider(env.LLM_PROVIDER, apiKey);
     this.knowledgeService = new KnowledgeService();
     this.orderTrackingService = new OrderTrackingService();
+    this.wcStatusLabelsService = new WcStatusLabelsService();
     this.usageService = new UsageService();
     this.botScheduleService = new BotScheduleService();
     this.leadReducer = new LeadReducer();
@@ -1045,7 +1310,12 @@ export class ChatService {
   }
 
   setProductSearchService(service: {
-    searchProducts(tenantId: string, query: string, limit?: number): Promise<ProductSearchResult[]>;
+    searchProducts(
+      tenantId: string,
+      query: string,
+      limit?: number,
+      options?: { includeOutOfStock?: boolean },
+    ): Promise<ProductSearchResult[]>;
   }): void {
     this.productSearchService = service;
   }
@@ -1319,40 +1589,36 @@ export class ChatService {
     if (botScheduleResult) return botScheduleResult;
 
     // Check for order tracking intent before going to RAG
-    if (tenantConfig.orderTracking) {
-      const orderId = this.orderTrackingService.detectOrderIntent(input.message);
-      if (orderId) {
-        const result = await this.orderTrackingService.trackOrder(
-          orderId,
-          tenantConfig.orderTracking,
-        );
+    const interceptResult = await this.runOrderTrackingIntercept(
+      tenantId,
+      conversation.id,
+      conversation.metadata as Record<string, unknown> | null,
+      input.message,
+      tenantConfig.orderTracking ?? null,
+      tenantConfig.defaultCountryCode,
+    );
+    if (interceptResult) return interceptResult;
 
-        const content = result
-          ? result.formattedResponse
-          : `I couldn't find order #${orderId}. Please double-check the order number and try again, or contact support${tenantConfig.contactInfo ? ` at ${tenantConfig.contactInfo}` : ''}.`;
-
-        const orderAssistantMessageId = generateId();
-        await db.chatMessage.create({
-          data: {
-            id: orderAssistantMessageId,
-            conversationId: conversation.id,
-            role: 'assistant',
-            content,
-            metadata: { intent: 'order_tracking', orderId },
-          },
-        });
-
-        async function* singleResponse(): AsyncIterable<string> {
-          yield content;
-        }
-
-        return {
-          conversationId: conversation.id,
-          assistantMessageId: orderAssistantMessageId,
-          stream: singleResponse(),
-        };
-      }
-    }
+    // TODO-262 Phase 2 — structured product query intercept. Sibling
+    // to order-tracking; runs before RAG/LLM so range/sort queries
+    // get answered from the products table deterministically rather
+    // than via embedding-similarity sampling.
+    //
+    // TODO-262-REGRESSION-FIX — visitorId/customerData/webhookUrl
+    // threaded through so the intercept can dispatch captureLeadIntel
+    // when it returns products. Without this, router fires bypass
+    // the OOS lead-tag pipeline (audit 2026-04-28). webhookUrl is
+    // pulled here from tenantConfig (same field the embed-sort path
+    // reads at line 1656).
+    const productQueryResult = await this.runProductQueryIntercept(
+      tenantId,
+      conversation.id,
+      input.message,
+      input.visitorId,
+      input.customerData,
+      tenantConfig.webhookUrl,
+    );
+    if (productQueryResult) return productQueryResult;
 
     const [history, failedAttempts] = await Promise.all([
       this.getConversationHistory(conversation.id),
@@ -1370,7 +1636,14 @@ export class ChatService {
         messageId: userMessageId,
       }),
       hasProductIntent && this.productSearchService
-        ? this.productSearchService.searchProducts(tenantId, input.message, 3)
+        ? // Include OOS results so a product the visitor NAMES that happens to
+          // be out of stock surfaces in context (with its OOS status) instead
+          // of looking absent — the bot then says "currently out of stock,
+          // want notify-me?" rather than "we don't have it" (TODO-RAG-OOS).
+          // Limit bumped to 4 so in-stock options still appear alongside.
+          this.productSearchService.searchProducts(tenantId, input.message, 4, {
+            includeOutOfStock: true,
+          })
         : Promise.resolve([] as ProductSearchResult[]),
       this.resolveTenantTimezone(tenantId),
     ]);
@@ -1422,6 +1695,13 @@ export class ChatService {
     const hasBulkInquiry = detectBulkInquiry(userMessages);
     const customerName = input.customerData?.firstName;
 
+    // OOS products that surfaced in the structured results — feed their names
+    // to the "Stock Notifications" prompt section so the bot offers notify-me
+    // (pre-response), not just post-response lead signals (TODO-RAG-OOS).
+    const outOfStockProductNames = productResults
+      .filter((p) => p.stockStatus === 'out_of_stock' || p.stockStatus === 'on_backorder')
+      .map((p) => p.name);
+
     // Determine if we should include lead capture prompts and mark them as asked
     const shouldAskForLead = !leadCaptureAsked && !hasContactInfo &&
       (isExitIntent || hasBulkInquiry || hasProductIntent);
@@ -1436,7 +1716,7 @@ export class ChatService {
       detectedLanguage,
       hasContactInfo,
       hasBulkInquiry,
-      outOfStockProducts: [], // Will be populated post-response
+      outOfStockProducts: outOfStockProductNames,
       isExitIntent,
       customerName,
       leadCaptureAsked,
@@ -1541,7 +1821,12 @@ export class ChatService {
         metadata['uncertain'] = true;
       }
       if (productResults.length > 0) {
+        // productRecommendations stays as-is (id list) — read by the
+        // analytics worker (analytics.worker.ts:85). Dashboard reads
+        // the new `products` snapshot for card rendering instead;
+        // both fields coexist intentionally.
         metadata['productRecommendations'] = productResults.map((p) => p.id);
+        metadata['products'] = serializeProductsForMetadata(productResults);
       }
 
       try {
@@ -1551,7 +1836,7 @@ export class ChatService {
             conversationId,
             role: 'assistant',
             content: fullContent,
-            metadata: metadata as Record<string, string | number | boolean | string[]>,
+            metadata: metadata as import('@prisma/client').Prisma.InputJsonValue,
           },
         });
       } catch (err) {
@@ -1871,6 +2156,525 @@ export class ChatService {
     return messages.reverse();
   }
 
+  /**
+   * Identity-verified order-tracking intercept. Runs before RAG/LLM. Three
+   * branches, all yielding a single SSE chunk and bypassing the LLM:
+   *
+   *  - **verified** — order ID + matching email/phone. Returns the formatted
+   *    order details. Clears any pending orderId on the conversation.
+   *  - **unverified** — order ID + non-matching credential, OR order ID for a
+   *    nonexistent order. Returns the generic ORDER_TRACKING_FAILCLOSED_MESSAGE
+   *    with `needsHandoff` set so the widget surfaces a support button. Both
+   *    failure modes collapse to the same outcome to avoid leaking order
+   *    existence.
+   *  - **needsCredential** — order ID with no credential in current message
+   *    or last 2 visitor messages. Persists `pendingOrderTracking.orderId`
+   *    on the conversation and asks for email/phone. Subsequent messages
+   *    that supply only a credential complete verification using the stored
+   *    orderId.
+   *
+   * Returns null when no order intent is present (and no pending state),
+   * letting the caller fall through to RAG/LLM.
+   */
+  private async runOrderTrackingIntercept(
+    tenantId: string,
+    conversationId: string,
+    conversationMetadata: Record<string, unknown> | null,
+    message: string,
+    config: OrderTrackingConfig | null,
+    countryCode?: string,
+  ): Promise<SendMessageStreamResult | null> {
+    const hasConfig = !!config;
+    const intent = hasConfig
+      ? this.orderTrackingService.detectOrderIntent(message, countryCode)
+      : null;
+
+    // Resolve orderId from current message OR pending conversation state.
+    const pendingState = (conversationMetadata?.['pendingOrderTracking'] ?? null) as
+      | { orderId?: string; awaitingOrderId?: boolean }
+      | null;
+    let orderId = intent?.orderId ?? pendingState?.orderId ?? null;
+
+    // If we just asked for the order number (awaitingOrderId), accept a bare
+    // number from this reply as the order ID. Gated on that state so cold bare
+    // numbers stay rejected (enumeration guard); the lookup is still
+    // identity-verified + fail-closed regardless, so even a guessed ID leaks
+    // nothing.
+    if (hasConfig && !orderId && pendingState?.awaitingOrderId) {
+      orderId = this.orderTrackingService.extractBareOrderId(message) ?? null;
+    }
+
+    // Fresh "track my order" with no number (e.g. the "Track Order" quick
+    // action) → ask for the order number and remember we're awaiting it.
+    const askForOrderId =
+      hasConfig && !orderId && this.orderTrackingService.detectTrackIntentWithoutId(message);
+
+    // Boundary log emitted on EVERY chat turn so we can see both fires and
+    // skips. The branch label is filled in below for fires; for skips it's
+    // 'no_intent' (no orderId resolved) or 'no_config' (gate disabled).
+    if (!hasConfig || (!orderId && !askForOrderId)) {
+      // If we were awaiting an order number and the visitor's reply gave
+      // neither one nor a fresh track request, clear the awaiting flag so
+      // they aren't trapped. Mutate the in-memory metadata too, so any
+      // downstream same-turn metadata write (which spreads this object)
+      // doesn't resurrect the flag.
+      if (hasConfig && pendingState?.awaitingOrderId) {
+        if (conversationMetadata) delete conversationMetadata['pendingOrderTracking'];
+        await this.clearOrderTrackingPending(conversationId, conversationMetadata);
+      }
+      logger.info(
+        {
+          tenantId,
+          conversationId,
+          intent: 'order_tracking',
+          hasConfig,
+          orderId: null,
+          fired: false,
+          branch: hasConfig ? 'no_intent' : 'no_config',
+        },
+        'order_tracking.intercept.evaluated',
+      );
+      return null;
+    }
+
+    // Engaging without an order ID yet: ask for it and enter awaitingOrderId.
+    if (askForOrderId) {
+      logger.info(
+        {
+          tenantId,
+          conversationId,
+          intent: 'order_tracking',
+          hasConfig: true,
+          orderId: null,
+          fired: true,
+          branch: 'awaiting_order_id',
+        },
+        'order_tracking.intercept.dispatched',
+      );
+      return this.finalizeOrderTrackingResponse(conversationId, conversationMetadata, {
+        content: ORDER_TRACKING_ASK_ORDER_ID_MESSAGE,
+        metadata: { intent: 'order_tracking', branch: 'awaiting_order_id', orderId: null },
+        nextPendingState: {
+          pendingOrderTracking: { awaitingOrderId: true, askedAt: new Date().toISOString() },
+        },
+        // Suppress the WhatsApp handoff button — the visitor isn't blocked,
+        // we're asking for one more piece of info (same as needsCredential).
+        promptForCredential: true,
+      });
+    }
+
+    // Credentials must come from the CURRENT visitor message. The previous
+    // implementation looked back at the last 2 visitor messages whenever the
+    // current message had no credential — but that let stale credentials
+    // from a completed tracking flow poison a fresh tracking attempt. e.g.
+    // Turn 1 "track order 119060 phone 9742402528" → verified, Turn 3
+    // "track my order 119058" → lookback finds 9742402528 → trackOrderVerified
+    // hits the WC API, fails to match, returns 'unverified' instead of the
+    // correct 'needsCredential' (TODO-NEEDS-CRED-BRANCH).
+    //
+    // The split-message UX (visitor gives email then orderId in two turns)
+    // still works: when there's no current-message credential, the visitor
+    // gets the needsCredential prompt and the conversation enters
+    // pendingOrderTracking state. The next turn's credential then completes
+    // verification using the persisted orderId.
+
+    // Both guards above have returned unless we hold a concrete order ID; this
+    // narrows `orderId` to string for the verification path (no-op at runtime).
+    if (orderId === null) return null;
+
+    // A real order-tracking attempt is firing → opportunistically refresh the
+    // tenant's WC status-label map if it's stale (>24h) or never discovered.
+    // Fire-and-forget + staleness-gated, so it's a no-op on the hot path most
+    // of the time. WC-only by construction (config implies WC credentials).
+    this.wcStatusLabelsService.refreshIfStale({
+      tenantId,
+      woocommerce: config.woocommerce,
+      updatedAt: config.statusLabelsUpdatedAt,
+    });
+
+    const email = intent?.email ?? this.orderTrackingService.extractEmail(message);
+    const phone =
+      intent?.phone ?? this.orderTrackingService.extractPhone(message, orderId, countryCode);
+
+    const outcome = await this.orderTrackingService.trackOrderVerified(
+      orderId,
+      { email, phone },
+      config,
+      countryCode,
+    );
+
+    // Derive a snake_case branch label for audit + telemetry. Five terminal
+    // values: 'verified' | 'needs_credential' | 'not_found' | 'mismatch'.
+    // (The two skip-branches 'no_intent' / 'no_config' are emitted in the
+    // earlier guard above.)
+    const auditBranch: 'verified' | 'needs_credential' | 'not_found' | 'mismatch' =
+      outcome.kind === 'verified'
+        ? 'verified'
+        : outcome.kind === 'needsCredential'
+          ? 'needs_credential'
+          : outcome.reason; // 'not_found' | 'mismatch'
+
+    logger.info(
+      {
+        tenantId,
+        conversationId,
+        intent: 'order_tracking',
+        hasConfig: true,
+        orderId,
+        fired: true,
+        branch: auditBranch,
+        verified: outcome.kind === 'verified',
+        // Don't log credential values; presence-only telemetry suffices.
+        hadEmail: !!email,
+        hadPhone: !!phone,
+        usedPendingState: !intent?.orderId && !!pendingState?.orderId,
+      },
+      'order_tracking.intercept.dispatched',
+    );
+
+    if (outcome.kind === 'verified') {
+      return this.finalizeOrderTrackingResponse(conversationId, conversationMetadata, {
+        content: outcome.result.formattedResponse,
+        // Snapshot the card into metadata (like metadata.products) so the
+        // dashboard conversation-detail can render the same rich card the
+        // visitor saw, not just the markdown text.
+        metadata: {
+          intent: 'order_tracking',
+          branch: auditBranch,
+          orderId,
+          orderTracking: outcome.result.card,
+        },
+        nextPendingState: {}, // success clears pending
+        orderTracking: outcome.result.card,
+      });
+    }
+
+    if (outcome.kind === 'unverified') {
+      // 'not_found' and 'mismatch' BOTH render the identical fail-closed copy
+      // (existence-leak guard); they only differ in audit metadata.
+      return this.finalizeOrderTrackingResponse(conversationId, conversationMetadata, {
+        content: ORDER_TRACKING_FAILCLOSED_MESSAGE,
+        metadata: { intent: 'order_tracking', branch: auditBranch, orderId },
+        nextPendingState: {}, // clear pending
+        needsHandoff: true,
+      });
+    }
+
+    // needsCredential — persist the orderId so the next turn's credential
+    // completes verification.
+    return this.finalizeOrderTrackingResponse(conversationId, conversationMetadata, {
+      content: ORDER_TRACKING_NEEDS_CREDENTIAL_MESSAGE,
+      metadata: { intent: 'order_tracking', branch: auditBranch, orderId },
+      nextPendingState: {
+        pendingOrderTracking: { orderId, askedAt: new Date().toISOString() },
+      },
+      promptForCredential: true,
+    });
+  }
+
+  /**
+   * Shared tail for every order-tracking intercept response: persist the
+   * pendingOrderTracking transition on the conversation (always written so a
+   * stale flag can't linger), write the assistant ChatMessage, and return the
+   * single-response stream result.
+   *
+   * Order-tracking deliberately does NOT invoke captureLeadIntel
+   * (TODO-ORDER-TRACKING-LEAD-BYPASS-EXPLICIT) — it's a transactional lane,
+   * not a re-engagement signal; the regression guard in chat.service.test.ts
+   * asserts captureLeadIntel is never spied on these branches.
+   */
+  private async finalizeOrderTrackingResponse(
+    conversationId: string,
+    conversationMetadata: Record<string, unknown> | null,
+    opts: {
+      content: string;
+      metadata: Record<string, unknown>;
+      nextPendingState: {
+        pendingOrderTracking?: { orderId?: string; awaitingOrderId?: boolean; askedAt: string };
+      };
+      needsHandoff?: boolean;
+      promptForCredential?: boolean;
+      orderTracking?: OrderTrackingCardPayload | null;
+    },
+  ): Promise<SendMessageStreamResult> {
+    const db = getDatabase();
+    try {
+      const baseMeta = (conversationMetadata ?? {}) as Record<string, unknown>;
+      const { pendingOrderTracking: _drop, ...rest } = baseMeta as {
+        pendingOrderTracking?: unknown;
+      };
+      await db.conversation.update({
+        where: { id: conversationId },
+        data: {
+          metadata: {
+            ...rest,
+            ...opts.nextPendingState,
+          } as Record<string, string | number | boolean>,
+        },
+      });
+    } catch (err) {
+      logger.warn(
+        { err, conversationId },
+        'order_tracking.intercept: failed to update pendingOrderTracking; continuing',
+      );
+    }
+
+    const orderAssistantMessageId = generateId();
+    await db.chatMessage.create({
+      data: {
+        id: orderAssistantMessageId,
+        conversationId,
+        role: 'assistant',
+        content: opts.content,
+        metadata: opts.metadata as Record<string, string | number | boolean>,
+      },
+    });
+
+    const content = opts.content;
+    async function* singleResponse(): AsyncIterable<string> {
+      yield content;
+    }
+
+    return {
+      conversationId,
+      assistantMessageId: orderAssistantMessageId,
+      stream: singleResponse(),
+      ...(opts.needsHandoff ? { needsHandoff: true } : {}),
+      ...(opts.promptForCredential ? { promptForCredential: true } : {}),
+      ...(opts.orderTracking ? { orderTracking: opts.orderTracking } : {}),
+    };
+  }
+
+  /**
+   * Best-effort clear of the pendingOrderTracking conversation flag, used when
+   * the visitor abandons the awaiting-order-id state (replied with neither an
+   * order number nor a fresh track request) so they aren't trapped re-asked.
+   * The caller also mutates the in-memory metadata so downstream same-turn
+   * writes don't resurrect the flag.
+   */
+  private async clearOrderTrackingPending(
+    conversationId: string,
+    conversationMetadata: Record<string, unknown> | null,
+  ): Promise<void> {
+    try {
+      const baseMeta = (conversationMetadata ?? {}) as Record<string, unknown>;
+      const { pendingOrderTracking: _drop, ...rest } = baseMeta as {
+        pendingOrderTracking?: unknown;
+      };
+      await getDatabase().conversation.update({
+        where: { id: conversationId },
+        data: { metadata: rest as Record<string, string | number | boolean> },
+      });
+    } catch (err) {
+      logger.warn(
+        { err, conversationId },
+        'order_tracking.intercept: failed to clear pendingOrderTracking; continuing',
+      );
+    }
+  }
+
+  /**
+   * TODO-262 Phase 2 — structured product query intercept. Runs after
+   * the order-tracking intercept and before RAG. Detects range / sort /
+   * in-stock product queries and serves them deterministically from
+   * the canonical `products` table, bypassing the LLM. Returns null
+   * when the message is not a structured product query.
+   *
+   * Boundary log emitted on every chat turn (whether the router fires
+   * or skips) so we can size the Hindi/Hinglish miss volume for
+   * TODO-262-FOLLOWUP without requiring a separate audit pass.
+   */
+  private async runProductQueryIntercept(
+    tenantId: string,
+    conversationId: string,
+    message: string,
+    visitorId: string,
+    customerData: SendMessageInput['customerData'],
+    webhookUrl: string | undefined,
+  ): Promise<SendMessageStreamResult | null> {
+    const plan = classifyProductQuery(message);
+    // intentSuspected is the broader keyword funnel ("stethoscope",
+    // "expensive", "cheap"…). When detectProductIntent fires AND
+    // classifyProductQuery returns null, the row is a candidate for
+    // TODO-262-FOLLOWUP (Hindi/Hinglish, natural-language numbers,
+    // edge phrasings). Logged as a flag so log-aggregation can size
+    // the miss volume without a separate audit pass.
+    const intentSuspected = detectProductIntent(message);
+
+    if (!plan) {
+      logger.info(
+        {
+          tenantId,
+          conversationId,
+          intent: 'product_query',
+          classifierMatched: false,
+          intentSuspected,
+          plan: null,
+          filterCount: 0,
+          fallbackToRag: true,
+          productCount: 0,
+        },
+        'product_query.router.evaluated',
+      );
+      return null;
+    }
+
+    const db = getDatabase();
+    const { products, totalCount } = await executeProductQuery(tenantId, plan);
+
+    // TODO-OOS-DEFAULT-FILTER — when the in-stock-only primary query
+    // returns 0 rows, run a secondary unfiltered query to detect
+    // whether OOS matches exist. If yes, the response surfaces a
+    // notify-me-when-back-in-stock prompt. Only one extra Prisma
+    // call per zero-result router fire; skipped on hit-paths.
+    let hadOosMatches = false;
+    if (products.length === 0) {
+      const { products: allProducts } = await executeProductQuery(
+        tenantId,
+        plan,
+        1,
+        db,
+        { includeOutOfStock: true },
+      );
+      hadOosMatches = allProducts.length > 0;
+    }
+
+    let catalogStat: { topProduct: string | null; price: number | null } | undefined;
+    if (
+      products.length === 0 &&
+      !hadOosMatches &&
+      (plan.kind === 'price_above' || plan.kind === 'price_below')
+    ) {
+      const stat = await getCatalogStat(tenantId, {
+        kind: plan.kind === 'price_above' ? 'max_price' : 'min_price',
+        ...(plan.categoryHint ? { categoryHint: plan.categoryHint } : {}),
+      });
+      catalogStat = {
+        topProduct: stat.topProduct?.name ?? null,
+        price: stat.price,
+      };
+    }
+
+    const responseText = formatProductQueryResponse({
+      plan,
+      products,
+      totalCount,
+      ...(catalogStat ? { catalogStat } : {}),
+      ...(hadOosMatches ? { hadOosMatches: true } : {}),
+    });
+
+    logger.info(
+      {
+        tenantId,
+        conversationId,
+        intent: 'product_query',
+        classifierMatched: true,
+        intentSuspected,
+        plan: { kind: plan.kind },
+        filterCount:
+          (plan.kind === 'price_between' ? 1 : 0) +
+          (plan.kind === 'price_above' || plan.kind === 'price_below' || plan.kind === 'sort_desc' || plan.kind === 'sort_asc' || plan.kind === 'in_stock' ? 1 : 0) +
+          ('inStockOnly' in plan && plan.inStockOnly ? 1 : 0),
+        fallbackToRag: false,
+        productCount: products.length,
+        totalCount,
+      },
+      'product_query.router.evaluated',
+    );
+
+    const productQueryAssistantMessageId = generateId();
+    await db.chatMessage.create({
+      data: {
+        id: productQueryAssistantMessageId,
+        conversationId,
+        role: 'assistant',
+        content: responseText,
+        metadata: {
+          intent: 'product_query',
+          planKind: plan.kind,
+          productCount: products.length,
+          totalCount,
+          // TODO-OOS-DEFAULT-FILTER — flag rows where the bot offered
+          // notify-me. Lets the lead-capture layer downstream tag a
+          // following email/phone reply as `consent: 'oos_notify'`
+          // (full consent-aware wiring deferred to TODO-RAG-QUALITY
+          // per the 30-min scope-limit budget — see commit message).
+          ...(hadOosMatches && products.length === 0
+            ? { oosNotifyOffered: true }
+            : {}),
+          // TODO-DASHBOARD-CONVERSATION-CARDS — snapshot the cards
+          // the visitor saw so the admin's conversation-detail view
+          // can re-render them. Same wire shape as the SSE products
+          // chunk (chat.controller.ts:143-152). Empty array omitted
+          // to keep the metadata column lean on no-result fires.
+          ...(products.length > 0
+            ? {
+                products: serializeProductsForMetadata(products),
+                // TODO-262-REGRESSION-FIX — also emit the legacy
+                // metadata.productRecommendations id list. The
+                // analytics worker (analytics.worker.ts:85) reads
+                // this field to track "which products did the bot
+                // recommend"; pre-fix, router fires were silently
+                // missing from that metric since the field was only
+                // written by the embed-sort path
+                // (chat.service.ts:1671).
+                productRecommendations: products.map((p) => p.id),
+              }
+            : {}),
+        } as unknown as import('@prisma/client').Prisma.InputJsonValue,
+      },
+    });
+
+    // TODO-262-REGRESSION-FIX — dispatch the lead pipeline for router
+    // fires that returned products. Pre-fix, the early return below
+    // bypassed captureLeadIntel entirely, so the OOS lead-tag flow
+    // (signal-emitter emitCatalogSignals → reducer AND-rule → tag
+    // out_of_stock) was unreachable for ~7% of real visitor traffic.
+    //
+    // Dispatched fire-and-forget through trackBackgroundWork so the
+    // SSE done event isn't delayed by the LLM extractor (~500ms p95);
+    // pattern matches the embed-sort dispatch at chat.service.ts:1828.
+    //
+    // Empty-result fires (products.length === 0) skip the dispatch:
+    // there's no productResults for emitCatalogSignals to AND against.
+    // The notify-me-prompt path (commit 4 of TODO-OOS-DEFAULT-FILTER)
+    // also runs the secondary unfiltered query, which CAN return OOS
+    // matches — but those are detected via the `hadOosMatches` flag
+    // and surface as the notify-me copy without populating
+    // `productResults` here. Wiring those into the lead pipeline as
+    // catalog-signal evidence stays in TODO-RAG-QUALITY scope per
+    // the consent-aware capture deferral.
+    if (products.length > 0) {
+      const isExitIntent = detectExitIntent(message);
+      this.trackBackgroundWork(
+        'lead-capture-router',
+        this.captureLeadIntel({
+          tenantId,
+          conversationId,
+          visitorId,
+          customerData,
+          webhookUrl,
+          productResults: products as ProductSearchResult[],
+          fullContent: responseText,
+          isExitIntent,
+        }),
+      );
+    }
+
+    async function* singleResponse(): AsyncIterable<string> {
+      yield responseText;
+    }
+
+    return {
+      conversationId,
+      assistantMessageId: productQueryAssistantMessageId,
+      stream: singleResponse(),
+      // Surface products so the widget renders cards alongside the
+      // text response. The shape matches ProductSearchResult.
+      ...(products.length > 0 ? { products: products as ProductSearchResult[] } : {}),
+    };
+  }
+
   private async countFailedAttempts(conversationId: string): Promise<number> {
     const db = getDatabase();
 
@@ -1884,6 +2688,66 @@ export class ChatService {
     return recentMessages.filter(
       (msg) => (msg.metadata as Record<string, unknown>)?.['uncertain'] === true,
     ).length;
+  }
+
+  /**
+   * TODO-OOS-CATALOG-SIGNAL — vector-match OOS lookup for the
+   * lead-pipeline catalog half.
+   *
+   * `searchProducts({ includeOutOfStock: false })` (the default,
+   * TODO-OOS-DEFAULT-FILTER commit 824d444) strips OOS rows at the
+   * SQL layer so visitor-facing product cards only show in-stock
+   * items. Side effect: `productResults` reaching `captureLeadIntel`
+   * never contains OOS rows; `emitCatalogSignals` filters internally
+   * for OOS stockStatus and emits zero signals; the AND-rule's
+   * catalog half stays empty; `out_of_stock` lead tag never fires
+   * even when the visitor explicitly asked about an OOS product.
+   *
+   * This helper re-runs the SAME vector search with
+   * `{ includeOutOfStock: true }` against the visitor's last user
+   * message, filters to OOS / on_backorder rows, and dedupes against
+   * existing `productResults` ids. The caller passes the union to
+   * `emitCatalogSignals` so the catalog half can fire when the
+   * visitor's product of interest is genuinely OOS.
+   *
+   * Returns `[]` when:
+   *  - `query` is empty
+   *  - productSearchService isn't configured
+   *  - the search returns no products at all
+   *  - all returned products are in-stock (already covered by the
+   *    visitor-facing path; nothing to augment)
+   *
+   * Never throws; failures are logged and treated as empty result —
+   * the lead pipeline must continue regardless.
+   */
+  private async lookupOosProductsForSignals(
+    tenantId: string,
+    query: string,
+    existingProductIds: Set<string>,
+  ): Promise<ProductSearchResult[]> {
+    if (!query || !query.trim()) return [];
+    if (!this.productSearchService) return [];
+
+    try {
+      const candidates = await this.productSearchService.searchProducts(
+        tenantId,
+        query,
+        5,
+        { includeOutOfStock: true },
+      );
+      const oosOnly = candidates.filter(
+        (p) =>
+          (p.stockStatus === 'out_of_stock' || p.stockStatus === 'on_backorder') &&
+          !existingProductIds.has(p.id),
+      );
+      return oosOnly;
+    } catch (err) {
+      logger.warn(
+        { err, tenantId },
+        'lookupOosProductsForSignals failed — treating as empty',
+      );
+      return [];
+    }
   }
 
   /**
@@ -2003,6 +2867,28 @@ export class ChatService {
         ? intel.intent.outOfStockAsk
         : detectOutOfStockContext(productResults, fullContent).length > 0;
 
+      // TODO-OOS-CATALOG-SIGNAL — augment a pipeline-internal copy
+      // of productResults with vector-matched OOS rows when the
+      // visitor's user message references a specific OOS product.
+      // Visitor-facing `productResults` stays in-stock-only (cards
+      // shouldn't surface OOS items); only `productResultsForSignals`
+      // sees the augmentation, and only emitCatalogSignals reads it.
+      // Skipped entirely when there's no OOS intent — no need to
+      // pay the embedding cost on every turn.
+      let productResultsForSignals = productResults;
+      if (hasOosIntent) {
+        const lastUserMessage = userMessages.at(-1)?.content ?? '';
+        const existingIds = new Set(productResults.map((p) => p.id));
+        const oosCandidates = await this.lookupOosProductsForSignals(
+          tenantId,
+          lastUserMessage,
+          existingIds,
+        );
+        if (oosCandidates.length > 0) {
+          productResultsForSignals = [...productResults, ...oosCandidates];
+        }
+      }
+
       // Retroactive handoff flag — if the extractor says the user asked for a
       // human but the pre-stream regex didn't catch it, flag the conversation
       // so admin UI surfaces the needs-human badge on the next turn.
@@ -2041,7 +2927,10 @@ export class ChatService {
           logger.warn({ err, conversationId }, 'emitRegexSignals failed'),
         ),
         emitCatalogSignals(emitCtx, {
-          productResults: productResults.map((p) => ({
+          // TODO-OOS-CATALOG-SIGNAL — pipeline-internal copy that
+          // includes vector-matched OOS rows when the visitor asked
+          // about a specific OOS product. See lookupOosProductsForSignals.
+          productResults: productResultsForSignals.map((p) => ({
             id: p.id,
             name: p.name,
             stockStatus: p.stockStatus ?? null,

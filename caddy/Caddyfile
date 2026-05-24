@@ -1,0 +1,104 @@
+# ChatForge Caddyfile — multi-tenant.
+#
+# Tenant domains come from env vars. Adding tenant #2 is "set
+# CADDY_DOMAIN_CHAT_TENANT_2 + CADDY_DOMAIN_DASHBOARD_TENANT_2 in
+# .env, append a pair of import blocks below, docker compose exec
+# caddy caddy reload" — no rebuild, no redeploy.
+#
+# When CADDY_DOMAIN_CHAT_TENANT_1 is unset (local docker compose,
+# IP-based bringup), the :80 fallthrough block at the bottom serves
+# the same routes plus /dev.html under the bare host.
+{
+	# Let's Encrypt registration. Falls back to a placeholder so
+	# `caddy validate` against an unpopulated env still parses; in
+	# domain mode the bootstrap script writes the real address.
+	email {$ACME_EMAIL:admin@localhost}
+	admin off
+}
+
+# ---- Reusable route snippets --------------------------------------
+
+# Routes used by every tenant's chat-API surface. The dashboard SPA
+# is the catch-all so a single domain can serve both chat + admin
+# when a separate dashboard subdomain isn't configured.
+(chat_routes) {
+	# SSE long-polling. Must come first so flush_interval -1 wins
+	# over the regular reverse_proxy below.
+	@sse path /api/chat/stream/*
+	handle @sse {
+		reverse_proxy server:3000 {
+			flush_interval -1
+		}
+	}
+
+	handle /widget.js {
+		root * /srv/widget
+		try_files {path} /widget.js
+		file_server
+		header Cache-Control "public, max-age=300"
+	}
+
+	handle /api/* {
+		reverse_proxy server:3000
+	}
+	handle /healthz {
+		reverse_proxy server:3000
+	}
+	handle /health {
+		reverse_proxy server:3000
+	}
+	handle /metrics {
+		reverse_proxy server:3000
+	}
+
+	# Fallthrough — dashboard SPA. Single-domain mode lands here.
+	handle {
+		root * /srv/dashboard
+		try_files {path} /index.html
+		file_server
+	}
+}
+
+# Dashboard-only routes. Used when a tenant has a dedicated
+# dashboard subdomain separate from their chat surface.
+(dashboard_routes) {
+	root * /srv/dashboard
+	try_files {path} /index.html
+	file_server
+}
+
+# ---- Tenant #1 — Surgical Shoppe ----------------------------------
+#
+# When the env var is set (domain mode) the site listens on
+# https://<domain> and auto_https provisions a Let's Encrypt cert.
+# When unset (IP / local dev mode) the address falls back to an
+# internal-only port (:9001 / :9002) — the block parses cleanly
+# but doesn't bind anything reachable from outside the container,
+# so the :80 fallback below carries traffic instead.
+
+{$CADDY_DOMAIN_CHAT_TENANT_1::9001} {
+	import chat_routes
+}
+
+{$CADDY_DOMAIN_DASHBOARD_TENANT_1::9002} {
+	import dashboard_routes
+}
+
+# ---- Add tenants here as they onboard -----------------------------
+# {$CADDY_DOMAIN_CHAT_TENANT_2::9003}      { import chat_routes }
+# {$CADDY_DOMAIN_DASHBOARD_TENANT_2::9004} { import dashboard_routes }
+
+# ---- IP-based local-dev / no-domain fallback ----------------------
+# Serves the same surface on the bare :80 listener. In domain mode,
+# Caddy's auto_https owns :80→:443 redirects for the configured
+# tenant hosts, so this block only fires for direct-IP / curl-style
+# access (typically dev or a healthcheck).
+
+:80 {
+	handle /dev.html {
+		root * /srv/widget
+		try_files {path} /dev.html
+		file_server
+	}
+	import chat_routes
+}

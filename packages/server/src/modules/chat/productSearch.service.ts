@@ -30,10 +30,17 @@ export class ProductSearchService {
     this.db = db ?? getDatabase();
   }
 
+  /**
+   * @param options.includeOutOfStock TODO-OOS-DEFAULT-FILTER —
+   *   when false (default), the products findMany filters
+   *   `stockStatus: 'in_stock'`. Set to true for explicit
+   *   "show me everything" intent.
+   */
   async searchProducts(
     tenantId: string,
     query: string,
     limit: number = 5,
+    options: { includeOutOfStock?: boolean } = {},
   ): Promise<ProductSearchResult[]> {
     const embedding = await this.embeddingProvider.embed(query);
 
@@ -76,8 +83,16 @@ export class ProductSearchService {
     const externalIds = [...bestScoreByExternalId.keys()];
 
     // Authoritative source for structured fields: the `products` table.
+    // TODO-OOS-DEFAULT-FILTER — exclude OOS rows by default. The
+    // vector search may have surfaced OOS candidates by name/
+    // description match; we drop them here unless the caller
+    // opts in. Tests for this filter live in productSearch.service.test.ts.
     const productRows = await this.db.product.findMany({
-      where: { tenantId, externalId: { in: externalIds } },
+      where: {
+        tenantId,
+        externalId: { in: externalIds },
+        ...(options.includeOutOfStock ? {} : { stockStatus: 'in_stock' }),
+      },
     });
     const productByExternalId = new Map(productRows.map((p) => [p.externalId, p]));
 

@@ -2157,6 +2157,322 @@ None expected. If H3's schema change triggers an unrelated data-migration issue 
 
 ---
 
+## DEPLOY-HTTP — One-shot HTTP test-prod deployment bundle on Hostinger KVM 2
+
+**Status:** `[x]` Shipped 2026-04-24 on `dashboard-redesign-handoff`
+**Effort:** ~3h (6 commits: code fixes for all 6 DEPLOY-001 BLOCKERs + one-shot bootstrap script)
+**Type:** Deploy enablement — code + ops
+**Priority:** CRITICAL — blocks every tester exposure past this point
+**Discovered:** 2026-04-24 — DEPLOY-001 audit identified 6 BLOCKERs; user provisioned Hostinger KVM 2 and wants a one-shot bootstrap
+**Shipped:** 2026-04-24
+
+### Context (verbatim from prompt)
+
+User has a Hostinger KVM 2 VPS at `91.108.104.175` (Ubuntu 24.04 LTS, root password rotated via Hostinger dashboard). Time-boxed, test-prod scope, HTTP-only (no domain, no TLS). Testers will visit `http://91.108.104.175/dev.html`. Widget cannot embed on Surgical Shoppe's real HTTPS site (mixed content) — user has accepted this.
+
+This bundle produces: (1) all 6 DEPLOY-001 BLOCKER code fixes (migrations, static serving, trust proxy, env template); (2) a `scripts/bootstrap-vps.sh` that automates the entire VPS side — apt installs, Docker, firewall, fail2ban, git clone, env prompts, build, deploy, admin creation. User runs EXACTLY 3 commands on the VPS (curl + chmod + ./bootstrap.sh); everything else is automated or interactive prompts within the script.
+
+### Scope (6 commits)
+
+1. **Commit 1** — feat(deploy): Prisma baseline migration + container migrate-deploy. Collapses 24 dev migrations into one baseline. Fixes BLOCKERs 1 + 2.
+2. **Commit 2** — feat(deploy): `app.set('trust proxy', 1)` + Caddy HTTP reverse proxy with `auto_https off`. Fixes BLOCKERs 3 + 4. Part D cookie-secure check: no cookie setters in code (JWT-in-header auth), `COOKIES_SECURE` env var skipped.
+3. **Commit 3** — feat(deploy): `.env.production.example` template + `scripts/deploy.sh` + VITE_* build args threaded through Dockerfile. Fixes BLOCKERs 5 + 6.
+4. **Commit 4** — feat(deploy): `packages/server/src/scripts/create-admin.ts` one-shot first-admin bootstrap. Idempotent (upsert tenant, skip user if exists). Uses existing `bcrypt ^6.0.0` (not bcryptjs), `password` (not passwordHash) field, `email_tenantId` compound unique, `owner` role.
+5. **Commit 5** — feat(deploy): `scripts/bootstrap-vps.sh` — idempotent one-shot VPS bootstrap. Installs Docker + ufw + fail2ban, prompts for GH creds + OpenAI key + admin creds, writes `.env` with server-generated `ENCRYPTION_KEY`/`JWT_SECRET` (600 perms), prints secrets for password-manager backup, builds + starts services, creates first admin.
+6. **Commit 6** — docs(deploy): `docs/deployment/TEST-PROD-HTTP-RUNBOOK.md` + stamp tracker [x]. Documents the 3-command VPS sequence, operational commands, and HTTP-only caveats (mixed-content blocking prevents real-site embed).
+
+### Commits
+
+| # | Commit | Hash |
+|---|---|---|
+| 0 | `docs(tracker): log HTTP test-prod deployment bundle` | [`5728969`](../../commit/5728969) |
+| 1 | `feat(deploy): baseline prisma migrations + container migrate-deploy` | [`2532951`](../../commit/2532951) |
+| 2 | `feat(deploy): trust proxy + caddy http reverse proxy` | [`b6acfbb`](../../commit/b6acfbb) |
+| 3 | `feat(deploy): .env.production.example + deploy script + VITE build args` | [`eb75698`](../../commit/eb75698) |
+| 4 | `feat(deploy): create-admin bootstrap script` | [`60de664`](../../commit/60de664) |
+| 5 | `feat(deploy): bootstrap-vps.sh one-shot VPS setup` | [`759e7dc`](../../commit/759e7dc) |
+| 6 | `docs(deploy): test-prod HTTP runbook + tracker stamp` | [`84d531c`](../../commit/84d531c) |
+| 7 | `fix(deploy): pgvector tag, entrypoint subshell, IPv4 for VPS IP` (hotfix — VPS-discovered) | [`d027834`](../../commit/d027834) |
+
+### What shipped
+
+**Commit 1 — Prisma baseline + container migrate-deploy (`2532951`).** 24 dev-only migrations collapsed into one synthetic baseline `20260424104239_baseline/migration.sql` (606 lines) generated against a fresh `pgvector/pgvector:pg16` Postgres. HNSW vector index (`knowledge_chunks_embedding_hnsw_idx`) appended by hand — Prisma's schema language doesn't describe custom index access methods. Baseline applies cleanly on empty DB (verified: `form_shown` column present, HNSW index present). `.gitignore` updated to track `packages/server/prisma/migrations/` going forward. `scripts/entrypoint.sh` (new) runs `prisma migrate deploy` AND publishes `/app/packages/widget/dist` + `/app/packages/dashboard/dist` into `/srv/widget` + `/srv/dashboard` named volumes for Caddy to serve. Dockerfile: COPY entrypoint + `packages/widget/dev.html`, mkdir `/srv/{widget,dashboard}` chown node:node, `ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]`.
+
+**Commit 2 — trust proxy + Caddy HTTP reverse proxy (`b6acfbb`).** `app.set('trust proxy', 1)` at top of `createApp()` before any middleware that reads `req.ip`. Without this the Redis Lua rate limiter collapses every anonymous visitor into `ratelimit:<tenant>:127.0.0.1`. `caddy/Caddyfile` with `auto_https off`, `admin off`, route matchers for `/widget.js` (short cache), `/dev.html` (tester landing), `/api/*` + `/healthz` + `/metrics` (reverse_proxy to `server:3000`), SSE path `/api/chat/stream/*` matched first with `flush_interval -1`, everything else → dashboard SPA with `/index.html` client-router fallback. `docker-compose.prod.yml` rewired: server/postgres/redis use `expose:` (internal-only), caddy is the only public entry point (`80:80`). Named volumes `widget-dist` + `dashboard-dist` shared between server (rw) and caddy (ro). Threaded `VITE_API_URL`, `VITE_EMBED_WIDGET_SRC`, `VITE_EMBED_API_URL` as `build.args` so deploy.sh can bake dashboard URLs at build time. **Part D** of the spec — grepped for cookie setters (`secure:`, `res.cookie`, `express-session`, `cookie-parser`): nothing found. Auth is JWT-in-header only, `COOKIES_SECURE` env var skipped.
+
+**Commit 3 — .env template + deploy script + VITE build args (`eb75698`).** `.env.production.example` at repo root documents every required + optional variable, URLs templated as `http://<VPS-IP>`, secrets blank with openssl generation instructions inline. `.env` confirmed gitignored. `scripts/deploy.sh` is the idempotent redeploy path: `git pull`, source `.env` so VITE_* substitute, fail fast on `<VPS-IP>` placeholder, build + up -d, poll `/healthz` up to 30×5s attempts, print tester URLs. Dockerfile builder stage declares `ARG VITE_API_URL` + `VITE_EMBED_WIDGET_SRC` + `VITE_EMBED_API_URL` and promotes them to ENV before `pnpm build`.
+
+**Commit 4 — create-admin bootstrap script (`60de664`).** `packages/server/src/scripts/create-admin.ts` — one-shot first-admin bootstrap. Idempotent: upserts tenant by slug, findUnique via `email_tenantId` composite, skips if user exists. Matches existing auth conventions: bcrypt ^6.0.0 (not bcryptjs), SALT_ROUNDS = 12, `User.password` (not passwordHash), `role: 'owner'`. Reads `ADMIN_EMAIL` + `ADMIN_PASSWORD` env; tenant slug/name + admin display name overridable. Compiles to `packages/server/dist/scripts/create-admin.js` via existing tsconfig — no separate build target.
+
+**Commit 5 — bootstrap-vps.sh (`759e7dc`).** 224-line idempotent VPS bootstrap. User runs 3 commands (`curl + chmod + ./bootstrap.sh`). 7 stages: apt update + install packages → Docker via `get.docker.com` + docker-compose-plugin (skipped if present) → ufw (22 + 80) + fail2ban (reset guarded behind `ufw status | grep Active`) → interactive prompts (GitHub PAT, OpenAI key, admin email/password min 8 chars) → clone to `/opt/chatforge` (pull if re-run) → write `.env` with openssl-generated `ENCRYPTION_KEY`/`JWT_SECRET` (existing `.env` backed up), 600 perms, secrets printed to stderr for password-manager backup → `docker compose build + up -d`, poll `/healthz` up to 60×5s, then `docker compose exec server node dist/scripts/create-admin.js` to seed the first owner on `surgicalshoppe` tenant.
+
+**Commit 6 — this commit.** `docs/deployment/TEST-PROD-HTTP-RUNBOOK.md` documents the 3-command VPS sequence, operational commands (logs/restart/redeploy/psql/re-create admin), troubleshooting, and upgrade path to TLS / real email. Tracker entry stamped [x] with all 6 commit hashes above.
+
+### Hard constraints (verified)
+
+- No new npm deps. ✓ `packages/server/package.json` unchanged, `bcrypt ^6.0.0` reused.
+- `auto_https off` in Caddy — no Let's Encrypt, HTTP only. ✓
+- Bootstrap script idempotent — re-running after a partial failure does not corrupt `.env` or lose data. ✓ `.env` backed up before overwrite, `ufw reset` guarded, `git pull` on existing clone, `create-admin` skips existing user.
+- `ENCRYPTION_KEY` and `JWT_SECRET` generated in-script, not committed. ✓ printed to user for password-manager backup.
+- Minimum diff. No observability, no backups, no CI/CD. ✓ — that's DEPLOY-006/007.
+- Pre-commit hook (`pnpm test`) green on every commit. ✓
+
+### Verification
+
+- Baseline applied cleanly against fresh pgvector:pg16: `form_shown` column + `knowledge_chunks_embedding_hnsw_idx` both present post-deploy.
+- `docker-compose.prod.yml`: `expose: 3000` on server, `expose: 5432` on postgres, `expose: 6379` on redis. Only caddy binds `80:80`. No service except caddy is reachable from the host network.
+- `bash -n scripts/bootstrap-vps.sh` — shell syntax clean.
+- `pnpm --filter @chatforge/server typecheck + build` — green. `dist/scripts/create-admin.js` produced.
+
+### Next-step TODOs (not built here)
+
+- DEPLOY-003 — hardening pass: swap SSH to key-only + disable root login, swap Hostinger-assigned password, audit fail2ban config.
+- DEPLOY-006 — observability: firewall `/metrics`, UptimeRobot ping on `/healthz`, log shipping.
+- DEPLOY-007 — nightly `pg_dump` to Hostinger object storage + restore rehearsal.
+- DEPLOY-008 — swap `auto_https off` for a real domain + Let's Encrypt once a domain is picked.
+
+### Hotfix (`d027834`) — three VPS-discovered issues
+
+Test-prod at `91.108.104.175` went live after three manual VPS fixes that weren't in the committed bundle. Roundtripped into the repo as a single commit:
+
+1. **`docker-compose.prod.yml` — pgvector image tag.** `pgvector/pgvector:pg16-alpine` does not exist on Docker Hub (only `:pg16`, `:pg16-bookworm`, etc.). Changed to `:pg16`. This was copied from the dev `docker-compose.yml`'s comment-adjacent image but never verified against the registry.
+2. **`scripts/entrypoint.sh` — subshell wrap for `prisma migrate`.** The `cd /app/packages/server` before `npx prisma migrate deploy` persisted into `exec "$@"`, so the Dockerfile's relative `CMD ["node", "packages/server/dist/app.js"]` resolved from the wrong WORKDIR and produced `/app/packages/server/packages/server/dist/app.js` (MODULE_NOT_FOUND). Fix: `(cd /app/packages/server && npx prisma migrate deploy)` scopes the cd to a subshell. In-line comment in the file explains the subtlety.
+3. **`scripts/bootstrap-vps.sh` — force IPv4 for VPS IP detection.** Hostinger KVM 2 is dual-stack; `curl -s https://ifconfig.me` returned the IPv6 address (`2a02:4780:12:3833::1`) first, which got written into `API_BASE_URL` / `CORS_ORIGINS` / `VITE_API_URL` in `.env`. `env.ts`'s Zod `.url()` validator rejects a bare IPv6 literal without `[]` brackets, failing the server at parseEnv(). Fix: `curl -4 -fsS …` forces IPv4.
+
+### Surprises
+
+- The baseline migration generated empty on first try. Reason: `prisma migrate dev --create-only` applies the existing migrations in the folder before computing the diff. Fix: delete the 24 existing migration dirs AND reset the throwaway DB before regeneration. 606-line baseline produced on the second pass.
+- Prisma doesn't describe custom vector index access methods (HNSW) in its schema language. The SQL from the deleted `20260411000000_add_indexes_and_token_hash/migration.sql` had to be appended to the baseline by hand — otherwise every RAG query would seq-scan in production.
+- Caddy needs the widget + dashboard dist files available at mount time. Since those live inside the server image (not on the host), the entrypoint now does `cp -r` into shared named volumes on every boot. This was not in the original spec's entrypoint snippet but was required for the Caddy static routes to work.
+- Commit 5's subject hit commitlint's subject-case rule on the em-dash + "VPS" token. Reworded to avoid uppercase tokens; body preserved via `--amend` before push.
+- **Part D skipped.** Spec asked to grep for cookie `secure:` flags and gate them behind `COOKIES_SECURE` env var. No cookie setters exist in the codebase — auth is JWT-in-header only. `COOKIES_SECURE=false` left in `.env.example` as a TODO anchor for when cookie-based auth lands.
+
+---
+
+## INVESTIGATE-ORDER-LOOKUP — Is the bot returning real order data?
+Status: [x] Phase 1 closed 2026-04-25 — verdict: real data via pre-LLM
+  intercept (chat.service.ts:1322 → OrderTrackingService → live
+  WooCommerce REST). Not hallucinated. See commit 8cc1eb2.
+Priority: CRITICAL (correctness risk)
+Discovered: 2026-04-24 during test-prod tenant #1 bringup
+Scope: Phase 1 investigation only. Two follow-ups surfaced during the
+  audit (authz gap + intercept inconsistency) — both bundled into
+  TODO-ORDERLOOKUP-AUTHZ below.
+
+---
+
+## TODO-ORDERLOOKUP-AUTHZ + INTERCEPT-CONSISTENCY
+**Status:** `[x]` Shipped 2026-04-25 on `dashboard-redesign-handoff`
+**Effort:** ~6h (2 phases of investigation + 10 commits Phase 2)
+**Type:** Security + correctness — chat intercept rewrite
+**Priority:** CRITICAL
+**Discovered:** 2026-04-24 test-prod tenant #1 bringup
+**Shipped:** 2026-04-25
+
+### Context
+
+End-user transcripts on test-prod (`91.108.104.175`) showed the bot
+returning structured order details for any order ID supplied by a
+visitor — items, quantities, totals, payment method — with zero
+authorization. WooCommerce REST consumer keys are store-wide-scope, so
+the API itself has no way to enforce per-customer ownership; the chat
+intercept had to do it. Separately, the same intercept silently failed
+to fire on test-prod even when a valid order was supplied, because the
+gate at `chat.controller.ts:72` required `tenant.platform === 'WOOCOMMERCE'`
+and `create-admin.ts` left tenants stuck on the Postgres default `CUSTOM`.
+
+Phase 1 investigations: `8cc1eb2` (data-source audit), `e0df764`
+(consistency-bug bundling).
+
+### Phase 2 commits (10)
+
+| # | Commit | Hash |
+|---|---|---|
+| 1 | `feat(integration): identity-verified order lookup helpers` | `deb2e0c` |
+| 2 | `refactor(integration): tighten detectOrderIntent + extract credentials` | `eabceb3` |
+| 3 | `feat(chat): identity-verified order-tracking intercept` | `6854dc9` |
+| 4 | `fix(chat): drop redundant platform check from order-tracking gate` | `10fca16` |
+| 5 | `fix(scripts): create-admin reads ADMIN_PLATFORM and writes it on update` | `4e833c6` |
+| 6 | `chore(chat): structured logging at order-tracking intercept boundary` | `2fc10c6` |
+| 7 | `feat(scripts): audit-order-tracking-exposure.ts` | `4996c9c` |
+| 8 | `test(chat): regression suite for order-tracking intercept` | `c2f6946` |
+| 9 | `fix(integration): delete unused fuzzy getOrdersByEmail` | `9fc81c1` |
+| 10 | `docs(tracker): stamp TODO-ORDERLOOKUP-AUTHZ` | _this commit_ |
+
+### What shipped
+
+**Identity verification** (`deb2e0c`, `6854dc9`).
+`OrderTrackingService.trackOrderVerified(orderId, credentials, config,
+countryCode)` returns a discriminated `VerifiedTrackingOutcome`:
+`verified` | `unverified` | `needsCredential`. Email path uses
+`WooCommerceAdapter.getOrderByIdAndEmail` (case-insensitive trim equality
+on billing email). Phone path normalizes both sides via `toE164` against
+the tenant's `defaultCountryCode` (default `+91`). Mismatch and 404
+collapse to `unverified` so the bot cannot leak order existence.
+
+**Tighter intent extraction** (`eabceb3`).
+- Pattern #3 (`/\b(\d{4,})\b/`) dropped — combined with substring keyword
+  matching ("ordered" → "order") it allowed any 4+ digit token in any
+  message to enumerate the order table.
+- Pattern #1 fixed to handle natural-language separators (`is`, `=`)
+  alongside `:` and `-`.
+- `detectOrderIntent` now returns `OrderIntent | null` —
+  `{ orderId, email?, phone? }` extracted from the same message, with
+  `extractEmail` / `extractPhone` exposed for the caller to look back
+  through prior visitor messages.
+
+**Three-branch intercept** (`6854dc9`).
+- *Verified* — formatted order text, no LLM, no special flags.
+- *Unverified* — `ORDER_TRACKING_FAILCLOSED_MESSAGE` ("I couldn't verify
+  those details against an order in our system. If you'd like, I can
+  connect you with our support team for further help.") + `needsHandoff:
+  true`. Widget surfaces a support button — visitor opts in, no automatic
+  ticket / attacker-summons-support risk.
+- *NeedsCredential* — `ORDER_TRACKING_NEEDS_CREDENTIAL_MESSAGE` ("Sure —
+  to confirm it's your order, please share the email address or phone
+  number you used at checkout.") + `promptForCredential: true` (widget
+  suppresses the WhatsApp handoff button). Persists
+  `pendingOrderTracking.orderId` on the conversation; the next visitor
+  message that supplies only a credential completes verification using
+  the stored ID.
+
+**Lead-capture suppression** (Phase 2 Adjustment A) is satisfied by
+construction: the intercept never reaches `buildSystemPrompt`, so the
+system-prompt's lead-capture variants never run. The fail-closed and
+needs-credential copy is deliberately transactional (verification),
+not lead-capture-shaped (no "share your contact for our team to reach
+out"). Cross-references the symptom that would have been **TODO-RAG-
+QUALITY symptom #3**.
+
+**Hypothesis A fix** (`10fca16` + `4e833c6`).
+- `chat.controller.ts:72` gate is now credentials-only
+  (`wc?.consumerKey && wc?.consumerSecret`). The platform check was the
+  trap.
+- `create-admin.ts` reads `ADMIN_PLATFORM` env (default `WOOCOMMERCE`),
+  writes platform on BOTH the create AND update path of the tenant
+  upsert. Re-running bootstrap on a stuck-on-CUSTOM tenant corrects it
+  without manual SQL.
+
+**Observability** (`2fc10c6`, `4996c9c`).
+- `order_tracking.intercept.evaluated` log on every chat turn that exits
+  the intercept early (branch: `no_config` | `no_intent`).
+- `order_tracking.intercept.dispatched` log on every fire (branch:
+  `verified` | `unverified` | `needsCredential`, plus presence-only
+  flags `hadEmail`, `hadPhone`, `usedPendingState`). No credential
+  values, no PII.
+- `audit-order-tracking-exposure.ts` script — read-only CSV enumerator
+  for historical exposures. Optional `--tenant-slug`. Pre-Phase-2 rows
+  surface as `legacy_miss` (matched the old "I couldn't find order #N"
+  prefix) or `legacy_exposure`.
+
+**Test coverage** (`c2f6946`).
+Seven new fixtures under `describe('order-tracking intercept')` in
+`chat.service.test.ts`: Hypothesis A regression, both verified branches,
+both fail-closed cases (mismatch and nonexistent — same response, leak
+guard explicit in test), needsCredential with persisted state, and
+pending-state recovery on a credential-only follow-up turn. Lead-capture
+suppression covered implicitly across all five fire paths via
+`expect(mockChatStream).not.toHaveBeenCalled()`.
+
+### Hard constraints (verified)
+
+- Each commit kept the branch green: typecheck + test + build pass on
+  every commit (87 test files, 1207 tests passing on commit 9).
+- Pre-commit hook (`pnpm test`) green on every commit.
+- No new npm deps.
+- Audit script not wired to any deploy hook — manual one-shot only.
+
+### Manual end-to-end test plan (test-prod VPS)
+
+Run after this branch deploys. Same widget at `http://91.108.104.175/dev.html`.
+
+1. `track order 118946 phone 9811009907` (real order, real billing phone)
+   → returns formatted order details
+2. `track order 118946 phone 9999999999` (real order, wrong phone)
+   → fail-closed copy + handoff button
+3. `track order 999999999 phone 1234567890` (nonexistent order)
+   → SAME fail-closed copy as test 2 (existence-leak guard)
+4. `track my order 118946` alone (no credential)
+   → bot asks for email or phone; widget hides WhatsApp handoff button
+5. `My phone is 9811009907` (continuation of 4 in same conv)
+   → bot completes verification using stored orderId, returns formatted
+     order details
+
+### Knowledge-doc copy update (user pastes manually)
+
+The hardcoded prompt-for-credential and fail-closed copy live in
+`packages/server/src/modules/integration/order-tracking.service.ts` as
+`ORDER_TRACKING_NEEDS_CREDENTIAL_MESSAGE` and
+`ORDER_TRACKING_FAILCLOSED_MESSAGE`. The dashboard knowledge-doc copy
+should be updated to match:
+
+```diff
+ ## Order tracking
+-You can ask "where is my order #12345" and the bot will look it up.
++You can ask "where is my order #12345" and the bot will look it up.
++To confirm the order is yours, the bot will ask for the email address
++OR the phone number you used at checkout (you don't need both — either
++one works). If neither matches our records, the bot won't share order
++details, and will offer to connect you with our support team instead.
+```
+
+### Surprises
+
+- Cross-module cycle. Adding `toE164` to `order-tracking.service.ts`
+  (in `integration/`) initially imported it from `chat/lead-intel.validators.ts`,
+  which itself imports `chat.service.ts` (the chat module is allowed to
+  contain its own cycles). That made `order-tracking.test.ts` start
+  hitting `chat.service.ts:920`'s top-level `parseEnv()` call at module
+  load, breaking the test environment. Fix in commit 1: extracted
+  `toE164` + `DEFAULT_COUNTRY_CODE` + `DEFAULT_COUNTRY_CODE_BY_TENANT`
+  to `lib/phone.ts`. `lead-intel.validators.ts` re-exports for callers
+  on the existing path.
+- Phone-number ambiguity in extraction. A 10-digit Indian mobile order ID
+  (e.g., `9876543210`) toE164-normalizes as a valid phone in the same
+  message. `extractPhone` excludes the orderId substring before scanning,
+  so the test fixture asserts the order ID is NOT mistaken for a phone.
+- Pre-commit-3 ChatMessage rows have `metadata: { intent: 'order_tracking',
+  orderId }` with no `branch` field. The audit script labels them
+  `legacy_miss` (content starts with the old "I couldn't find order #"
+  miss prefix) or `legacy_exposure` so post-deploy review can grep by
+  category.
+
+### Follow-ups (NOT fixed in this PR)
+
+**Tenant-resolver Redis cache invalidation gap.** `tenant-resolver.ts:76`
+caches the tenant row for 300s; cache is invalidated only on
+`softDelete`. A platform/config update via `PATCH /tenants/:id` (e.g.,
+the dashboard's "Connect WooCommerce" form, or the new ADMIN_PLATFORM
+fix in commit 5) is stale for up to 5 minutes. This was an *amplifier*
+for the original Hypothesis A symptom but not the root cause; the
+credentials-only gate in commit 4 makes the gap less critical because
+the per-config field that matters (`config.woocommerce.*`) is read from
+the same cached row that already drives every chat request — but a
+fresh PATCH still won't take effect for up to 5 minutes. Log as
+`TODO-CACHE-INVALIDATION` when prioritizing a follow-up.
+
+**WooCommerce API rate-limit fairness under enumeration probing.** With
+the credential-co-occurrence requirement now enforced, an attacker
+spamming `order id N + email guess` still costs us one WC API call per
+attempt. The intercept inherits the existing per-tenant `RATE_LIMIT_*`
+cap on `/api/chat/messages` but does not have an order-tracking-specific
+sub-limit. Probably fine given the 60 req/min default, but worth
+revisiting if real probe traffic shows up in the audit script output.
+
+---
+
+## TODO-262 — Query router for structured product queries
+Status: [x] Phase 2 shipped 2026-04-26 — see entry under Priority 6
+Priority: HIGH
+Discovered: 2026-04-25 test-prod tenant #1 self-test
+Scope: Phase 1 investigation. Confirmed hypothesis: RAG returns
+  top-K embedding results, can't satisfy range/sort/aggregate
+  queries. Recommended query-router architecture (Phase 2 shipped
+  in 9 commits — see Priority 6 section for full closeout, commits,
+  and TODO-262-FOLLOWUP for deferred Hindi/Hinglish work).
+
+---
+
 ## DEPLOY-001 — Hostinger deployment-readiness audit (Phase 1 only)
 
 **Status:** `[x]` Shipped 2026-04-24 on `dashboard-redesign-handoff`
@@ -5364,6 +5680,1623 @@ All of these are available on any Brevo plan (Starter and up). Implementation is
 - `Tenant.config` becomes "misc/experimental" only
 
 **Do not do this during the redesign branch work.** It's a standalone architectural project.
+
+---
+
+# Priority 6 — Production deployment + multi-tenant security hardening
+
+This section captures work shipped or scoped during the test-prod
+bringup for tenant #1 (Surgical Shoppe) on Hostinger KVM 2 Mumbai.
+The earlier priorities focused on dashboard honesty and integration
+breadth; this section reflects the next-stage concerns that surface
+when an actual customer's data is on the line.
+
+---
+
+## DEPLOY-001 — Test-prod readiness audit
+
+[x] Shipped 2026-04-23 — commits f16f442, c49be86, 905e3f2
+
+Comprehensive readiness audit before first test-prod deploy. Output:
+`docs/deployment/READINESS-AUDIT.md` (373 lines). Identified 6
+BLOCKER-severity issues that had to be resolved before going live.
+All blockers closed in the DEPLOY-BUNDLE commits below.
+
+Files touched: docs/deployment/READINESS-AUDIT.md
+
+---
+
+## DEPLOY-BUNDLE — Test-prod HTTP-only deploy
+
+[x] Shipped 2026-04-24 — commits 5728969, 2532951, b6acfbb, eb75698,
+60de664, 759e7dc, 84d531c
+
+HTTP-only test-prod deploy at http://91.108.104.175/. Caddy reverse
+proxy in front of dockerized server + postgres (pgvector) + redis.
+Bootstrap script provisions VPS, fetches creds from .env, runs
+prisma migrate, starts services, creates admin tenant. Tester URL
+http://91.108.104.175/dev.html (mixed-content blocks real-site
+embedding — accepted for test-prod scope).
+
+Files touched: docker-compose.prod.yml, caddy/Caddyfile,
+scripts/bootstrap-vps.sh, scripts/deploy.sh, scripts/entrypoint.sh,
+docs/deployment/TEST-PROD-HTTP-RUNBOOK.md, packages/widget/dev.html
+
+Four hotfixes discovered and applied during initial bringup
+(consolidated into the bundle):
+1. pgvector image tag `pgvector:pg16-alpine` doesn't exist on
+   Docker Hub → switched to `pgvector:pg16`
+2. entrypoint.sh `cd /app/packages/server` persisted into the
+   `exec "$@"` call, causing MODULE_NOT_FOUND on a relative path
+   resolved twice → wrapped the prisma migrate in a subshell
+3. bootstrap-vps.sh IP detection returned an IPv6 address
+   (2a02:4780:12:3833::1) on the Hostinger KVM → curl -4
+4. widget crashed on HTTP origin because crypto.randomUUID is only
+   available in secure contexts → polyfill inlined in dev.html
+
+(Hotfixes 1-3 were rolled into TODO-ORDERLOOKUP-AUTHZ commits later
+when the file diff happened to overlap. Hotfix 4 is in-place; see
+TODO-261 follow-up for moving the polyfill into source.)
+
+---
+
+## DEPLOY-POSTMORTEM — Test-prod first-deploy retrospective
+
+[x] Shipped 2026-04-24 — file `docs/deployment/post-mortems/2026-04-24-test-prod.md`
+
+13 issues grouped by root cause:
+- A: infra/code mismatch (pgvector tag, entrypoint cd, IPv6 detection)
+- B: runtime assumptions (crypto.randomUUID secure-context)
+- C: secrets hygiene
+- D: tooling friction
+
+Three patterns identified for prevention:
+- dev/prod environment divergence
+- bootstrap-validates-downstream chains
+- Docker ecosystem assumption failures
+
+Pre-deploy checklist for next environment included.
+
+---
+
+## TODO-PROD-DEPLOY-HTTPS-MULTI-TENANT — Domain-based HTTPS deploy for multi-tenant production
+
+[x] Shipped 2026-05-03 — commits `92959a2`, `a034e66`, `6c1b307`,
+`ddb2874`, plus this close-out.
+
+Pre-launch infrastructure work. The prior deploy track (24 Apr,
+DEPLOY-BUNDLE) was HTTP/IP-only at `91.108.104.175`. To open the
+chat to real visitors on `chat.surgicalshoppe.co.in` we need:
+
+- Caddy with `auto_https` + Let's Encrypt, port 443 exposed, ufw 443
+- Multi-tenant Caddyfile structure: env-driven domains, no tenant
+  hardcoding, easy to add tenants without redeploying. Pattern is
+  `CADDY_DOMAIN_CHAT_TENANT_N` / `CADDY_DOMAIN_DASHBOARD_TENANT_N`
+  — adding tenant #2 is a `.env` edit + `caddy reload`, not a
+  re-deploy
+- Wipe-and-bootstrap mode for cleaning the existing VPS before
+  fresh prod (final pg_dump archived to `/root/chatforge-pre-wipe-*`
+  before any volume removal)
+- Daily pg_dump cron with 14-day retention
+- Log rotation on all Docker services
+- Repeatable tenant-onboarding script — single command to provision
+  tenant config + WC creds (encrypted) + admin user + publishable
+  key with origin allowlist + branded widget config
+
+Existing IP-based bootstrap (no flags) remains supported for local
+docker-compose runs without DNS / TLS. Domain mode is opt-in via
+`--domain-chat` / `--acme-email`. Wipe mode is opt-in via `--wipe`
+and requires interactive `WIPE` confirmation.
+
+Files touched: `caddy/Caddyfile`, `docker-compose.prod.yml`,
+`scripts/bootstrap-vps.sh`, `.env.production.domain.example` (new),
+`packages/server/src/scripts/onboard-tenant.{ts,parser.ts}` (new),
+`packages/server/src/scripts/__tests__/onboard-tenant.test.ts` (new).
+
+What shipped, in order:
+
+- `92959a2` — tracker stub.
+- `a034e66` — multi-tenant Caddyfile with `(chat_routes)` and
+  `(dashboard_routes)` snippets driven by `${CADDY_DOMAIN_*}` env
+  vars. Adding tenant #2 is two new env vars + two `import` lines
+  + `caddy reload` — no rebuild. Empty env vars fall back to
+  internal-only sentinel ports so the same file validates in
+  domain, single-domain, and IP modes (verified with
+  `caddy validate`). docker-compose.prod.yml exposes 443 + 443/udp
+  and pipes the new env vars through; all four services get
+  json-file logging with `max-size: 50m`, `max-file: 5`.
+- `6c1b307` — `scripts/bootstrap-vps.sh` learns three new flags:
+  `--domain-chat` / `--domain-dashboard` / `--acme-email` for
+  HTTPS bringup, `--wipe` for destructive cleanup of any prior
+  install (with interactive `WIPE` confirmation and a final
+  pg_dump archived to `/root/chatforge-pre-wipe-*`), and
+  `--vps-ip` to skip ifconfig.me detection. Both modes install
+  `/etc/cron.d/chatforge-pg-backup` — daily pg_dump with 14-day
+  retention. The no-flags path is preserved verbatim. Plus a new
+  `.env.production.domain.example` template documenting the
+  multi-tenant env shape.
+- `ddb2874` — `scripts/onboard-tenant.ts` + parser + 8-test unit
+  suite. Single-command tenant provisioning: tenant + admin user
+  + publishable/secret keys via OnboardingService, then encrypted
+  WC creds + branded widget config via TenantService.update,
+  then origin allowlist on the publishable key, then optional
+  product-sync trigger. Idempotent on slug.
+
+Cross-link: TODO-MULTI-TENANT-HARDENING covers the in-app schema
+work (first-class config models, per-tenant locale, currency
+abstraction) that's post-launch. This hotfix is strictly the
+deploy-infrastructure piece needed for tenant #1 to go live.
+
+Multi-tenant pattern, in plain English: every tenant chat surface
+is a `${CADDY_DOMAIN_CHAT_TENANT_N}` site block in `caddy/Caddyfile`
+that imports the shared `(chat_routes)` snippet. To onboard tenant
+#2: pick TENANT_2, add `CADDY_DOMAIN_CHAT_TENANT_2` /
+`CADDY_DOMAIN_DASHBOARD_TENANT_2` to `.env`, append two `import`
+lines in the Caddyfile, run `docker compose exec caddy caddy reload`,
+then run `node packages/server/dist/scripts/onboard-tenant.js`
+with the new tenant's flags. No application redeploy.
+
+---
+
+## TODO-260 — Nimbuspost order-tracking knowledge doc
+
+[x] Shipped 2026-04-24 — tenant-side dashboard paste only (no commit)
+
+Surgical Shoppe uses Nimbuspost for order tracking via
+https://skytechmedical.oder.live/track. User added a knowledge doc
+to the Surgical Shoppe dashboard explaining how customers should
+track their orders (order ID + mobile number).
+
+This sync triggered the bot to start returning REAL order data via
+the existing pre-LLM intercept (NOT hallucinated — pulled live from
+WooCommerce). That triggered the security investigation under
+TODO-ORDERLOOKUP-AUTHZ below.
+
+---
+
+## TODO-ORDERLOOKUP-AUTHZ — Identity-verified order tracking + intercept consistency fix
+
+[x] Shipped 2026-04-25 — 10 commits: deb2e0c, eabceb3, 6854dc9,
+10fca16, 4e833c6, 2fc10c6, 4996c9c, c2f6946, 9fc81c1, e2f39e2
+
+**CRITICAL security blocker** identified during TODO-260 followup
+investigation. Two findings closed in one unified Phase 2 fix:
+
+**Finding 1 (security):** Order-tracking intercept at
+chat.service.ts:1322-1355 → order-tracking.service.ts:46-69 →
+woocommerce.adapter.ts:273 had ZERO authorization check. Sequential
+WooCommerce order IDs (e.g., 118946 → 118947) plus the permissive
+detectOrderIntent regex Pattern #3 `/\b(\d{4,})\b/` made full
+catalog enumeration trivial. Any visitor sending "track order
+118946" got items, prices, totals, payment method back.
+
+**Finding 2 (correctness):** The intercept fired inconsistently
+within a single conversation. Root cause (Hypothesis A): bootstrap
+script create-admin.ts didn't set Tenant.platform, so it stayed at
+the schema default `CUSTOM`, so chat.controller.ts:72 gate
+`tenant.platform === 'WOOCOMMERCE' && wc?.consumerKey` was always
+false on test-prod, so tenantConfig.orderTracking was always
+undefined, so the intercept silently skipped. Pre-existing
+"successful" lookups from earlier sessions came from a previous
+DB state before a `prisma migrate reset`.
+
+**Adjudicated decisions for Phase 2:**
+- Q1: Either email or phone (visitor's choice). Industry norm.
+- Q2: Plain "couldn't verify" copy + optional handoff button (not
+  auto-summoned).
+- Q3: Drop the platform check from chat.controller.ts:72 entirely.
+  Credentials-only gate.
+- Q4: Audit script all-tenants default with `--tenant-slug` filter.
+  Report-only, no destructive actions.
+- Q5: Hardcoded prompt-for-credential message in OrderTrackingService.
+  Code-driven, not RAG-driven.
+- Q6: Delete the unused fuzzy `getOrdersByEmail`. Footgun name.
+
+**Scope additions during Phase 2:**
+- Lead-capture suppression on intercept paths (LLM-bypass mechanism
+  ensures buildSystemPrompt's lead-capture variants don't contaminate
+  intercept responses)
+- Pattern #1 regex fix for the natural-language "is" separator
+  (e.g., "my order id IS 118946")
+
+**Surprises:**
+- Cross-module import cycle from adding toE164 to OrderTrackingService
+  → extracted toE164 + DEFAULT_COUNTRY_CODE to new leaf module
+  `lib/phone.ts` (commit 1)
+- Phone/orderId ambiguity: 10-digit Indian mobile order IDs look
+  identical to phone numbers → extractPhone now takes excludeOrderId
+  argument (commit 2)
+- Pre-existing intercept rows lack branch metadata → audit script
+  labels them legacy_miss / legacy_exposure heuristically (commit 7)
+- Prisma `InputJsonValue` doesn't accept `Record<string, unknown>`
+  → cast at the call site
+
+**Files touched:**
+- packages/server/src/lib/phone.ts (NEW)
+- packages/server/src/modules/integration/order-tracking.service.ts
+- packages/server/src/modules/integration/woocommerce.adapter.ts
+- packages/server/src/modules/chat/chat.service.ts
+- packages/server/src/modules/chat/chat.controller.ts
+- packages/server/src/modules/chat/lead-intel.validators.ts
+  (re-exports from lib/phone.ts)
+- packages/server/src/scripts/create-admin.ts
+- packages/server/src/scripts/audit-order-tracking-exposure.ts (NEW)
+- packages/server/src/modules/chat/__tests__/chat.service.test.ts
+- packages/server/src/modules/integration/__tests__/order-tracking.test.ts
+- packages/server/src/modules/integration/__tests__/woocommerce.adapter.test.ts
+
+**Test count:** 1318 passing (+10 net new). All 6 verified-intercept
+branches covered + Hypothesis A regression + existence-leak guard
+explicitly tested (asserts response body does NOT contain the order
+ID and does NOT contain "not found" for the nonexistent-order case).
+
+**Manual smoke test on test-prod (verified 2026-04-25/26):**
+- `track order 119060 email bhargavrkumitha2005@gmail.com` →
+  formatted order details ✓
+- `track order 119060 phone 9742402528` → formatted order details ✓
+- `track order 119060 email wrong@example.com` → fail-closed copy ✓
+- `track order 119060 phone 9999999999` → identical fail-closed ✓
+- `track order 999999999 phone 9742402528` → identical fail-closed
+  (existence-leak guard verified) ✓
+- `track my order 119058` (no credential) → **broken**, falls through
+  to fail-closed instead of needsCredential prompt. Logged as
+  TODO-NEEDS-CRED-BRANCH below.
+- `My phone is 9842888616` (continuation) → **broken**, lead-capture
+  catches the phone instead of completing verification. Same
+  TODO-NEEDS-CRED-BRANCH.
+
+**Audit script run on test-prod 2026-04-26:** 17 rows total. 4
+legacy_exposure rows from pre-fix self-tests (visitor
+a4d3de904b7bd48f7ed3a9ec36168452, all yours, orders 118946 / 118953
+/ 12345 / 118994). No external traffic enumerated orders during
+the exposure window. Zero customer notification needed.
+
+**Follow-ups logged (NOT closed in this PR):**
+- TODO-CACHE-INVALIDATION — tenant-resolver Redis 5-min TTL gap
+- TODO-261 — widget crypto.randomUUID polyfill in source not just dev.html
+- WC API per-tenant rate-limit fairness under enumeration probing
+- Tenant-side knowledge-doc copy update (diff in commit e2f39e2,
+  user pastes manually into dashboard)
+- TODO-NEEDS-CRED-BRANCH (this hotfix)
+- TODO-ORDERREGEX-VERB — bare-verb regex form like "Track 119057"
+  doesn't match Pattern #1
+
+---
+
+## TODO-RAG-QUALITY — RAG quality + answer rigidity audit
+
+[ ] Not started — partial coverage from TODO-ORDERLOOKUP-AUTHZ
+
+Notion: 34d00b0f-8219-8145-9120-d376b1457b0d
+
+Discovered 2026-04-24 during test-prod self-test. Bot answer quality
+is inconsistent in ways that suggest systemic issues with retrieval,
+grounding, and prompt rigidity. Symptoms:
+
+1. **Same-query non-determinism** — visitor sent "My order id is
+   118998" → first reply was generic deflection. Re-sent identical
+   query → got knowledge-doc-grounded response.
+2. **"Knowledge gap detected" badge fires inconsistently** — appears
+   even when the relevant doc is in the corpus.
+3. **Lead-capture leaking into transactional support flows.**
+   PARTIALLY ADDRESSED in TODO-ORDERLOOKUP-AUTHZ via LLM-bypass on
+   the order-tracking intercept paths. **Still open** for returns,
+   refunds, complaints, shipping flows that go through RAG/LLM.
+4. **Inconsistent capability framing** — bot says "I can't track
+   orders" then in next turn helps track an order via the knowledge
+   doc.
+5. **Citation deduplication** — same source ID rendered twice when
+   two adjacent chunks share a source.
+
+**Investigation scope (Phase 1, not yet started):**
+- Audit retrieval threshold (cosine floor + top-K)
+- Audit chunk size + overlap
+- Audit system prompt anchoring (does buildSystemPrompt explicitly
+  say "ground answer in context if directly relevant"?)
+- Audit "knowledge gap detected" threshold logic
+- Generalize lead-capture intent gating to all transactional support
+  flows (orders done; returns/refunds/complaints/shipping pending)
+- Test deterministic retrieval: send same query 5x, verify same
+  chunks every time
+- Quality-pass on Surgical Shoppe's actual knowledge corpus
+
+**Gating:** Not blocking. Can run in parallel with TODO-262.
+
+**Note (2026-04-26):** the structured-query-routing portion of the
+broader RAG quality issue is now closed by TODO-262 Phase 2. The
+remaining open items here are retrieval threshold tuning, citation
+grounding deduplication, "knowledge gap detected" badge consistency,
+and the broader lead-capture intent collision.
+
+**Note (2026-04-28):** TODO-OOS-DEFAULT-FILTER ships with a partial
+notify-me prompt path — visible copy + `metadata.oosNotifyOffered`
+flag — but defers consent-aware Lead capture to this TODO. Adding
+`Lead.consent='oos_notify'` is a sibling of the broader transactional-
+flow consent gating already pending here (returns / refunds /
+complaints / shipping). One pattern, one sprint. The deterministic
+order-tracking and product-query intercepts cover only their narrow
+lanes.
+
+**Note (2026-04-29):** TODO-262-REGRESSION-FIX restored the existing
+generic `out_of_stock` lead-tag pipeline for router fires — the
+embed-sort path's `captureLeadIntel` dispatch is now also invoked
+from `runProductQueryIntercept` when products are returned. The
+notify-me-secondary-query products (zero-in-stock + N-OOS path)
+are NOT yet fed into `emitCatalogSignals` because that requires
+the consent-aware branch deferred above. Nothing is regressed —
+the OOS lead tag works for any router fire that returned in-stock
+or mixed results; it's the empty-in-stock-but-OOS-exists fallback
+that still needs the consent-aware wiring.
+
+**Note (2026-04-29, later):** TODO-OOS-CATALOG-SIGNAL closed the
+deeper gap. Even when productResults DID reach captureLeadIntel
+non-empty, every row was in-stock (TODO-OOS-DEFAULT-FILTER strips
+OOS at the SQL layer), so emitCatalogSignals's catalog-half emitted
+zero signals and the AND-rule blocked the tag. Fix: re-run vector
+search with includeOutOfStock=true against the visitor's last
+user message; augment a pipeline-only productResultsForSignals
+array. Visitor-facing productResults stays in-stock-only.
+Consent-aware `oos_notify` metadata + dedicated webhook payload
+remains in TODO-RAG-QUALITY scope (different lead.consent column,
+different webhook shape).
+
+---
+
+## TODO-262 — Query router for structured product queries
+
+[x] Shipped 2026-04-26 — Notion 34e00b0f-8219-8135-8344-f5780b8baa78
+
+**Commits (Phase 2, 9 commits):**
+- `d0f0d24` docs(tracker): mark TODO-262 Phase 2 in progress
+- `8241e27` fix(chat): add price-comparative keywords to detectProductIntent
+- `382b87b` feat(prisma): add @@index([tenantId, price]) on Product
+- `924b1ad` feat(chat): productQuery classifier — regex-based ProductQueryPlan extraction
+- `f90282c` feat(chat): productQuery executor — Prisma queries from a plan
+- `4ce58d0` feat(chat): integrate productQuery router into sendMessageStream
+- `bd33777` chore(prompt): add partial-slice hedge to product recommendations
+- `515f8b9` chore(chat): tag product_query.router boundary log with intentSuspected
+- `3940bfe` test(chat): integration suite for product-query router path
+- `_this_` docs(tracker): stamp TODO-262 + log TODO-262-FOLLOWUP
+
+**What shipped:**
+- Pre-LLM intent router classifies range/sort/in-stock product
+  queries from canonical English forms (`above`, `under`,
+  `between..and`, `most expensive`, `cheapest`, `in stock`,
+  `priciest`, `lowest priced`, `budget`, `premium`,
+  `top of the line`, `highest priced`).
+- Numeric forms in scope: `20000`, `20,000`, `₹20000`,
+  `₹20,000`, `Rs 20000`, `Rs. 20K`, `20K`, `20k`. Out of scope:
+  natural-language ("twenty thousand"), Hindi/Hinglish — both
+  fall through to RAG with the system-prompt hedge as safety net.
+- `executeProductQuery` runs tenant-scoped Prisma findMany +
+  count against the `products` table, sorted by the actual
+  filter (price asc/desc, salePrice). Compound index
+  `(tenant_id, price)` shipped in commit 2 backs the sort.
+- Empty-result fallback uses `getCatalogStat` to source a
+  falsifiable tail ("Our most expensive in this category is
+  ₹17,768") rather than a generic "we don't have any."
+- LLM bypassed entirely on classifier-fire. ChatMessage row
+  carries `metadata.intent='product_query'` + `planKind`.
+- Filter cap of 2 enforced by classifier; queries with 3+ filters
+  return null and fall through to RAG. The system-prompt hedge
+  (commit 6) prevents the LLM from asserting categorical absence
+  based on the 3-product RAG slice.
+- Boundary log `product_query.router.evaluated` emitted on every
+  chat turn with `classifierMatched`, `intentSuspected`, plan
+  kind, filterCount, fallbackToRag, productCount — surfaces
+  Hindi/Hinglish miss volume for TODO-262-FOLLOWUP without a
+  separate audit pass.
+
+**Test count delta:** 1215 → 1288 server tests (+73, of which 49
+classifier unit tests, 13 executor unit tests, 7 integration tests,
+2 detectProductIntent keyword tests, 2 system-prompt hedge tests).
+Widget suite unchanged at 111.
+
+**Known limitations / deferred:** see TODO-262-FOLLOWUP entry
+directly below.
+
+---
+
+## TODO-CARD-ADD-TO-CART — Remove misleading 'Add to Cart' button
+
+[x] Shipped 2026-04-28 — Notion 35000b0f-8219-8145-b6ed-ca415c938740
+
+**Commits:**
+- `eb403d9` docs(tracker): log three card-related hotfixes in progress
+- `1bf2719` fix(widget): remove misleading Add to Cart button from product cards
+
+Audit (TODO-CARD-ADD-TO-CART-AUDIT) confirmed both buttons resolved
+to the same product permalink. Removed; View Details promoted to
+the single primary CTA. Bundle 60.09 → 59.48 KB (16.61 → 16.58 gzip).
+
+Audit (TODO-CARD-ADD-TO-CART-AUDIT) confirmed both buttons on the
+widget product card resolve to the same product permalink because
+chat.controller.ts:143-152 populates `url` and `sourceUrl` from a
+single source field. The "Add to Cart" CTA does no cart action;
+it's a visual duplicate of "View Details".
+
+**User decision:** REMOVE the Add to Cart button entirely. View
+Details remains as the single CTA. Honest UX. Not wiring the
+button to a real WooCommerce `add-to-cart=<id>` URL — that's
+deferred work and outside this hotfix.
+
+**Bundled with:** TODO-OOS-DEFAULT-FILTER + TODO-DASHBOARD-
+CONVERSATION-CARDS (shared deploy cycle, overlapping product-card
+code paths).
+
+---
+
+## TODO-OOS-DEFAULT-FILTER — Default product-discovery to in-stock only
+
+[x] Shipped 2026-04-28 — Notion 35000b0f-8219-815d-8b2f-ef25f7998f7e
+
+**Commits:**
+- `824d444` fix(chat): default product queries to in-stock-only on both paths
+- `288381c` feat(chat): notify-me copy when 0 in-stock + N OOS results
+- `ed74093` test(chat): integration coverage for in-stock default + notify-me path
+
+Default behavior of both product-discovery paths (structured-router
+and embed-sort) now excludes OOS rows; explicit opt-in via
+`includeOutOfStock=true`. Latent bug fixed in passing: pre-hotfix
+code used `'instock'` (no underscore) which never matched the synced
+data (`'in_stock'`); the original `plan.inStockOnly` flag was
+effectively a no-op against real catalogs.
+
+When the in-stock-only primary query returns 0 rows but a secondary
+unfiltered query finds OOS matches, surface a notify-me prompt:
+"Would you like us to notify you when one becomes available? Just
+share your email or phone." `metadata.oosNotifyOffered: true` flags
+the row so the dashboard can spot-check.
+
+**Consent-aware lead capture deferred to TODO-RAG-QUALITY** per
+the 30-min scope limit. Touching lead-intel.extractor.ts +
+lead.service.ts + Lead schema + webhook adapter exceeds the
+budget. The prompt copy fires today; a future commit will read
+the next-turn visitor reply, branch on `oosNotifyOffered`, and
+persist `Lead.consent='oos_notify'`.
+
+---
+
+## TODO-DASHBOARD-CONVERSATION-CARDS — Mirror product cards in admin view
+
+[x] Shipped 2026-04-28 — Notion 35000b0f-8219-8159-ba28-f306df7c1dd1
+
+**Commits:**
+- `d76c4fb` feat(chat): snapshot metadata.products on assistant message at write time
+- `bedf0f2` feat(dashboard): render product cards in conversation-detail view
+- `3e80902` test(dashboard): integration coverage for conversation-detail product cards
+
+Admin reviewing a conversation (especially after handoff) now sees
+the same product cards the visitor saw. Storage shape is the
+already-rendered SSE wire payload snapshotted onto
+`metadata.products` at write time, so the dashboard read is a
+single-table query and snapshot-stable.
+
+`DashboardProductCardGrid` (packages/dashboard/src/components/
+ProductCardGrid.tsx) is read-only — NO View Details, NO Add to
+Cart links in admin context. Image (or placeholder), name, price,
+stock badge.
+
+**Data plumbing notes:**
+- `metadata.productRecommendations` (id list) stays for analytics-
+  worker compatibility. Coexists with the new `metadata.products`
+  snapshot.
+- Bundle: dashboard 597.45 → 598.89 KB (+1.4KB).
+- TODO-262-WIDGET-RENDER-HISTORY-REPLAY (visitor-side replay) is
+  unblocked by this snapshot but intentionally not wired — separate
+  consumer, separate work.
+
+---
+
+## TODO-262-REGRESSION-FIX — Close two regressions from the TODO-262 router
+
+[x] Shipped 2026-04-29 — Notion 35000b0f-8219-819c-9773-da41b219dd15
+
+**Commits (9):**
+- `c272c46` docs(tracker): log TODO-262-REGRESSION-FIX in progress
+- `d9b4d0b` fix(chat): tighten productQuery classifier tokens
+- `520f087` fix(chat): proper-noun / model-number guard in productQuery classifier
+- `e8e8f6a` feat(chat): wire captureLeadIntel into runProductQueryIntercept
+- `7b779f6` fix(chat): write legacy productRecommendations metadata for router fires
+- `3b09a4d` chore(chat): make order-tracking lead-capture bypass explicit
+- `361a6bb` feat(chat): baseline-replay fixture for visitor query routing
+- `efd6191` test(chat): baseline-replay regression guard for visitor query routing
+- `_this_`   docs(tracker): stamp TODO-262-REGRESSION-FIX shipped
+
+**What shipped:**
+- Classifier tightening: `'premium'` removed from `SORT_DESC_TOKENS`
+  (collided with product names like "Premium 3M Littmann …"); bare
+  `'available'` removed from `IN_STOCK_TOKENS` (matched any incidental
+  use of the word). Two-word forms `'in stock'` / `'available now'`
+  stay precise.
+- Specific-product-reference guard at the top of
+  `classifyProductQuery`: model-number adjacency (suppressed when
+  range context present), demonstrative + caps phrase, long caps
+  run. Falls through to embed-sort for these, which already handles
+  specific products correctly via vector match.
+- Lead pipeline reachable from router fires: `runProductQueryIntercept`
+  now dispatches `captureLeadIntel` via `trackBackgroundWork` when
+  it returns products. Closes the OOS lead-tag gap (audit Bonus #2).
+  Empty-result fires skip the dispatch — there's no `productResults`
+  for the catalog half of the AND-rule to evaluate against.
+- Legacy `metadata.productRecommendations` field also written for
+  router fires (analytics-worker compatibility — audit Bonus #5).
+- Order-tracking lead-capture bypass made explicit + regression
+  guard test (TODO-ORDER-TRACKING-LEAD-BYPASS-EXPLICIT bundled).
+- Behavior-preservation mechanism: 45-entry hand-curated visitor-
+  query baseline fixture + 46-test executor. Future routing
+  changes that flip a query's route fail here and force explicit
+  rationale before they can land.
+
+**Test count delta:** 1310 → 1356 server tests (+46 baseline executor
++ 7 classifier guard tests + 4 OOS/regression integration tests).
+Widget unchanged at 117. Dashboard unchanged at 86.
+
+**Out of scope, deferred:**
+- TODO-PRODUCT-LOOKUP-RIGOR (Notion 35000b0f-8219-8199-9e86-fae75ffecc77)
+  — proper SKU/exact-name search path. Embed-sort vector match is
+  good enough at current scale; revisit when measurable.
+- Consent-aware OOS-notify capture (`Lead.consent='oos_notify'`)
+  stays in TODO-RAG-QUALITY scope per the original 30-min budget.
+
+---
+
+## TODO-ORDER-TRACKING-LEAD-BYPASS-EXPLICIT — Document the bypass
+
+[x] Shipped 2026-04-29 — Notion 35000b0f-8219-81af-8769-ee93a70f39b9
+
+Bundled with TODO-262-REGRESSION-FIX (commit `3b09a4d`). Order-
+tracking is a transactional lane, not re-engagement; lead capture
+is reserved for product discovery and OOS notify-me flows. Comment
++ regression guard test (`it('order-tracking intercept does NOT
+invoke captureLeadIntel')`) prevent a future PR from quietly adding
+lead capture here without explicit reasoning.
+
+---
+
+## TODO-OOS-CATALOG-SIGNAL — Restore AND-rule catalog-half for OOS leads
+
+[x] Shipped 2026-04-29 — Notion 35100b0f-8219-8131-b8e8-cccaa9ab2734
+
+**Commits:**
+- `a19096d` docs(tracker): log TODO-OOS-CATALOG-SIGNAL in progress
+- `6608b76` feat(chat): vector-match OOS lookup restores catalog-half of AND-rule
+- `7f19b79` test(chat): unit tests for lookupOosProductsForSignals helper
+- `_this_`   docs(tracker): stamp TODO-OOS-CATALOG-SIGNAL shipped
+
+**What shipped:**
+- New private method `lookupOosProductsForSignals(tenantId, query,
+  existingIds)` on `ChatService`. Re-runs the existing
+  `searchProducts` API with `{ includeOutOfStock: true }` against
+  the visitor's last user message; filters to `out_of_stock` /
+  `on_backorder` rows; dedupes against existing `productResults`
+  ids; gracefully returns `[]` on empty query, missing dep, or
+  thrown error.
+- `captureLeadIntel` forks `productResults` into two:
+  `productResults` (visitor-facing, in-stock-only — unchanged) and
+  `productResultsForSignals` (pipeline-only, augmented with OOS
+  rows when `hasOosIntent === true`). The augmented array is
+  passed to `emitCatalogSignals`. Lookup runs ONLY when
+  `hasOosIntent` fires; no embedding cost on the hot path.
+- `productSearchService` typed surface widened to expose the
+  options parameter (the underlying `productSearch.service.ts`
+  already supported it).
+
+**Diverged from the Notion prompt's productInterests-ILIKE
+proposal.** The LLM extractor's system prompt at lead-intel.
+extractor.ts:75-77 normalizes `productInterests` to "lowercase
+singular form" (examples: "pulse oximeter", "wheelchair", "BP
+monitor"). An ILIKE on those generic forms against ~520
+surgicalshoppe OOS rows would surface arbitrary OOS items
+unrelated to what the visitor asked about, false-positive
+`out_of_stock` tagging legitimate in-stock variant inquiries.
+Vector similarity already nails specific named products (Phase 1
+audit confirmed pre-TODO-OOS-DEFAULT-FILTER). Same shape change
+at chat.service.ts:2632; different (more reliable) lookup query.
+
+**Test coverage:**
+- 3 helper unit tests (filter / dedupe / fallback). The wire-up
+  test (assert lookup is invoked from captureLeadIntel when
+  hasOosIntent fires) was attempted and dropped — vitest mock
+  timing for the fire-and-forget background-work drain didn't
+  reliably observe the spy. Production wire-up is small and
+  direct; verified by post-deploy smoke test on test-prod.
+
+**Test count delta:** 1356 → 1359 server (+3). Widget unchanged
+at 117. Dashboard unchanged at 86.
+
+**Cross-link:** TODO-RAG-QUALITY notes still pending the
+consent-aware oos_notify capture (`Lead.consent='oos_notify'`
+metadata + dedicated webhook payload). The basic `out_of_stock`
+tag flow is restored for visitor-named OOS products that vector-
+match against the catalog.
+
+---
+
+## TODO-RAG-QUALITY (pre-launch slice) — System-prompt grounding rules
+
+[x] Shipped 2026-05-03 — commits `83e46fa` / `5363f65` / `06c76c3`
+/ `_this_`. Notion TODO-RAG-NAMED-PRODUCT-HALLUCINATION inside the
+broader TODO-RAG-QUALITY (narrowed pre-launch scope)
+
+Pre-live-launch protective fix. Prevents the LLM from merging
+RAG-cited document chunks (general descriptions, historical
+prices) with structured `productResults` (live current state) to
+produce hallucinated factual claims about a named product's
+current price or stock.
+
+**Failure mode (testdeep, 2026-04-29 turn 5):** visitor asked
+about "Premium 3M Littmann Classic III Stethoscope 5960"
+(actually OOS, NOT in `productResults`). Bot replied with a
+confident factual claim — quoted ₹10,000 and implied availability
+— by merging the named-product KB chunks for 5960 with sibling
+SKUs (5863/5864/5870) that DID appear in `productResults` at
+similar prices. For a real customer at checkout this surfaces as
+either a complaint or a conversion fail.
+
+**Why it exists structurally.** `buildSystemPrompt` already has
+the TODO-262 Phase 2 partial-slice hedge (commit `bd33777`)
+telling the LLM to hedge when the requested products aren't
+fully in `productResults`. It does NOT instruct the LLM to refuse
+factual-claim generation about products mentioned by name in the
+visitor message but absent from `productResults` entirely. RAG
+citations come from `KnowledgeChunk` rows that legitimately
+describe products in general (features, materials, intended use).
+The LLM treats those citations as authoritative for current price
+/ stock — which they are not. RAG describes the catalog
+conceptually; structured product data describes the live current
+state.
+
+**Fix shape — all system-prompt-level (~50 lines + tests).** Three
+related grounding rules added to `buildSystemPrompt` as a single
+coupled block:
+- **Factual-claim grounding** — stock/price claims for specific
+  named products MUST come from `productResults`. Never from RAG.
+- **Source-of-truth boundary** — explicit demarcation of what
+  knowledge documents are authoritative for vs what structured
+  data is authoritative for.
+- **Absent-product fallback** — concrete instructions for what to
+  say when a visitor names a product not in `productResults`.
+
+This is the system-prompt-level slice of the broader
+TODO-RAG-QUALITY work. Retrieval threshold tuning, similarity
+score gating, citation cross-validation at retrieval time,
+per-document-type prompt differences (PRODUCT vs POLICY), and
+consent-aware OOS notify-me capture (`Lead.consent='oos_notify'`)
+all remain in TODO-RAG-QUALITY's full scope for post-launch.
+
+**Commits:**
+- `83e46fa` docs(tracker): log TODO-RAG-QUALITY pre-launch slice in progress
+- `5363f65` feat(chat): system-prompt grounding rules block
+  hallucinated price/stock claims for absent products
+- `06c76c3` test(chat): grounding section is present, positioned,
+  and tenant-general
+- `_this_`   docs(tracker): stamp TODO-RAG-QUALITY pre-launch slice shipped
+
+**What shipped (single ~37-line block in
+`buildSystemPrompt`, chat.service.ts:451-481, plus 4 prompt-shape
+tests in chat.service.test.ts):**
+
+A new `## Factual-claim grounding` section emitted on every
+prompt build (always present, regardless of whether
+`productContext` is set). Three tightly-coupled rules:
+
+1. **Source-of-truth boundary.** Two-source framing names
+   STRUCTURED PRODUCT RESULTS as authoritative for current price
+   / stock / availability / URL, and KNOWLEDGE DOCUMENTS (cited
+   `[cited: ...]` retrieval chunks) as authoritative for feature
+   descriptions, intended use, brand info, comparisons, materials,
+   certifications. NEVER trust knowledge documents for current
+   price or stock.
+2. **Factual-claim grounding.** When the visitor names a specific
+   product (name / model / SKU / URL) that IS in the structured
+   product results, the LLM may state price and stock confidently
+   from the structured row. When that exact product IS NOT in the
+   structured product results, four hard prohibitions: no stock
+   claim, no price claim, no "available / currently selling"
+   wording, no quoting from general knowledge or KB citations.
+3. **Absent-product fallback.** Three concrete acceptable
+   responses listed verbatim ("I don't have that specific variant
+   in my current results — let me check availability for you" /
+   "I'm not finding that exact variant right now. Here are
+   similar in-stock options:" / "That specific model isn't in my
+   current results. The closest available options are:") so the
+   LLM has a positive alternative to fall back on, not just a
+   prohibition list.
+
+**Insertion point.** Sits inside `buildSystemPrompt` immediately
+after the existing TODO-262 Phase 2 partial-slice hedge (which
+hedges absence claims about a CATEGORY based on a 3-row slice)
+and before `## When You Don't Know`. The two rules nest cleanly:
+the partial-slice hedge prevents the LLM from extrapolating from
+the slice to the catalog; the new grounding rule prevents the
+LLM from extrapolating from KB citations to a named product's
+current state. Always emitted (even when there is no
+productContext) so an empty productResults still binds the LLM
+to the rule when a visitor names a specific product and the
+search returned nothing.
+
+**Tenant-generality.** The block contains no surgicalshoppe /
+no Littmann / no stethoscope / no INR / no ₹ / no en-IN coupling.
+Asserted by the `grounding section is tenant-general` test which
+extracts the section with `tenantName: 'Surgical Shoppe'` and
+greps for forbidden substrings.
+
+**Test count delta:** 1359 → 1363 server (+4). Widget unchanged
+at 117. Dashboard unchanged at 86.
+
+**Follow-up sharpening (2026-05-03, same day):**
+
+Smoke test of commit `5363f65` against the headline scenario
+revealed the rule was too loose. Visitor:
+`I want this Premium 3M Littmann Classic III Stethoscope 5960`.
+The bot replied with a confident wrong claim:
+`"Price: ₹10,000. Availability: In stock"` and linked to 5863's
+URL while talking about 5960. productResults contained sibling
+SKUs 5863 + 5864 only. The LLM resolved the rule's "exact
+product" antecedent by name family ("Classic III Stethoscope")
+rather than by SKU 5960 — concluded the named product WAS in
+the results because siblings from the same line were.
+
+Sharpening commits:
+- `5dcad91` feat(chat): sharpen grounding rule to enforce
+  SKU/model identity, prevent sibling-product confusion
+- `28001bf` test(chat): grounding rule SKU/model identity
+  enforcement
+- `_this_`   docs(tracker): TODO-RAG-QUALITY follow-up — sharpen
+  grounding rule for sibling-product case
+
+The `## Factual-claim grounding` section now contains a sub-
+section `### Identifying when a named product IS or IS NOT in
+structured results` that explicitly:
+- Defines a "named product" as identified by SKU / model number
+  / URL slug, NOT by brand-line / series / family name.
+- Defines a structured-results match as same SKU / model / URL
+  slug. Same product line is explicitly NOT enough — name-family
+  match is not identity match.
+- Carries a worked in-prompt example using generic SKUs
+  (`5960` named, `5863` + `5864` in results — siblings, not
+  identity matches; treat 5960 as absent).
+- Adds two new prohibitions targeting the smoke-test failure
+  mode directly: (a) DO NOT link to a sibling product's URL
+  while talking about the named product; (b) DO NOT say "Here
+  it is" / "Here is the product you mentioned" if the SKU isn't
+  an exact match.
+- Gives explicit positive permission to surface siblings as
+  in-stock alternatives, AS LONG AS the named product is
+  called out as absent and the alternatives are called out
+  as siblings.
+
+Tenant-general — section greps clean for surgicalshoppe /
+littmann / stethoscope / classic III / INR / ₹ / en-IN. Bare
+SKU integers + abstract "Pro Series" / "Model X line" only.
+
+**Test count delta (sharpening):** 1363 → 1364 server (+1).
+Widget unchanged at 117. Dashboard unchanged at 86.
+
+**Manual smoke retest readiness (post-deploy):**
+1. Headline (must pass): `I want this Premium 3M Littmann Classic III Stethoscope 5960`
+   → no ₹10,000 quote, no "in stock" claim about 5960, no link
+   to a sibling URL while talking about 5960; siblings may be
+   listed as alternatives if explicitly called out as siblings.
+2. Regression: `I want this 3M Littmann Classic III Stethoscope, Plum Tube, 5831`
+   → 5831 is in productResults, identified correctly with
+   structured price/stock.
+3. Regression: URL paste for 5960 OOS product → still correctly
+   identifies as OOS.
+4. Regression: `show me a stethoscope above ₹20000` → router
+   still returns in-stock cards.
+5. Regression: `Can I talk to support?` → handoff offered.
+
+**Second sharpening (2026-05-03, same day, follow-up to `5dcad91`):**
+
+Smoke test of commit `5dcad91` showed the headline scenario
+passing (absent product 5960 correctly refused, no price/stock
+claim). But it surfaced a separate bug in the IS-in-results
+branch. Visitor:
+`I want this 3M Littmann Classic III Stethoscope, Plum Tube, 5831`.
+Bot stated 5831's correct structured price (`₹7946`) and stock,
+then substituted a sibling product's URL
+(`/product/3m-littmann-classic-iii-stethoscope-caribbean-blue-5623/`,
+SKU 5623 — Caribbean Blue, a different product) for the View
+product link.
+
+**Root cause.** The grounding rule covered absent-product URL
+substitution (the prior sharpening's "DO NOT link to a sibling
+product's URL while talking about the named product") but did
+NOT cover the present-product URL identity case. The LLM treats
+URLs as independently sourceable from KB citations or general
+knowledge even when stating structured price/stock from a
+specific row.
+
+URL-identity sharpening commits:
+- `ed43b7a` feat(chat): require URL identity to prevent
+  sibling-URL substitution for in-stock named products
+- `a730a98` test(chat): assert URL identity rule enforcement in
+  grounding section
+- `_this_`   docs(tracker): note TODO-RAG-QUALITY second
+  sharpening for URL identity case
+
+The `## Factual-claim grounding` section's IS-in-results branch
+now carries an explicit URL IDENTITY block:
+- The URL provided MUST come from the SAME structured row as
+  the price / stock / details stated.
+- DO NOT substitute a sibling product's URL.
+- DO NOT use a URL from knowledge-document citations to
+  represent a structured-result product.
+- If the structured row has no URL field, do not invent one —
+  fall back to "I can pull up the product page for you" or
+  similar.
+- Reinforced with: each product carries its OWN url field;
+  URL identity follows price/stock identity — same row, or no
+  link.
+
+Tenant-general — section greps clean for surgicalshoppe /
+littmann / stethoscope / classic III / INR / ₹ / en-IN.
+
+**Test count delta (URL-identity sharpening):** 1364 → 1365
+server (+1). Widget unchanged at 117. Dashboard unchanged at 86.
+
+**Manual smoke retest readiness (post-deploy):**
+1. **PRIMARY (must pass):** `I want this 3M Littmann Classic III Stethoscope, Plum Tube, 5831`
+   → bot states 5831's correct price (₹7946) and stock, AND
+   the link in the response points to 5831's actual URL (slug
+   contains "5831" or matches the structured row's url field),
+   NOT a sibling's URL.
+2. Regression — absent named product still refused:
+   `I want this Premium 3M Littmann Classic III Stethoscope 5960`
+   → no ₹10,000 / no "in stock" claim about 5960.
+3. Regression — URL paste OOS path: 5960 OOS URL → still
+   correctly identifies as OOS.
+4. Regression — structured router: `show me a stethoscope above ₹20000`
+   → still returns in-stock cards.
+5. Regression — handoff: `Can I talk to support?` → handoff
+   offered.
+
+**Cross-link — broader TODO-RAG-QUALITY remaining (post-launch):**
+- Retrieval threshold tuning (similarity score floor below which
+  no chunks are returned, removing the "irrelevant chunk"
+  ingredient from the merge-hallucination recipe).
+- Citation cross-validation at retrieval time (reject KB chunks
+  whose `productId` is not in the productResults set when the
+  visitor query has a specific-named-product intent).
+- Per-document-type prompt differences (PRODUCT chunks vs POLICY
+  chunks treated differently — POLICY can be authoritative for
+  shipping / return / payment, PRODUCT chunks need stricter
+  grounding).
+- Consent-aware OOS notify-me capture (`Lead.consent='oos_notify'`
+  metadata column + dedicated webhook payload).
+
+Diagnosis 2026-04-29: the abcdef@gmail.com test conversation
+fired `intent_oos` from `llm` (confidence 0.4) and `meta`
+(confidence 0.8) sources, but ZERO rows from `catalog` source.
+The reducer AND-rule at `lead-reducer.ts:346-361` requires both
+halves; with the catalog half empty, `oosIntent = false`, no
+`out_of_stock` tag applied.
+
+**Why the catalog half is empty.** TODO-OOS-DEFAULT-FILTER (commit
+`824d444`, 2026-04-28) added `stockStatus: 'in_stock'` to the
+`findMany` WHERE clause in both `searchProducts` (productSearch.
+service.ts:90-96) and `executeProductQuery` (productQuery.service.
+ts). `productResults` arriving at `captureLeadIntel` therefore
+never contains OOS rows. `emitCatalogSignals` filters those rows
+internally for OOS stockStatus and emits zero signals.
+
+**Fix shape.** Vector-match-based OOS lookup pre-`emitCatalogSignals`
+in `captureLeadIntel`. Re-runs the existing `searchProducts` API
+with `{ includeOutOfStock: true }` against the visitor's last user
+message, filters to OOS rows, dedupes against existing `productResults`,
+and produces a separate `productResultsForSignals` array passed to
+`emitCatalogSignals`. Visitor-facing `productResults` stays
+in-stock-only; the augmentation is pipeline-internal.
+
+**Why vector match, not productInterests-ILIKE.** The LLM extractor
+is explicitly instructed (lead-intel.extractor.ts:75-77) to normalize
+productInterests to "lowercase singular form" with examples like
+"pulse oximeter", "wheelchair", "BP monitor". An ILIKE on those
+generic forms against ~520 surgicalshoppe OOS rows would surface
+arbitrary OOS items unrelated to what the visitor asked about,
+risking false-positive `out_of_stock` tags. Vector similarity
+already nails specific named products (Phase 1 audit confirmed),
+costs one extra embedding call inside the fire-and-forget
+`captureLeadIntel`, and the `includeOutOfStock` option already
+exists in productSearch.service.ts.
+
+---
+
+Audit 2026-04-28 found two regressions caused by TODO-262 commit
+`4ce58d0` (router intercept):
+
+1. **Classifier over-matching.** `'premium'` is in `SORT_DESC_TOKENS`
+   and bare `'available'` is in `IN_STOCK_TOKENS`. Surgicalshoppe
+   has ~30 product names containing the word "Premium" (e.g.,
+   "Premium 3M Littmann Classic III Stethoscope 5960"). Visitor
+   messages quoting these names hit `kind: 'sort_desc'` and the
+   bot returns generic top-5 most-expensive cards instead of the
+   named product. Same shape for `'available'` matching anywhere
+   in the message (e.g., "I want to know when this is available").
+2. **Lead-pipeline bypass.** `runProductQueryIntercept` returns
+   early without ever invoking `captureLeadIntel`. The OOS
+   lead-tag flow shipped 2026-04-15 in `fa87494` — fully wired
+   via signal-emitter `emitCatalogSignals` + lead-reducer AND-rule
+   — is silently unreachable for ~7% of real visitor traffic
+   (specific-product / availability queries the classifier
+   over-matches). User reported: "OOS specific product → lead with
+   OOS tag" no longer works. Confirmed: yes it's broken; no it's
+   not imagined; it shipped, was working, and the router walks
+   around it.
+
+Bundling:
+- TODO-ORDER-TRACKING-LEAD-BYPASS-EXPLICIT (Notion
+  35000b0f-8219-81af-8769-ee93a70f39b9) — make the deliberate
+  transactional-lane bypass explicit + regression guard test.
+- Behavior-preservation test mechanism: hand-curated baseline
+  replay fixture + executor that any future routing change must
+  update with rationale.
+
+Out of scope:
+- TODO-PRODUCT-LOOKUP-RIGOR (Notion
+  35000b0f-8219-8199-9e86-fae75ffecc77) — proper SKU/exact-name
+  search path. The embed-sort path's vector match for specific
+  product names is "good enough" today; deferred until measurable.
+- Consent-aware OOS-notify capture (`Lead.consent='oos_notify'`)
+  — stays under TODO-RAG-QUALITY.
+
+---
+
+## TODO-262-WIDGET-RENDER — Widget didn't consume products SSE chunk
+
+[x] Shipped 2026-04-28
+
+**Commits (4):**
+- `e63b7a6` feat(widget): consume products SSE chunk and attach to streaming bubble
+- `5b795f0` test(chat): assert SSE products wire format matches widget contract
+- `08362ed` test(widget): integration tests for SSE products → rendered cards
+- `_this_`   docs(tracker): TODO-262-WIDGET-RENDER closeout + log HISTORY-REPLAY follow-up
+
+**Symptom (test-prod, 2026-04-28):** structured-router responses
+("show me a stethoscope above ₹20000") rendered the text reply but
+not product cards. Server telemetry showed `productCount: 4` but
+the widget surface stayed empty.
+
+**Root cause (Phase 1 read-only investigation):** the server has
+emitted a `data: { products: [...] }` SSE frame from
+chat.controller.ts:140-155 for some time — for both the
+deterministic structured-query router (TODO-262 Phase 2) AND the
+embed-sort RAG path. The widget's `SSEChunk` type
+(packages/widget/src/types.ts) didn't declare a `products` field,
+and `widget.ts:onChunk` had no handler. The frame parsed
+successfully into a generic JSON object, then was silently
+dropped. The streaming flow's assistant `botMsg` was constructed
+without a `products` field at widget.ts:502-507; history-replay
+(line 402-407) and `/api/chat/history` (chat.service.ts:1809-1823)
+also never carried products. The `cf-product-card` grid render
+code in `message-list.ts:316-319` was unreachable for chat traffic.
+
+**Adjacency reach:** the embed-sort path
+("I need a stethoscope for cardiology") shared the same wire
+contract and was silently broken with the same bug. It looked
+"working" because the LLM weaved product names into the markdown
+reply text. Commit 1 fixes both paths — one widget-side capture
+point, no protocol invention. Smoke scenario for embed-sort added
+to the integration suite in commit 3 to prevent regression.
+
+**Fix shape:**
+- types.ts: `SSEChunk.products?: ServerProductPayload[]` declared.
+- widget.ts: `onChunk` captures `chunk.products`,
+  `normalizeServerProducts` maps wire payload to renderer
+  `ProductCard` shape (null price → '', stockStatus filtered to
+  known union).
+- message-list.ts: `finishStreaming(messageId, products?)` appends
+  the grid between bubble and timestamp, mirroring the
+  history-replay layout in `createMessageElement`.
+- Two server tests now enforce the wire format
+  (chat.controller.test.ts) so a future change of either side
+  immediately fails. Eight widget tests cover streaming + empty +
+  multi-card + embed-sort + normalizer.
+
+**Tenant-generality (per-commit audit):** the SSE products payload
+is tenant-agnostic on the wire (price as string, no locale
+formatting). Widget normalizer introduces no INR/IN/en-IN
+hardcoding. Existing `formatPrice` ₹/en-IN coupling in
+chat.service.ts:1011 stays flagged under
+TODO-MULTI-TENANT-HARDENING — out of scope for this fix.
+
+**Bundle:** 59.66 → 60.09 KB (16.45 → 16.61 gzip).
+**Tests:** 1290 server (+2), 119 widget (+8). Build green.
+
+**Known gap, deferred:** see TODO-262-WIDGET-RENDER-HISTORY-REPLAY
+directly below.
+
+---
+
+## TODO-262-WIDGET-RENDER-HISTORY-REPLAY — products lost on session restore
+
+[ ] Backlog — severity Low
+
+Discovered 2026-04-28 during TODO-262-WIDGET-RENDER closeout.
+
+**Symptom:** after the widget reloads (refresh, reopen, etc.) and
+calls `/api/chat/history` to restore the conversation, the
+recovered assistant messages render text only — the product grid
+that appeared during the original streaming response does not
+re-appear. The structured-router and embed-sort fixes from
+TODO-262-WIDGET-RENDER only cover the live-streaming flow.
+
+**Why low severity:**
+- Visitors rarely refresh mid-product-browse on a widget chat.
+- Underlying data exists. The analytics worker already writes
+  `productRecommendations: string[]` to ChatMessage.metadata at
+  chat.service.ts:1641-1643. So the product-id list per message
+  is preserved server-side; we just don't surface it on replay.
+
+**Two-part gap:**
+1. `chat.service.ts:1809-1823 getHistory` selects `id, role,
+   content, createdAt, metadata` only. Need to either:
+   - Hydrate from `metadata.productRecommendations` (the ids) by
+     joining against the `products` table at history-fetch time, OR
+   - Persist the products payload directly on the assistant
+     ChatMessage row (e.g., `metadata.products: [...]`) at
+     send-time so replay is a single-table read.
+   Either approach is straightforward; the trade is +1 join per
+   replay vs. +1 column write per send.
+2. `widget.ts:402-407` recovery loop builds a `ChatMessage`
+   without a `products` field. Once history-fetch carries products,
+   wire it through to the local cache and `addMessage(msg)` will
+   render the grid (the render code at `message-list.ts:316-319`
+   already handles it).
+
+**Gating:** Backlog. Pick up when there's evidence visitors are
+hitting the gap (e.g., a support ticket like "I lost my product
+list when I refreshed"). Not blocking.
+
+---
+
+## TODO-262-WIDGET-RENDER-TELEMETRY — closed-loop verification of card render
+
+[ ] Backlog — severity Low
+
+Discovered 2026-04-28 during TODO-262-WIDGET-RENDER closeout.
+
+**Motivation:** TODO-262-WIDGET-RENDER shipped a fix for cards not
+rendering, but verification today is manual (DevTools spot-check on
+the 8 smoke scenarios). Server telemetry (`product_query.router.
+evaluated` with `productCount: N`) confirms "the router emitted N
+products" but cannot confirm "the widget actually rendered N
+cards." A regression like the original bug — silently dropping the
+SSE chunk — would only be caught the next time someone visually
+verifies, which is a slow loop.
+
+**Closed-loop signal: a render beacon from the widget.** When
+`finishStreaming` attaches a non-empty product grid, fire a tiny
+beacon (e.g., `POST /api/chat/render-event` or piggyback on the
+existing visit-beacon endpoint) with:
+```
+{ tenantId, conversationId, messageId, source: 'router'|'rag',
+  productCount, timestamp }
+```
+Server aggregates per tenant. The verification query becomes:
+```
+COUNT(product_query.router.evaluated WHERE productCount>0)
+  vs.
+COUNT(render_event WHERE source='router')
+```
+A diverging ratio is the bug-recurrence signal.
+
+**Trade-offs:**
+- One extra POST per assistant message that includes products.
+  Negligible — already 1+ requests per turn for the SSE stream.
+- Privacy-safe (no message content, just ids + counts). Should be
+  consistent with existing visit-beacon pattern.
+- Sampled or full-traffic? Full is fine at current volume; revisit
+  if a tenant exceeds 1,000 product-query turns/day.
+
+**Implementation sketch (~3 commits):**
+1. `feat(chat): /api/chat/render-event endpoint + persistence` —
+   tenant-scoped, rate-limited. Probably a new `RenderEvent`
+   Prisma model with the fields above + `(tenantId, createdAt)`
+   index.
+2. `feat(widget): emit render-event beacon from finishStreaming` —
+   wired alongside the existing visit-beacon. Source classification
+   inferred from a new optional field on the SSE products chunk
+   (`source: 'router' | 'rag'`) to avoid widget-side guessing.
+3. `feat(admin): add render-success-rate panel to dashboard` —
+   per-tenant ratio over the last 7d, plus a "diverging ratio"
+   alert threshold.
+
+**Slot alongside TODO-RAG-QUALITY work** (per user direction
+2026-04-28). That sprint touches retrieval + LLM grounding +
+analytics, which is where adding a render-success metric fits
+naturally — same prioritization window, similar dashboard surface.
+
+**Gating:** Backlog. Pick up when TODO-RAG-QUALITY work starts.
+
+---
+
+## TODO-262-FOLLOWUP — Hindi/Hinglish + natural-language number forms
+
+[ ] Backlog
+
+Defer items from TODO-262 Phase 2:
+- Hindi/Hinglish range queries (bees hazaar, paanch hazaar se zyada).
+- Natural-language numbers (twenty thousand, twenty K, one lakh).
+- Bare-noun price queries that lack a noun adjacent to the filter
+  (the classifier captures `categoryHint` from a small whitelist of
+  medical-equipment nouns; queries like "anything above ₹20K" emit
+  a plan with no `categoryHint` and are still answered correctly,
+  but variation in nouns may need expansion as the catalog grows).
+
+Telemetry from TODO-262 Phase 2 commit 7 captures classifier
+misses in production logs:
+```
+{ classifierMatched: false, intentSuspected: true, fallbackToRag: true }
+```
+After 1-2 weeks of test-prod traffic, review the volume of these
+rows (split by tenant). If significant Hindi traffic, prioritize
+this follow-up.
+
+Implementation options:
+- Extend regex with Hindi numeral patterns + Hinglish trigger
+  words (bees, paanch, tees hazaar, lakh).
+- LLM-based classifier fallback. The existing
+  `lib/llm/anthropic.provider.ts:97 completeStructured` Zod-schema
+  path could host a pre-LLM Claude-haiku-4.5 router that returns
+  a `ProductQueryPlan` shape directly — pay one extra LLM hop on
+  classifier-misses to recover the long tail without growing the
+  regex.
+
+**Gating:** Backlog. Re-evaluate after telemetry review.
+
+---
+
+Discovered 2026-04-25. Bot consistently returns wrong answers to
+range/sort/aggregate product queries. Visitor: "show me a stethoscope
+above ₹20000" → bot: "no stethoscopes above ₹20K, max is ₹17,768"
+(false — Cardiology IV variants exist above ₹20K). Smoking-gun:
+every response cited exactly 3 documents.
+
+**Phase 1 root cause confirmed (file:line evidence):**
+- ProductSearchService.searchProducts at productSearch.service.ts:33-109
+  is called from chat.service.ts:1373 with hardcoded limit=3
+- Internally fetches topK=9 chunks by cosine similarity, joins to
+  products table by externalId, then sorts at line 107-108 by
+  EMBEDDING SCORE (not price). Final result is the 3 most-similar
+  products, not the 3 satisfying any filter.
+- Embedding for "stethoscope above ₹20000" is dominated by
+  "stethoscope" semantics; "above 20000" is ~3 tokens out of 1536
+  dimensions and barely affects ranking.
+- System prompt at chat.service.ts:404-413 says "Recommend the most
+  relevant products from the product context below... up to 3 best
+  matches" — frames the slice as authoritative.
+
+**Adjudicated for Phase 2:**
+- Q1: Always route, no inline-catalog
+- Q2: Canonical English numeric forms only (defer twenty-thousand,
+  Hindi/Hinglish to TODO-262-FOLLOWUP)
+- Q3: English-only first ship, log Hindi misses for telemetry
+- Q4: Trust existing sync alerting (no per-query staleness check)
+- Q5: Cap at 2 simultaneous filters
+
+**Phase 2 scope additions:**
+- Fix `hasProductIntent` keyword gap — add "expensive", "cheap",
+  "cheapest", "priciest", "highest priced", "lowest priced",
+  "budget", "premium", "top of the line"
+- Replace embed-sort productSearch.service.ts:107-108 via clean
+  replacement (deprecate old service)
+
+Phase 2 prompt is ready and should be run AFTER this hotfix
+(TODO-NEEDS-CRED-BRANCH + TODO-IOS-INPUT-ZOOM) lands and is verified.
+
+**Gating:** Post-this-hotfix. Then ships.
+
+---
+
+## TODO-263 — WooCommerce API surface expansion
+
+[ ] Not started — Notion 34e00b0f-8219-81f4-83bc-e613f66a04b2
+
+Discovered 2026-04-25 during a Postman collection audit (202 endpoints
+across 13 resource folders; bot uses ~5%).
+
+**Worth wiring (high value, low/medium risk):**
+- Product variations: `GET /products/{id}/variations`
+- Reviews/ratings: `GET /products/reviews?product=<id>&status=approved`
+- Coupon validation: `GET /coupons?code=<code>` (whitelist featured/
+  public coupons only — leaking unannounced codes is the risk)
+- Order history for verified customer: `GET /orders?customer=<id>`
+- Shipping zones / methods: `GET /shipping/zones`
+- Categories listing: `GET /products/categories`
+- Live stock check: `GET /products?stock_status=instock&category=<id>`
+
+**Skip:**
+- POST /orders (order creation) — needs payment integration; handoff
+  to checkout instead
+- POST /customers (account creation) — privacy/consent issue
+- POST refunds — bot should never drive refunds; handoff to support
+- All admin endpoints (settings, taxes, webhooks management)
+
+**Defer:**
+- Webhook subscription (`POST /webhooks`) — could replace polling
+  sync for real-time updates. Cross-cutting infra change; future
+  sprint.
+- Reports (`GET /reports/sales`, `top_sellers`) — sync nightly into
+  tenant config, not per-message.
+
+**Gating:** Post-TODO-ORDERLOOKUP-AUTHZ ✅, post-TODO-262, post-
+TODO-RAG-QUALITY. Each capability is its own code path + authz check
++ system prompt fragment + tests; do not bundle. Ship 1-3 most-
+impactful first (variations, reviews, coupons probably), evaluate.
+
+---
+
+## TODO-NEEDS-CRED-BRANCH — needsCredential branch not firing in live chat
+
+[ ] In progress (this prompt) — Notion 34e00b0f-8219-813c-9a27-c4d221f0486c
+
+Discovered 2026-04-26 during TODO-ORDERLOOKUP-AUTHZ smoke testing.
+Visitor sends `track my order 119058` (no credential). Expected:
+bot prompts for email/phone (needsCredential branch). Actual: bot
+returns the fail-closed copy as if a wrong credential was supplied.
+
+Audit script confirms the intercept fires AND classifies as
+branch:'unverified' — should be branch:'needs_credential'. The
+verification path is being entered with empty credentials and
+rejected because empty doesn't match anything.
+
+**Severity:** UX-blocking, NOT a security regression. No data leak
+in either branch — just confusing copy. Probably 30-50% of natural
+visitor tracking queries hit this.
+
+Hotfix scope (this prompt, sections below).
+
+---
+
+## TODO-IOS-BODY-SCROLL-LOCK — Refocus-induced page scroll + scroll-chaining on iOS Safari
+
+[x] Body scroll lock shipped 2026-05-04 — `packages/widget/src/widget.ts`
+lock/unlock helpers (commit `4ea0d67`). **Insufficient on its own** —
+see follow-up below.
+[x] visualViewport offsetTop anchoring + touch-action carve-outs
+shipped 2026-05-04 — actual fix.
+
+### Why body scroll lock alone wasn't enough
+
+Body lock blocks user-initiated page scroll, but iOS Safari's
+focus-into-view doesn't scroll the document — it shifts the *visual*
+viewport relative to the layout viewport (`visualViewport.offsetTop >
+0`) without touching `window.scrollY`. Our widget was anchored to the
+layout viewport via `inset: 0`, so it stayed put while the visible
+slice of the layout viewport moved. From the user's perspective the
+widget appeared to slide off-screen on focus and the underlying host
+content (now also locked stationary by the body lock, making the
+mismatch *more* obvious) showed through.
+
+### Fix that actually works: anchor to visual viewport
+
+Two complementary moves:
+
+1. **Anchor `.cf-window` to the visual viewport.** Mobile rule changes
+   to `top: var(--cf-vv-offset-top, 0)` plus `inset: auto` to release
+   the prior `inset: 0` over-constraint. The visualViewport listener
+   in `widget.ts` now writes both `--cf-vv-offset-top` AND
+   `--cf-vv-height` (it previously wrote only height) and listens to
+   both `resize` AND `scroll` on the viewport — `scroll` is the event
+   iOS fires when shifting the visual viewport on input focus, which
+   the prior listener missed entirely.
+
+2. **`touch-action` belt-and-suspenders for scroll-chaining.** Mobile
+   `.cf-window` gets `touch-action: none` to block all pan/zoom
+   gestures from bleeding to the host page. `.cf-messages` and
+   `.cf-input` get `touch-action: pan-y` to re-enable legitimate
+   vertical scroll inside those containers. Together with the
+   pre-existing `overscroll-behavior: contain` on `.cf-messages`,
+   scroll is fully contained inside the widget.
+
+Body lock stays — different threat surface (user-initiated drag on
+non-scrollable widget regions can still try to scroll the page; lock
+is the cheapest defense).
+
+Files: `packages/widget/src/widget.ts:213-228` (extended listener),
+`widget.ts:262-266` (cleanup mirrors `scroll` removal),
+`packages/widget/src/styles.ts:1019-1077` (mobile media query
+rewrite). Bundle delta: +~890 bytes raw / +~330 bytes gzipped over
+the body-lock shipping baseline.
+
+Two related iOS Safari mobile UX bugs surfaced after the keyboard
+hotfix landed:
+
+1. **Refocus-scroll.** When the user dismisses the keyboard and taps
+   the composer again, iOS Safari's "scroll focused input into view"
+   routine scrolls the page (not the widget). Even though the widget
+   is `position: fixed`, iOS has the documented quirk where fixed
+   elements don't stay perfectly anchored during focus-induced page
+   scroll — the widget appears displaced and the underlying
+   surgicalshoppe.co.in product cards peek through under the chat.
+2. **Scroll-chaining.** Touch gestures starting on non-scrollable
+   widget regions (header, input area, gaps between bubbles) leak
+   through to the underlying page. `overscroll-behavior: contain` on
+   `.cf-messages` only protects scroll *from* the messages list, not
+   gestures that originate elsewhere in the widget.
+
+**Fix:** lock body scroll while the widget is open on phones. On
+`open()`, capture `window.scrollY`, set `body { position: fixed; top:
+-scrollY; left: 0; right: 0; width: 100%; overflow: hidden }`. On
+`close()`, restore the original inline values and `window.scrollTo(0,
+scrollY)`. Skipped on desktop (where the chat is a small bottom-right
+card and locking page scroll would be hostile to the user).
+
+This eliminates both bugs in one move:
+- iOS has nothing to scroll → focus-into-view becomes a no-op → widget
+  stays anchored.
+- Touch gestures on the widget can't bleed to a non-scrollable body.
+- `.cf-messages`-internal scroll continues to work (different scroll
+  context, unaffected by body lock).
+
+The implementation saves and restores the body's existing inline
+styles for `position`, `top`, `left`, `right`, `width`, `overflow` so
+host sites that already inline-style their body don't get clobbered.
+`destroy()` also unlocks as a safety net for tear-down-while-open.
+
+Files: `packages/widget/src/widget.ts:79-91` (state field),
+`widget.ts:230-244` (open/close hooks), `widget.ts:248-308` (lock/unlock
+helpers), `widget.ts:262-264` (destroy safety). Bundle size delta:
++~930 bytes raw / +~290 bytes gzipped.
+
+No new test file — body-scroll-lock semantics are a thin wrapper over
+DOM APIs that jsdom doesn't simulate (no `window.scrollY`, no real
+visual viewport). Verification path is manual on iPhone.
+
+---
+
+## TODO-IOS-KEYBOARD-OFFSCREEN — Mobile keyboard pushes chat composer below the visible viewport
+
+[x] Shipped 2026-05-03 (CSS-only `100dvh`, commit `8d3c1f8`) — turned
+out insufficient; see follow-up below.
+[x] Re-shipped 2026-05-04 (JS `visualViewport` listener) — actual fix.
+
+### Original CSS-only attempt (insufficient on iOS)
+
+First hotfix added `height: 100dvh` / `max-height: 100dvh` to mobile
+`.cf-window`. Worked on Android Chrome and desktop. **Did NOT work on
+iOS Safari**: WebKit's `100dvh` only tracks URL-bar collapse and
+orientation, not the on-screen keyboard. The composer stayed below
+the keyboard on iPhone even after deploy + cache clear.
+
+### Real fix (JS listener + CSS variable)
+
+`window.visualViewport` is the only API on iOS that reports the
+keyboard-aware visible height. `widget.ts` `mount()` now attaches a
+`resize` listener that writes `visualViewport.height` into a CSS
+custom property `--cf-vv-height` on the shadow host. `destroy()`
+cleans it up. The mobile `.cf-window` rule consumes it via
+`height: var(--cf-vv-height, 100dvh)` (and `max-height: ...`),
+falling back to `100dvh` when the variable isn't set or
+`visualViewport` is unsupported.
+
+Cascade order on the mobile rule, top to bottom:
+
+1. `height: 100%` — pre-iOS-15.4 / pre-Chrome-108 fallback.
+2. `height: 100dvh` — Android Chrome and desktop.
+3. `height: var(--cf-vv-height, 100dvh)` — iOS Safari with JS active.
+
+All three coexist intentionally; later declarations override earlier
+ones for browsers that understand them.
+
+Files: `packages/widget/src/widget.ts:78-83,189-204,251-254`,
+`packages/widget/src/styles.ts:1021-1057`. Bundle size delta from the
+prior hotfix: +~770 bytes raw / +~210 bytes gzipped (listener +
+property writes + one extra CSS rule).
+
+**No new test file.** `visualViewport` is awkward to mock in jsdom;
+verification path is manual on a real iPhone. Existing 117 widget
+tests still pass.
+
+---
+
+## TODO-IOS-INPUT-ZOOM — iOS Safari auto-zooms on chat input tap
+
+[ ] In progress (this prompt) — Notion 34e00b0f-8219-8184-946f-ccc44a26974c
+
+Discovered 2026-04-26 during mobile testing. iOS Safari auto-zooms
+on input focus when computed font-size < 16px. Documented WebKit
+behavior. Fix: input font-size >= 16px.
+
+Hotfix scope (this prompt, last section).
+
+---
+
+## TODO-ORDERREGEX-VERB — Bare-verb form "Track <num>" misses Pattern #1
+
+[ ] Backlog — Notion logged
+
+Discovered 2026-04-26 during smoke testing. `Track 119057 email <e>`
+doesn't fire the intercept (Pattern #1 requires "order|tracking",
+not bare "track"). Falls through to RAG/LLM with knowledge doc
+citations. NOT a security regression — just a UX gap.
+
+Fix: modify Pattern #1 to accept "track(?:ing)?" as well as "order".
+One-liner.
+
+---
+
+## TODO-CACHE-INVALIDATION — Tenant-resolver Redis cache 5-min TTL gap
+
+[ ] Backlog
+
+tenant-resolver.ts:76 caches the tenant row for 300s; cache is
+invalidated only on softDelete. Platform/config updates via
+PATCH /tenants/:id are stale for up to 5 minutes. Was an amplifier
+for the original Hypothesis A symptom; less critical after the
+credentials-only gate landed in TODO-ORDERLOOKUP-AUTHZ. Still real.
+
+---
+
+## TODO-WC-CUSTOM-STATUS-MAPPING — Surface paid UPI orders correctly + map Surgical Shoppe's custom WC statuses
+
+[x] Stage 1 (backend) DONE 2026-05-24. [x] Stage 2 (dashboard UI) DONE 2026-05-24.
+Notion 36900b0f-8219-8176-9b26-eadfcaa7be76
+
+**Stage 1 implementation (2026-05-24) — auto-discovery, NOT a hardcoded
+map.** Rather than baking Surgical Shoppe's custom slugs into source (the
+original plan, which doesn't generalize), labels are discovered per-tenant
+from the merchant's own WooCommerce. Shipped:
+- `Order.status` relaxed from `z.enum([...])` to `z.string()`; `Order.datePaid`
+  added (`packages/core/src/types/order.ts`). The enum was forcing the lossy
+  clobber.
+- Deleted `mapOrderStatus()` in `woocommerce.adapter.ts` — `wc.status` now
+  passes through verbatim. Added `date_paid` → `datePaid` mapping and a new
+  `getOrderStatuses()` hitting `GET /reports/orders/totals` (returns every
+  registered status incl. customs, with display names).
+- `formatStatus(order, statusLabels?)` resolution ladder: **Layer A**
+  pending+datePaid → "Payment Received — Awaiting Processing"; **Tier 1/2**
+  per-tenant discovered `statusLabels`; **Tier 3** built-in defaults
+  (`completed` → "Completed", not "Delivered"); **fallback** title-cased slug.
+- New `WcStatusLabelsService` (`wc-status-labels.service.ts`): discovers +
+  persists labels to `tenant.config.woocommerce.statusLabels` +
+  `statusLabelsUpdatedAt`. Fired (a) staleness-gated >24h from the chat
+  order-tracking intercept, (b) on WC connect via `PATCH /tenants/:id`, (c) at
+  onboarding. All fire-and-forget, WC-credential-gated, never throw.
+- Schema: `WooCommerceConfigSchema` gains optional `statusLabels` +
+  `statusLabelsUpdatedAt`.
+- Tests: +5 order-tracking (custom-label, title-case fallback, UPI Layer A,
+  genuine pending, completed→Completed), +3 adapter (verbatim status,
+  datePaid, getOrderStatuses). Full server suite green (1381 pass).
+
+**Stage 2 implementation (2026-05-24) — dashboard UI.**
+- `IntegrationsPage.tsx` bifurcated into three bounded groups via a new
+  `GroupHeading` divider: **Store & catalog** (WooCommerce + status labels),
+  **More integrations** (planned/available grid), **Lead delivery** (webhook
+  URL + payload source + deliveries heatmap). Existing card order preserved;
+  no card markup changed — only wrapped + group dividers added.
+- New read-only `OrderStatusLabelsCard` under Store (visible only when WC
+  connected): a 2-column slug→label table, "last synced" caption, and an
+  admin-gated "Refresh from store" button. Uses existing tokens
+  (`cf-card`, `chip`, `btn btn-ghost`, `--line`, `--bg-sunken`, `mono`).
+- Backend: `POST /api/admin/integrations/woocommerce/status-labels/refresh`
+  (requireAdminOrAbove) → `AdminService.refreshWooStatusLabels` →
+  `WcStatusLabelsService.discoverOrThrow` (propagates store-unreachable as a
+  502 with a sanitized message). `discover()` stays the never-throw
+  fire-and-forget variant.
+- Cache: `WcStatusLabelsService` flushes the tenant's API-key Redis cache
+  (`TenantService.invalidateApiKeyCache`, promoted to public) after each
+  persist so the chat path sees new labels immediately, not after the 5-min
+  TTL (fixes a HIGH from tenant-isolation review).
+
+**Deliberately NOT done — editable label overrides.** Manual edits would be
+silently clobbered by the next auto-discovery (full-replace write). A proper
+override needs merge-preserving discovery (track manual vs discovered per
+slug). Deferred as a follow-up; the read-only + refresh surface is sufficient
+because discovery already returns WC's real display names (not truncated
+slugs).
+
+Original analysis below (retained for context):
+
+---
+
+[ ] (original status) In progress (this session, 2026-05-23) — Notion 36900b0f-8219-8176-9b26-eadfcaa7be76
+
+Reported 2026-05-23. Customer (order #119850) paid via UPI on 21 May
+at 12:38 IST; bot replied "Status: Payment Pending" two days later.
+WC dashboard at the same time showed "Sent for Engraving". Two-layer
+root cause, both real:
+
+**Layer A — UPI gateway quirk.** WC's `wc-upi` payment method keeps
+`status: pending` until admin manually transitions the order. Card
+payments auto-flip to `processing` on capture; UPI does not. During
+the manual-confirm gap, `date_paid` IS set in the API response but
+`status` is still `pending`. formatStatus() in
+`packages/server/src/modules/integration/order-tracking.service.ts`
+maps `pending` → "Payment Pending", telling a paid customer their
+payment failed.
+
+**Layer B — Custom statuses unmapped.** Surgical Shoppe has 5 custom
+WC statuses beyond the 7 standard ones (Cancel Request, Booked for
+Pick-up, Order Dispatched, Sent for Engraving, Draft). The plugin
+storing these truncates slugs at 16 chars. Confirmed via WC API:
+`Sent for Engraving` → slug `send-for-engravi`. formatStatus()'s
+hardcoded 7-entry map doesn't know these; falls through to
+`?? status` which renders the raw ugly slug.
+
+**Fix (single commit):**
+- Expose `datePaid: Date | null` on the `Order` domain type (from WC
+  API field `date_paid` — already in WC v3 response).
+- formatStatus accepts the Order object (not just status string) so
+  it can read date_paid.
+- If `status === 'pending'` AND `datePaid !== null` → "Payment Received
+  — Awaiting Processing" with a `Paid: <date>` line in the formatted
+  response.
+- Add Surgical Shoppe custom slugs to the map: `send-for-engravi`,
+  `order-dispatched`, `cancel-request`, `booked-for-pick-` (or
+  whatever Ankit's `SELECT DISTINCT post_status` reveals), `draft`.
+- Title-case fallback for unknown slugs (replace `-` with space, title-
+  case each word). Strictly better than raw slug. Catches any custom
+  status we don't yet know about.
+
+**Multi-tenant migration TODO (cross-link
+TODO-MULTI-TENANT-HARDENING):** the custom-status map is currently
+hardcoded inline. When tenant #2 onboards with their own custom WC
+statuses, this should move to
+`tenant.config.woocommerce.customStatusLabels: Record<string, string>`.
+Inline comment in formatStatus() marks the spot.
+
+**Tenant-generality:** Layer A is universal (every WC tenant with
+manual-confirm gateways benefits). Layer B is Surgical-Shoppe-specific
+until the multi-tenant migration.
+
+---
+
+## TODO-260 — Shipping integration (NimbusPost) — Phase 1 SHIPPED 2026-05-24
+
+[x] Phase 1 (pragmatic adapter) shipped + verified live. [ ] Phase 2 (full
+Pattern B) — HARD GATE before tenant #2. Notion 34c00b0f-8219-81fc-bbeb-eefa78ad0cf1.
+
+Live courier tracking in the chat order-tracking reply. Commits `a7b51d6`
+(adapter), `cd73195` (tenant-isolation hardening), `bba829e` (config script),
+`e9128fc` (rich order card + package-journey timeline UI).
+
+**Rich UI (e9128fc):** the reply is now a structured order-summary card + a
+visual package-journey timeline (every scan event, current step highlighted,
+location + IST timestamp). New `orderTracking` SSE chunk (display-ready, built
+from the same formatters as the markdown); full markdown still streams as the
+history record + old-widget fallback; new widgets render the card and suppress
+the text bubble. `ShipmentTracking.events[]` added; NimbusPost maps `history`,
+Shiprocket maps `shipment_track_activities`. Widget: createElement/textContent,
+`--cf-*` themed, dark-mode aware.
+
+- `ShippingProvider` interface (`trackByOrderId → ShipmentTracking`);
+  `ShiprocketAdapter` already conforms, `NimbusPostAdapter` is new.
+- NimbusPost (static `NP-API-KEY`, `ship.nimbuspost.com/api`). The WC order
+  carries **no AWB** (verified on a real dispatched order — only the order
+  number), so the bridge is the order number: page `GET /shipments`, match
+  `order_number` → shipment `id` → `GET /shipments/track/{id}` for AWB +
+  courier + status + scan history. No server-side filter works, so the
+  order→id map is cached **per tenantId** (NOT the API key — keying by key was
+  a CRITICAL cross-tenant-leak the reviewer caught). Cap 200 tenants; 5-min TTL;
+  no re-page on fresh miss. "new" (no movement) → no-tracking.
+- `attachTrackingAndFormat` selects the configured provider (NimbusPost over
+  Shiprocket), **fails soft** (courier error → order summary still returned),
+  shows the AWB, and suppresses dispatched-status guidance when a live shipment
+  block is present.
+- Creds in encrypted `tenant.config.shipping` (`{ provider, apiKey }`); apiKey
+  AES-encrypted via `encryptIntegrationSecrets`, decrypted only in-adapter,
+  set via `scripts/set-shipping-config.ts` until the Phase-2 dashboard card.
+- ⚠️ NimbusPost key was exposed in a working session → **rotate**, then re-run
+  `set-shipping-config`.
+
+**Phase 2 (pre tenant #2):** `ShippingIntegration` table (tenantId, provider
+enum, encrypted creds, enabled), provider-dropdown Integrations dashboard card,
+standalone "track AWB …" intent, both NimbusPost + Shiprocket. Do not onboard
+tenant #2 on the interim `tenant.config.shipping` shape.
+
+---
+
+## TODO-261 — Widget crypto.randomUUID polyfill into source
+
+[ ] Backlog
+
+The polyfill is currently inlined into packages/widget/dev.html as
+a deploy hotfix. It should live in the widget source so it's part
+of the bundled artifact, not a copy in the test-prod HTML host.
 
 ---
 

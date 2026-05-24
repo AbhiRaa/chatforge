@@ -52,7 +52,7 @@ function inferCategory(lead: ReviewLead): { label: string; confidence: number } 
     return { label: 'Likely B2B', confidence: 0.78 };
   }
   if (lead.type === 'customer') return { label: 'Customer', confidence: 0.9 };
-  if ((lead.score ?? 0) >= 60) return { label: 'Likely Warm', confidence: 0.72 };
+  if ((lead.score ?? 0) >= 50) return { label: 'Likely Warm', confidence: 0.72 };
   return { label: 'Warm', confidence: 0.55 };
 }
 
@@ -339,7 +339,7 @@ function ReviewMain({
               {score}
             </div>
             <div className="text-[11.5px] text-fg-subtle">
-              {score >= 60 ? 'actionable' : score >= 40 ? 'mid · review recommended' : 'low · verify before release'}
+              {score >= 50 ? 'actionable' : score >= 40 ? 'mid · review recommended' : 'low · verify before release'}
             </div>
           </div>
           <div className="cf-card p-4">

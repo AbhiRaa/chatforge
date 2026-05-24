@@ -153,7 +153,20 @@ interface WcOrder {
   line_items: WcLineItem[];
   date_created: string;
   date_modified: string;
+  date_paid: string | null;
+  tax_lines?: Array<{
+    label?: string;
+    rate_percent?: number | null;
+    tax_total?: string;
+  }>;
   meta_data: Array<{ key: string; value: string }>;
+}
+
+/** One entry from GET /wp-json/wc/v3/reports/orders/totals. */
+interface WcOrderStatusTotal {
+  slug: string;
+  name: string;
+  total: number;
 }
 
 interface WcAddress {
@@ -179,6 +192,12 @@ interface WcLineItem {
   total: string;
   sku: string;
   image: { src: string } | null;
+  meta_data?: Array<{
+    key?: string;
+    value?: unknown;
+    display_key?: string;
+    display_value?: unknown;
+  }>;
 }
 
 const MAX_RETRIES = 3;
@@ -282,11 +301,35 @@ export class WooCommerceAdapter implements PlatformAdapter {
     }
   }
 
-  async getOrdersByEmail(email: string): Promise<Order[]> {
-    const response = await this.request<WcOrder[]>(
-      `/orders?search=${encodeURIComponent(email)}&per_page=10&orderby=date&order=desc`,
-    );
-    return response.data.map(mapOrder);
+  /**
+   * Enumerate the merchant's registered order statuses with their admin
+   * display labels via GET /reports/orders/totals. Returns both built-in
+   * (pending, processing, …) and custom statuses (e.g. `send-for-engravi`
+   * → "Sent for Engraving"). Used to auto-populate the per-tenant status
+   * label map so the chat surfaces human-readable statuses without any
+   * hardcoded per-tenant mapping. Statuses with zero registered orders are
+   * still returned by WC, so a freshly-added custom status is discoverable
+   * before its first order.
+   */
+  async getOrderStatuses(): Promise<Array<{ slug: string; name: string }>> {
+    const response = await this.request<WcOrderStatusTotal[]>('/reports/orders/totals');
+    return response.data.map((s) => ({ slug: s.slug, name: s.name }));
+  }
+
+  /**
+   * Identity-verified single-order lookup. Fetches the order by ID, then
+   * post-filters by exact (case-insensitive, trimmed) match on the billing
+   * email. Returns null on 404, missing email, or mismatch — the caller MUST
+   * NOT distinguish between these cases in user-visible output, so an attacker
+   * cannot probe whether a given order ID exists.
+   */
+  async getOrderByIdAndEmail(orderId: string, email: string): Promise<Order | null> {
+    const order = await this.getOrder(orderId);
+    if (!order) return null;
+    const stored = (order.customerEmail ?? '').trim().toLowerCase();
+    const supplied = email.trim().toLowerCase();
+    if (!stored || !supplied || stored !== supplied) return null;
+    return order;
   }
 
   async getAllProducts(): Promise<Product[]> {
@@ -605,10 +648,22 @@ function mapOrder(wc: WcOrder): Order {
     id: String(wc.id),
     sourceId: String(wc.id),
     orderNumber: wc.number,
-    status: mapOrderStatus(wc.status),
+    // Pass the raw WC status through verbatim. Custom statuses
+    // (send-for-engravi, dispatched, …) are translated to display labels
+    // downstream in formatStatus() using the per-tenant label map; we no
+    // longer clobber unknowns to 'pending' (which lied to paid customers).
+    status: wc.status,
     total: parseFloat(wc.total) || 0,
     subtotal,
     tax: parseFloat(wc.total_tax) || 0,
+    taxLines: (wc.tax_lines ?? [])
+      .map((t) => ({
+        label: t.label ?? 'Tax',
+        ratePercent: typeof t.rate_percent === 'number' ? t.rate_percent : null,
+        amount: parseFloat(String(t.tax_total ?? '0')) || 0,
+      }))
+      // Drop zero-amount tax lines WC sometimes returns for inactive rates.
+      .filter((t) => t.amount > 0),
     shipping: parseFloat(wc.shipping_total) || 0,
     discount: parseFloat(wc.discount_total) || 0,
     currency: wc.currency ?? 'INR',
@@ -626,29 +681,37 @@ function mapOrder(wc: WcOrder): Order {
       total: parseFloat(item.total) || 0,
       sku: item.sku ?? '',
       image: item.image?.src,
+      options: mapLineItemOptions(item.meta_data),
     })),
     dateCreated: wc.date_created,
     dateModified: wc.date_modified,
+    datePaid: wc.date_paid ?? null,
     metadata: {},
   };
 }
 
-function mapOrderStatus(
-  status: string,
-): Order['status'] {
-  const valid = [
-    'pending',
-    'processing',
-    'on-hold',
-    'completed',
-    'cancelled',
-    'refunded',
-    'failed',
-    'trash',
-  ] as const;
-  return (valid as readonly string[]).includes(status)
-    ? (status as Order['status'])
-    : 'pending';
+/**
+ * Pull customer-visible add-on selections off a WC line item's meta_data —
+ * the product-addons plugin stores them with a `display_key`/`display_value`
+ * (e.g. "Free Personalized Engraving" → "ANIRUDDHA KABRA"). Skips internal
+ * meta (underscore-prefixed keys) and ones flagged hidden in the label, and
+ * caps the count so a misconfigured product can't flood the card.
+ */
+function mapLineItemOptions(
+  meta: WcLineItem['meta_data'],
+): Array<{ label: string; value: string }> {
+  if (!meta) return [];
+  const options: Array<{ label: string; value: string }> = [];
+  for (const m of meta) {
+    const label = typeof m.display_key === 'string' ? m.display_key.trim() : '';
+    const value =
+      m.display_value == null ? '' : String(m.display_value).replace(/<[^>]*>/g, '').trim();
+    if (!label || !value) continue;
+    if (label.startsWith('_') || /\[?hidden\]?/i.test(label)) continue;
+    options.push({ label, value });
+    if (options.length >= 6) break;
+  }
+  return options;
 }
 
 function mapAddress(wc: WcAddress): Order['billingAddress'] {

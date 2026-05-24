@@ -4,6 +4,9 @@ import type {
   TenantWidgetConfig,
   ChatMessage,
   SSEChunk,
+  ServerProductPayload,
+  ProductCard,
+  OrderTrackingCard,
   CustomerData,
   FeedbackRating,
   ContactFormValues,
@@ -28,6 +31,35 @@ import { createBubble } from './ui/bubble';
 import { createChatWindow } from './ui/chat-window';
 import { createProactiveTrigger } from './ui/proactive-trigger';
 
+/**
+ * Map a server-emitted product payload to the widget's `ProductCard`
+ * render shape. Server allows nullable `price`/`image` and a freeform
+ * `stockStatus` string; the renderer expects a non-null `price` and a
+ * narrow union for `stockStatus`. Tenant-agnostic — the wire payload
+ * carries no locale or currency assumptions.
+ */
+const KNOWN_STOCK_STATUSES = new Set(['in_stock', 'out_of_stock', 'on_backorder']);
+
+export function normalizeServerProducts(payloads: ServerProductPayload[]): ProductCard[] {
+  return payloads.map((p) => {
+    const card: ProductCard = {
+      id: p.id,
+      name: p.name,
+      // Empty string is the renderer's safe fallback when the upstream
+      // catalog has no price — the card still renders, just without a
+      // value. Locale-formatting is the server's job, not the widget's.
+      price: p.price ?? '',
+      url: p.url,
+    };
+    if (p.image) card.image = p.image;
+    if (p.sourceUrl) card.sourceUrl = p.sourceUrl;
+    if (p.stockStatus && KNOWN_STOCK_STATUSES.has(p.stockStatus)) {
+      card.stockStatus = p.stockStatus as ProductCard['stockStatus'];
+    }
+    return card;
+  });
+}
+
 export class ChatWidget {
   private readonly shadow: ShadowRoot;
   private readonly host: HTMLElement;
@@ -44,6 +76,26 @@ export class ChatWidget {
   private abortController: AbortController | null = null;
   private darkModeMq: MediaQueryList | null = null;
   private darkModeHandler: ((e: MediaQueryListEvent) => void) | null = null;
+  // iOS Safari ignores the on-screen keyboard when computing 100dvh, so
+  // mobile .cf-window has to read its height from a CSS variable that we
+  // keep in sync with window.visualViewport. See styles.ts mobile rule
+  // and TODO-IOS-KEYBOARD-OFFSCREEN.
+  private visualViewportHandler: (() => void) | null = null;
+  // Body scroll lock for mobile (TODO-IOS-BODY-SCROLL-LOCK). When the
+  // widget is open on a phone, locking body scroll prevents iOS Safari's
+  // focus-into-view routine from sliding the page (and our position:fixed
+  // widget) up when the composer is tapped, and prevents touch gestures
+  // on non-scrollable widget areas from leaking through to the underlying
+  // site. Null when no lock active.
+  private bodyLockState: {
+    scrollY: number;
+    prevPosition: string;
+    prevTop: string;
+    prevLeft: string;
+    prevRight: string;
+    prevWidth: string;
+    prevOverflow: string;
+  } | null = null;
   private persistentStream: PersistentStreamHandle | null = null;
   private persistentStreamConversationId: string | null = null;
   private lastSeenMessageIds: Set<string> = new Set();
@@ -153,6 +205,36 @@ export class ChatWidget {
     );
     this.shadow.appendChild(this.chatWindow.element);
 
+    // Track the visual viewport so mobile .cf-window stays anchored to
+    // the visible slice on iOS Safari. Two signals:
+    //
+    // - `.height`  — keyboard-aware visible height. iOS does NOT update
+    //   100dvh on keyboard open (documented WebKit behavior); only
+    //   visualViewport.height reports it accurately.
+    // - `.offsetTop` — vertical offset of the visual viewport within the
+    //   layout viewport. iOS shifts this on input focus to bring the
+    //   focused element into view, *without* scrolling the document.
+    //   A position:fixed element anchored to layout viewport (top: 0)
+    //   would visually slide off-screen as offsetTop grows; anchoring
+    //   to top: var(--cf-vv-offset-top) keeps it glued to the visible
+    //   slice.
+    //
+    // Both events matter:
+    // - `resize` — keyboard open/close, URL bar collapse, rotation.
+    // - `scroll` — iOS internal visual-viewport translation on focus.
+    //   This is the event the prior listener missed.
+    if (typeof window !== 'undefined' && 'visualViewport' in window && window.visualViewport) {
+      const vv = window.visualViewport;
+      const updateVv = (): void => {
+        this.host.style.setProperty('--cf-vv-height', `${vv.height}px`);
+        this.host.style.setProperty('--cf-vv-offset-top', `${vv.offsetTop}px`);
+      };
+      updateVv(); // initial value covers keyboard-already-open mounts
+      vv.addEventListener('resize', updateVv);
+      vv.addEventListener('scroll', updateVv);
+      this.visualViewportHandler = updateVv;
+    }
+
     // attempt session recovery before showing proactive trigger
     await this.recoverSession();
 
@@ -181,6 +263,7 @@ export class ChatWidget {
     this.bubble?.setOpen(true);
     this.bubble?.setBadge(0);
     this.chatWindow?.show();
+    this.lockBodyScroll();
     this.dismissProactive();
     this.chatWindow?.focusInput();
   }
@@ -189,6 +272,64 @@ export class ChatWidget {
     this.state.open = false;
     this.bubble?.setOpen(false);
     this.chatWindow?.hide();
+    this.unlockBodyScroll();
+  }
+
+  /**
+   * On phones, freeze the host page's scroll while the widget is open. iOS
+   * Safari's focus-into-view runs against the document scrolling element,
+   * not against the widget's internal scroll containers, so without this
+   * lock a tap on the composer can slide the entire page (and our
+   * `position: fixed` widget along with it). Locking via
+   * `body { position: fixed; top: -scrollY }` removes the page's
+   * scrollable area entirely, which makes iOS's auto-scroll a no-op and
+   * also stops gestures on non-scrollable widget regions (header, input
+   * area, gaps) from leaking through to the underlying site.
+   *
+   * Desktop is left alone — the chat window is a small bottom-right card
+   * and users want the page behind it to scroll normally.
+   */
+  private lockBodyScroll(): void {
+    if (this.bodyLockState) return;
+    if (typeof window === 'undefined' || typeof document === 'undefined') return;
+    if (!window.matchMedia('(max-width: 767px)').matches) return;
+
+    const scrollY = window.scrollY || window.pageYOffset || 0;
+    const bodyStyle = document.body.style;
+    this.bodyLockState = {
+      scrollY,
+      prevPosition: bodyStyle.position,
+      prevTop: bodyStyle.top,
+      prevLeft: bodyStyle.left,
+      prevRight: bodyStyle.right,
+      prevWidth: bodyStyle.width,
+      prevOverflow: bodyStyle.overflow,
+    };
+    bodyStyle.position = 'fixed';
+    bodyStyle.top = `-${scrollY}px`;
+    bodyStyle.left = '0';
+    bodyStyle.right = '0';
+    bodyStyle.width = '100%';
+    bodyStyle.overflow = 'hidden';
+  }
+
+  private unlockBodyScroll(): void {
+    if (!this.bodyLockState) return;
+    if (typeof window === 'undefined' || typeof document === 'undefined') return;
+
+    const { scrollY, prevPosition, prevTop, prevLeft, prevRight, prevWidth, prevOverflow } =
+      this.bodyLockState;
+    const bodyStyle = document.body.style;
+    bodyStyle.position = prevPosition;
+    bodyStyle.top = prevTop;
+    bodyStyle.left = prevLeft;
+    bodyStyle.right = prevRight;
+    bodyStyle.width = prevWidth;
+    bodyStyle.overflow = prevOverflow;
+    this.bodyLockState = null;
+    // Restore exactly the offset we captured. Setting body.position back
+    // to its original value would otherwise snap the page back to scrollY=0.
+    window.scrollTo(0, scrollY);
   }
 
   async refreshConfig(): Promise<void> {
@@ -216,6 +357,13 @@ export class ChatWidget {
     if (this.darkModeMq && this.darkModeHandler) {
       this.darkModeMq.removeEventListener('change', this.darkModeHandler);
     }
+    if (this.visualViewportHandler && typeof window !== 'undefined' && window.visualViewport) {
+      window.visualViewport.removeEventListener('resize', this.visualViewportHandler);
+      window.visualViewport.removeEventListener('scroll', this.visualViewportHandler);
+      this.visualViewportHandler = null;
+    }
+    // Restore page scroll if widget is being torn down while open.
+    this.unlockBodyScroll();
     this.persistentStream?.close();
     this.persistentStream = null;
     this.host.remove();
@@ -441,6 +589,16 @@ export class ChatWidget {
     this.abortController = new AbortController();
     let fullContent = '';
     let assistantMessageId: string | undefined;
+    // TODO-262-WIDGET-RENDER — capture the products SSE chunk emitted
+    // by chat.controller.ts:140-155. Both the structured-query router
+    // (TODO-262 Phase 2) and the embed-sort RAG path emit this same
+    // chunk before the token stream; one capture point fixes both.
+    let streamingProducts: ProductCard[] | undefined;
+    // Verified order-tracking branch emits a structured card before tokens
+    // (SSE is ordered, so it's captured before the first token arrives). When
+    // present we suppress the live text bubble and render the rich card on
+    // finish — no flicker, no duplication.
+    let streamingOrderTracking: OrderTrackingCard | undefined;
 
     try {
       await this.api.sendMessage(
@@ -453,10 +611,22 @@ export class ChatWidget {
             return;
           }
 
+          if (chunk.products && chunk.products.length > 0) {
+            streamingProducts = normalizeServerProducts(chunk.products);
+          }
+
+          if (chunk.orderTracking) {
+            streamingOrderTracking = chunk.orderTracking;
+            this.chatWindow?.hideTyping();
+          }
+
           if (chunk.token) {
             fullContent += chunk.token;
             this.chatWindow?.hideTyping();
-            this.chatWindow?.updateStreamingMessage(fullContent);
+            // Suppress the streamed markdown text when a rich card will render.
+            if (!streamingOrderTracking) {
+              this.chatWindow?.updateStreamingMessage(fullContent);
+            }
           }
 
           if (chunk.contactForm) {
@@ -498,15 +668,17 @@ export class ChatWidget {
       );
 
       // finalize the streamed message
-      if (fullContent) {
+      if (fullContent || streamingOrderTracking) {
         const botMsg: ChatMessage = {
           id: assistantMessageId ?? crypto.randomUUID(),
           role: 'assistant',
           content: fullContent,
           timestamp: Date.now(),
+          ...(streamingProducts ? { products: streamingProducts } : {}),
+          ...(streamingOrderTracking ? { orderTracking: streamingOrderTracking } : {}),
         };
         this.state.messages.push(botMsg);
-        this.chatWindow?.finishStreaming(assistantMessageId);
+        this.chatWindow?.finishStreaming(assistantMessageId, streamingProducts, streamingOrderTracking);
 
         // increment unread if window is closed
         if (!this.state.open) {

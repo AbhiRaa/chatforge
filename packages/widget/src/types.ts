@@ -59,6 +59,40 @@ export interface ChatMessage {
   content: string;
   timestamp: number;
   products?: ProductCard[];
+  orderTracking?: OrderTrackingCard;
+}
+
+/**
+ * Display-ready order-tracking payload for the rich order card + package
+ * journey timeline. All money/dates are pre-formatted server-side (see
+ * order-tracking.service `OrderTrackingCardPayload`); the widget only lays it
+ * out. Re-declared locally — the widget is a zero-dependency IIFE.
+ */
+export interface OrderTrackingCard {
+  orderNumber: string;
+  statusLabel: string;
+  orderedDate: string;
+  items: Array<{
+    name: string;
+    quantity: number;
+    total: string;
+    options?: Array<{ label: string; value: string }>;
+  }>;
+  totals: {
+    itemsSubtotal: string;
+    shipping: string;
+    discount?: string;
+    taxLines: Array<{ label: string; amount: string }>;
+    orderTotal: string;
+  };
+  payment: { paid: boolean; label: string };
+  shipment?: {
+    carrier: string;
+    trackingNumber?: string;
+    status: string;
+    estimatedDelivery?: string;
+    events: Array<{ message: string; location?: string; timestamp?: string }>;
+  };
 }
 
 export interface ProductCard {
@@ -120,6 +154,25 @@ export interface ContactFormPayload {
   metadata: ContactFormPromptMetadata;
 }
 
+/**
+ * Wire shape of a single product on the products SSE chunk. Mirrors the
+ * server's chat.controller.ts mapping; tenant-agnostic (price as plain
+ * string, no locale formatting). Distinct from the renderer's `ProductCard`
+ * because the wire allows nullable fields and stockStatus is a plain
+ * string from upstream WooCommerce — the widget normalizes when it
+ * attaches the grid.
+ */
+export interface ServerProductPayload {
+  id: string;
+  name: string;
+  price: string | null;
+  description?: string;
+  image: string | null;
+  url: string;
+  sourceUrl?: string;
+  stockStatus: string | null;
+}
+
 export interface SSEChunk {
   token?: string;
   done?: boolean;
@@ -129,6 +182,20 @@ export interface SSEChunk {
   needsHandoff?: boolean;
   /** Inline contact-form prompt emitted at handoff sites; widget renders a form bubble. */
   contactForm?: ContactFormPayload;
+  /**
+   * Product cards emitted before the token stream by both the deterministic
+   * structured-query router (TODO-262 Phase 2) and the embed-sort RAG path.
+   * Widget captures these and attaches them to the assistant bubble in
+   * finishStreaming. See chat.controller.ts:140-155 for the server
+   * emission.
+   */
+  products?: ServerProductPayload[];
+  /**
+   * Structured order-tracking card emitted before the token stream on the
+   * verified order-tracking branch. Widget renders the rich card + journey
+   * timeline and suppresses the redundant text bubble. See chat.controller.ts.
+   */
+  orderTracking?: OrderTrackingCard;
   error?: string;
 }
 

@@ -400,6 +400,27 @@ export function IntegrationsPage() {
   }, [currentWebhookUrl, webhookUrlDirty]);
   const webhookUrlValidation = webhookUrlError(webhookUrl);
 
+  // WooCommerce order-status labels (read-only here; auto-discovered server-side
+  // from the merchant's store, refreshable on demand). Keyed by WC status slug.
+  const wooStatusLabels = useMemo<Record<string, string>>(() => {
+    const woo = tenant?.config?.['woocommerce'];
+    if (woo && typeof woo === 'object' && !Array.isArray(woo)) {
+      const sl = (woo as Record<string, unknown>)['statusLabels'];
+      if (sl && typeof sl === 'object' && !Array.isArray(sl)) {
+        return sl as Record<string, string>;
+      }
+    }
+    return {};
+  }, [tenant]);
+  const wooStatusLabelsUpdatedAt = useMemo<string | null>(() => {
+    const woo = tenant?.config?.['woocommerce'];
+    if (woo && typeof woo === 'object' && !Array.isArray(woo)) {
+      const v = (woo as Record<string, unknown>)['statusLabelsUpdatedAt'];
+      return typeof v === 'string' ? v : null;
+    }
+    return null;
+  }, [tenant]);
+
   const saveMutation = useMutation({
     mutationFn: (data: WooForm) =>
       api.patch(`/tenants/${user?.tenantId}`, {
@@ -449,6 +470,21 @@ export function IntegrationsPage() {
     },
     onError: () => {
       toast.error('Failed to queue sync');
+    },
+  });
+
+  const refreshStatusLabelsMutation = useMutation({
+    mutationFn: () =>
+      api.post('/admin/integrations/woocommerce/status-labels/refresh').then((r) => r.data),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['tenant', user?.tenantId] });
+      toast.success('Order status labels refreshed from your store');
+    },
+    onError: (err: unknown) => {
+      const msg =
+        (err as { response?: { data?: { error?: string } } })?.response?.data?.error ??
+        'Failed to refresh order status labels';
+      toast.error(msg);
     },
   });
 
@@ -562,7 +598,14 @@ export function IntegrationsPage() {
         subtitle="Wire ChatForge into the tools your team already uses"
       />
 
-      <div className="px-8 py-6 space-y-6">
+      <div className="px-8 py-6 space-y-10">
+        {/* ── Group 1: Store & catalog ─────────────────────────────────── */}
+        <div className="space-y-4">
+          <GroupHeading
+            title="Store & catalog"
+            caption="Connect your store so the assistant can answer product, pricing, stock, and order questions."
+          />
+
         {/* WooCommerce card — connected state */}
         {connected ? (
           <section className="cf-card p-5">
@@ -854,6 +897,26 @@ export function IntegrationsPage() {
           </section>
         )}
 
+          {/* Order status labels — read-only view of how WC statuses appear in
+              chat, auto-discovered from the store. Only meaningful once connected. */}
+          {connected && (
+            <OrderStatusLabelsCard
+              labels={wooStatusLabels}
+              updatedAt={wooStatusLabelsUpdatedAt}
+              canRefresh={canEditCredentials}
+              refreshing={refreshStatusLabelsMutation.isPending}
+              onRefresh={() => refreshStatusLabelsMutation.mutate()}
+            />
+          )}
+        </div>
+
+        {/* ── Group 2: More integrations ──────────────────────────────── */}
+        <div className="space-y-4">
+          <GroupHeading
+            title="More integrations"
+            caption="Additional platforms and lead destinations. These are on the roadmap."
+          />
+
         {/* Available integrations */}
         <section>
           <div className="lbl mb-3">Available integrations</div>
@@ -886,6 +949,15 @@ export function IntegrationsPage() {
             ))}
           </div>
         </section>
+
+        </div>
+
+        {/* ── Group 3: Lead delivery ──────────────────────────────────── */}
+        <div className="space-y-4">
+          <GroupHeading
+            title="Lead delivery"
+            caption="Where captured leads are sent, and how delivery is performing."
+          />
 
         {/* Webhook URL — outbound lead webhook endpoint. Backend dispatch already
             works (BullMQ worker + SSRF guard + retries + dead-letter); this card
@@ -1049,6 +1121,7 @@ export function IntegrationsPage() {
 
         {/* Webhook deliveries heatmap */}
         <WebhookHeatmapCard data={webhookHeatmap} />
+        </div>
       </div>
 
       <ConnectIntegrationModal
@@ -1079,6 +1152,114 @@ export function IntegrationsPage() {
         ]}
       />
     </div>
+  );
+}
+
+/**
+ * Section divider used to bifurcate the page into bounded groups
+ * (Store & catalog / More integrations / Lead delivery). Matches the page's
+ * existing type scale and uses the shared `--line` border token.
+ */
+function GroupHeading({ title, caption }: { title: string; caption: string }) {
+  return (
+    <div className="border-b border-line pb-2.5">
+      <h2 className="text-[14px] font-semibold text-fg">{title}</h2>
+      <p className="text-[12.5px] text-fg-muted mt-0.5">{caption}</p>
+    </div>
+  );
+}
+
+/**
+ * Read-only view of the tenant's WooCommerce order-status display labels.
+ * Labels are auto-discovered server-side from the merchant's store (including
+ * custom statuses); this card surfaces them for transparency plus a manual
+ * "Refresh from store" re-sync. Editing individual labels is intentionally not
+ * offered here — a re-sync would overwrite manual edits; see the backend
+ * follow-up TODO for merge-preserving overrides.
+ */
+function OrderStatusLabelsCard({
+  labels,
+  updatedAt,
+  canRefresh,
+  refreshing,
+  onRefresh,
+}: {
+  labels: Record<string, string>;
+  updatedAt: string | null;
+  canRefresh: boolean;
+  refreshing: boolean;
+  onRefresh: () => void;
+}) {
+  const entries = Object.entries(labels).sort(([a], [b]) => a.localeCompare(b));
+
+  return (
+    <section className="cf-card p-5">
+      <div className="flex items-start justify-between gap-4">
+        <div className="min-w-0">
+          <div className="flex items-center gap-2 flex-wrap">
+            <h3 className="text-[15px] font-semibold text-fg">Order status labels</h3>
+            {entries.length > 0 && (
+              <span className="chip">
+                {entries.length} {entries.length === 1 ? 'status' : 'statuses'}
+              </span>
+            )}
+          </div>
+          <p className="text-[12.5px] text-fg-muted mt-1 max-w-xl">
+            How your store's order statuses appear to customers in chat — synced
+            automatically from WooCommerce, including custom statuses. A paid order
+            still awaiting manual confirmation (e.g. UPI) is shown as “Payment
+            Received — Awaiting Processing”, never “Payment Pending”.
+          </p>
+        </div>
+        <button
+          type="button"
+          className="btn btn-ghost shrink-0"
+          onClick={onRefresh}
+          disabled={!canRefresh || refreshing}
+          title={!canRefresh ? 'Only admins can refresh order status labels' : undefined}
+        >
+          <RefreshCw size={14} className={refreshing ? 'animate-spin' : ''} />
+          {refreshing ? 'Refreshing…' : 'Refresh from store'}
+        </button>
+      </div>
+
+      {entries.length > 0 ? (
+        <div className="mt-4 rounded-lg border border-line overflow-hidden">
+          <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)] gap-3 px-3 py-2 text-[11px] uppercase tracking-wider text-fg-subtle bg-bg-sunken">
+            <span>WooCommerce status</span>
+            <span>Shown to customer</span>
+          </div>
+          {entries.map(([slug, label]) => (
+            <div
+              key={slug}
+              className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)] gap-3 px-3 py-2 text-[12.5px] items-center border-t border-line"
+            >
+              <span className="mono text-fg-muted truncate" title={slug}>
+                {slug}
+              </span>
+              <span className="text-fg truncate" title={label}>
+                {label}
+              </span>
+            </div>
+          ))}
+        </div>
+      ) : (
+        <div className="mt-4 rounded-lg border border-line bg-bg-sunken p-4 text-[12.5px] text-fg-muted">
+          No statuses synced yet. They populate automatically the first time a
+          customer asks about an order, or click <strong>Refresh from store</strong>{' '}
+          to sync now.
+        </div>
+      )}
+
+      <p className="text-[11.5px] text-fg-subtle mt-3">
+        {updatedAt ? (
+          <>Last synced {formatRelative(new Date(updatedAt))}.</>
+        ) : (
+          'Not synced yet.'
+        )}{' '}
+        Re-sync after adding or renaming a status in WooCommerce.
+      </p>
+    </section>
   );
 }
 

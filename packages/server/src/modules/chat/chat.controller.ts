@@ -25,6 +25,7 @@ import {
   FormResponseBodySchema,
 } from './chat.schema.js';
 import { ChatService, type TenantConfig } from './chat.service.js';
+import { ShippingConfigSchema } from '../tenant/tenant.schema.js';
 import type { ProductSearchService } from './productSearch.service.js';
 import { LeadService } from '../lead/lead.service.js';
 import { FeedbackService } from './feedback.service.js';
@@ -63,22 +64,56 @@ function extractTenantConfig(res: Response): { tenantId: string; tenantConfig: T
     handoffContact: tenant.config.handoffContact as string | undefined,
     handoff: tenant.config['handoff'] as TenantConfig['handoff'],
     webhookUrl: tenant.config.webhookUrl as string | undefined,
+    defaultCountryCode: DEFAULT_COUNTRY_CODE_BY_TENANT(tenant.config),
   };
 
   const wc = tenant.config.woocommerce as
-    | { url: string; consumerKey: string; consumerSecret: string }
+    | {
+        url: string;
+        consumerKey: string;
+        consumerSecret: string;
+        statusLabels?: Record<string, string>;
+        statusLabelsUpdatedAt?: string;
+      }
     | undefined;
 
-  if (tenant.platform === 'WOOCOMMERCE' && wc?.consumerKey) {
+  // Credential-only gate. The previous `tenant.platform === 'WOOCOMMERCE'`
+  // clause was a trap: tenants created via `create-admin.ts` default to
+  // platform='CUSTOM' (Postgres enum default — the bootstrap script doesn't
+  // pass platform), and the dashboard's "Connect WooCommerce" PATCH only
+  // writes config.woocommerce, never touches platform. Result: WC creds
+  // present but the intercept silently disabled. The credential check is
+  // sufficient — if a tenant has both consumer key and secret set, we have
+  // everything we need to talk to WC. tenant.platform stays as a hint for
+  // platform-specific paths like triggerSync but is no longer load-bearing
+  // for chat-time order lookup.
+  if (wc?.consumerKey && wc?.consumerSecret) {
+    // Re-validate on read (not just on write) — a row mutated outside
+    // TenantService.update shouldn't reach the adapter unchecked.
+    const shippingParsed = ShippingConfigSchema.safeParse(tenant.config.shipping);
+    const shipping = shippingParsed.success ? shippingParsed.data : null;
+
     config.orderTracking = {
       woocommerce: {
         url: wc.url ?? tenant.siteUrl ?? '',
         consumerKey: wc.consumerKey,
         consumerSecret: wc.consumerSecret,
       },
+      // Logistics provider for live shipment tracking. NimbusPost (tenant #1)
+      // is keyed off config.shipping; legacy Shiprocket stays on
+      // config.shiprocket. Cache is keyed by tenantId; the adapter decrypts
+      // apiKey itself.
+      ...(shipping?.provider === 'nimbuspost' && shipping.apiKey
+        ? { nimbuspost: { tenantId, apiKey: shipping.apiKey } }
+        : {}),
       shiprocket: tenant.config.shiprocket as
         | { email: string; password: string }
         | undefined,
+      // Per-tenant discovered status labels (may be absent on first run —
+      // formatStatus() falls back to built-in defaults). The intercept fires
+      // a staleness-gated refresh so the map self-populates from WC.
+      statusLabels: wc.statusLabels,
+      statusLabelsUpdatedAt: wc.statusLabelsUpdatedAt,
     };
   }
 
@@ -123,7 +158,15 @@ export class ChatController {
 
     try {
       const result = await this.chatService.sendMessageStream(tenantId, input, tenantConfig);
-      const { conversationId, assistantMessageId, stream, products, needsHandoff } = result;
+      const { conversationId, assistantMessageId, stream, products, needsHandoff, promptForCredential } = result;
+
+      // Structured order-tracking card (verified order-tracking branch). Emitted
+      // before the token stream — like products — so the widget can render the
+      // rich card + journey timeline and suppress the redundant text bubble. The
+      // full markdown still streams as tokens for history and older widgets.
+      if (result.orderTracking) {
+        res.write(`data: ${JSON.stringify({ orderTracking: result.orderTracking })}\n\n`);
+      }
 
       // Send product cards before text stream if available
       if (products && products.length > 0) {
@@ -163,6 +206,12 @@ export class ChatController {
       };
       if (needsHandoff || result.contactForm) {
         donePayload['needsHandoff'] = true;
+      }
+      if (promptForCredential) {
+        // Order-tracking intercept asked the visitor for a credential. Widget
+        // uses this to suppress the WhatsApp handoff button on this turn — the
+        // visitor isn't blocked, they're being asked for one more piece of info.
+        donePayload['promptForCredential'] = true;
       }
 
       clearInterval(heartbeat);

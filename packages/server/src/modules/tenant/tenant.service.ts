@@ -12,6 +12,7 @@ import { workspaceDeletionScheduledTemplate } from '../email/templates/index.js'
 import {
   EmailConfigSchema,
   IntegrationsConfigSchema,
+  ShippingConfigSchema,
   WooCommerceConfigSchema,
   type CreateTenantInput,
   type UpdateTenantInput,
@@ -109,6 +110,14 @@ export class TenantService {
       if (!parsed.success) {
         const message = parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ');
         throw new AppError(`Invalid email config: ${message}`, 400, 'INVALID_EMAIL_CONFIG');
+      }
+    }
+
+    if (input.config && 'shipping' in input.config) {
+      const parsed = ShippingConfigSchema.safeParse(input.config['shipping']);
+      if (!parsed.success) {
+        const message = parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ');
+        throw new AppError(`Invalid shipping config: ${message}`, 400, 'INVALID_SHIPPING_CONFIG');
       }
     }
 
@@ -245,11 +254,14 @@ export class TenantService {
   }
 
   /**
-   * Flush every cached Redis entry pointing at this tenant's API keys so
-   * the next widget request can no longer serve cached data for a
-   * soft-deleted tenant. Scans by tenantId; O(keys per tenant).
+   * Flush every cached Redis entry pointing at this tenant's API keys so the
+   * next widget/chat request re-reads the tenant row from Postgres instead of
+   * serving the 5-minute-cached copy. Used on soft-delete/restore and after
+   * background config writes (e.g. WC status-label discovery) that must be
+   * visible to the chat path immediately rather than after the cache TTL.
+   * Scans by tenantId; O(keys per tenant).
    */
-  private async invalidateApiKeyCache(tenantId: string): Promise<void> {
+  async invalidateApiKeyCache(tenantId: string): Promise<void> {
     const db = getDatabase();
     const keys = await db.apiKey.findMany({
       where: { tenantId },
@@ -345,6 +357,14 @@ function encryptIntegrationSecrets(config: Record<string, unknown>): Record<stri
     const secret = woo['consumerSecret'];
     if (!isEncrypted(secret)) {
       result['woocommerce'] = { ...woo, consumerSecret: encrypt(secret) };
+    }
+  }
+
+  const shipping = result['shipping'];
+  if (isPlainObject(shipping) && typeof shipping['apiKey'] === 'string') {
+    const apiKey = shipping['apiKey'];
+    if (!isEncrypted(apiKey)) {
+      result['shipping'] = { ...shipping, apiKey: encrypt(apiKey) };
     }
   }
 

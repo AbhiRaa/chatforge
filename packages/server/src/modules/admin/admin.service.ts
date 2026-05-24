@@ -7,6 +7,7 @@ import { buildWebhookPayload } from '../lead/lead.service.js';
 import { computeScore, type LlmConfidence } from '../lead/lead-scorer.js';
 import { enqueueWebhook } from '../lead/webhook.worker.js';
 import { KnowledgeService } from '../knowledge/knowledge.service.js';
+import { WcStatusLabelsService } from '../integration/wc-status-labels.service.js';
 import { streamBroker } from '../chat/stream-broker.js';
 import type {
   IngestDocumentInput,
@@ -773,7 +774,7 @@ export class AdminService {
       }),
       db.lead.count({ where }),
       db.lead.count({ where: baseWhere }),
-      db.lead.count({ where: { ...baseWhere, score: { gte: 60 } } }),
+      db.lead.count({ where: { ...baseWhere, score: { gte: 50 } } }), // actionable = high+ (ladder recalibrated 2026-05-24)
       db.lead.count({ where: { ...baseWhere, reviewed: false, score: { lt: 40 } } }),
       db.lead.count({ where: { ...baseWhere, webhookStatus: 'dead' } }),
       db.lead.count({ where: { ...baseWhere, type: 'warm' } }),
@@ -1624,5 +1625,49 @@ export class AdminService {
         siteUrl: wooSiteUrl,
       },
     };
+  }
+
+  /**
+   * Re-discover the tenant's WooCommerce order-status display labels from
+   * their live store and persist them. Used by the dashboard "Refresh from
+   * store" action. Surfaces store-unreachable / auth failures to the caller
+   * (unlike the fire-and-forget background path). Admin-gated at the route.
+   */
+  async refreshWooStatusLabels(
+    tenantId: string,
+  ): Promise<{ statusLabels: Record<string, string>; updatedAt: string | null }> {
+    const db = getDatabase();
+    const tenant = await db.tenant.findUnique({ where: { id: tenantId } });
+    if (!tenant) {
+      throw new AppError('Tenant not found', 404, 'TENANT_NOT_FOUND');
+    }
+
+    const config = (tenant.config ?? {}) as Record<string, unknown>;
+    const woo = config['woocommerce'] as
+      | { url?: string; consumerKey?: string; consumerSecret?: string }
+      | undefined;
+    if (!woo?.consumerKey || !woo?.consumerSecret) {
+      throw new AppError(
+        'WooCommerce is not connected',
+        400,
+        'WOOCOMMERCE_NOT_CONNECTED',
+      );
+    }
+
+    try {
+      const statusLabels = await new WcStatusLabelsService().discoverOrThrow(tenantId, {
+        url: woo.url ?? tenant.siteUrl ?? '',
+        consumerKey: woo.consumerKey,
+        consumerSecret: woo.consumerSecret,
+      });
+      return { statusLabels, updatedAt: new Date().toISOString() };
+    } catch {
+      // Don't leak adapter internals (URLs, auth) to the dashboard.
+      throw new AppError(
+        'Could not reach your WooCommerce store. Check the site is up and the API credentials are valid.',
+        502,
+        'WOOCOMMERCE_DISCOVERY_FAILED',
+      );
+    }
   }
 }

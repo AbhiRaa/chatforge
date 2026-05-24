@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChevronLeft } from 'lucide-react';
@@ -10,6 +10,11 @@ import {
   ProgressBar,
   useToast,
 } from '../components/ui/index.js';
+import { DashboardProductCardGrid } from '../components/ProductCardGrid.js';
+import {
+  DashboardOrderTrackingCard,
+  type DashboardOrderTracking,
+} from '../components/OrderTrackingCard.js';
 import { formatDuration } from '../lib/format.js';
 import { useAuth } from '../hooks/use-auth.js';
 import { canWrite } from '../lib/role-helpers.js';
@@ -43,6 +48,28 @@ interface MessageMetadata {
     name?: string;
     title?: string;
   }>;
+  /**
+   * TODO-DASHBOARD-CONVERSATION-CARDS — snapshot of the cards the
+   * visitor saw (server writes this at chat.service.ts when the
+   * router or embed-sort path returns products). Shape matches the
+   * SSE wire produced by chat.controller.ts:143-152.
+   */
+  products?: Array<{
+    id: string;
+    name: string;
+    price: string | null;
+    description?: string;
+    image: string | null;
+    url: string;
+    sourceUrl?: string;
+    stockStatus: string | null;
+  }>;
+  /**
+   * Snapshot of the rich order-tracking card the visitor saw (server writes
+   * this on the verified order-tracking branch). Shape matches the widget's
+   * OrderTrackingCard / server OrderTrackingCardPayload.
+   */
+  orderTracking?: DashboardOrderTracking;
   uncertain?: boolean;
   confidence?: number;
   tokenEstimate?: number;
@@ -131,6 +158,13 @@ export function ConversationDetailPage() {
   const { user } = useAuth();
   const queryClient = useQueryClient();
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const transcriptRef = useRef<HTMLDivElement | null>(null);
+  // Sticky-bottom scroll: when the user is reading at the bottom, new messages
+  // pin them there; if they've scrolled up to read history, leave them put.
+  // 80px slack absorbs sub-pixel rounding + the bottom padding inside the list.
+  const isAtBottomRef = useRef(true);
+  const hasInitialScrolledRef = useRef(false);
+  const lastConversationIdRef = useRef<string | undefined>(undefined);
 
   const canReply = canWrite(user?.role);
 
@@ -157,6 +191,9 @@ export function ConversationDetailPage() {
     onSuccess: (result, content) => {
       setReply('');
       setSendError(null);
+      // Admin just acted — they expect to see their reply, even if they
+      // had scrolled up. Force the next layout effect to scroll.
+      isAtBottomRef.current = true;
       // Optimistic append: insert the new assistant message into the
       // cached conversation so the admin sees it immediately, without
       // waiting for the next 10s poll.
@@ -182,6 +219,30 @@ export function ConversationDetailPage() {
       toast.error(message);
     },
   });
+
+  // useLayoutEffect (not useEffect) so the scroll happens before paint —
+  // otherwise the user sees a flash of the transcript at the top before it
+  // jumps to the bottom on first render.
+  const messageCount = data?.messages.length ?? 0;
+  useLayoutEffect(() => {
+    if (lastConversationIdRef.current !== id) {
+      hasInitialScrolledRef.current = false;
+      isAtBottomRef.current = true;
+      lastConversationIdRef.current = id;
+    }
+    const el = transcriptRef.current;
+    if (!el) return;
+    if (!hasInitialScrolledRef.current || isAtBottomRef.current) {
+      el.scrollTop = el.scrollHeight;
+      hasInitialScrolledRef.current = true;
+    }
+  }, [id, messageCount]);
+
+  function handleTranscriptScroll() {
+    const el = transcriptRef.current;
+    if (!el) return;
+    isAtBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+  }
 
   function handleSend() {
     const content = reply.trim();
@@ -324,7 +385,11 @@ export function ConversationDetailPage() {
             </div>
           </div>
 
-          <div className="p-5 space-y-4 overflow-y-auto flex-1 min-h-0">
+          <div
+            ref={transcriptRef}
+            onScroll={handleTranscriptScroll}
+            className="p-5 space-y-4 overflow-y-auto flex-1 min-h-0"
+          >
             {visible.length === 0 ? (
               <div className="text-center text-[13px] text-fg-subtle py-8">
                 No messages yet.
@@ -413,7 +478,7 @@ const FIELD_LABELS: Record<ContactFormField, string> = {
   phone: 'Phone',
 };
 
-function TranscriptBubble({ msg }: { msg: Message }) {
+export function TranscriptBubble({ msg }: { msg: Message }) {
   const meta = msg.metadata ?? {};
   // Structured contact-form rows get dedicated treatment: the prompt row
   // renders as a "Contact form sent" card (with state chip) and the
@@ -454,13 +519,29 @@ function TranscriptBubble({ msg }: { msg: Message }) {
         <div className="text-[11.5px] text-fg-subtle mono mb-1">
           {isAssistant ? 'Assistant' : 'Visitor'} · {timeLabel}
         </div>
-        <div
-          className={`${isAssistant ? 'bubble-bot' : 'bubble-user'} rounded-lg rounded-tl-sm px-3.5 py-2.5 text-[13.5px] max-w-[70%] whitespace-pre-wrap ${
-            uncertain ? 'border-dashed' : ''
-          }`}
-        >
-          {msg.content}
-        </div>
+        {/* A snapshotted order-tracking card replaces the raw text bubble (the
+            card IS the message, same as the visitor's widget); otherwise the
+            normal content bubble renders. */}
+        {isAssistant && meta.orderTracking ? (
+          <DashboardOrderTrackingCard data={meta.orderTracking} />
+        ) : (
+          <div
+            className={`${isAssistant ? 'bubble-bot' : 'bubble-user'} rounded-lg rounded-tl-sm px-3.5 py-2.5 text-[13.5px] max-w-[70%] whitespace-pre-wrap ${
+              uncertain ? 'border-dashed' : ''
+            }`}
+          >
+            {msg.content}
+          </div>
+        )}
+        {/*
+          TODO-DASHBOARD-CONVERSATION-CARDS — render the snapshotted
+          cards the visitor saw. Read-only: no View Details / Add to
+          Cart links in admin context. Component handles empty array
+          internally.
+        */}
+        {isAssistant && Array.isArray(meta.products) && meta.products.length > 0 && (
+          <DashboardProductCardGrid products={meta.products} />
+        )}
         {sources.length > 0 && (
           <div className="text-[11px] mono text-fg-subtle mt-1.5 flex gap-2 flex-wrap">
             {sources.slice(0, 3).map((s, i) => {

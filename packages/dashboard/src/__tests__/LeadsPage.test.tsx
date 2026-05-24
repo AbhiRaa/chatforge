@@ -332,7 +332,7 @@ describe('LeadsPage — filter chips in header', () => {
     });
   });
 
-  it('Actionable KPI click adds minScore=60 and surfaces a dismissible pill', async () => {
+  it('Actionable KPI click adds minScore=50 and surfaces a dismissible pill', async () => {
     const user = userEvent.setup();
     mockGet.mockResolvedValue(leadsResponse([leadRow()]));
 
@@ -355,7 +355,7 @@ describe('LeadsPage — filter chips in header', () => {
           params: Record<string, unknown>;
         }
       ).params;
-      expect(params['minScore']).toBe(60);
+      expect(params['minScore']).toBe(50);
     });
 
     // Dismissible pill is visible; × clears the filter.
@@ -372,7 +372,7 @@ describe('LeadsPage — filter chips in header', () => {
     });
   });
 
-  it('Hot KPI click adds minScore=80 and sorts by score desc', async () => {
+  it('Hot KPI click adds minScore=70 and sorts by score desc', async () => {
     const user = userEvent.setup();
     mockGet.mockResolvedValue(leadsResponse([leadRow()]));
 
@@ -391,7 +391,7 @@ describe('LeadsPage — filter chips in header', () => {
           params: Record<string, unknown>;
         }
       ).params;
-      expect(params['minScore']).toBe(80);
+      expect(params['minScore']).toBe(70);
       expect(params['sortBy']).toBe('score');
       expect(params['sortOrder']).toBe('desc');
     });

@@ -12,5 +12,4 @@ export interface PlatformAdapter {
   searchProducts(query: string): Promise<Product[]>;
   getCategories(): Promise<Category[]>;
   getOrder(orderId: string): Promise<Order | null>;
-  getOrdersByEmail(email: string): Promise<Order[]>;
 }

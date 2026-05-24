@@ -1,19 +1,25 @@
 /**
  * Rebuild leads for every conversation that has at least one LeadSignal.
  *
- * Useful after a reducer rule change or to heal historical leads whose
+ * Useful after a reducer/scorer change or to heal historical leads whose
  * original capture predated the signal-driven path. Idempotent: rerunning
  * produces the same lead rows (modulo `updatedAt` and score recomputation
- * when rules change).
+ * when rules change). Re-scores under whatever scoring calibration is
+ * currently deployed.
  *
- * Usage:
- *   pnpm tsx --env-file=../../.env scripts/lead-reducer-rebuild-all.ts [--dry-run] [--since <ISO-date>]
+ * Webhooks are NOT re-fired: the reducer only enqueues on the lead CREATE
+ * transition, and a rebuild of an existing lead is an update.
+ *
+ * Usage (dev, via tsx):
+ *   pnpm tsx --env-file=../../.env src/scripts/lead-reducer-rebuild-all.ts [--dry-run] [--since <ISO-date>]
+ * Usage (prod, compiled):
+ *   node packages/server/dist/scripts/lead-reducer-rebuild-all.js [--dry-run] [--since <ISO-date>]
  *
  * Default `--since` is 30 days ago. `--dry-run` skips the reducer call and
  * just prints how many conversations would be touched.
  */
-import { getDatabase } from '../src/config/database.js';
-import { LeadReducer } from '../src/modules/lead/lead-reducer.js';
+import { getDatabase } from '../config/database.js';
+import { LeadReducer } from '../modules/lead/lead-reducer.js';
 
 function parseArgs() {
   const args = process.argv.slice(2);
@@ -53,20 +59,6 @@ async function main() {
 
   console.log(`Found ${candidateConversations.length} conversation(s) with signals`);
 
-  // Resolve webhookUrl per-tenant once to avoid re-reading tenant config in a
-  // loop; this script is for ops/backfill and we don't need strict freshness.
-  const tenantIds = Array.from(new Set(candidateConversations.map((c) => c.tenantId)));
-  const tenants = await db.tenant.findMany({
-    where: { id: { in: tenantIds } },
-    select: { id: true, config: true },
-  });
-  const webhookByTenant = new Map<string, string | undefined>();
-  for (const t of tenants) {
-    const cfg = (t.config ?? {}) as Record<string, unknown>;
-    const url = typeof cfg['webhookUrl'] === 'string' ? (cfg['webhookUrl'] as string) : undefined;
-    webhookByTenant.set(t.id, url);
-  }
-
   let rebuilt = 0;
   let leadsCreated = 0;
   let leadsUpdated = 0;
@@ -84,11 +76,12 @@ async function main() {
     });
 
     try {
+      // webhookUrl intentionally omitted: a backfill re-score must not
+      // re-notify partners. (The reducer only fires on CREATE anyway.)
       const lead = await reducer.rebuild(
         conv.tenantId,
         conv.id,
         conv.visitorId ?? undefined,
-        webhookByTenant.get(conv.tenantId),
       );
       if (lead) {
         rebuilt++;

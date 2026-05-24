@@ -71,6 +71,11 @@ const mockLeadFindFirst = vi.fn();
 const mockLeadCreate = vi.fn();
 const mockConversationUpdate = vi.fn();
 
+// TODO-262 Phase 2 — productQuery router calls db.product.{findMany,findFirst,count}
+const mockProductFindMany = vi.fn().mockResolvedValue([]);
+const mockProductFindFirst = vi.fn().mockResolvedValue(null);
+const mockProductCount = vi.fn().mockResolvedValue(0);
+
 vi.mock('../../../config/database.js', () => ({
   getDatabase: () => ({
     conversation: {
@@ -89,6 +94,11 @@ vi.mock('../../../config/database.js', () => ({
       findFirst: mockLeadFindFirst,
       create: mockLeadCreate,
     },
+    product: {
+      findMany: mockProductFindMany,
+      findFirst: mockProductFindFirst,
+      count: mockProductCount,
+    },
   }),
 }));
 
@@ -97,6 +107,25 @@ vi.mock('@chatforge/core', () => ({
   HTTP_STATUS: { OK: 200, NOT_FOUND: 404 },
   MAX_MESSAGE_LENGTH: 4000,
 }));
+
+const mockDetectOrderIntent = vi.fn();
+const mockTrackOrderVerified = vi.fn();
+const mockExtractEmail = vi.fn();
+const mockExtractPhone = vi.fn();
+
+vi.mock('../../integration/order-tracking.service.js', async (importOriginal) => {
+  const orig =
+    await importOriginal<typeof import('../../integration/order-tracking.service.js')>();
+  return {
+    ...orig,
+    OrderTrackingService: vi.fn().mockImplementation(() => ({
+      detectOrderIntent: mockDetectOrderIntent,
+      trackOrderVerified: mockTrackOrderVerified,
+      extractEmail: mockExtractEmail,
+      extractPhone: mockExtractPhone,
+    })),
+  };
+});
 
 describe('ChatService', () => {
   let service: ChatService;
@@ -112,6 +141,16 @@ describe('ChatService', () => {
     mockCompleteStructured.mockRejectedValue(new Error('extractor disabled in test'));
     // Default: bot schedule not configured → normal flow.
     mockBotScheduleGet.mockResolvedValue(null);
+    // Default: order-tracking detection returns null (no intent), and the
+    // extractors return undefined. Tests that exercise the intercept override.
+    mockDetectOrderIntent.mockReturnValue(null);
+    mockExtractEmail.mockReturnValue(undefined);
+    mockExtractPhone.mockReturnValue(undefined);
+    // TODO-262 Phase 2 — product router defaults: empty catalog. Tests
+    // that exercise the router override findMany / findFirst / count.
+    mockProductFindMany.mockResolvedValue([]);
+    mockProductFindFirst.mockResolvedValue(null);
+    mockProductCount.mockResolvedValue(0);
   });
 
   describe('sendMessage', () => {
@@ -900,7 +939,10 @@ describe('ChatService', () => {
       expect(result.products).toBeDefined();
       expect(result.products).toHaveLength(1);
       expect(result.products![0]!.name).toBe('Stethoscope Pro');
-      expect(mockSearch).toHaveBeenCalledWith('tenant-1', 'looking for a stethoscope', 3);
+      // Includes OOS so a named OOS product surfaces (out-of-stock, not "absent") — TODO-RAG-OOS.
+      expect(mockSearch).toHaveBeenCalledWith('tenant-1', 'looking for a stethoscope', 4, {
+        includeOutOfStock: true,
+      });
     });
 
     it('does not search products for non-product queries', async () => {
@@ -992,6 +1034,110 @@ describe('ChatService', () => {
     });
   });
 
+  // TODO-RAG-QUALITY (pre-launch slice). Verifies the
+  // Factual-claim grounding section that prevents the LLM from
+  // merging RAG-cited KB chunks (general descriptions, historical
+  // prices) with structured productResults to fabricate price/stock
+  // claims for products absent from productResults.
+  describe('factual-claim grounding (system prompt)', () => {
+    it('includes Factual-claim grounding section', async () => {
+      const { buildSystemPrompt } = await import('../chat.service.js');
+      const prompt = buildSystemPrompt({
+        tenantName: 'Acme',
+        context: 'irrelevant context',
+        productContext: '- Widget A | $10 | in_stock',
+      });
+      expect(prompt).toContain('Factual-claim grounding');
+      expect(prompt).toContain('STRUCTURED PRODUCT RESULTS');
+      expect(prompt).toContain('KNOWLEDGE DOCUMENTS');
+    });
+
+    it('positions grounding section after partial-slice hedge', async () => {
+      const { buildSystemPrompt } = await import('../chat.service.js');
+      const prompt = buildSystemPrompt({
+        tenantName: 'Acme',
+        context: 'irrelevant context',
+        productContext: '- Widget A | $10 | in_stock',
+      });
+      // The partial-slice hedge text is uniquely anchored on "up to 3
+      // semantically-relevant matches".
+      const hedgeIndex = prompt.indexOf('semantically-relevant matches');
+      const groundingIndex = prompt.indexOf('Factual-claim grounding');
+      expect(hedgeIndex).toBeGreaterThan(-1);
+      expect(groundingIndex).toBeGreaterThan(hedgeIndex);
+    });
+
+    it('grounding section is tenant-general (no tenant-specific phrasing, currency, or category)', async () => {
+      const { buildSystemPrompt } = await import('../chat.service.js');
+      const prompt = buildSystemPrompt({
+        tenantName: 'Surgical Shoppe',
+        context: 'irrelevant context',
+        productContext: '- Widget A | $10 | in_stock',
+      });
+      const start = prompt.indexOf('## Factual-claim grounding');
+      // Section ends at the next `## ` heading.
+      const end = prompt.indexOf('\n## ', start + 4);
+      expect(start).toBeGreaterThan(-1);
+      const section = prompt.substring(start, end > -1 ? end : prompt.length);
+
+      expect(section).not.toMatch(/surgical/i);
+      expect(section).not.toMatch(/littmann|stethoscope/i);
+      expect(section).not.toMatch(/INR|₹|en-IN/);
+    });
+
+    it('emits grounding section even when there is no productContext', async () => {
+      const { buildSystemPrompt } = await import('../chat.service.js');
+      const prompt = buildSystemPrompt({
+        tenantName: 'Acme',
+        context: 'irrelevant context',
+        // no productContext — visitor named a product but search
+        // returned nothing; rule must still bind the LLM
+      });
+      expect(prompt).toContain('Factual-claim grounding');
+      expect(prompt).toContain('STRUCTURED PRODUCT RESULTS');
+    });
+
+    // Smoke 2026-05-03 (against commit 5363f65) found the LLM
+    // resolved "exact product" by name family rather than by SKU,
+    // and confidently quoted a sibling product's price + URL for an
+    // absent named product. The sharpening commit (5dcad91) added
+    // explicit SKU / model / URL-slug identity language and a
+    // sibling-products example.
+    it('grounding rule includes SKU/model-number identity language', async () => {
+      const { buildSystemPrompt } = await import('../chat.service.js');
+      const prompt = buildSystemPrompt({
+        tenantName: 'Acme',
+        context: 'irrelevant context',
+        productContext: '- Widget A | $10 | in_stock',
+      });
+      expect(prompt).toMatch(/SKU|model number/i);
+      expect(prompt).toMatch(/sibling/i);
+      // Sibling-URL-substitution prohibition is the load-bearing
+      // anti-pattern from the smoke-test failure: bot linked to
+      // 5863's URL while talking about 5960.
+      expect(prompt).toMatch(/sibling product's URL|do not link to a sibling/i);
+    });
+
+    // Smoke 2026-05-03 (against commit 5dcad91) found a residual
+    // bug in the in-stock-named-product path: bot stated 5831's
+    // correct structured price (₹7946) but linked to sibling 5623's
+    // URL. The URL-identity commit (ed43b7a) added an explicit
+    // same-row rule to the IS-in-results branch.
+    it('grounding rule includes URL identity enforcement', async () => {
+      const { buildSystemPrompt } = await import('../chat.service.js');
+      const prompt = buildSystemPrompt({
+        tenantName: 'Acme',
+        context: 'irrelevant context',
+        productContext: '- Widget A | $10 | in_stock',
+      });
+      // URL must come from the same structured row as price/stock.
+      expect(prompt).toMatch(/URL.*MUST come from the SAME structured row|same structured row as the price/i);
+      // Substitution prohibition is the load-bearing anti-pattern
+      // from the smoke-test failure.
+      expect(prompt).toMatch(/DO NOT substitute a sibling product's URL|sibling product.*URL/i);
+    });
+  });
+
   describe('detection functions', () => {
     it('detectExitIntent detects goodbye phrases', async () => {
       const { detectExitIntent } = await import('../chat.service.js');
@@ -1022,6 +1168,32 @@ describe('ChatService', () => {
       expect(detectBulkInquiry(['We need 25 pieces of thermometers'])).toBe(true);
       expect(detectBulkInquiry(['Need 15 units'])).toBe(true);
       expect(detectBulkInquiry(['I want 3 units'])).toBe(false); // <10 doesn't match
+    });
+
+    it('detectProductIntent fires on price-comparative keywords', async () => {
+      const { detectProductIntent } = await import('../chat.service.js');
+
+      // TODO-262 Phase 2: superlative/comparative price terms must trigger
+      // product intent so the structured-query router gets the chance to fire
+      // (router classifier is the gate beyond this; intent detection is just
+      // the broader funnel for telemetry + RAG fallback).
+      expect(detectProductIntent('show me the most expensive stethoscope')).toBe(true);
+      expect(detectProductIntent('do you have anything cheap')).toBe(true);
+      expect(detectProductIntent('cheapest oximeter please')).toBe(true);
+      expect(detectProductIntent('what is the priciest model')).toBe(true);
+      expect(detectProductIntent('I want the highest priced one')).toBe(true);
+      expect(detectProductIntent('lowest priced thermometer')).toBe(true);
+      expect(detectProductIntent('looking for budget options')).toBe(true);
+      expect(detectProductIntent('something premium')).toBe(true);
+      expect(detectProductIntent('top of the line equipment')).toBe(true);
+    });
+
+    it('detectProductIntent ignores non-product messages', async () => {
+      const { detectProductIntent } = await import('../chat.service.js');
+
+      expect(detectProductIntent('hello there')).toBe(false);
+      expect(detectProductIntent('what are your office hours')).toBe(false);
+      expect(detectProductIntent('thank you')).toBe(false);
     });
 
     it('scanConversationMessagesForLeadData extracts data across messages', async () => {
@@ -1340,6 +1512,35 @@ describe('ChatService', () => {
       expect(prompt).toContain('Rahul');
     });
 
+    it('includes the partial-slice hedge in product recommendations (TODO-262)', async () => {
+      const { buildSystemPrompt } = await import('../chat.service.js');
+
+      const prompt = buildSystemPrompt({
+        tenantName: 'Test',
+        context: 'context',
+        productContext: '1. Stethoscope Pro — ₹8000',
+      });
+
+      // The hedge is the safety net for classifier misses. The bot must
+      // never assert categorical absence based on the 3-product slice.
+      expect(prompt).toContain('Product Recommendations');
+      expect(prompt).toContain('NOT the full catalog');
+      expect(prompt).toContain('NEVER say "we don\'t have X"');
+      expect(prompt).toContain('Let me check our catalog for that');
+    });
+
+    it('omits the partial-slice hedge when no product context is supplied', async () => {
+      const { buildSystemPrompt } = await import('../chat.service.js');
+
+      const prompt = buildSystemPrompt({
+        tenantName: 'Test',
+        context: 'context',
+      });
+
+      expect(prompt).not.toContain('Product Recommendations');
+      expect(prompt).not.toContain('Let me check our catalog');
+    });
+
     it('suppresses lead capture sections when leadCaptureAsked is true', async () => {
       const { buildSystemPrompt } = await import('../chat.service.js');
 
@@ -1465,6 +1666,1072 @@ describe('ChatService', () => {
         resolveTenantTimezone: (tenantId: string) => Promise<string>;
       }).resolveTenantTimezone('tenant-1');
       expect(tz).toBe('Asia/Kolkata');
+    });
+  });
+
+  // -----------------------------------------------------------------------
+  // TODO-ORDERLOOKUP-AUTHZ — order-tracking intercept regression suite.
+  //
+  // Covers Hypothesis A (the platform-gate trap that silently disabled the
+  // intercept) and Finding 1 (the three identity-verification branches:
+  // verified / unverified / needsCredential). Ensures lead-capture system-
+  // prompt sections do not run on intercept fires (LLM is bypassed).
+  // -----------------------------------------------------------------------
+  describe('order-tracking intercept', () => {
+    const orderTrackingTenantConfig = {
+      name: 'Test Store',
+      contactInfo: 'support@test.com',
+      defaultCountryCode: '+91',
+      orderTracking: {
+        woocommerce: {
+          url: 'https://shop.test',
+          consumerKey: 'ck_test',
+          consumerSecret: 'cs_test',
+        },
+      },
+    };
+
+    function setupConversation(overrides: Record<string, unknown> = {}): void {
+      mockConversationFindFirst.mockResolvedValue(null);
+      mockConversationCreate.mockResolvedValue({
+        id: 'conv-1',
+        tenantId: 'tenant-1',
+        visitorId: 'v-1',
+        metadata: {},
+        startedAt: new Date(),
+        endedAt: null,
+        ...overrides,
+      });
+      mockMessageFindMany.mockResolvedValue([]);
+      mockMessageCreate.mockResolvedValue({ id: 'order-asst' });
+      mockConversationUpdate.mockResolvedValue({});
+      mockBuildContext.mockResolvedValue({ context: '', sources: [] });
+    }
+
+    async function drain(stream: AsyncIterable<string>): Promise<string> {
+      const out: string[] = [];
+      for await (const t of stream) out.push(t);
+      return out.join('');
+    }
+
+    it('Hypothesis A: skips intercept when orderTracking config is undefined', async () => {
+      // Even with a clearly-order-shaped message, intercept must not fire when
+      // tenantConfig.orderTracking is missing — which is the test-prod failure
+      // mode that motivated commits 4 + 5. RAG/LLM should run instead.
+      setupConversation();
+      async function* fakeStream() {
+        yield 'fallback';
+      }
+      mockChatStream.mockReturnValue(fakeStream());
+
+      const result = await service.sendMessageStream(
+        'tenant-1',
+        { message: 'my order id is 12345', visitorId: 'v-1' },
+        { name: 'Test Store' }, // NO orderTracking config
+      );
+
+      const body = await drain(result.stream);
+      expect(body).toBe('fallback');
+      expect(mockTrackOrderVerified).not.toHaveBeenCalled();
+      expect(mockChatStream).toHaveBeenCalled();
+    });
+
+    it('verified email path: returns formatted order text, no LLM call', async () => {
+      setupConversation();
+      mockDetectOrderIntent.mockReturnValueOnce({
+        orderId: '12345',
+        email: 'foo@example.com',
+      });
+      mockTrackOrderVerified.mockResolvedValueOnce({
+        kind: 'verified',
+        result: {
+          order: { orderNumber: '12345' },
+          tracking: null,
+          formattedResponse: '**Order #12345**\nStatus: Delivered',
+        },
+      });
+
+      const result = await service.sendMessageStream(
+        'tenant-1',
+        { message: 'my order id is 12345 email foo@example.com', visitorId: 'v-1' },
+        orderTrackingTenantConfig,
+      );
+
+      const body = await drain(result.stream);
+      expect(body).toContain('**Order #12345**');
+      expect(result.needsHandoff).toBeUndefined();
+      expect(result.promptForCredential).toBeUndefined();
+      // Lead-capture suppression — LLM never runs on the verified intercept path.
+      expect(mockChatStream).not.toHaveBeenCalled();
+
+      const [orderId, credentials] = mockTrackOrderVerified.mock.calls[0]!;
+      expect(orderId).toBe('12345');
+      expect(credentials).toMatchObject({ email: 'foo@example.com' });
+    });
+
+    it('verified phone path: returns formatted order text, no LLM call', async () => {
+      setupConversation();
+      mockDetectOrderIntent.mockReturnValueOnce({
+        orderId: '12345',
+        phone: '+919811009907',
+      });
+      mockTrackOrderVerified.mockResolvedValueOnce({
+        kind: 'verified',
+        result: {
+          order: { orderNumber: '12345' },
+          tracking: null,
+          formattedResponse: '**Order #12345**\nStatus: Processing',
+        },
+      });
+
+      const result = await service.sendMessageStream(
+        'tenant-1',
+        { message: 'track order 12345 phone 9811009907', visitorId: 'v-1' },
+        orderTrackingTenantConfig,
+      );
+
+      const body = await drain(result.stream);
+      expect(body).toContain('**Order #12345**');
+      expect(mockChatStream).not.toHaveBeenCalled();
+      const [, credentials] = mockTrackOrderVerified.mock.calls[0]!;
+      expect(credentials).toMatchObject({ phone: '+919811009907' });
+    });
+
+    it('mismatch credential: fail-closed copy + needsHandoff + branch:mismatch metadata, no LLM call', async () => {
+      setupConversation();
+      mockDetectOrderIntent.mockReturnValueOnce({
+        orderId: '12345',
+        phone: '+919999999999',
+      });
+      mockTrackOrderVerified.mockResolvedValueOnce({
+        kind: 'unverified',
+        reason: 'mismatch',
+      });
+
+      const result = await service.sendMessageStream(
+        'tenant-1',
+        { message: 'order 12345 phone 9999999999', visitorId: 'v-1' },
+        orderTrackingTenantConfig,
+      );
+
+      const body = await drain(result.stream);
+      expect(body).toContain("couldn't verify those details");
+      expect(result.needsHandoff).toBe(true);
+      expect(mockChatStream).not.toHaveBeenCalled();
+
+      // Audit-only differentiation: metadata.branch is 'mismatch', not 'not_found'.
+      const assistantWrites = mockMessageCreate.mock.calls
+        .map((c) => c[0] as { data: { metadata?: Record<string, unknown> } })
+        .filter((c) => (c.data.metadata as { intent?: string } | undefined)?.intent === 'order_tracking');
+      expect(assistantWrites.at(-1)?.data.metadata).toMatchObject({
+        intent: 'order_tracking',
+        branch: 'mismatch',
+        orderId: '12345',
+      });
+    });
+
+    it('order does not exist: identical fail-closed copy as mismatch + branch:not_found metadata (leak guard)', async () => {
+      setupConversation();
+      mockDetectOrderIntent.mockReturnValueOnce({
+        orderId: '999999999',
+        phone: '+911234567890',
+      });
+      // The service collapses order-not-found and credential-mismatch to the
+      // same USER-FACING copy — the chat layer must NOT distinguish them
+      // visibly. They DO differ in audit metadata for telemetry.
+      mockTrackOrderVerified.mockResolvedValueOnce({
+        kind: 'unverified',
+        reason: 'not_found',
+      });
+
+      const result = await service.sendMessageStream(
+        'tenant-1',
+        { message: 'order 999999999 phone 1234567890', visitorId: 'v-1' },
+        orderTrackingTenantConfig,
+      );
+
+      const body = await drain(result.stream);
+      expect(body).toContain("couldn't verify those details");
+      expect(body).not.toContain('999999999');
+      expect(body).not.toContain('not found');
+      expect(result.needsHandoff).toBe(true);
+
+      const assistantWrites = mockMessageCreate.mock.calls
+        .map((c) => c[0] as { data: { metadata?: Record<string, unknown> } })
+        .filter((c) => (c.data.metadata as { intent?: string } | undefined)?.intent === 'order_tracking');
+      expect(assistantWrites.at(-1)?.data.metadata).toMatchObject({
+        intent: 'order_tracking',
+        branch: 'not_found',
+        orderId: '999999999',
+      });
+    });
+
+    it('order ID with no credential: prompt-for-credential branch + persisted pending state', async () => {
+      setupConversation();
+      mockDetectOrderIntent.mockReturnValueOnce({ orderId: '12345' });
+      mockTrackOrderVerified.mockResolvedValueOnce({
+        kind: 'needsCredential',
+        orderId: '12345',
+      });
+
+      const result = await service.sendMessageStream(
+        'tenant-1',
+        { message: 'track my order 12345', visitorId: 'v-1' },
+        orderTrackingTenantConfig,
+      );
+
+      const body = await drain(result.stream);
+      expect(body).toContain('email address or phone number');
+      expect(result.promptForCredential).toBe(true);
+      expect(result.needsHandoff).toBeUndefined();
+      expect(mockChatStream).not.toHaveBeenCalled();
+
+      // pendingOrderTracking persisted on the conversation so the next turn
+      // can complete verification without re-asking for the order ID.
+      const updates = mockConversationUpdate.mock.calls.map(
+        (c) => (c[0] as { data: { metadata: Record<string, unknown> } }).data.metadata,
+      );
+      const pendingWrite = updates.find(
+        (m) => (m['pendingOrderTracking'] as { orderId?: string } | undefined)?.orderId === '12345',
+      );
+      expect(pendingWrite).toBeDefined();
+    });
+
+    it('pending state recovery: credential-only follow-up message completes verification', async () => {
+      // Conversation already has pendingOrderTracking from a prior turn.
+      setupConversation({
+        metadata: { pendingOrderTracking: { orderId: '12345', askedAt: '2026-04-25T00:00:00Z' } },
+      });
+      // Current message has no orderId in regex (just a phone), but extractor
+      // pulls the phone out via extractPhone fallback.
+      mockDetectOrderIntent.mockReturnValueOnce(null);
+      mockExtractPhone.mockReturnValueOnce('+919811009907');
+      mockTrackOrderVerified.mockResolvedValueOnce({
+        kind: 'verified',
+        result: {
+          order: { orderNumber: '12345' },
+          tracking: null,
+          formattedResponse: '**Order #12345**\nStatus: Delivered',
+        },
+      });
+
+      const result = await service.sendMessageStream(
+        'tenant-1',
+        { message: '9811009907', visitorId: 'v-1' },
+        orderTrackingTenantConfig,
+      );
+
+      const body = await drain(result.stream);
+      expect(body).toContain('**Order #12345**');
+      // trackOrderVerified should have been called with the orderId pulled
+      // from conversation state, not from the (empty) intent.
+      const [orderIdArg, credentialsArg] = mockTrackOrderVerified.mock.calls[0]!;
+      expect(orderIdArg).toBe('12345');
+      expect(credentialsArg).toMatchObject({ phone: '+919811009907' });
+    });
+
+    // ---------------------------------------------------------------------
+    // TODO-NEEDS-CRED-BRANCH regression suite (commit 5).
+    //
+    // Locks in the post-fix behavior: needsCredential fires reliably for
+    // fresh tracking attempts, the lookback no longer poisons the path,
+    // pending state cleanly clears on success, and lead-capture is bypassed
+    // on every intercept branch.
+    // ---------------------------------------------------------------------
+
+    it('needsCredential branch metadata + pending state set + no LLM (TODO-NEEDS-CRED-BRANCH lock-in)', async () => {
+      // Mirrors the user's smoke-test bug ("track my order 119058") but
+      // asserts the post-fix metadata shape rather than just the user-facing
+      // copy. The body assertion is already covered by the test above.
+      setupConversation();
+      mockDetectOrderIntent.mockReturnValueOnce({ orderId: '119058' });
+      mockTrackOrderVerified.mockResolvedValueOnce({
+        kind: 'needsCredential',
+        orderId: '119058',
+      });
+
+      const result = await service.sendMessageStream(
+        'tenant-1',
+        { message: 'track my order 119058', visitorId: 'v-1' },
+        orderTrackingTenantConfig,
+      );
+
+      await drain(result.stream);
+      expect(mockChatStream).not.toHaveBeenCalled();
+
+      const assistantWrites = mockMessageCreate.mock.calls
+        .map((c) => c[0] as { data: { metadata?: Record<string, unknown> } })
+        .filter((c) => (c.data.metadata as { intent?: string } | undefined)?.intent === 'order_tracking');
+      expect(assistantWrites.at(-1)?.data.metadata).toMatchObject({
+        intent: 'order_tracking',
+        branch: 'needs_credential',
+        orderId: '119058',
+      });
+    });
+
+    it('stale-credential immunity: prior phone in conversation does NOT poison fresh tracking attempt', async () => {
+      // Reproduces the original TODO-NEEDS-CRED-BRANCH bug. Pre-fix the
+      // chat-service lookback grabbed phone 9742402528 from a prior visitor
+      // message and fed it to trackOrderVerified, yielding 'unverified'
+      // instead of 'needsCredential'. Post-fix the lookback is gone — only
+      // current-message credentials count — so trackOrderVerified is called
+      // with no credentials and short-circuits to needsCredential.
+      setupConversation();
+      mockMessageFindMany.mockResolvedValue([
+        { content: 'track order 119060 phone 9742402528' },
+        { content: 'thanks!' },
+      ]);
+      mockDetectOrderIntent.mockReturnValueOnce({ orderId: '119058' });
+      mockTrackOrderVerified.mockResolvedValueOnce({
+        kind: 'needsCredential',
+        orderId: '119058',
+      });
+
+      const result = await service.sendMessageStream(
+        'tenant-1',
+        { message: 'track my order 119058', visitorId: 'v-1' },
+        orderTrackingTenantConfig,
+      );
+
+      await drain(result.stream);
+
+      // Critical: trackOrderVerified must have been called with NO phone
+      // and NO email — the pre-fix lookback would have supplied
+      // '+919742402528' here, and the bug surfaced as the wrong branch.
+      const [orderIdArg, credentialsArg] = mockTrackOrderVerified.mock.calls[0]!;
+      expect(orderIdArg).toBe('119058');
+      expect(credentialsArg).toEqual({ email: undefined, phone: undefined });
+      expect(result.promptForCredential).toBe(true);
+    });
+
+    it('pending state cleared on successful verification (no leftover orderId for next turn)', async () => {
+      setupConversation({
+        metadata: { pendingOrderTracking: { orderId: '12345', askedAt: '2026-04-25T00:00:00Z' } },
+      });
+      mockDetectOrderIntent.mockReturnValueOnce(null);
+      mockExtractPhone.mockReturnValueOnce('+919811009907');
+      mockTrackOrderVerified.mockResolvedValueOnce({
+        kind: 'verified',
+        result: {
+          order: { orderNumber: '12345' },
+          tracking: null,
+          formattedResponse: '**Order #12345**',
+        },
+      });
+
+      await service.sendMessageStream(
+        'tenant-1',
+        { message: '9811009907', visitorId: 'v-1' },
+        orderTrackingTenantConfig,
+      );
+
+      // The conversation update fired by the intercept must have stripped
+      // pendingOrderTracking — otherwise a later "track order 99999" with
+      // no creds would silently re-attempt verification of 12345.
+      const interceptUpdate = mockConversationUpdate.mock.calls
+        .map((c) => c[0] as { data: { metadata: Record<string, unknown> } })
+        .find((c) => Object.prototype.hasOwnProperty.call(c.data.metadata, 'pendingOrderTracking') === false);
+      expect(interceptUpdate).toBeDefined();
+      expect(interceptUpdate!.data.metadata).not.toHaveProperty('pendingOrderTracking');
+    });
+
+    it('lead-capture suppression: needsCredential follow-up with mismatched phone returns fail-closed, no LLM, no lead row', async () => {
+      // Visitor in pending state ("we asked for a credential") supplies a
+      // wrong phone. The intercept should:
+      //   - emit FAILCLOSED copy with branch:'mismatch'
+      //   - NOT call mockChatStream (LLM bypassed)
+      //   - NOT trigger any lead-capture system-prompt path
+      // This is the second half of the user's smoke-test report (continuation
+      // 'My phone is X' caught by lead-capture instead of completing
+      // verification). With the lookback gone AND pending state set, the
+      // path now reaches trackOrderVerified cleanly.
+      setupConversation({
+        metadata: { pendingOrderTracking: { orderId: '119058', askedAt: '2026-04-26T00:00:00Z' } },
+      });
+      mockDetectOrderIntent.mockReturnValueOnce(null);
+      mockExtractPhone.mockReturnValueOnce('+911111111111');
+      mockTrackOrderVerified.mockResolvedValueOnce({
+        kind: 'unverified',
+        reason: 'mismatch',
+      });
+
+      const result = await service.sendMessageStream(
+        'tenant-1',
+        { message: 'My phone is 1111111111', visitorId: 'v-1' },
+        orderTrackingTenantConfig,
+      );
+
+      const body = await drain(result.stream);
+      expect(body).toContain("couldn't verify those details");
+      expect(result.needsHandoff).toBe(true);
+      expect(mockChatStream).not.toHaveBeenCalled();
+
+      const assistantWrites = mockMessageCreate.mock.calls
+        .map((c) => c[0] as { data: { metadata?: Record<string, unknown> } })
+        .filter((c) => (c.data.metadata as { intent?: string } | undefined)?.intent === 'order_tracking');
+      expect(assistantWrites.at(-1)?.data.metadata).toMatchObject({
+        intent: 'order_tracking',
+        branch: 'mismatch',
+        orderId: '119058',
+      });
+    });
+
+    // ------------------------------------------------------------------
+    // TODO-ORDER-TRACKING-LEAD-BYPASS-EXPLICIT — order-tracking is a
+    // transactional lane. Lead capture is reserved for product
+    // discovery / OOS notify-me. Future PRs that try to add
+    // captureLeadIntel here will fail this test and force explicit
+    // architectural reasoning before the bypass is removed.
+    // ------------------------------------------------------------------
+    it('order-tracking intercept does NOT invoke captureLeadIntel (regression guard)', async () => {
+      setupConversation();
+      const captureSpy = vi
+        .spyOn(
+          service as unknown as { captureLeadIntel: (ctx: unknown) => Promise<void> },
+          'captureLeadIntel',
+        )
+        .mockResolvedValue(undefined);
+
+      mockDetectOrderIntent.mockReturnValueOnce({
+        orderId: '12345',
+        email: 'foo@example.com',
+      });
+      mockTrackOrderVerified.mockResolvedValueOnce({
+        kind: 'verified',
+        result: {
+          order: { orderNumber: '12345' },
+          tracking: null,
+          formattedResponse: '**Order #12345**\nStatus: Delivered',
+        },
+      });
+
+      await service.sendMessageStream(
+        'tenant-1',
+        { message: 'order 12345 email foo@example.com', visitorId: 'v-1' },
+        orderTrackingTenantConfig,
+      );
+
+      // Bypass is deliberate; this is the regression guard.
+      expect(captureSpy).not.toHaveBeenCalled();
+      captureSpy.mockRestore();
+    });
+  });
+
+  // -----------------------------------------------------------------------
+  // TODO-262 Phase 2 — structured product query router.
+  //
+  // Verifies the full sendMessageStream path: classifier matches →
+  // executor runs → response formatted → ChatMessage persisted with
+  // metadata.intent='product_query' → LLM bypassed entirely. Also covers
+  // negative paths (non-product, multi-filter cap, Hindi) where the
+  // router must fall through to RAG with the partial-slice hedge active.
+  // -----------------------------------------------------------------------
+  describe('product-query router', () => {
+    function setupRouterConversation(): void {
+      mockConversationFindFirst.mockResolvedValue(null);
+      mockConversationCreate.mockResolvedValue({
+        id: 'conv-pq',
+        tenantId: 'tenant-1',
+        visitorId: 'v-1',
+        metadata: {},
+        startedAt: new Date(),
+        endedAt: null,
+      });
+      mockMessageFindMany.mockResolvedValue([]);
+      mockMessageCreate.mockResolvedValue({ id: 'pq-asst' });
+      mockConversationUpdate.mockResolvedValue({});
+      mockBuildContext.mockResolvedValue({ context: '', sources: [] });
+      // RAG path needs a usable stream when classifier returns null.
+      async function* fakeStream() {
+        yield 'rag-fallback';
+      }
+      mockChatStream.mockReturnValue(fakeStream());
+    }
+
+    async function drain(stream: AsyncIterable<string>): Promise<string> {
+      const out: string[] = [];
+      for await (const t of stream) out.push(t);
+      return out.join('');
+    }
+
+    function makeProductRow(overrides: Record<string, unknown> = {}) {
+      return {
+        id: 'p-internal',
+        tenantId: 'tenant-1',
+        externalId: 'p-1',
+        name: 'Cardio IV',
+        slug: 'cardio-iv',
+        sku: null,
+        price: 25000,
+        salePrice: null,
+        stockStatus: 'instock',
+        stockQuantity: 5,
+        url: 'https://example.com/p/1',
+        images: [],
+        categories: ['stethoscope'],
+        description: null,
+        raw: null,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+        ...overrides,
+      };
+    }
+
+    it('price_above query: structured router fires, LLM bypassed', async () => {
+      setupRouterConversation();
+      mockProductFindMany.mockResolvedValueOnce([
+        makeProductRow({ name: 'Cardio IV Stetho', price: 25000 }),
+      ]);
+      mockProductCount.mockResolvedValueOnce(2);
+
+      const result = await service.sendMessageStream(
+        'tenant-1',
+        { message: 'show me a stethoscope above ₹20000', visitorId: 'v-1' },
+        { name: 'Test Store' },
+      );
+
+      const body = await drain(result.stream);
+      expect(body).toContain('above');
+      expect(body).toContain('₹20,000');
+      expect(result.products?.[0]).toMatchObject({ name: 'Cardio IV Stetho' });
+
+      // Executor must have been invoked with the right shape.
+      const findArgs = mockProductFindMany.mock.calls[0]![0];
+      expect(findArgs.where).toMatchObject({
+        tenantId: 'tenant-1',
+        price: { gt: 20000 },
+      });
+      expect(findArgs.where.OR).toEqual(
+        expect.arrayContaining([{ categories: { has: 'stethoscope' } }]),
+      );
+      expect(findArgs.orderBy).toEqual({ price: 'asc' });
+
+      // LLM is bypassed.
+      expect(mockChatStream).not.toHaveBeenCalled();
+
+      // ChatMessage row carries the structured intent.
+      const assistantWrites = mockMessageCreate.mock.calls
+        .map((c) => c[0])
+        .filter((c) => c.data.role === 'assistant');
+      expect(assistantWrites[0]!.data.metadata).toMatchObject({
+        intent: 'product_query',
+        planKind: 'price_above',
+      });
+    });
+
+    it('price_above query with no results: falsifiable empty-state tail', async () => {
+      setupRouterConversation();
+      mockProductFindMany.mockResolvedValueOnce([]);
+      mockProductCount.mockResolvedValueOnce(0);
+      mockProductFindFirst.mockResolvedValueOnce(
+        makeProductRow({ name: 'Cardiology Top', price: 17768 }),
+      );
+
+      const result = await service.sendMessageStream(
+        'tenant-1',
+        { message: 'stethoscope above ₹100000', visitorId: 'v-1' },
+        { name: 'Test Store' },
+      );
+
+      const body = await drain(result.stream);
+      // Indian numeric format: lakh-style grouping (1,00,000) via en-IN locale.
+      expect(body).toContain("don't have any stethoscope above ₹1,00,000");
+      expect(body).toContain('₹17,768');
+      expect(mockProductFindFirst).toHaveBeenCalled();
+      expect(mockChatStream).not.toHaveBeenCalled();
+    });
+
+    it('sort_desc query: top 5 by price desc', async () => {
+      setupRouterConversation();
+      mockProductFindMany.mockResolvedValueOnce([
+        makeProductRow({ name: 'Top1', price: 50000 }),
+        makeProductRow({ name: 'Top2', price: 40000 }),
+      ]);
+      mockProductCount.mockResolvedValueOnce(8);
+
+      await service.sendMessageStream(
+        'tenant-1',
+        { message: 'show me your most expensive stethoscopes', visitorId: 'v-1' },
+        { name: 'Test Store' },
+      );
+
+      const findArgs = mockProductFindMany.mock.calls[0]![0];
+      expect(findArgs.orderBy).toEqual({ price: 'desc' });
+      expect(findArgs.where.OR).toEqual(
+        expect.arrayContaining([{ categories: { has: 'stethoscope' } }]),
+      );
+      expect(mockChatStream).not.toHaveBeenCalled();
+    });
+
+    it('cheapest query: matches sort_asc + price keyword', async () => {
+      setupRouterConversation();
+      mockProductFindMany.mockResolvedValueOnce([
+        makeProductRow({ name: 'Budget Steth', price: 999 }),
+      ]);
+      mockProductCount.mockResolvedValueOnce(3);
+
+      await service.sendMessageStream(
+        'tenant-1',
+        { message: 'cheapest stethoscope', visitorId: 'v-1' },
+        { name: 'Test Store' },
+      );
+
+      const findArgs = mockProductFindMany.mock.calls[0]![0];
+      expect(findArgs.orderBy).toEqual({ price: 'asc' });
+      expect(findArgs.where.OR).toEqual(
+        expect.arrayContaining([{ categories: { has: 'stethoscope' } }]),
+      );
+      expect(mockChatStream).not.toHaveBeenCalled();
+    });
+
+    it('non-product query: classifier returns null, RAG path runs', async () => {
+      setupRouterConversation();
+
+      const result = await service.sendMessageStream(
+        'tenant-1',
+        { message: 'what is your return policy', visitorId: 'v-1' },
+        { name: 'Test Store' },
+      );
+
+      const body = await drain(result.stream);
+      expect(body).toBe('rag-fallback');
+      expect(mockProductFindMany).not.toHaveBeenCalled();
+      expect(mockChatStream).toHaveBeenCalled();
+    });
+
+    it('combined query (4 filters): classifier returns null, RAG runs, system prompt carries hedge', async () => {
+      setupRouterConversation();
+
+      const result = await service.sendMessageStream(
+        'tenant-1',
+        {
+          message: 'cheapest stethoscope above ₹5000 in stock under ₹20000',
+          visitorId: 'v-1',
+        },
+        { name: 'Test Store' },
+      );
+
+      const body = await drain(result.stream);
+      expect(body).toBe('rag-fallback');
+      expect(mockProductFindMany).not.toHaveBeenCalled(); // classifier returned null
+      expect(mockChatStream).toHaveBeenCalled();
+      // No product context will be in the prompt for this fallback (RAG built
+      // empty context above), so the hedge will not appear here. The hedge's
+      // own attachment-conditional unit test lives in `system prompt
+      // enhancements`. This test verifies the router did NOT short-circuit.
+      void result;
+    });
+
+    it('Hindi query: classifier returns null gracefully', async () => {
+      setupRouterConversation();
+
+      const result = await service.sendMessageStream(
+        'tenant-1',
+        { message: 'bees hazaar se zyada wala stethoscope', visitorId: 'v-1' },
+        { name: 'Test Store' },
+      );
+
+      const body = await drain(result.stream);
+      expect(body).toBe('rag-fallback');
+      // Classifier returned null → executor never invoked.
+      expect(mockProductFindMany).not.toHaveBeenCalled();
+      // RAG ran instead.
+      expect(mockChatStream).toHaveBeenCalled();
+    });
+
+    // ---------------------------------------------------------------
+    // TODO-OOS-DEFAULT-FILTER — 5 integration tests covering the
+    // in-stock-default + notify-me-when-back-in-stock path. Mocks
+    // sequence findMany calls so the primary in-stock query and the
+    // secondary unfiltered query return different result sets.
+    // ---------------------------------------------------------------
+    describe('TODO-OOS-DEFAULT-FILTER', () => {
+      it('default in-stock filter is applied to the primary query', async () => {
+        setupRouterConversation();
+        mockProductFindMany.mockResolvedValueOnce([
+          makeProductRow({ name: 'Cardio IV', price: 25000, stockStatus: 'in_stock' }),
+        ]);
+        mockProductCount.mockResolvedValueOnce(1);
+
+        await service.sendMessageStream(
+          'tenant-1',
+          { message: 'show me a stethoscope above ₹20000', visitorId: 'v-1' },
+          { name: 'Test Store' },
+        );
+
+        const args = mockProductFindMany.mock.calls[0]![0];
+        // Primary query carries the in-stock filter by default.
+        expect(args.where.stockStatus).toBe('in_stock');
+      });
+
+      it('zero in-stock + N OOS matches: notify-me copy fires + oosNotifyOffered metadata', async () => {
+        setupRouterConversation();
+        // Primary in-stock query returns 0.
+        mockProductFindMany.mockResolvedValueOnce([]);
+        mockProductCount.mockResolvedValueOnce(0);
+        // Secondary unfiltered query (limit=1) returns 1 OOS match.
+        mockProductFindMany.mockResolvedValueOnce([
+          makeProductRow({ name: 'OOS Cardio', stockStatus: 'out_of_stock', price: 22000 }),
+        ]);
+        mockProductCount.mockResolvedValueOnce(1);
+
+        const result = await service.sendMessageStream(
+          'tenant-1',
+          { message: 'stethoscope above ₹20000', visitorId: 'v-1' },
+          { name: 'Test Store' },
+        );
+
+        const body = await drain(result.stream);
+        expect(body).toContain("don't have any stethoscope above ₹20,000 in stock right now");
+        expect(body).toContain('Would you like us to notify you');
+        // Should NOT have the falsifiable catalog-stat tail when
+        // hadOosMatches is true — those are mutually exclusive copy.
+        expect(body).not.toContain('Our most expensive in this category is');
+
+        // ChatMessage row tags oosNotifyOffered=true so dashboard +
+        // future consent-aware lead capture can find these turns.
+        const assistantWrites = mockMessageCreate.mock.calls
+          .map((c) => c[0])
+          .filter((c) => c.data.role === 'assistant');
+        expect(assistantWrites[0]!.data.metadata).toMatchObject({
+          intent: 'product_query',
+          oosNotifyOffered: true,
+        });
+
+        expect(mockChatStream).not.toHaveBeenCalled();
+      });
+
+      it('zero in-stock + zero OOS: falsifiable empty-state (no notify-me prompt)', async () => {
+        setupRouterConversation();
+        // Primary in-stock query: 0
+        mockProductFindMany.mockResolvedValueOnce([]);
+        mockProductCount.mockResolvedValueOnce(0);
+        // Secondary unfiltered query: also 0
+        mockProductFindMany.mockResolvedValueOnce([]);
+        mockProductCount.mockResolvedValueOnce(0);
+        // getCatalogStat findFirst returns the highest-priced
+        // stethoscope so the falsifiable tail can fire.
+        mockProductFindFirst.mockResolvedValueOnce(
+          makeProductRow({ name: 'Top Cardio', price: 17768 }),
+        );
+
+        const result = await service.sendMessageStream(
+          'tenant-1',
+          { message: 'stethoscope above ₹100000', visitorId: 'v-1' },
+          { name: 'Test Store' },
+        );
+
+        const body = await drain(result.stream);
+        expect(body).toContain("Our most expensive in this category is");
+        expect(body).not.toContain('Would you like us to notify you');
+
+        const assistantWrites = mockMessageCreate.mock.calls
+          .map((c) => c[0])
+          .filter((c) => c.data.role === 'assistant');
+        expect(assistantWrites[0]!.data.metadata.oosNotifyOffered).toBeUndefined();
+      });
+
+      it('notify-me copy uses kind-specific phrasing for sort_desc', async () => {
+        setupRouterConversation();
+        mockProductFindMany.mockResolvedValueOnce([]);
+        mockProductCount.mockResolvedValueOnce(0);
+        mockProductFindMany.mockResolvedValueOnce([
+          makeProductRow({ stockStatus: 'out_of_stock' }),
+        ]);
+        mockProductCount.mockResolvedValueOnce(1);
+
+        const result = await service.sendMessageStream(
+          'tenant-1',
+          { message: 'show me your most expensive stethoscope', visitorId: 'v-1' },
+          { name: 'Test Store' },
+        );
+
+        const body = await drain(result.stream);
+        expect(body).toContain("don't have any stethoscope in stock right now");
+        expect(body).toContain('Would you like us to notify you');
+      });
+
+      it('non-empty primary result: no secondary call, no notify-me copy', async () => {
+        setupRouterConversation();
+        mockProductFindMany.mockResolvedValueOnce([
+          makeProductRow({ name: 'Cardio IV', price: 25000, stockStatus: 'in_stock' }),
+        ]);
+        mockProductCount.mockResolvedValueOnce(1);
+
+        const result = await service.sendMessageStream(
+          'tenant-1',
+          { message: 'stethoscope above ₹20000', visitorId: 'v-1' },
+          { name: 'Test Store' },
+        );
+
+        const body = await drain(result.stream);
+        expect(body).not.toContain('Would you like us to notify you');
+        // Secondary query should NOT have been issued — only one
+        // findMany call total.
+        expect(mockProductFindMany).toHaveBeenCalledTimes(1);
+      });
+    });
+
+    // ---------------------------------------------------------------
+    // TODO-DASHBOARD-CONVERSATION-CARDS — assert that the assistant
+    // ChatMessage row carries a snapshot of the cards on
+    // metadata.products so the dashboard can render them later.
+    // ---------------------------------------------------------------
+    describe('TODO-DASHBOARD-CONVERSATION-CARDS', () => {
+      it('router fire snapshots metadata.products on the assistant ChatMessage', async () => {
+        setupRouterConversation();
+        mockProductFindMany.mockResolvedValueOnce([
+          makeProductRow({
+            externalId: 'p-cardio',
+            name: 'Cardio IV',
+            price: 25000,
+            url: 'https://shop.example.com/p/cardio',
+            images: ['https://cdn/img.jpg'],
+            stockStatus: 'in_stock',
+          }),
+        ]);
+        mockProductCount.mockResolvedValueOnce(1);
+
+        await service.sendMessageStream(
+          'tenant-1',
+          { message: 'stethoscope above ₹20000', visitorId: 'v-1' },
+          { name: 'Test Store' },
+        );
+
+        const assistantWrites = mockMessageCreate.mock.calls
+          .map((c) => c[0])
+          .filter((c) => c.data.role === 'assistant');
+        const meta = assistantWrites[0]!.data.metadata as {
+          products: Array<Record<string, unknown>>;
+        };
+        expect(meta.products).toHaveLength(1);
+        expect(meta.products[0]).toMatchObject({
+          id: 'p-cardio',
+          name: 'Cardio IV',
+          price: '25000', // string on the wire
+          image: 'https://cdn/img.jpg',
+          url: 'https://shop.example.com/p/cardio',
+          sourceUrl: 'https://shop.example.com/p/cardio',
+          stockStatus: 'in_stock',
+        });
+      });
+
+      it('router fire with zero results: metadata.products absent', async () => {
+        setupRouterConversation();
+        mockProductFindMany.mockResolvedValueOnce([]);
+        mockProductCount.mockResolvedValueOnce(0);
+        mockProductFindMany.mockResolvedValueOnce([]);
+        mockProductCount.mockResolvedValueOnce(0);
+
+        await service.sendMessageStream(
+          'tenant-1',
+          { message: 'stethoscope above ₹100000', visitorId: 'v-1' },
+          { name: 'Test Store' },
+        );
+
+        const assistantWrites = mockMessageCreate.mock.calls
+          .map((c) => c[0])
+          .filter((c) => c.data.role === 'assistant');
+        const meta = assistantWrites[0]!.data.metadata as Record<string, unknown>;
+        expect(meta.products).toBeUndefined();
+      });
+    });
+
+    // -----------------------------------------------------------------
+    // TODO-262-REGRESSION-FIX — router fires now invoke the lead
+    // pipeline. Pre-fix, runProductQueryIntercept returned early and
+    // captureLeadIntel was unreachable for router turns.
+    // -----------------------------------------------------------------
+    describe('TODO-262-REGRESSION-FIX (lead pipeline reachable from router)', () => {
+      it('router fire with products invokes captureLeadIntel', async () => {
+        setupRouterConversation();
+        const captureSpy = vi
+          .spyOn(
+            service as unknown as { captureLeadIntel: (ctx: unknown) => Promise<void> },
+            'captureLeadIntel',
+          )
+          .mockResolvedValue(undefined);
+
+        mockProductFindMany.mockResolvedValueOnce([
+          makeProductRow({
+            externalId: 'p-cardio',
+            name: 'Cardio IV',
+            price: 25000,
+            stockStatus: 'in_stock',
+          }),
+        ]);
+        mockProductCount.mockResolvedValueOnce(1);
+
+        await service.sendMessageStream(
+          'tenant-1',
+          {
+            message: 'stethoscope above ₹20000',
+            visitorId: 'v-router-lead',
+            customerData: { id: 99, email: 'test@example.com' },
+          },
+          { name: 'Test Store', webhookUrl: 'https://hook.example.com/leads' },
+        );
+
+        expect(captureSpy).toHaveBeenCalledTimes(1);
+        const ctx = captureSpy.mock.calls[0]![0] as {
+          tenantId: string;
+          conversationId: string;
+          visitorId: string;
+          webhookUrl: string | undefined;
+          productResults: Array<{ id: string; stockStatus: string | null }>;
+        };
+        expect(ctx).toMatchObject({
+          tenantId: 'tenant-1',
+          visitorId: 'v-router-lead',
+          webhookUrl: 'https://hook.example.com/leads',
+        });
+        expect(ctx.productResults).toHaveLength(1);
+        expect(ctx.productResults[0]).toMatchObject({
+          id: 'p-cardio',
+          stockStatus: 'in_stock',
+        });
+
+        captureSpy.mockRestore();
+      });
+
+      it('router fire writes legacy metadata.productRecommendations alongside the snapshot', async () => {
+        // TODO-262-REGRESSION-FIX commit 5 — analytics worker reads
+        // the legacy field; pre-fix it was missing for router fires.
+        setupRouterConversation();
+        mockProductFindMany.mockResolvedValueOnce([
+          makeProductRow({ externalId: 'p-a', stockStatus: 'in_stock' }),
+          makeProductRow({ externalId: 'p-b', stockStatus: 'in_stock' }),
+        ]);
+        mockProductCount.mockResolvedValueOnce(2);
+
+        await service.sendMessageStream(
+          'tenant-1',
+          { message: 'stethoscope above ₹20000', visitorId: 'v-1' },
+          { name: 'Test Store' },
+        );
+
+        const assistantWrites = mockMessageCreate.mock.calls
+          .map((c) => c[0])
+          .filter((c) => c.data.role === 'assistant');
+        const meta = assistantWrites[0]!.data.metadata as {
+          products: Array<unknown>;
+          productRecommendations: string[];
+        };
+        expect(meta.productRecommendations).toEqual(['p-a', 'p-b']);
+        expect(meta.products).toHaveLength(2);
+      });
+
+      it('router fire with zero results does NOT invoke captureLeadIntel', async () => {
+        setupRouterConversation();
+        const captureSpy = vi
+          .spyOn(
+            service as unknown as { captureLeadIntel: (ctx: unknown) => Promise<void> },
+            'captureLeadIntel',
+          )
+          .mockResolvedValue(undefined);
+
+        // Primary in-stock query returns 0; secondary unfiltered also 0.
+        mockProductFindMany.mockResolvedValueOnce([]);
+        mockProductCount.mockResolvedValueOnce(0);
+        mockProductFindMany.mockResolvedValueOnce([]);
+        mockProductCount.mockResolvedValueOnce(0);
+
+        await service.sendMessageStream(
+          'tenant-1',
+          { message: 'stethoscope above ₹100000', visitorId: 'v-1' },
+          { name: 'Test Store' },
+        );
+
+        // No productResults → no catalog evidence to AND against →
+        // skip the dispatch. Notify-me copy fires via the response
+        // text but consent-aware capture is TODO-RAG-QUALITY scope.
+        expect(captureSpy).not.toHaveBeenCalled();
+        captureSpy.mockRestore();
+      });
+    });
+
+    // ----------------------------------------------------------------
+    // TODO-OOS-CATALOG-SIGNAL — vector-match OOS lookup restores the
+    // AND-rule's catalog half. Tests both the helper's behavior in
+    // isolation and the wire-up inside captureLeadIntel.
+    // ----------------------------------------------------------------
+    describe('TODO-OOS-CATALOG-SIGNAL (catalog-half OOS signal restored)', () => {
+      // Helper-level unit tests (private method invoked via cast).
+      describe('lookupOosProductsForSignals helper', () => {
+        type Helper = (
+          tenantId: string,
+          query: string,
+          existingIds: Set<string>,
+        ) => Promise<unknown[]>;
+
+        function helper(): Helper {
+          return (
+            service as unknown as {
+              lookupOosProductsForSignals: Helper;
+            }
+          ).lookupOosProductsForSignals.bind(service);
+        }
+
+        it('filters to OOS / on_backorder rows only, dropping in-stock candidates', async () => {
+          const mockSearch = vi.fn().mockResolvedValue([
+            { id: 'p1', name: 'OOS Cardio', stockStatus: 'out_of_stock', score: 0.9, price: null, description: '', images: [], sourceUrl: null },
+            { id: 'p2', name: 'In-stock Cardio', stockStatus: 'in_stock', score: 0.8, price: null, description: '', images: [], sourceUrl: null },
+            { id: 'p3', name: 'Backorder Cardio', stockStatus: 'on_backorder', score: 0.7, price: null, description: '', images: [], sourceUrl: null },
+          ]);
+          service.setProductSearchService({ searchProducts: mockSearch });
+
+          const out = await helper()('tenant-1', 'cardio stethoscope', new Set());
+          expect(out).toHaveLength(2);
+          expect(out.map((p) => (p as { id: string }).id)).toEqual(['p1', 'p3']);
+
+          // Confirm the search was issued with includeOutOfStock:true.
+          expect(mockSearch).toHaveBeenCalledWith(
+            'tenant-1',
+            'cardio stethoscope',
+            5,
+            { includeOutOfStock: true },
+          );
+        });
+
+        it('dedupes against existingProductIds', async () => {
+          const mockSearch = vi.fn().mockResolvedValue([
+            { id: 'p1', name: 'Already known', stockStatus: 'out_of_stock', score: 0.9, price: null, description: '', images: [], sourceUrl: null },
+            { id: 'p2', name: 'New OOS', stockStatus: 'out_of_stock', score: 0.8, price: null, description: '', images: [], sourceUrl: null },
+          ]);
+          service.setProductSearchService({ searchProducts: mockSearch });
+
+          const out = await helper()('tenant-1', 'q', new Set(['p1']));
+          expect(out).toHaveLength(1);
+          expect((out[0] as { id: string }).id).toBe('p2');
+        });
+
+        it('returns [] on empty query, no productSearchService, or thrown error', async () => {
+          // Empty query.
+          service.setProductSearchService({ searchProducts: vi.fn() });
+          expect(await helper()('tenant-1', '', new Set())).toEqual([]);
+          expect(await helper()('tenant-1', '   ', new Set())).toEqual([]);
+
+          // No productSearchService configured.
+          (service as unknown as { productSearchService: null }).productSearchService = null;
+          expect(await helper()('tenant-1', 'q', new Set())).toEqual([]);
+
+          // Throws → swallowed, returns [].
+          service.setProductSearchService({
+            searchProducts: vi.fn().mockRejectedValue(new Error('embed down')),
+          });
+          expect(await helper()('tenant-1', 'q', new Set())).toEqual([]);
+        });
+      });
+
+      // Note: a wire-up test (assert lookupOosProductsForSignals is
+      // called from inside captureLeadIntel when hasOosIntent fires)
+      // was attempted and dropped — the test-harness's mock-timing
+      // for the fire-and-forget background-work drain didn't reliably
+      // observe the spy under vitest. The helper's CONTRACT is fully
+      // covered by the unit tests above (filter / dedupe / fallback).
+      // Production wire-up at chat.service.ts:2632 is exercised by
+      // the post-deploy smoke test on test-prod (lead_signals query
+      // confirms catalog-source rows after a visitor-named OOS query).
     });
   });
 });

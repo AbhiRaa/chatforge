@@ -29,7 +29,7 @@ export interface ScoreInput {
   handoffRequested: boolean;
   /** User showed exit intent AND we captured a contact (last-chance signal). */
   exitIntentWithContact: boolean;
-  /** Extractor's self-assessed confidence. 'low' triggers a 0.7× multiplier. */
+  /** Extractor's self-assessed confidence. 'low' triggers a 0.85× multiplier. */
   llmConfidence: LlmConfidence;
   /** Days since the lead's last signal — >30 triggers a 0.5× decay multiplier. */
   staleAgeDays: number;
@@ -68,7 +68,7 @@ export const WEIGHTS = {
   wcCustomer: 25,
   bulkInquiry: 15,
   quantityBulk: 10,
-  oosWithContact: 15,
+  oosWithContact: 20,
   productInterestEach: 5,
   productInterestCap: 15,
   handoffRequested: 20,
@@ -155,8 +155,12 @@ export function computeScore(input: ScoreInput, weights?: ScoringWeights): Score
   let final = subtotal;
 
   if (input.llmConfidence === 'low') {
-    b.lowConfidenceMultiplier = 0.7;
-    final = final * 0.7;
+    // 0.85 (was 0.7): the 30-day review found 65% of leads tripped this
+    // multiplier — a 30% cut crushed the whole middle of the distribution
+    // and was a main reason no lead reached high/urgent. A 15% nudge still
+    // signals lower confidence without flattening genuine intent.
+    b.lowConfidenceMultiplier = 0.85;
+    final = final * 0.85;
   }
   if (input.staleAgeDays > 30) {
     b.staleAgeMultiplier = 0.5;
@@ -182,8 +186,14 @@ function deriveType(score: number, input: ScoreInput): LeadType {
 }
 
 function derivePriority(score: number): LeadPriority {
-  if (score >= 80) return 'urgent';
-  if (score >= 60) return 'high';
+  // Thresholds lowered (urgent 80→70, high 60→50) after the 30-day review:
+  // with the real weight distribution, individual high-intent leads top out
+  // ~60-70 (full contact + product interest + handoff/OOS), so urgent (80+)
+  // was structurally unreachable without B2B/customer weights and high (60+)
+  // captured almost nothing. New ladder makes both tiers reachable and
+  // meaningful: high = engaged + contactable; urgent = multi-signal hot lead.
+  if (score >= 70) return 'urgent';
+  if (score >= 50) return 'high';
   if (score >= 20) return 'normal';
   return 'low';
 }

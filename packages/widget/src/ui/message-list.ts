@@ -3,9 +3,12 @@ import type {
   ContactFormPayload,
   FeedbackRating,
   HandoffConfig,
+  OrderTrackingCard,
+  ProductCard,
 } from '../types';
 import { renderMarkdown } from '../lib/markdown';
 import { createProductCardGrid } from './product-card';
+import { createOrderTrackingCard } from './order-tracking-card';
 import { createTypingIndicator } from './typing-indicator';
 import { createContactForm, type ContactFormSubmitFn } from './contact-form';
 
@@ -39,7 +42,11 @@ export function createMessageList(
   element: HTMLElement;
   addMessage: (msg: ChatMessage) => void;
   updateStreamingMessage: (content: string) => void;
-  finishStreaming: (messageId?: string) => void;
+  finishStreaming: (
+    messageId?: string,
+    products?: ProductCard[],
+    orderTracking?: OrderTrackingCard,
+  ) => void;
   showTyping: () => void;
   hideTyping: () => void;
   showWelcome: (title: string, message: string) => void;
@@ -115,33 +122,61 @@ export function createMessageList(
     }
   }
 
-  function finishStreaming(messageId?: string) {
+  function finishStreaming(
+    messageId?: string,
+    products?: ProductCard[],
+    orderTracking?: OrderTrackingCard,
+  ) {
     // Cancel any pending rAF — we'll do the final render synchronously
     if (rafId !== null) {
       cancelAnimationFrame(rafId);
       rafId = null;
     }
 
-    // Apply full markdown formatting once now that streaming is done
-    if (streamingBubble) {
-      const content = lastStreamedContent ?? '';
+    // Locate (or create) the message wrapper. When an order-tracking card is
+    // present the text bubble was suppressed during streaming, so there may be
+    // no streamingBubble — make a wrapper to host the card.
+    let wrapper: HTMLElement | null = streamingBubble?.parentElement ?? null;
+
+    if (orderTracking && streamingBubble) {
+      // The card replaces the redundant text bubble entirely.
+      streamingBubble.remove();
+    } else if (streamingBubble) {
+      // Apply full markdown formatting once now that streaming is done.
       streamingBubble.style.whiteSpace = '';
-      streamingBubble.innerHTML = renderMarkdown(content);
-      container.scrollTop = container.scrollHeight;
+      streamingBubble.innerHTML = renderMarkdown(lastStreamedContent ?? '');
+    }
 
-      const wrapper = streamingBubble.parentElement;
-      if (wrapper) {
-        const time = document.createElement('div');
-        time.className = 'cf-message-time';
-        time.textContent = formatTime(Date.now());
-        wrapper.appendChild(time);
+    if (!wrapper && orderTracking) {
+      wrapper = document.createElement('div');
+      wrapper.className = 'cf-message cf-message-assistant';
+      container.insertBefore(wrapper, typing.element);
+    }
 
-        if (messageId && onFeedback) {
-          wrapper.dataset.messageId = messageId;
-          wrapper.appendChild(createFeedbackRow(messageId, onFeedback));
-        }
+    if (wrapper) {
+      // Order-tracking card first (it's the message), then product grid, then
+      // the timestamp — mirroring `createMessageElement`'s history layout.
+      if (orderTracking) {
+        const { element } = createOrderTrackingCard(orderTracking, 'var(--cf-primary)');
+        wrapper.appendChild(element);
+      }
+      if (products && products.length > 0) {
+        const { element: grid } = createProductCardGrid(products, 'var(--cf-primary)');
+        wrapper.appendChild(grid);
+      }
+
+      const time = document.createElement('div');
+      time.className = 'cf-message-time';
+      time.textContent = formatTime(Date.now());
+      wrapper.appendChild(time);
+
+      if (messageId && onFeedback) {
+        wrapper.dataset.messageId = messageId;
+        wrapper.appendChild(createFeedbackRow(messageId, onFeedback));
       }
     }
+
+    container.scrollTop = container.scrollHeight;
     streamingBubble = null;
     lastStreamedContent = null;
   }
@@ -305,13 +340,19 @@ function createMessageElement(
   const bubble = document.createElement('div');
   bubble.className = 'cf-message-bubble';
 
-  if (msg.role === 'assistant') {
-    bubble.innerHTML = renderMarkdown(msg.content);
+  // An order-tracking card replaces the text bubble (the card IS the message);
+  // otherwise render the message content normally.
+  if (msg.role === 'assistant' && msg.orderTracking) {
+    const { element } = createOrderTrackingCard(msg.orderTracking, 'var(--cf-primary)');
+    wrapper.appendChild(element);
   } else {
-    bubble.textContent = msg.content;
+    if (msg.role === 'assistant') {
+      bubble.innerHTML = renderMarkdown(msg.content);
+    } else {
+      bubble.textContent = msg.content;
+    }
+    wrapper.appendChild(bubble);
   }
-
-  wrapper.appendChild(bubble);
 
   if (msg.products && msg.products.length > 0) {
     const { element: grid } = createProductCardGrid(msg.products, 'var(--cf-primary)');
