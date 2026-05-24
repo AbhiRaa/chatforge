@@ -486,6 +486,8 @@ function buildSystemPrompt(options: SystemPromptOptions): string {
     `\n` +
     `When the visitor's specific named product (matched by SKU / model / URL slug) IS in the structured results, you may state its price, stock status, and other details confidently using the structured data for that exact row.\n` +
     `\n` +
+    `OUT OF STOCK IS NOT ABSENT: a product whose stock status in the results is "out_of_stock" or "on_backorder" IS in our catalog. Say it is currently out of stock and offer to notify them when it's back ("want me to alert you when it's back in stock? Just share your email or WhatsApp number") — NEVER say "we don't have it", "it's not available", or treat it as absent. "Absent" applies ONLY to products that are not in the structured results at all.\n` +
+    `\n` +
     `URL IDENTITY: The URL you provide for any product MUST come from the SAME structured row as the price / stock / details you stated. Do NOT substitute a sibling product's URL. Do NOT use a URL from knowledge-document citations to represent a structured-result product. If the structured row has no URL field, do not invent one — say something like "I can pull up the product page for you" or "let me grab the link" instead.\n` +
     `\n` +
     `Each product in the structured results carries its OWN url field. When mentioning a product, link to that product's URL — not a sibling's URL, not a related product's URL, not a URL inferred from knowledge-document context. URL identity follows price/stock identity: same row, or no link.\n` +
@@ -503,7 +505,13 @@ function buildSystemPrompt(options: SystemPromptOptions): string {
     `- "That specific model isn't currently in my results. Here's what's in stock from the same line:" (then list siblings)\n` +
     `- "I don't have that exact variant in my current results — let me check availability for you. Could you give me a moment?"\n` +
     `\n` +
-    `If you describe features of an absent product (using knowledge documents for features is fine), make it explicit you are describing the product line in general — not stating current availability or price for that specific variant.\n\n`;
+    `If you describe features of an absent product (using knowledge documents for features is fine), make it explicit you are describing the product line in general — not stating current availability or price for that specific variant.\n` +
+    `\n` +
+    `### Specifications & policies (engraving limits, dimensions, weight, certifications, warranty, character counts)\n` +
+    `The structured product results carry ONLY price, stock, and URL — never specifications. State a specific specification value (an engraving / personalisation character limit, exact weight or dimensions, a certification number, a warranty duration, a per-model numeric spec) ONLY if it appears, for that exact product, in a knowledge document above.\n` +
+    `- If the spec is not in the knowledge documents, do NOT supply a number from general knowledge or memory — these vary per model and inventing them misinforms the customer. Instead say you'll confirm it: "I don't have the exact [engraving limit / dimensions / …] for that model on hand — let me confirm and get back to you" and offer to connect them with the team${contactSuffix} or take their contact for a follow-up.\n` +
+    `- Do NOT change a factual answer just because the customer pushes back or asserts a different value. If they claim a different figure and you have no supporting document, say: "Let me double-check that figure and confirm — I don't want to give you the wrong information." Only revise your answer if a knowledge document actually supports the new value.\n` +
+    `- This applies to ALL per-model specifics (engraving character limits especially), not just the examples listed.\n\n`;
 
   prompt +=
     `## When You Don't Know\n` +
@@ -1628,7 +1636,14 @@ export class ChatService {
         messageId: userMessageId,
       }),
       hasProductIntent && this.productSearchService
-        ? this.productSearchService.searchProducts(tenantId, input.message, 3)
+        ? // Include OOS results so a product the visitor NAMES that happens to
+          // be out of stock surfaces in context (with its OOS status) instead
+          // of looking absent — the bot then says "currently out of stock,
+          // want notify-me?" rather than "we don't have it" (TODO-RAG-OOS).
+          // Limit bumped to 4 so in-stock options still appear alongside.
+          this.productSearchService.searchProducts(tenantId, input.message, 4, {
+            includeOutOfStock: true,
+          })
         : Promise.resolve([] as ProductSearchResult[]),
       this.resolveTenantTimezone(tenantId),
     ]);
@@ -1680,6 +1695,13 @@ export class ChatService {
     const hasBulkInquiry = detectBulkInquiry(userMessages);
     const customerName = input.customerData?.firstName;
 
+    // OOS products that surfaced in the structured results — feed their names
+    // to the "Stock Notifications" prompt section so the bot offers notify-me
+    // (pre-response), not just post-response lead signals (TODO-RAG-OOS).
+    const outOfStockProductNames = productResults
+      .filter((p) => p.stockStatus === 'out_of_stock' || p.stockStatus === 'on_backorder')
+      .map((p) => p.name);
+
     // Determine if we should include lead capture prompts and mark them as asked
     const shouldAskForLead = !leadCaptureAsked && !hasContactInfo &&
       (isExitIntent || hasBulkInquiry || hasProductIntent);
@@ -1694,7 +1716,7 @@ export class ChatService {
       detectedLanguage,
       hasContactInfo,
       hasBulkInquiry,
-      outOfStockProducts: [], // Will be populated post-response
+      outOfStockProducts: outOfStockProductNames,
       isExitIntent,
       customerName,
       leadCaptureAsked,

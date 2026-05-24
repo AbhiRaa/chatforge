@@ -939,7 +939,10 @@ describe('ChatService', () => {
       expect(result.products).toBeDefined();
       expect(result.products).toHaveLength(1);
       expect(result.products![0]!.name).toBe('Stethoscope Pro');
-      expect(mockSearch).toHaveBeenCalledWith('tenant-1', 'looking for a stethoscope', 3);
+      // Includes OOS so a named OOS product surfaces (out-of-stock, not "absent") — TODO-RAG-OOS.
+      expect(mockSearch).toHaveBeenCalledWith('tenant-1', 'looking for a stethoscope', 4, {
+        includeOutOfStock: true,
+      });
     });
 
     it('does not search products for non-product queries', async () => {
