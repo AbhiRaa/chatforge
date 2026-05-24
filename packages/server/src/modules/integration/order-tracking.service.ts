@@ -34,6 +34,16 @@ export const ORDER_TRACKING_FAILCLOSED_MESSAGE =
 export const ORDER_TRACKING_NEEDS_CREDENTIAL_MESSAGE =
   "Sure — to confirm it's your order, please share the email address or phone number you used at checkout.";
 
+/**
+ * Copy returned when the visitor signals they want to track an order but
+ * hasn't given the order number yet (e.g. they tapped the "Track Order"
+ * quick-action). Setting the `awaitingOrderId` conversation state lets the
+ * NEXT bare-number message be accepted as the order ID — see
+ * `detectTrackIntentWithoutId` / `extractBareOrderId`.
+ */
+export const ORDER_TRACKING_ASK_ORDER_ID_MESSAGE =
+  "Sure — what's your order number? You'll find it in your order confirmation email or SMS (it's usually a 5–6 digit number).";
+
 export interface OrderTrackingConfig {
   woocommerce: WooCommerceConfig;
   /** NimbusPost logistics (tenant #1). Takes precedence over `shiprocket` when both are set. */
@@ -329,6 +339,62 @@ export class OrderTrackingService {
       ...(email ? { email } : {}),
       ...(phone ? { phone } : {}),
     };
+  }
+
+  /**
+   * High-precision detector for "I want to track an existing order" WITHOUT an
+   * order number — the gap that left the "Track Order" quick-action flow dead
+   * (tap chip → bot/LLM chats → never actually looks up).
+   *
+   * Deliberately NARROWER than detectOrderIntent's keyword set: it requires a
+   * track verb (track/trace/"where is") paired with an order noun, so general
+   * questions that merely mention shipping/delivery ("what's your delivery
+   * time?", "do you ship to Delhi?", "I want to place an order") do NOT trip
+   * it. A match makes the intercept ask for the order number and enter the
+   * `awaitingOrderId` state; it never performs a lookup by itself.
+   */
+  detectTrackIntentWithoutId(message: string): boolean {
+    const lower = message.toLowerCase().trim();
+    if (!lower) return false;
+    // The "Track Order" quick-action label and bare track phrasings.
+    if (/^track(\s+(my\s+)?(order|package|parcel|shipment))?$/.test(lower)) return true;
+    if (/^(order status|my order|where(?:'?s| is) my order)$/.test(lower)) return true;
+    // "where is/'s/are my order/package/…"
+    if (
+      /\bwhere(?:'?s| is| are)\b/.test(lower) &&
+      /\b(order|package|parcel|shipment|consignment|delivery)\b/.test(lower)
+    ) {
+      return true;
+    }
+    // "track/trace … order/package/…"
+    if (
+      /\b(track|tracking|trace)\b/.test(lower) &&
+      /\b(order|package|parcel|shipment|consignment)\b/.test(lower)
+    ) {
+      return true;
+    }
+    // "order status", "status of my order"
+    if (/\b(order|package|parcel|shipment)\s+status\b/.test(lower)) return true;
+    if (/\bstatus of (?:my |the |this )?(?:order|package|parcel|shipment)\b/.test(lower)) {
+      return true;
+    }
+    return false;
+  }
+
+  /**
+   * Extract a bare order number from a reply we explicitly solicited ("what's
+   * your order number?"). Accepts ONLY when the number is the dominant content
+   * (≤8 non-digit alphanumerics left over), so we don't grab a SKU out of a
+   * product question like "do you have 5960?". Used exclusively in the
+   * `awaitingOrderId` state — never on cold messages — so the cold-path
+   * enumeration guard (no bare-digit lookups) is fully preserved.
+   */
+  extractBareOrderId(message: string): string | undefined {
+    const match = message.match(/\d{3,}/);
+    if (!match) return undefined;
+    const leftover = message.replace(/\d{3,}/, '').replace(/[^a-z0-9]/gi, '');
+    if (leftover.length > 8) return undefined;
+    return match[0];
   }
 
   /**

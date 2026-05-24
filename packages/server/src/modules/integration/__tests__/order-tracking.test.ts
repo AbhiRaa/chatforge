@@ -127,6 +127,51 @@ describe('OrderTrackingService', () => {
     });
   });
 
+  describe('detectTrackIntentWithoutId', () => {
+    it('fires for clear track-an-order intent with no number', () => {
+      for (const m of [
+        'Track Order', // the quick-action chip
+        'track my order',
+        'where is my order',
+        "where's my package",
+        'order status',
+        'status of my order',
+        'can you track my shipment',
+      ]) {
+        expect(service.detectTrackIntentWithoutId(m)).toBe(true);
+      }
+    });
+
+    it('does NOT fire for general questions that merely mention shipping/order', () => {
+      for (const m of [
+        "what's your delivery time?",
+        'do you ship to Delhi?',
+        'I want to place an order',
+        'how do I order this?',
+        'where can I order a stethoscope', // "where" but not "where is/are"
+        'return policy',
+        'do you have 5960 in stock?',
+      ]) {
+        expect(service.detectTrackIntentWithoutId(m)).toBe(false);
+      }
+    });
+  });
+
+  describe('extractBareOrderId', () => {
+    it('accepts a reply that is essentially just the order number', () => {
+      expect(service.extractBareOrderId('119695')).toBe('119695');
+      expect(service.extractBareOrderId('#119695')).toBe('119695');
+      expect(service.extractBareOrderId("it's 119695")).toBe('119695');
+      expect(service.extractBareOrderId('119695 thanks')).toBe('119695');
+    });
+
+    it('rejects numbers buried in a longer/product message (no SKU grabs)', () => {
+      expect(service.extractBareOrderId('do you have 5960 in stock?')).toBeUndefined();
+      expect(service.extractBareOrderId('what about product 2160 instead')).toBeUndefined();
+      expect(service.extractBareOrderId('no number here')).toBeUndefined();
+    });
+  });
+
   describe('trackOrder', () => {
     it('returns order with tracking info when Shiprocket is configured', async () => {
       // WooCommerce order fetch

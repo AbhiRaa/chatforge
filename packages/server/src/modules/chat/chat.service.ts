@@ -16,6 +16,7 @@ import {
   type OrderTrackingCardPayload,
   ORDER_TRACKING_FAILCLOSED_MESSAGE,
   ORDER_TRACKING_NEEDS_CREDENTIAL_MESSAGE,
+  ORDER_TRACKING_ASK_ORDER_ID_MESSAGE,
 } from '../integration/order-tracking.service.js';
 import { WcStatusLabelsService } from '../integration/wc-status-labels.service.js';
 import type { ProductSearchResult } from './productSearch.service.js';
@@ -2161,7 +2162,6 @@ export class ChatService {
     config: OrderTrackingConfig | null,
     countryCode?: string,
   ): Promise<SendMessageStreamResult | null> {
-    const db = getDatabase();
     const hasConfig = !!config;
     const intent = hasConfig
       ? this.orderTrackingService.detectOrderIntent(message, countryCode)
@@ -2169,14 +2169,37 @@ export class ChatService {
 
     // Resolve orderId from current message OR pending conversation state.
     const pendingState = (conversationMetadata?.['pendingOrderTracking'] ?? null) as
-      | { orderId?: string }
+      | { orderId?: string; awaitingOrderId?: boolean }
       | null;
-    const orderId = intent?.orderId ?? pendingState?.orderId ?? null;
+    let orderId = intent?.orderId ?? pendingState?.orderId ?? null;
+
+    // If we just asked for the order number (awaitingOrderId), accept a bare
+    // number from this reply as the order ID. Gated on that state so cold bare
+    // numbers stay rejected (enumeration guard); the lookup is still
+    // identity-verified + fail-closed regardless, so even a guessed ID leaks
+    // nothing.
+    if (hasConfig && !orderId && pendingState?.awaitingOrderId) {
+      orderId = this.orderTrackingService.extractBareOrderId(message) ?? null;
+    }
+
+    // Fresh "track my order" with no number (e.g. the "Track Order" quick
+    // action) → ask for the order number and remember we're awaiting it.
+    const askForOrderId =
+      hasConfig && !orderId && this.orderTrackingService.detectTrackIntentWithoutId(message);
 
     // Boundary log emitted on EVERY chat turn so we can see both fires and
     // skips. The branch label is filled in below for fires; for skips it's
     // 'no_intent' (no orderId resolved) or 'no_config' (gate disabled).
-    if (!hasConfig || !orderId) {
+    if (!hasConfig || (!orderId && !askForOrderId)) {
+      // If we were awaiting an order number and the visitor's reply gave
+      // neither one nor a fresh track request, clear the awaiting flag so
+      // they aren't trapped. Mutate the in-memory metadata too, so any
+      // downstream same-turn metadata write (which spreads this object)
+      // doesn't resurrect the flag.
+      if (hasConfig && pendingState?.awaitingOrderId) {
+        if (conversationMetadata) delete conversationMetadata['pendingOrderTracking'];
+        await this.clearOrderTrackingPending(conversationId, conversationMetadata);
+      }
       logger.info(
         {
           tenantId,
@@ -2190,6 +2213,32 @@ export class ChatService {
         'order_tracking.intercept.evaluated',
       );
       return null;
+    }
+
+    // Engaging without an order ID yet: ask for it and enter awaitingOrderId.
+    if (askForOrderId) {
+      logger.info(
+        {
+          tenantId,
+          conversationId,
+          intent: 'order_tracking',
+          hasConfig: true,
+          orderId: null,
+          fired: true,
+          branch: 'awaiting_order_id',
+        },
+        'order_tracking.intercept.dispatched',
+      );
+      return this.finalizeOrderTrackingResponse(conversationId, conversationMetadata, {
+        content: ORDER_TRACKING_ASK_ORDER_ID_MESSAGE,
+        metadata: { intent: 'order_tracking', branch: 'awaiting_order_id', orderId: null },
+        nextPendingState: {
+          pendingOrderTracking: { awaitingOrderId: true, askedAt: new Date().toISOString() },
+        },
+        // Suppress the WhatsApp handoff button — the visitor isn't blocked,
+        // we're asking for one more piece of info (same as needsCredential).
+        promptForCredential: true,
+      });
     }
 
     // Credentials must come from the CURRENT visitor message. The previous
@@ -2206,6 +2255,11 @@ export class ChatService {
     // gets the needsCredential prompt and the conversation enters
     // pendingOrderTracking state. The next turn's credential then completes
     // verification using the persisted orderId.
+
+    // Both guards above have returned unless we hold a concrete order ID; this
+    // narrows `orderId` to string for the verification path (no-op at runtime).
+    if (orderId === null) return null;
+
     // A real order-tracking attempt is firing → opportunistically refresh the
     // tenant's WC status-label map if it's stale (>24h) or never discovered.
     // Fire-and-forget + staleness-gated, so it's a no-op on the hot path most
@@ -2256,44 +2310,72 @@ export class ChatService {
       'order_tracking.intercept.dispatched',
     );
 
-    let content: string;
-    let metadata: Record<string, unknown>;
-    let needsHandoff = false;
-    let promptForCredential = false;
-    let orderTrackingCard: OrderTrackingCardPayload | null = null;
-    let nextPendingState: { pendingOrderTracking?: { orderId: string; askedAt: string } } = {};
-
     if (outcome.kind === 'verified') {
-      content = outcome.result.formattedResponse;
-      orderTrackingCard = outcome.result.card;
-      // Snapshot the card into metadata (like metadata.products) so the
-      // dashboard conversation-detail can render the same rich card the
-      // visitor saw, not just the markdown text.
-      metadata = {
-        intent: 'order_tracking',
-        branch: auditBranch,
-        orderId,
+      return this.finalizeOrderTrackingResponse(conversationId, conversationMetadata, {
+        content: outcome.result.formattedResponse,
+        // Snapshot the card into metadata (like metadata.products) so the
+        // dashboard conversation-detail can render the same rich card the
+        // visitor saw, not just the markdown text.
+        metadata: {
+          intent: 'order_tracking',
+          branch: auditBranch,
+          orderId,
+          orderTracking: outcome.result.card,
+        },
+        nextPendingState: {}, // success clears pending
         orderTracking: outcome.result.card,
-      };
-      // Clear any pending state on success.
-    } else if (outcome.kind === 'unverified') {
-      // 'not_found' and 'mismatch' BOTH render the identical fail-closed
-      // copy (existence-leak guard); they only differ in audit metadata.
-      content = ORDER_TRACKING_FAILCLOSED_MESSAGE;
-      metadata = { intent: 'order_tracking', branch: auditBranch, orderId };
-      needsHandoff = true;
-    } else {
-      content = ORDER_TRACKING_NEEDS_CREDENTIAL_MESSAGE;
-      metadata = { intent: 'order_tracking', branch: auditBranch, orderId };
-      promptForCredential = true;
-      nextPendingState = {
-        pendingOrderTracking: { orderId, askedAt: new Date().toISOString() },
-      };
+      });
     }
 
-    // Persist pending-state transition on the conversation. Verified and
-    // unverified clear it; needsCredential sets it. We always write so a
-    // stale pendingOrderTracking from an earlier turn doesn't linger.
+    if (outcome.kind === 'unverified') {
+      // 'not_found' and 'mismatch' BOTH render the identical fail-closed copy
+      // (existence-leak guard); they only differ in audit metadata.
+      return this.finalizeOrderTrackingResponse(conversationId, conversationMetadata, {
+        content: ORDER_TRACKING_FAILCLOSED_MESSAGE,
+        metadata: { intent: 'order_tracking', branch: auditBranch, orderId },
+        nextPendingState: {}, // clear pending
+        needsHandoff: true,
+      });
+    }
+
+    // needsCredential — persist the orderId so the next turn's credential
+    // completes verification.
+    return this.finalizeOrderTrackingResponse(conversationId, conversationMetadata, {
+      content: ORDER_TRACKING_NEEDS_CREDENTIAL_MESSAGE,
+      metadata: { intent: 'order_tracking', branch: auditBranch, orderId },
+      nextPendingState: {
+        pendingOrderTracking: { orderId, askedAt: new Date().toISOString() },
+      },
+      promptForCredential: true,
+    });
+  }
+
+  /**
+   * Shared tail for every order-tracking intercept response: persist the
+   * pendingOrderTracking transition on the conversation (always written so a
+   * stale flag can't linger), write the assistant ChatMessage, and return the
+   * single-response stream result.
+   *
+   * Order-tracking deliberately does NOT invoke captureLeadIntel
+   * (TODO-ORDER-TRACKING-LEAD-BYPASS-EXPLICIT) — it's a transactional lane,
+   * not a re-engagement signal; the regression guard in chat.service.test.ts
+   * asserts captureLeadIntel is never spied on these branches.
+   */
+  private async finalizeOrderTrackingResponse(
+    conversationId: string,
+    conversationMetadata: Record<string, unknown> | null,
+    opts: {
+      content: string;
+      metadata: Record<string, unknown>;
+      nextPendingState: {
+        pendingOrderTracking?: { orderId?: string; awaitingOrderId?: boolean; askedAt: string };
+      };
+      needsHandoff?: boolean;
+      promptForCredential?: boolean;
+      orderTracking?: OrderTrackingCardPayload | null;
+    },
+  ): Promise<SendMessageStreamResult> {
+    const db = getDatabase();
     try {
       const baseMeta = (conversationMetadata ?? {}) as Record<string, unknown>;
       const { pendingOrderTracking: _drop, ...rest } = baseMeta as {
@@ -2304,7 +2386,7 @@ export class ChatService {
         data: {
           metadata: {
             ...rest,
-            ...nextPendingState,
+            ...opts.nextPendingState,
           } as Record<string, string | number | boolean>,
         },
       });
@@ -2321,34 +2403,52 @@ export class ChatService {
         id: orderAssistantMessageId,
         conversationId,
         role: 'assistant',
-        content,
-        metadata: metadata as Record<string, string | number | boolean>,
+        content: opts.content,
+        metadata: opts.metadata as Record<string, string | number | boolean>,
       },
     });
 
+    const content = opts.content;
     async function* singleResponse(): AsyncIterable<string> {
       yield content;
     }
 
-    // TODO-ORDER-TRACKING-LEAD-BYPASS-EXPLICIT — order-tracking
-    // deliberately does NOT invoke captureLeadIntel. This is a
-    // transactional lane (visitor asking about an existing order),
-    // not a re-engagement signal. Lead capture is reserved for
-    // product discovery and OOS notify-me flows where the bot's
-    // response could plausibly extend a sales conversation. Adding
-    // it here would inflate the lead pipeline with already-converted
-    // customers and dilute the score breakdown. Audit 2026-04-28
-    // architectural rationale; regression guard test in
-    // chat.service.test.ts asserts captureLeadIntel is NOT spied
-    // on this branch.
     return {
       conversationId,
       assistantMessageId: orderAssistantMessageId,
       stream: singleResponse(),
-      ...(needsHandoff ? { needsHandoff: true } : {}),
-      ...(promptForCredential ? { promptForCredential: true } : {}),
-      ...(orderTrackingCard ? { orderTracking: orderTrackingCard } : {}),
+      ...(opts.needsHandoff ? { needsHandoff: true } : {}),
+      ...(opts.promptForCredential ? { promptForCredential: true } : {}),
+      ...(opts.orderTracking ? { orderTracking: opts.orderTracking } : {}),
     };
+  }
+
+  /**
+   * Best-effort clear of the pendingOrderTracking conversation flag, used when
+   * the visitor abandons the awaiting-order-id state (replied with neither an
+   * order number nor a fresh track request) so they aren't trapped re-asked.
+   * The caller also mutates the in-memory metadata so downstream same-turn
+   * writes don't resurrect the flag.
+   */
+  private async clearOrderTrackingPending(
+    conversationId: string,
+    conversationMetadata: Record<string, unknown> | null,
+  ): Promise<void> {
+    try {
+      const baseMeta = (conversationMetadata ?? {}) as Record<string, unknown>;
+      const { pendingOrderTracking: _drop, ...rest } = baseMeta as {
+        pendingOrderTracking?: unknown;
+      };
+      await getDatabase().conversation.update({
+        where: { id: conversationId },
+        data: { metadata: rest as Record<string, string | number | boolean> },
+      });
+    } catch (err) {
+      logger.warn(
+        { err, conversationId },
+        'order_tracking.intercept: failed to clear pendingOrderTracking; continuing',
+      );
+    }
   }
 
   /**
