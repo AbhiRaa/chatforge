@@ -50,10 +50,15 @@ jobs:
           cd /opt/chatforge
           TS=$(date +%Y%m%d-%H%M%S)
           echo "=== pre-deploy backup ==="
+          # `</dev/null` is load-bearing: this script is fed to `bash -s` over
+          # ssh stdin, and `docker compose exec -T` reads stdin — without it,
+          # the exec drains the rest of the heredoc (gzip -t, the echoes, and
+          # deploy.sh), bash hits EOF, and the job exits 0 having skipped the
+          # actual deploy. See the 2026-05-24 first-run post-mortem.
           docker compose -f docker-compose.prod.yml exec -T postgres \
-            pg_dump -U chatforge -d chatforge | gzip > "/var/backups/chatforge/predeploy-ci-${TS}.sql.gz"
+            pg_dump -U chatforge -d chatforge </dev/null | gzip > "/var/backups/chatforge/predeploy-ci-${TS}.sql.gz"
           gzip -t "/var/backups/chatforge/predeploy-ci-${TS}.sql.gz"
           echo "backup OK: predeploy-ci-${TS}.sql.gz"
           echo "=== deploy ==="
-          ./scripts/deploy.sh
+          ./scripts/deploy.sh </dev/null
           REMOTE
