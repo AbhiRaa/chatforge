@@ -1,0 +1,59 @@
+# Manual production deploy to the Contabo host.
+#
+# Intentionally NOT auto-on-merge: chat.abhira.dev fronts a live store, so a
+# human green-lights each deploy. Trigger from Actions → "Deploy (production)"
+# → Run workflow, type "deploy" to confirm.
+#
+# Required repo secrets (Settings → Secrets and variables → Actions):
+#   DEPLOY_SSH_KEY  — private key authorized on the host (matches an entry in
+#                     the host's ~/.ssh/authorized_keys)
+#   DEPLOY_HOST     — host IP/DNS (e.g. 37.60.250.122)
+#   DEPLOY_USER     — ssh user (e.g. root)
+#
+# Optional but recommended: configure a GitHub Environment named "production"
+# with required reviewers so the run pauses for approval before deploying.
+#
+# Operational note: the host's /opt/chatforge checkout must be on the branch
+# you intend to ship (deploy.sh pulls the currently-checked-out branch). After
+# merging to main, `git checkout main` on the host once.
+name: Deploy (production)
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: 'Type "deploy" to confirm a PRODUCTION deploy'
+        required: true
+        default: ''
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: ${{ github.event.inputs.confirm == 'deploy' }}
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - name: Configure SSH
+        run: |
+          mkdir -p ~/.ssh
+          printf '%s\n' "${{ secrets.DEPLOY_SSH_KEY }}" > ~/.ssh/id_deploy
+          chmod 600 ~/.ssh/id_deploy
+          ssh-keyscan -H "${{ secrets.DEPLOY_HOST }}" >> ~/.ssh/known_hosts 2>/dev/null
+
+      - name: Backup database, then deploy
+        run: |
+          ssh -i ~/.ssh/id_deploy "${{ secrets.DEPLOY_USER }}@${{ secrets.DEPLOY_HOST }}" bash -s <<'REMOTE'
+          set -euo pipefail
+          cd /opt/chatforge
+          TS=$(date +%Y%m%d-%H%M%S)
+          echo "=== pre-deploy backup ==="
+          docker compose -f docker-compose.prod.yml exec -T postgres \
+            pg_dump -U chatforge -d chatforge | gzip > "/var/backups/chatforge/predeploy-ci-${TS}.sql.gz"
+          gzip -t "/var/backups/chatforge/predeploy-ci-${TS}.sql.gz"
+          echo "backup OK: predeploy-ci-${TS}.sql.gz"
+          echo "=== deploy ==="
+          ./scripts/deploy.sh
+          REMOTE
