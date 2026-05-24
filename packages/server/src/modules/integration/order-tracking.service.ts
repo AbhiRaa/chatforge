@@ -319,15 +319,26 @@ export class OrderTrackingService {
     ];
 
     const hasIntent = intentKeywords.some((keyword) => lower.includes(keyword));
-    if (!hasIntent) return null;
 
     let orderId: string | null = null;
-    for (const pattern of ORDER_ID_PATTERNS) {
-      const match = message.match(pattern);
-      if (match?.[1]) {
-        orderId = match[1];
-        break;
+    if (hasIntent) {
+      for (const pattern of ORDER_ID_PATTERNS) {
+        const match = message.match(pattern);
+        if (match?.[1]) {
+          orderId = match[1];
+          break;
+        }
       }
+    }
+
+    // No keyword-anchored order ID, but an order number pasted TOGETHER with a
+    // verifying credential ("119716 me@x.com" / "119716 9876543210") is an
+    // unambiguous, identity-bound tracking attempt — exactly the format we ask
+    // for, which customers paste without ever typing "order"/"track". Safe to
+    // honour: the credential gates the lookup, so it can't enumerate the order
+    // table (the original reason bare-digit lookups were removed).
+    if (!orderId) {
+      orderId = this.extractOrderIdWithCredential(message, countryCode) ?? null;
     }
     if (!orderId) return null;
 
@@ -339,6 +350,39 @@ export class OrderTrackingService {
       ...(email ? { email } : {}),
       ...(phone ? { phone } : {}),
     };
+  }
+
+  /**
+   * Extract an order ID from a no-keyword message ONLY when it also carries a
+   * verifying credential (email or phone). Strips the email + phone blobs first
+   * so their digits aren't mistaken for the order number, then takes a 5–9
+   * digit run — wide enough for real order numbers, narrow enough to skip
+   * short model SKUs (e.g. "5960") and 10+ digit phones/barcodes, which keeps
+   * "I want the 5960, email me" from mis-firing as a track request.
+   */
+  private extractOrderIdWithCredential(
+    message: string,
+    countryCode?: string,
+  ): string | undefined {
+    // Find the order-number-shaped token first (5–9 digits), with emails
+    // removed so their digits don't count. `\b\d{5,9}\b` won't match a 10-digit
+    // phone (no internal word boundary), so "119716 9403195044" yields 119716.
+    const withoutEmail = message.replace(
+      /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g,
+      ' ',
+    );
+    const match = withoutEmail.match(/\b(\d{5,9})\b/);
+    if (!match) return undefined;
+    const candidate = match[1];
+
+    // Require a verifying credential to ALSO be present — email, or a phone
+    // found with the candidate order number excluded (so the phone blob is
+    // isolated from the order number). No credential → not a tracking attempt.
+    const hasEmail = !!this.extractEmail(message);
+    const hasPhone = !!this.extractPhone(message, candidate, countryCode);
+    if (!hasEmail && !hasPhone) return undefined;
+
+    return candidate;
   }
 
   /**

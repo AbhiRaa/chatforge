@@ -107,6 +107,31 @@ describe('OrderTrackingService', () => {
       ).toEqual({ orderId: '12345', phone: '+919811009907' });
     });
 
+    it('detects order ID + email pasted together with NO keyword', () => {
+      expect(service.detectOrderIntent('119716 sadafafroz682@gmail.com')).toEqual({
+        orderId: '119716',
+        email: 'sadafafroz682@gmail.com',
+      });
+    });
+
+    it('detects order ID + phone pasted together with NO keyword', () => {
+      expect(service.detectOrderIntent('119716 9403195044')).toEqual({
+        orderId: '119716',
+        phone: '+919403195044',
+      });
+    });
+
+    it('does NOT fire on a short model SKU paired with a credential (no track mis-fire)', () => {
+      // "I want the 5960, email me at x@y.com" — 5960 is a 4-digit SKU, not an
+      // order number, so the credential-paired path must not treat it as a track.
+      expect(service.detectOrderIntent('I want the 5960, email me at x@y.com')).toBeNull();
+    });
+
+    it('does NOT fire on a bare credential with no order number', () => {
+      expect(service.detectOrderIntent('my email is x@y.com')).toBeNull();
+      expect(service.detectOrderIntent('call me on 9403195044')).toBeNull();
+    });
+
     it('extracts both credentials when both supplied', () => {
       expect(
         service.detectOrderIntent('order id 12345, email foo@example.com, phone 9811009907'),
