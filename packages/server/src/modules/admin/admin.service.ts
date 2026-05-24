@@ -774,7 +774,7 @@ export class AdminService {
       }),
       db.lead.count({ where }),
       db.lead.count({ where: baseWhere }),
-      db.lead.count({ where: { ...baseWhere, score: { gte: 60 } } }),
+      db.lead.count({ where: { ...baseWhere, score: { gte: 50 } } }), // actionable = high+ (ladder recalibrated 2026-05-24)
       db.lead.count({ where: { ...baseWhere, reviewed: false, score: { lt: 40 } } }),
       db.lead.count({ where: { ...baseWhere, webhookStatus: 'dead' } }),
       db.lead.count({ where: { ...baseWhere, type: 'warm' } }),
