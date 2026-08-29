@@ -12,16 +12,35 @@ export const QUEUE_NAMES = {
   KNOWLEDGE_HIT_PURGE: 'knowledge-hit-purge',
 } as const;
 
-let connection: { host: string; port: number } | undefined;
+export interface BullConnectionOptions {
+  host: string;
+  port: number;
+  username?: string;
+  password?: string;
+  tls?: Record<string, never>;
+  maxRetriesPerRequest: null;
+  enableReadyCheck: boolean;
+}
 
-function getConnection(): { host: string; port: number } {
+export function parseRedisConnectionUrl(rawUrl: string): BullConnectionOptions {
+  const url = new URL(rawUrl);
+  return {
+    host: url.hostname,
+    port: parseInt(url.port, 10) || 6379,
+    ...(url.username ? { username: url.username } : {}),
+    ...(url.password ? { password: url.password } : {}),
+    ...(url.protocol === 'rediss:' ? { tls: {} } : {}),
+    maxRetriesPerRequest: null,
+    enableReadyCheck: false,
+  };
+}
+
+let connection: BullConnectionOptions | undefined;
+
+function getConnection(): BullConnectionOptions {
   if (!connection) {
     const env = parseEnv();
-    const url = new URL(env.BULL_REDIS_URL);
-    connection = {
-      host: url.hostname,
-      port: parseInt(url.port, 10) || 6379,
-    };
+    connection = parseRedisConnectionUrl(env.BULL_REDIS_URL);
   }
   return connection;
 }
