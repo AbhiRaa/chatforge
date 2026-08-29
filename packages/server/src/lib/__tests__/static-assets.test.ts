@@ -35,6 +35,14 @@ describe('mountStaticAssets', () => {
     expect(res.text).toContain('console.log("widget")');
   });
 
+  it('also serves widget.js at /dist/widget.js (dev.html loads it via a relative ./dist/ path)', async () => {
+    const app = express();
+    mountStaticAssets(app, paths);
+    const res = await request(app).get('/dist/widget.js');
+    expect(res.status).toBe(200);
+    expect(res.text).toContain('console.log("widget")');
+  });
+
   it('serves dev.html at /dev.html', async () => {
     const app = express();
     mountStaticAssets(app, paths);
