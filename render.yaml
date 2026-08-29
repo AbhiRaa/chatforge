@@ -11,6 +11,17 @@ services:
         value: production
       - key: LLM_PROVIDER
         value: openai
+      # Render forwards service env vars matching Dockerfile ARG names
+      # into the Docker build automatically — these three are Vite
+      # build-time vars (baked into the dashboard bundle at build time,
+      # see Dockerfile). Without them the dashboard ships pointing at
+      # the Dockerfile's localhost default and can't reach the API.
+      - key: VITE_API_URL
+        value: https://chatforge-demo.onrender.com/api
+      - key: VITE_EMBED_WIDGET_SRC
+        value: https://chatforge-demo.onrender.com/widget.js
+      - key: VITE_EMBED_API_URL
+        value: https://chatforge-demo.onrender.com/api
       - key: API_BASE_URL
         sync: false
       - key: CORS_ORIGINS

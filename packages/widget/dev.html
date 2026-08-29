@@ -81,9 +81,14 @@
   <!-- Cache-bust query param so the browser always picks up the latest bundle during dev. -->
   <script
     src="./dist/widget.js?t=dev"
-    data-tenant="pk_989cc3ae28d7c3f3aade2c23113059c3bd116b6e31ad5237bea784c4a9fa9d1b"
-    data-api-url="http://localhost:3000"
+    data-tenant="pk_2b08feb7571510c0d3bcce5fa981839d0f5788aee7b8aad01c7f7dccfee3fd24"
   ></script>
+  <!--
+    data-api-url intentionally omitted: the widget derives the API origin
+    from this script's own src (see packages/widget/src/index.ts
+    deriveApiUrl), so this works unmodified in local dev and in any
+    deployment without hardcoding an environment-specific URL here.
+  -->
 
   <script>
     // Dev-only: listen for dashboard saves on the same origin and hot-refresh widget config.
