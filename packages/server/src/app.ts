@@ -25,6 +25,7 @@ import { createAdminRouter } from './modules/admin/admin.router.js';
 import { createOnboardingRouter } from './modules/onboarding/onboarding.router.js';
 import { createUsageRouter } from './modules/usage/usage.router.js';
 import { closeAllQueues } from './lib/queue/index.js';
+import { mountStaticAssets } from './lib/static-assets.js';
 import { streamBroker } from './modules/chat/stream-broker.js';
 import { startSyncWorker, scheduleProductSyncForAllTenants } from './modules/integration/sync.worker.js';
 import {
@@ -116,6 +117,11 @@ export function createApp(): { app: Express; logger: pino.Logger; env: Env } {
   app.use('/api/admin', createAdminRouter());
   app.use('/api/admin', createOnboardingRouter());
   app.use('/api/admin/usage', createUsageRouter());
+
+  // Fallback for single-container hosts (e.g. the Render free-tier demo)
+  // that don't run a separate Caddy reverse proxy — see caddy/Caddyfile
+  // for the equivalent routes in the multi-container prod deploy.
+  mountStaticAssets(app);
 
   app.use(errorHandler);
 
