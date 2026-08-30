@@ -24,8 +24,13 @@ services:
         value: https://chatforge-demo.onrender.com/api
       - key: API_BASE_URL
         sync: false
+      # Cross-origin requests are made from wherever the widget is
+      # embedded — the client's own site — not from this service's own
+      # domain. Update this (and re-add the -pooler.../directUrl secrets
+      # below stay sync:false since those are per-environment credentials,
+      # not config that belongs in git) whenever the embed target changes.
       - key: CORS_ORIGINS
-        sync: false
+        value: https://shrisahibtech.com,https://www.shrisahibtech.com
       - key: DATABASE_URL
         sync: false
       - key: DIRECT_URL
