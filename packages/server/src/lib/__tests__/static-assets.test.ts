@@ -43,6 +43,35 @@ describe('mountStaticAssets', () => {
     expect(res.text).toContain('console.log("widget")');
   });
 
+  it('marks widget.js as cross-origin loadable, overriding helmet\'s default same-origin CORP', async () => {
+    // helmet() (applied upstream in app.ts) sets Cross-Origin-Resource-Policy:
+    // same-origin by default, which blocks browsers (not curl — CORP is
+    // browser-enforced) from loading widget.js via <script src> from any
+    // embedding site. Simulate that upstream header here, since this test
+    // app doesn't run helmet: mountStaticAssets must override it for the
+    // widget bundle specifically, or the whole embed is silently broken in
+    // real browsers while every server-side curl check looks fine.
+    const app = express();
+    app.use((_req, res, next) => {
+      res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+      next();
+    });
+    mountStaticAssets(app, paths);
+    const res = await request(app).get('/widget.js');
+    expect(res.headers['cross-origin-resource-policy']).toBe('cross-origin');
+  });
+
+  it('does not relax Cross-Origin-Resource-Policy for the dashboard bundle', async () => {
+    const app = express();
+    app.use((_req, res, next) => {
+      res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+      next();
+    });
+    mountStaticAssets(app, paths);
+    const res = await request(app).get('/some/dashboard/route');
+    expect(res.headers['cross-origin-resource-policy']).toBe('same-origin');
+  });
+
   it('serves dev.html at /dev.html', async () => {
     const app = express();
     mountStaticAssets(app, paths);
