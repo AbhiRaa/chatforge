@@ -17,13 +17,13 @@ services:
       # see Dockerfile). Without them the dashboard ships pointing at
       # the Dockerfile's localhost default and can't reach the API.
       - key: VITE_API_URL
-        value: https://chatforge-demo.onrender.com/api
+        value: https://chat.shrisahibtech.com/api
       - key: VITE_EMBED_WIDGET_SRC
-        value: https://chatforge-demo.onrender.com/widget.js
+        value: https://chat.shrisahibtech.com/widget.js
       - key: VITE_EMBED_API_URL
-        value: https://chatforge-demo.onrender.com/api
+        value: https://chat.shrisahibtech.com/api
       - key: API_BASE_URL
-        sync: false
+        value: https://chat.shrisahibtech.com
       # Cross-origin requests are made from wherever the widget is
       # embedded — the client's own site — not from this service's own
       # domain. Update this (and re-add the -pooler.../directUrl secrets
